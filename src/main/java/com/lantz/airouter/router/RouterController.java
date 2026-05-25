@@ -23,9 +23,24 @@ import java.util.concurrent.CompletableFuture;
 /**
  * Single entry-point REST controller. Accepts OpenAI, Anthropic, and Ollama wire formats.
  *
- * Dispatch order on every request:
- *   1. Model alias registry lookup  — zero latency, no inference (if registry.enabled=true)
- *   2. Classifier-based routing     — one FastAgent inference call (~200-400ms)
+ * Dispatch strategy
+ * ─────────────────
+ * 1. If the client sent an explicit model alias that maps to a specialist agent
+ *    (plan / code / review / rag), route there directly.  The user chose that model
+ *    for a reason and the specialist is better suited for the task.
+ *
+ * 2. Otherwise send to FastAgent (llama3.2:8b).  FastAgent has ClusterTools wired in
+ *    via @Tool, so its LLM reads the tool descriptions and decides autonomously whether
+ *    to call generateImage, deepCodeReview, generateWithPlan, reviewDirectory, or just
+ *    chat.  No keyword matching or classifier inference required.
+ *
+ * Why specialist agents still exist
+ * ──────────────────────────────────
+ * llama3:70b (Planner), qwen2.5-coder:32b (Coder), mistral:7b / deepseek-coder:6.7b
+ * (Critics) are larger or more domain-specific models.  When a client explicitly
+ * requests them by alias they produce better results than llama3.2:8b for their
+ * respective tasks.  They do NOT support the Ollama tools API, so ClusterTools is
+ * not wired into them.
  */
 @RestController
 public class RouterController {
@@ -38,9 +53,6 @@ public class RouterController {
 
     @Value("${registry.enabled:true}")
     private boolean registryEnabled;
-
-    @Value("${registry.fallback:classifier}")
-    private String registryFallback;
 
     @Value("${registry.log-misses:true}")
     private boolean registryLogMisses;
@@ -172,36 +184,62 @@ public class RouterController {
         // (e.g. Continue.dev) that don't provide a stable session identifier.
         final String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
 
-        // ── 1. Registry lookup — zero latency, no classifier inference ─────────
+        // ── 0. FastAgent first — let @Tool routing decide ──────────────────────
+        //
+        // FastAgent (llama3.2:8b) is the only agent whose model supports the Ollama
+        // tools API.  ClusterTools wires four @Tool methods into it: generateImage,
+        // deepCodeReview, generateWithPlan, and reviewDirectory.  The LLM reads the
+        // tool descriptions on every request and decides whether to call one.
+        //
+        // The architectural intent of @Tool is exactly this: a general agent sees its
+        // tools and self-routes. Bypassing FastAgent means tools can never fire.
+        //
+        // Strategy:
+        //   • If the client sent a specific model alias that maps to a specialist
+        //     agent (plan, code, review, rag), honour it — the user explicitly chose
+        //     that agent and its model is better suited for pure planning/coding/review.
+        //   • In every other case (no model hint, unknown model, or model → "fast")
+        //     send the request to FastAgent and let @Tool handle it.  This covers
+        //     image generation, directory review, and general chat automatically —
+        //     no keyword matching required.
+        //
+        // Why specialist agents still exist:
+        //   Planner  (llama3:70b / 70B params) — far stronger at complex decomposition
+        //   Coder    (qwen2.5-coder:32b)        — purpose-built for code generation
+        //   Critics  (mistral:7b, deepseek:6.7b)— fast, focused reviewers
+        //   Rag      (llama3.2:8b + Qdrant)     — document retrieval augmentation
+        //
+        // ── 1. Explicit model alias — honour the client's choice ───────────────
         if (registryEnabled && modelHint != null) {
             String category = modelAliasRegistry.get(modelHint.toLowerCase());
-            if (category != null) {
+            if (category != null && !category.equals("fast")) {
+                // Client explicitly chose a specialist; skip FastAgent.
                 log.debug("Registry hit: '{}' → '{}' (session={})", modelHint, category, sid);
                 return routeByCategory(category, sid, prompt);
             }
-            if (registryLogMisses) {
-                log.info("Registry miss for model '{}' — falling back to {}",
-                        modelHint, registryFallback);
+            if (category == null && registryLogMisses) {
+                log.info("Registry miss for model '{}' — falling through to FastAgent", modelHint);
             }
         }
 
-        // ── 2. Classifier-based routing ────────────────────────────────────────
-        String category;
-        try {
-            category = fastAgent.classify(prompt).trim().toLowerCase();
-        } catch (Exception e) {
-            log.warn("Classification failed, falling back to fast agent: {}", e.getMessage());
-            category = "fast";
-        }
-
-        log.debug("Classifier routed to '{}' (session={})", category, sid);
-        return routeByCategory(category, sid, prompt);
+        // ── 2. FastAgent — @Tool decides whether to call a tool or just chat ───
+        log.debug("Routing to FastAgent (tool-capable). session={}", sid);
+        return fastAgent.chat(sid, prompt);
     }
 
     /**
-     * Shared routing logic used by both the registry path and the classifier path.
-     * Keeping this in one place means the two paths behave identically once a
-     * category is known.
+     * Returns true when the prompt is clearly an image generation request.
+    /**
+     * Dispatches to a specialist agent when the client has explicitly named one
+     * via a model alias.  Categories map directly to the best model for each task:
+     *
+     *   plan   → PlannerAgent  (llama3:70b — 70B params, strongest at decomposition)
+     *   code   → CoderAgent    (qwen2.5-coder:32b — purpose-built for code generation)
+     *   review → Critics       (mistral:7b + deepseek-coder:6.7b — fast, focused)
+     *   rag    → RagAgent      (llama3.2:8b + Qdrant — document retrieval augmentation)
+     *
+     * "fast" and unknown categories are NOT handled here — they fall through to
+     * FastAgent.chat() in dispatch() where @Tool can fire.
      */
     private String routeByCategory(String category, String sid, String prompt) {
         return switch (category) {
