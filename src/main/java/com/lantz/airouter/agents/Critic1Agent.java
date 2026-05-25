@@ -9,7 +9,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 @AiService(
         wiringMode = AiServiceWiringMode.EXPLICIT,
         chatModel = "critic1Model",
-        chatMemoryProvider = "critic1MemoryProvider"
+        chatMemoryProvider = "critic1MemoryProvider",
+        tools = {"clusterTools"}
 )
 @SystemMessage("""
         You are a code reviewer focused on correctness. Analyse the provided code for:

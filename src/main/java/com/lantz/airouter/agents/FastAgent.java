@@ -9,7 +9,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 @AiService(
         wiringMode = AiServiceWiringMode.EXPLICIT,
         chatModel = "fastModel",
-        chatMemoryProvider = "fastMemoryProvider"
+        chatMemoryProvider = "fastMemoryProvider",
+        tools = {"clusterTools"}
 )
 public interface FastAgent {
 

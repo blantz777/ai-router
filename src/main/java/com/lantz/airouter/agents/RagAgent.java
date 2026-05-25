@@ -10,7 +10,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
         wiringMode = AiServiceWiringMode.EXPLICIT,
         chatModel = "fastModel",
         chatMemoryProvider = "ragMemoryProvider",
-        contentRetriever = "contentRetriever"
+        contentRetriever = "contentRetriever",
+        tools = {"clusterTools"}
 )
 @SystemMessage("""
         Answer questions using only the documents provided to you. Do not use prior knowledge.

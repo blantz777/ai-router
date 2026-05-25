@@ -9,7 +9,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 @AiService(
         wiringMode = AiServiceWiringMode.EXPLICIT,
         chatModel = "plannerModel",
-        chatMemoryProvider = "plannerMemoryProvider"
+        chatMemoryProvider = "plannerMemoryProvider",
+        tools = {"clusterTools"}
 )
 @SystemMessage("""
         You are a senior software architect. Your role is to break complex tasks into a clear,

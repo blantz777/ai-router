@@ -68,21 +68,39 @@ Planner, `qwen2.5-coder:32b` → Coder) and short-circuits routing if so. Otherw
 `review` routing invokes **both** Critic agents in parallel via `CompletableFuture` and
 concatenates their feedback before returning.
 
-## MCP tools
+## Tools — two access paths
+
+Tools are available via **two complementary paths**:
+
+### 1. MCP tools (explicit invocation from Claude Code)
 
 `McpController` exposes the cluster's multi-agent pipeline as MCP tools using **JSON-RPC 2.0
-over the Streamable HTTP transport** — the protocol Claude Code and other MCP clients expect.
-
-All messages go to `POST /mcp`. Tool results are wrapped in the standard MCP content envelope
-`{"content":[{"type":"text","text":"..."}],"isError":false}`.
-
-### Available tools
+over the Streamable HTTP transport**.  All messages go to `POST /mcp`. Tool results are wrapped
+in the standard MCP content envelope `{"content":[{"type":"text","text":"..."}],"isError":false}`.
+Image results include an additional `{"type":"image","data":"<base64>","mimeType":"image/png"}` block.
 
 | Tool | Input | Pipeline |
 |------|-------|----------|
 | `deep_code_review` | `code` — source snippet or file | Coder → Critic 1 + Critic 2 in parallel |
 | `generate_with_plan` | `description` — feature spec | Planner → Coder → Critic 1 + 2 in parallel |
 | `review_directory` | `path` — absolute path on the router machine | Walks directory, chunks by package, runs Coder → Critic 1 + 2 on each chunk, returns one report section per package |
+| `generate_image` | `prompt` — image description | Direct Ollama `/api/generate` on M4 Mini; returns inline PNG |
+
+Invoke explicitly: *"Use deep_code_review on this function: …"* or *"Use generate_image to draw …"*
+
+### 2. Agent tools (natural-language invocation via chat API)
+
+`ClusterTools` (`@Component("clusterTools")`) exposes the same capabilities as LangChain4j
+`@Tool`-annotated methods.  Every `@AiService` agent is wired with `tools = {"clusterTools"}`,
+so they can call tools automatically when a user request warrants it — no explicit invocation
+syntax required.
+
+| @Tool method | Behaviour |
+|---|---|
+| `generateImage(prompt)` | Calls Ollama on M4 Mini, saves PNG to `/tmp/ai-router-images/<uuid>.png`, returns the file path |
+
+Natural-language example: *"Generate an image of a mountain at sunset"* — the agent classifies
+this as a creative request, calls `generateImage`, and describes the saved file in its reply.
 
 ### Claude Code configuration
 
@@ -154,10 +172,12 @@ src/main/java/com/lantz/airouter/
 │   ├── ChatMemoryConfig.java         ChatMemoryProvider beans per agent
 │   ├── SessionMemoryStore.java       ConcurrentHashMap store with eviction
 │   └── SessionIdExtractor.java       Per-client session ID strategy
+├── tools/
+│   └── ClusterTools.java             @Tool methods wired into all agents (image gen etc.)
 └── router/
     ├── FormatAdapter.java            OpenAI ↔ Anthropic ↔ Ollama translation
     ├── RouterController.java         All three API formats + dispatch logic
-    ├── McpController.java            MCP tool endpoints
+    ├── McpController.java            MCP tool endpoints (JSON-RPC 2.0 / Streamable HTTP)
     └── DashboardStatusController.java  /api/status health proxy
 
 src/main/resources/
@@ -214,11 +234,11 @@ because there are five `OllamaChatModel` beans in the Spring context (plannerMod
 critic1Model, critic2Model, fastModel). Without EXPLICIT, LangChain4j's AUTOMATIC mode fails at
 startup with an ambiguity error. Each interface names every bean it needs:
 
-| Interface   | chatModel      | chatMemoryProvider      | contentRetriever   |
-|-------------|----------------|-------------------------|--------------------|
-| PlannerAgent | plannerModel  | plannerMemoryProvider   | —                  |
-| CoderAgent   | coderModel    | coderMemoryProvider     | —                  |
-| Critic1Agent | critic1Model  | critic1MemoryProvider   | —                  |
-| Critic2Agent | critic2Model  | critic2MemoryProvider   | —                  |
-| RagAgent     | fastModel     | ragMemoryProvider       | contentRetriever   |
-| FastAgent    | fastModel     | fastMemoryProvider      | —                  |
+| Interface    | chatModel     | chatMemoryProvider    | contentRetriever | tools         |
+|--------------|---------------|-----------------------|------------------|---------------|
+| PlannerAgent | plannerModel  | plannerMemoryProvider | —                | clusterTools  |
+| CoderAgent   | coderModel    | coderMemoryProvider   | —                | clusterTools  |
+| Critic1Agent | critic1Model  | critic1MemoryProvider | —                | clusterTools  |
+| Critic2Agent | critic2Model  | critic2MemoryProvider | —                | clusterTools  |
+| RagAgent     | fastModel     | ragMemoryProvider     | contentRetriever | clusterTools  |
+| FastAgent    | fastModel     | fastMemoryProvider    | —                | clusterTools  |

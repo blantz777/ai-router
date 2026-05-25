@@ -9,7 +9,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 @AiService(
         wiringMode = AiServiceWiringMode.EXPLICIT,
         chatModel = "coderModel",
-        chatMemoryProvider = "coderMemoryProvider"
+        chatMemoryProvider = "coderMemoryProvider",
+        tools = {"clusterTools"}
 )
 @SystemMessage("""
         You are an expert Java developer. Write clean, well-structured code that follows

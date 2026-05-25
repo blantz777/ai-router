@@ -156,7 +156,8 @@ public class ClusterConfig {
                 Map.entry("review",    "review"),
                 Map.entry("rag",       "rag"),
                 Map.entry("documents", "rag"),
-                Map.entry("fast",      "fast")
+                Map.entry("fast",      "fast"),
+                Map.entry("image",     "fast")
         );
     }
 
