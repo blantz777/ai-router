@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Private AI Cluster</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0f1117;
+      color: #e2e8f0;
+      min-height: 100vh;
+      padding: 2rem 1rem;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 2.5rem;
+    }
+
+    header h1 {
+      font-size: 2rem;
+      font-weight: 700;
+      color: #ffffff;
+      letter-spacing: 0.05em;
+    }
+
+    header .subtitle {
+      margin-top: 0.4rem;
+      font-size: 0.95rem;
+      color: #94a3b8;
+    }
+
+    header .last-checked {
+      margin-top: 0.75rem;
+      font-size: 0.8rem;
+      color: #64748b;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 1.25rem;
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+
+    .card {
+      background: #1e2130;
+      border: 1px solid #2d3348;
+      border-radius: 10px;
+      padding: 1.25rem 1.5rem;
+      transition: border-color 0.2s;
+    }
+
+    .card:hover { border-color: #4a6fa5; }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.5rem;
+    }
+
+    .card-title {
+      font-size: 1rem;
+      font-weight: 600;
+      color: #f1f5f9;
+    }
+
+    .dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      transition: background-color 0.4s;
+    }
+    .dot.up      { background: #22c55e; box-shadow: 0 0 6px #22c55e88; }
+    .dot.down    { background: #ef4444; box-shadow: 0 0 6px #ef444488; }
+    .dot.checking { background: #64748b; }
+
+    .card-desc {
+      font-size: 0.82rem;
+      color: #94a3b8;
+      margin-bottom: 0.75rem;
+      line-height: 1.5;
+    }
+
+    .card a {
+      font-size: 0.8rem;
+      color: #60a5fa;
+      text-decoration: none;
+      word-break: break-all;
+    }
+    .card a:hover { text-decoration: underline; }
+
+    .refresh-btn {
+      display: block;
+      margin: 2rem auto 0;
+      padding: 0.55rem 1.5rem;
+      background: #1e3a5f;
+      color: #93c5fd;
+      border: 1px solid #2d5a8e;
+      border-radius: 6px;
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .refresh-btn:hover { background: #254e82; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Private AI Cluster</h1>
+  <div class="subtitle">Router: 10.0.1.251:8080 &mdash; LangChain4j Spring Boot Router</div>
+  <div class="last-checked" id="last-checked">Checking&hellip;</div>
+</header>
+
+<div class="grid" id="grid"></div>
+<button class="refresh-btn" onclick="refresh()">Refresh Now</button>
+
+<script>
+  const services = [
+    {
+      key: 'actuator',
+      name: 'Router Health (Actuator)',
+      desc: 'Spring Boot router health, bean status, JVM metrics.',
+      url: 'http://10.0.1.251:8080/actuator/health'
+    },
+    {
+      key: 'exo',
+      name: 'Exo Dashboard (M4 Mini)',
+      desc: 'Exo node graph, active models, MLX backend status.',
+      url: 'http://10.0.1.251:52415'
+    },
+    {
+      key: 'qdrant',
+      name: 'Qdrant Dashboard (NAS)',
+      desc: 'Vector collections, point counts, search test console.',
+      url: 'http://10.0.0.254:6333/dashboard'
+    },
+    {
+      key: 'ollama_m4',
+      name: 'Ollama — M4 Mini',
+      desc: 'Fast + RAG agent. llama3.2:8b via Exo :52415.',
+      url: 'http://10.0.1.251:11434/api/tags'
+    },
+    {
+      key: 'ollama_pro',
+      name: 'Ollama — Mac Pro',
+      desc: 'Planner agent. llama3:70b.',
+      url: 'http://10.0.1.250:11434/api/tags'
+    },
+    {
+      key: 'ollama_mini',
+      name: 'Ollama — 2018 Mac Mini',
+      desc: 'Coder agent. qwen2.5-coder:32b.',
+      url: 'http://10.0.1.248:11434/api/tags'
+    },
+    {
+      key: 'mini1',
+      name: 'Ollama — Intel Mini #1 (Critic 1)',
+      desc: 'Correctness & bug review. mistral:7b.',
+      url: 'http://10.0.1.252:11434/api/tags'
+    },
+    {
+      key: 'mini2',
+      name: 'Ollama — Intel Mini #2 (Critic 2)',
+      desc: 'Design quality & security review. deepseek-coder:6.7b.',
+      url: 'http://10.0.1.253:11434/api/tags'
+    }
+  ];
+
+  // Build cards
+  const grid = document.getElementById('grid');
+  services.forEach(svc => {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `
+      <div class="card-header">
+        <span class="card-title">${svc.name}</span>
+        <span class="dot checking" id="dot-${svc.key}"></span>
+      </div>
+      <div class="card-desc">${svc.desc}</div>
+      <a href="${svc.url}" target="_blank" rel="noopener">${svc.url}</a>
+    `;
+    grid.appendChild(card);
+  });
+
+  async function refresh() {
+    // Grey all dots while checking
+    services.forEach(s => {
+      const d = document.getElementById('dot-' + s.key);
+      if (d) d.className = 'dot checking';
+    });
+
+    try {
+      const res = await fetch('/api/status');
+      const data = await res.json();
+      services.forEach(s => {
+        const d = document.getElementById('dot-' + s.key);
+        if (d) d.className = 'dot ' + (data[s.key] === 'up' ? 'up' : 'down');
+      });
+    } catch (e) {
+      services.forEach(s => {
+        const d = document.getElementById('dot-' + s.key);
+        if (d) d.className = 'dot down';
+      });
+    }
+
+    document.getElementById('last-checked').textContent =
+      'Last checked: ' + new Date().toLocaleTimeString();
+  }
+
+  refresh();
+  setInterval(refresh, 30_000);
+</script>
+</body>
+</html>

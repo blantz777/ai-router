@@ -1,0 +1,82 @@
+plugins {
+    id 'org.springframework.boot' version '3.5.3'     // was 3.3.6 — upgrades Tomcat 10.1.33 → 10.1.42 (fixes Java 22+ native-access warning)
+    id 'io.spring.dependency-management' version '1.1.7'
+    id 'java'
+}
+
+group = 'com.lantz'
+version = '0.0.1-SNAPSHOT'
+java.sourceCompatibility = JavaVersion.VERSION_21
+
+
+repositories {
+    mavenCentral()
+}
+
+// Force grpc-netty-shaded to 1.73.0.
+// io.qdrant:client locks it at 1.65.1, which bundles a Netty version that calls
+// sun.misc.Unsafe::objectFieldOffset — a terminally deprecated API in Java 25.
+// gRPC 1.73.0 bundles Netty 4.1.119+ which uses VarHandles instead.
+// gRPC maintains binary compatibility within the 1.x series, so forcing this is safe.
+configurations.all {
+    resolutionStrategy.force 'io.grpc:grpc-netty-shaded:1.73.0'
+}
+
+dependencyManagement {
+    imports {
+        mavenBom "dev.langchain4j:langchain4j-bom:1.0.0-beta1"
+    }
+    // LangChain4j BOM 1.0.0-beta1 hard-codes logback-classic:1.3.14, which is
+    // incompatible with logback-core:1.5.18 managed by Spring Boot 3.5.3.
+    // PatternLayoutBase.getDefaultConverterSupplierMap() is abstract in core 1.5.18
+    // but not implemented in classic 1.3.14 → AbstractMethodError at startup.
+    // Explicit dependency declarations take precedence over all BOM imports in the
+    // Spring Dependency Management plugin, so this pins both artifacts to 1.5.18.
+    dependencies {
+        dependency 'ch.qos.logback:logback-classic:1.5.18'
+        dependency 'ch.qos.logback:logback-core:1.5.18'
+    }
+}
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'dev.langchain4j:langchain4j-spring-boot-starter'
+    implementation 'dev.langchain4j:langchain4j-ollama-spring-boot-starter'
+    implementation 'dev.langchain4j:langchain4j-embeddings-all-minilm-l6-v2'
+    implementation 'dev.langchain4j:langchain4j-qdrant'
+    implementation 'com.fasterxml.jackson.core:jackson-databind'
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+}
+
+// JVM flags required by embedded native libraries on Java 21+.
+//
+// --enable-native-access=ALL-UNNAMED
+//   ONNX Runtime (onnxruntime-1.20.0) calls java.lang.System::load to load its
+//   bundled .dylib/.so. The module system requires explicit native-access
+//   permission; without this flag the JVM prints a warning on every startup and
+//   will block the call in a future release.
+//
+// -Dio.grpc.netty.shaded.io.netty.noUnsafe=true
+//   gRPC's Maven Shade Plugin RELOCATES THE SYSTEM PROPERTY NAME along with the
+//   class names: PlatformDependent0 checks "io.grpc.netty.shaded.io.netty.noUnsafe",
+//   NOT "io.netty.noUnsafe". Setting the unshaded name is silently ignored.
+//   Confirmed by inspecting the constant pool of PlatformDependent0.class inside
+//   grpc-netty-shaded-1.73.0.jar:
+//     #83 = Utf8  io.grpc.netty.shaded.io.netty.noUnsafe
+//   With the correct property name, Netty never acquires sun.misc.Unsafe and the
+//   objectFieldOffset() call (terminally deprecated in Java 21+) is never made.
+//   Performance impact is negligible — every request already waits on LLM inference.
+def jvmFlags = [
+    '--enable-native-access=ALL-UNNAMED',
+    '-Dio.grpc.netty.shaded.io.netty.noUnsafe=true',
+]
+
+tasks.named('bootRun') {
+    jvmArgs jvmFlags
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    jvmArgs jvmFlags
+}
