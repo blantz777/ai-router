@@ -9,8 +9,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 @AiService(
         wiringMode = AiServiceWiringMode.EXPLICIT,
         chatModel = "plannerModel",
-        chatMemoryProvider = "plannerMemoryProvider",
-        tools = {"clusterTools"}
+        chatMemoryProvider = "plannerMemoryProvider"
+        // llama3:70b does not support the Ollama tools API — no tools here
 )
 @SystemMessage("""
         You are a senior software architect. Your role is to break complex tasks into a clear,

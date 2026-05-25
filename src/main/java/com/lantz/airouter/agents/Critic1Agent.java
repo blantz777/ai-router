@@ -9,8 +9,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 @AiService(
         wiringMode = AiServiceWiringMode.EXPLICIT,
         chatModel = "critic1Model",
-        chatMemoryProvider = "critic1MemoryProvider",
-        tools = {"clusterTools"}
+        chatMemoryProvider = "critic1MemoryProvider"
+        // mistral:7b does not support the Ollama tools API — no tools here
 )
 @SystemMessage("""
         You are a code reviewer focused on correctness. Analyse the provided code for:

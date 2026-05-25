@@ -9,8 +9,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 @AiService(
         wiringMode = AiServiceWiringMode.EXPLICIT,
         chatModel = "coderModel",
-        chatMemoryProvider = "coderMemoryProvider",
-        tools = {"clusterTools"}
+        chatMemoryProvider = "coderMemoryProvider"
+        // qwen2.5-coder:32b does not support the Ollama tools API — no tools here
 )
 @SystemMessage("""
         You are an expert Java developer. Write clean, well-structured code that follows

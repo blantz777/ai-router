@@ -234,11 +234,15 @@ because there are five `OllamaChatModel` beans in the Spring context (plannerMod
 critic1Model, critic2Model, fastModel). Without EXPLICIT, LangChain4j's AUTOMATIC mode fails at
 startup with an ambiguity error. Each interface names every bean it needs:
 
-| Interface    | chatModel     | chatMemoryProvider    | contentRetriever | tools         |
-|--------------|---------------|-----------------------|------------------|---------------|
-| PlannerAgent | plannerModel  | plannerMemoryProvider | —                | clusterTools  |
-| CoderAgent   | coderModel    | coderMemoryProvider   | —                | clusterTools  |
-| Critic1Agent | critic1Model  | critic1MemoryProvider | —                | clusterTools  |
-| Critic2Agent | critic2Model  | critic2MemoryProvider | —                | clusterTools  |
-| RagAgent     | fastModel     | ragMemoryProvider     | contentRetriever | clusterTools  |
-| FastAgent    | fastModel     | fastMemoryProvider    | —                | clusterTools  |
+| Interface    | chatModel     | chatMemoryProvider    | contentRetriever | tools        | Notes                              |
+|--------------|---------------|-----------------------|------------------|--------------|-------------------------------------|
+| PlannerAgent | plannerModel  | plannerMemoryProvider | —                | —            | llama3:70b doesn't support tools   |
+| CoderAgent   | coderModel    | coderMemoryProvider   | —                | —            | qwen2.5-coder:32b — no tools API   |
+| Critic1Agent | critic1Model  | critic1MemoryProvider | —                | —            | mistral:7b — no tools API          |
+| Critic2Agent | critic2Model  | critic2MemoryProvider | —                | —            | deepseek-coder:6.7b — no tools API |
+| RagAgent     | fastModel     | ragMemoryProvider     | contentRetriever | clusterTools | llama3.2:8b supports tools ✓       |
+| FastAgent    | fastModel     | fastMemoryProvider    | —                | clusterTools | llama3.2:8b supports tools ✓       |
+
+Only `llama3.2:8b` (the fast/RAG model) supports the Ollama tools API. All image generation
+requests must therefore route to `fast`. The classifier prompt explicitly maps image generation
+words to the `fast` category to guarantee this even when the user's default model is `llama3:70b`.

@@ -29,11 +29,15 @@ public interface FastAgent {
             Classify the following prompt into exactly one category. Reply with only the category word.
 
             Categories:
-            - code  : programming, debugging, refactoring, code generation
-            - plan  : planning, design, architecture, breaking down a task
-            - review: code review, critique, checking, verifying code
+            - code  : programming, debugging, refactoring, code generation (source code tasks)
+            - plan  : planning, design, architecture, breaking down a software task into steps
+            - review: code review, critique, checking, verifying existing code
             - rag   : document search, "what does X say", "according to", knowledge base questions
-            - fast  : everything else (simple questions, general chat, quick lookups)
+            - fast  : everything else — general chat, image generation, creative requests,
+                      drawing, painting, visualisation, pictures, illustrations, quick lookups
+
+            Important: image generation ("generate an image", "draw", "create a picture", "make a
+            photo of") is ALWAYS fast — never code or plan.
 
             Prompt: {{prompt}}
 

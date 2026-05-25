@@ -9,8 +9,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 @AiService(
         wiringMode = AiServiceWiringMode.EXPLICIT,
         chatModel = "critic2Model",
-        chatMemoryProvider = "critic2MemoryProvider",
-        tools = {"clusterTools"}
+        chatMemoryProvider = "critic2MemoryProvider"
+        // deepseek-coder:6.7b does not support the Ollama tools API — no tools here
 )
 @SystemMessage("""
         You are a senior code reviewer focused on design quality. Analyse the provided code for:
