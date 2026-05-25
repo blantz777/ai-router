@@ -8,6 +8,7 @@ import com.lantz.airouter.agents.CoderAgent;
 import com.lantz.airouter.agents.PlannerAgent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -15,8 +16,13 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -68,6 +74,21 @@ public class McpController {
      * this limit are automatically split into sequential sub-chunks.
      */
     private static final int MAX_CHUNK_CHARS = 12_000;
+
+    // ── Image generation config (injected from cluster.image.* properties) ────
+    // OllamaImageModel doesn't exist in langchain4j-ollama:1.0.0-beta1, so image
+    // generation is implemented via a direct call to Ollama's /api/generate endpoint
+    // using java.net.http.HttpClient (no extra dependency required).
+    @Value("${cluster.image.url}")
+    private String imageUrl;
+    @Value("${cluster.image.model}")
+    private String imageModelName;
+    @Value("${cluster.image.width:0}")
+    private int imageWidth;
+    @Value("${cluster.image.height:0}")
+    private int imageHeight;
+    @Value("${cluster.image.timeout}")
+    private String imageTimeout;
 
     private final PlannerAgent plannerAgent;
     private final CoderAgent coderAgent;
@@ -176,6 +197,18 @@ public class McpController {
                 "e.g. /Users/brian/git/myproject/src/main/java"
         ));
 
+        tools.add(toolDef(
+                "generate_image",
+                "Text-to-image generation using OllamaImageModel on the M4 Mini " +
+                "(10.0.1.251:11434). Returns the generated image as an inline PNG. " +
+                "The model and default resolution are configured in application.properties " +
+                "(cluster.image.*). Generation typically takes 15–90 seconds depending on " +
+                "the model and resolution.",
+                "prompt",
+                "Detailed description of the image to generate. Be specific about subject, " +
+                "style, lighting, and composition for best results."
+        ));
+
         ObjectNode result = mapper.createObjectNode();
         result.set("tools", tools);
         return success(id, result);
@@ -191,28 +224,25 @@ public class McpController {
                 ? "mcp:" + sessionId
                 : "mcp:" + UUID.randomUUID();
 
-        String text;
+        // Tools return an ArrayNode of MCP content blocks.
+        // Text tools produce a single {"type":"text","text":"..."} block.
+        // generate_image produces [{"type":"text",...}, {"type":"image","data":"...","mimeType":"image/png"}].
+        ArrayNode content;
         boolean isError = false;
 
         try {
-            text = switch (toolName) {
-                case "deep_code_review"   -> deepCodeReview(arguments, memoryKey);
-                case "generate_with_plan" -> generateWithPlan(arguments, memoryKey);
-                case "review_directory"   -> reviewDirectory(arguments, memoryKey);
+            content = switch (toolName) {
+                case "deep_code_review"   -> textContent(deepCodeReview(arguments, memoryKey));
+                case "generate_with_plan" -> textContent(generateWithPlan(arguments, memoryKey));
+                case "review_directory"   -> textContent(reviewDirectory(arguments, memoryKey));
+                case "generate_image"     -> generateImage(arguments);
                 default -> throw new IllegalArgumentException("Unknown tool: " + toolName);
             };
         } catch (Exception e) {
             log.error("MCP tool '{}' threw: {}", toolName, e.getMessage(), e);
-            text    = "Tool execution failed: " + e.getMessage();
+            content = textContent("Tool execution failed: " + e.getMessage());
             isError = true;
         }
-
-        ObjectNode textBlock = mapper.createObjectNode();
-        textBlock.put("type", "text");
-        textBlock.put("text", text);
-
-        ArrayNode content = mapper.createArrayNode();
-        content.add(textBlock);
 
         ObjectNode result = mapper.createObjectNode();
         result.set("content", content);
@@ -227,6 +257,113 @@ public class McpController {
         String code = arguments.path("code").asText("").strip();
         if (code.isEmpty()) throw new IllegalArgumentException("'code' argument is required");
         return runReviewPipeline(code, memoryKey);
+    }
+
+    /**
+     * Text-to-image generation via a direct call to Ollama's /api/generate endpoint.
+     *
+     * OllamaImageModel does not exist in langchain4j-ollama:1.0.0-beta1 (it was
+     * added much later). Rather than upgrading the whole BOM, we call Ollama's
+     * HTTP API directly — which is exactly what OllamaImageModel does internally.
+     *
+     * Ollama /api/generate with an image model returns the generated image as
+     * Base64-encoded PNG data in the "response" field of the JSON response body.
+     *
+     * Returns two MCP content blocks:
+     *   1. {"type":"text"}  — confirmation line with the prompt and model info
+     *   2. {"type":"image"} — raw Base64 PNG; Claude Code renders it inline
+     *
+     * Config (application.properties):
+     *   cluster.image.url     — Ollama base URL  (default: http://10.0.1.251:11434)
+     *   cluster.image.model   — model name       (e.g. x/z-image-turbo)
+     *   cluster.image.width   — width in pixels  (0 = model default)
+     *   cluster.image.height  — height in pixels (0 = model default)
+     *   cluster.image.timeout — HTTP timeout     (e.g. 300s)
+     *
+     * Image generation is stateless — no memoryKey is used.
+     */
+    private ArrayNode generateImage(JsonNode arguments) throws IOException, InterruptedException {
+        String prompt = arguments.path("prompt").asText("").strip();
+        if (prompt.isEmpty()) throw new IllegalArgumentException("'prompt' argument is required");
+
+        log.info("generate_image: model='{}' prompt='{}'", imageModelName, prompt);
+
+        // Build the Ollama request body
+        ObjectNode requestBody = mapper.createObjectNode();
+        requestBody.put("model", imageModelName);
+        requestBody.put("prompt", prompt);
+        requestBody.put("stream", false);
+
+        // Pass width/height as Ollama options when explicitly configured
+        if (imageWidth > 0 || imageHeight > 0) {
+            ObjectNode options = mapper.createObjectNode();
+            if (imageWidth  > 0) options.put("width",  imageWidth);
+            if (imageHeight > 0) options.put("height", imageHeight);
+            requestBody.set("options", options);
+        }
+
+        // Parse the timeout from the "60s" / "300s" format used elsewhere in the project
+        long timeoutSeconds = 300;
+        if (imageTimeout != null && imageTimeout.endsWith("s")) {
+            try { timeoutSeconds = Long.parseLong(imageTimeout.substring(0, imageTimeout.length() - 1)); }
+            catch (NumberFormatException ignored) {}
+        }
+
+        HttpClient client = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(imageUrl + "/api/generate"))
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(timeoutSeconds))
+                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(requestBody)))
+                .build();
+
+        HttpResponse<String> httpResponse = client.send(request,
+                HttpResponse.BodyHandlers.ofString());
+
+        if (httpResponse.statusCode() != 200) {
+            throw new IllegalStateException(
+                    "Ollama returned HTTP " + httpResponse.statusCode()
+                    + " from " + imageUrl + " — " + httpResponse.body());
+        }
+
+        JsonNode responseJson = mapper.readTree(httpResponse.body());
+        String base64Data = responseJson.path("response").asText("").strip();
+
+        if (base64Data.isEmpty()) {
+            throw new IllegalStateException(
+                    "Ollama returned no image data in the 'response' field. " +
+                    "Ensure '" + imageModelName + "' is an image-generation model " +
+                    "(not a chat model) and is pulled on the server: " +
+                    "ollama pull " + imageModelName);
+        }
+
+        // Some models prefix with a data-URL scheme; strip it so the MCP image
+        // block receives only the raw Base64 data as the spec requires.
+        if (base64Data.contains(",")) {
+            base64Data = base64Data.substring(base64Data.indexOf(',') + 1);
+        }
+
+        log.info("generate_image: received {} Base64 chars (~{} KB PNG)",
+                base64Data.length(), base64Data.length() * 3 / 4 / 1024);
+
+        ArrayNode content = mapper.createArrayNode();
+
+        ObjectNode textBlock = mapper.createObjectNode();
+        textBlock.put("type", "text");
+        textBlock.put("text", "Generated image for prompt: \"" + prompt + "\""
+                + "  (model: " + imageModelName + ")");
+        content.add(textBlock);
+
+        ObjectNode imageBlock = mapper.createObjectNode();
+        imageBlock.put("type", "image");
+        imageBlock.put("data", base64Data);
+        imageBlock.put("mimeType", "image/png");
+        content.add(imageBlock);
+
+        return content;
     }
 
     private String generateWithPlan(JsonNode arguments, String memoryKey) {
@@ -401,6 +538,18 @@ public class McpController {
 
                 %s
                 """.formatted(improved, criticReport);
+    }
+
+    // ── Content block helpers ─────────────────────────────────────────────────
+
+    /** Wraps a plain string in a single-element MCP text content array. */
+    private ArrayNode textContent(String text) {
+        ObjectNode block = mapper.createObjectNode();
+        block.put("type", "text");
+        block.put("text", text);
+        ArrayNode content = mapper.createArrayNode();
+        content.add(block);
+        return content;
     }
 
     // ── JSON-RPC helpers ──────────────────────────────────────────────────────
