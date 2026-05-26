@@ -26,14 +26,39 @@
 #
 # Usage:
 #   ./run.sh                          # auto-discovers JAR (see above)
+#   ./run.sh -d                       # enable remote debugging on port 5005 (suspends until debugger attaches)
+#   ./run.sh -d 5006                  # enable remote debugging on a custom port
 #   ./run.sh /path/to/ai-router.jar   # explicit JAR path as first argument
 #   ./run.sh --server.port=9090       # pass Spring Boot properties as extra args
+#   ./run.sh -d --server.port=9090    # combine debug and Spring Boot properties
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Locate the JAR.
+# ── Remote debug flag (-d [port]) ────────────────────────────────────────────
+# -d enables JDWP remote debugging.  The JVM suspends at startup and waits for
+# a debugger to attach before running any application code — useful for catching
+# issues that occur during Spring context initialisation.
+# Default port: 5005 (the IntelliJ / VS Code default).
+DEBUG_FLAGS=()
+if [[ "${1:-}" == "-d" ]]; then
+    shift
+    DEBUG_PORT="${1:-5005}"
+    # If the next argument looks like a port number, consume it; otherwise leave it.
+    if [[ "$DEBUG_PORT" =~ ^[0-9]+$ ]]; then
+        shift
+    else
+        DEBUG_PORT=5005
+    fi
+    DEBUG_FLAGS=(
+        "-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=*:${DEBUG_PORT}"
+    )
+    echo "Remote debugging enabled — listening on port ${DEBUG_PORT} (suspend=y)"
+    echo "Attach your debugger before the application starts."
+fi
+
+# ── JAR discovery ─────────────────────────────────────────────────────────────
 # Priority 1: explicit path passed as first argument.
 # Priority 2: JAR sitting next to this script (deployed scenario — scp jar + run.sh together).
 # Priority 3: build/libs/ next to this script (development scenario — gradle bootJar).
@@ -58,4 +83,5 @@ echo "Starting: $JAR"
 exec java \
     --enable-native-access=ALL-UNNAMED \
     -Dio.grpc.netty.shaded.io.netty.noUnsafe=true \
+    "${DEBUG_FLAGS[@]}" \
     -jar "$JAR" "$@"

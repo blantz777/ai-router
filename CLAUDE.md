@@ -9,6 +9,8 @@ correct agent on the correct cluster node.
 ```bash
 ./gradlew bootJar      # produces build/libs/ai-router-0.0.1-SNAPSHOT.jar
 ./run.sh               # launch with the required JVM flags (see below)
+./run.sh -d            # enable remote debugging on port 5005 (suspends until debugger attaches)
+./run.sh -d 5006       # remote debugging on a custom port
 ```
 
 **Always use `run.sh` instead of a bare `java -jar`.** Two embedded native libraries
