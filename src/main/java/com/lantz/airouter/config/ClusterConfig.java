@@ -136,10 +136,17 @@ public class ClusterConfig {
     public Map<String, String> modelAliasRegistry() {
         return Map.ofEntries(
                 // ── Anthropic model names (sent by Claude Code) ───────────────────────
-                Map.entry("claude-opus-4-5",    "plan"),
-                Map.entry("claude-opus-4-6",    "plan"),
-                Map.entry("claude-sonnet-4-5",  "code"),
-                Map.entry("claude-sonnet-4-6",  "code"),
+                // Claude Code always sends its own model name in every request; these
+                // entries exist only to avoid registry-miss log spam. All Claude models
+                // map to "fast" so requests reach FastAgent, the only agent with @Tool
+                // support. The LLM then decides whether to call a tool (image gen,
+                // code review, etc.) or respond directly. Routing to a specialist agent
+                // here would bypass tools entirely — the Ollama model name entries below
+                // are the right way to explicitly target a specialist.
+                Map.entry("claude-opus-4-5",    "fast"),
+                Map.entry("claude-opus-4-6",    "fast"),
+                Map.entry("claude-sonnet-4-5",  "fast"),
+                Map.entry("claude-sonnet-4-6",  "fast"),
                 Map.entry("claude-haiku-4-5",   "fast"),
                 // ── Ollama model names ────────────────────────────────────────────────
                 Map.entry("llama3:70b",              "plan"),
@@ -157,7 +164,11 @@ public class ClusterConfig {
                 Map.entry("rag",       "rag"),
                 Map.entry("documents", "rag"),
                 Map.entry("fast",      "fast"),
-                Map.entry("image",     "fast")
+                Map.entry("image",     "fast"),
+                // "auto" is the recommended OpenWebUI default: routes to FastAgent so
+                // @Tool fires for image generation, directory review, etc. Use the
+                // explicit model names above when you specifically want a specialist.
+                Map.entry("auto",      "fast")
         );
     }
 
