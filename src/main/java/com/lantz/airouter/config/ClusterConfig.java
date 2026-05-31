@@ -175,6 +175,8 @@ public class ClusterConfig {
                 Map.entry("mistral:7b",              "review"),
                 Map.entry("deepseek-coder:6.7b",     "review"),
                 Map.entry("llama3.2:8b",             "fast"),
+                Map.entry("llama3.1:8b",             "fast"),
+                Map.entry("qwen2.5:7b",              "fast"),
                 // ── Shortcut aliases ──────────────────────────────────────────────────
                 Map.entry("planner",   "plan"),
                 Map.entry("coder",     "code"),
