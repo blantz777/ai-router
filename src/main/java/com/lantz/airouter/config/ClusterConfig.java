@@ -1,21 +1,29 @@
 package com.lantz.airouter.config;
 
 import dev.langchain4j.model.ollama.OllamaChatModel;
+import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.rag.content.retriever.EmbeddingStoreContentRetriever;
+import dev.langchain4j.rag.query.Query;
 import dev.langchain4j.store.embedding.qdrant.QdrantEmbeddingStore;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.QdrantGrpcClient;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.time.Duration;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 @Configuration
 public class ClusterConfig {
+
+    private static final Logger log = LoggerFactory.getLogger(ClusterConfig.class);
 
     @Value("${cluster.macpro.url}")
     private String macProUrl;
@@ -231,7 +239,14 @@ public class ClusterConfig {
         return buildRetriever(qdrantClient, ragMaxResults, ragMinScore);
     }
 
-    /** Shared factory — builds an EmbeddingStoreContentRetriever against Qdrant. */
+    /**
+     * Shared factory — builds an EmbeddingStoreContentRetriever wrapped in a
+     * FallbackContentRetriever.  The wrapper catches any runtime exception from
+     * Qdrant (NOT_FOUND, UNAUTHENTICATED, network error, etc.) and returns an
+     * empty result list rather than propagating the error to the agent.  This
+     * means the agent answers from its training knowledge when Qdrant is
+     * unavailable, instead of throwing an exception mid-inference.
+     */
     private ContentRetriever buildRetriever(QdrantClient qdrantClient,
                                              int maxResults, double minScore) {
         QdrantEmbeddingStore store = QdrantEmbeddingStore.builder()
@@ -239,12 +254,43 @@ public class ClusterConfig {
                 .collectionName(qdrantCollection)
                 .build();
 
-        return EmbeddingStoreContentRetriever.builder()
+        ContentRetriever delegate = EmbeddingStoreContentRetriever.builder()
                 .embeddingStore(store)
                 .embeddingModel(new AllMiniLmL6V2EmbeddingModel())
                 .maxResults(maxResults)
                 .minScore(minScore)
                 .build();
+
+        return new FallbackContentRetriever(delegate, qdrantCollection);
+    }
+
+    /**
+     * Wraps a ContentRetriever so that any exception during retrieval is caught,
+     * logged at WARN level, and treated as "no relevant documents found".
+     * The agent call continues normally — it just has no injected context.
+     *
+     * Handles: Qdrant NOT_FOUND (collection missing), UNAUTHENTICATED (bad key),
+     * network timeouts, and any other gRPC StatusRuntimeException.
+     */
+    private static class FallbackContentRetriever implements ContentRetriever {
+        private final ContentRetriever delegate;
+        private final String collectionName;
+
+        FallbackContentRetriever(ContentRetriever delegate, String collectionName) {
+            this.delegate = delegate;
+            this.collectionName = collectionName;
+        }
+
+        @Override
+        public List<Content> retrieve(Query query) {
+            try {
+                return delegate.retrieve(query);
+            } catch (Exception e) {
+                log.warn("Qdrant retrieval failed for collection '{}' — proceeding without context: {}",
+                        collectionName, e.getMessage());
+                return Collections.emptyList();
+            }
+        }
     }
 
     private Duration parseDuration(String value) {
