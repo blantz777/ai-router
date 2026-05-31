@@ -128,11 +128,11 @@ public class ClusterConfig {
     }
 
     /**
-     * Fast / RAG: llama3.2:8b on M4 Mini via Exo (:52415).
-     * Declared as an explicit named bean so EXPLICIT-wired @AiService interfaces
-     * (FastAgent, RagAgent) can reference it by name. The auto-configured
-     * OllamaChatModel bean also points here but cannot be referenced by a stable
-     * name in @AiService(chatModel = "...").
+     * Fast / RAG: qwen2.5:7b on M4 Mini native Ollama (:11434).
+     * numCtx=8192 overrides Ollama's default of 4096, giving the model room for
+     * the system prompt + RAG chunks + user turn + response without truncation.
+     * qwen2.5:7b supports up to 32K; 8192 is a practical balance between context
+     * headroom and memory/latency cost on the M4 Mini.
      */
     @Bean
     public OllamaChatModel fastModel() {
@@ -140,6 +140,7 @@ public class ClusterConfig {
                 .baseUrl(exoUrl)
                 .modelName(exoModel)
                 .timeout(parseDuration(exoTimeout))
+                .numCtx(8192)
                 .build();
     }
 
