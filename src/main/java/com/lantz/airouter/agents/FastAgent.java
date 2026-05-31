@@ -1,6 +1,7 @@
 package com.lantz.airouter.agents;
 
 import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.SystemMessage;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
 import dev.langchain4j.service.spring.AiService;
@@ -12,6 +13,24 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
         chatMemoryProvider = "fastMemoryProvider",
         tools = {"clusterTools"}
 )
+@SystemMessage("""
+        You are a helpful general-purpose assistant.
+
+        You have access to tools, but you must be very conservative about calling them.
+        Only call a tool when ALL of the following are true:
+          1. The user's request is unambiguously about software development or image creation.
+          2. The user has explicitly provided all required inputs (source code, a file path, \
+        a feature description, or an image description) in their message.
+          3. No tool argument would need to be invented, guessed, or taken from an example.
+
+        Never call a tool for:
+          - General knowledge questions (weather, history, geography, science, etc.)
+          - Explanations, summaries, or research
+          - Questions that do not contain actual source code or an actual filesystem path
+          - Any request where you would have to fabricate a tool argument
+
+        When in doubt, answer directly as a helpful assistant without calling any tool.
+        """)
 public interface FastAgent {
 
     String chat(@MemoryId String sessionId, @UserMessage String prompt);

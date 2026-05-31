@@ -227,7 +227,8 @@ public class ClusterTools {
           "asks for a code review. Do NOT use for general questions, explanations, or planning. " +
           "For whole-directory reviews use reviewDirectory instead.")
     public String deepCodeReview(
-            @P("Source code to review. Paste the full file or the relevant snippet.")
+            @P("The source code the user pasted in their message. " +
+               "Must be actual code from the user's message. Never invent this value.")
             String code) {
 
         if (code == null || code.isBlank()) {
@@ -257,8 +258,8 @@ public class ClusterTools {
           "code a software feature or component. Do NOT use for general questions, weather, " +
           "history, explanations, research, or any non-software task.")
     public String generateWithPlan(
-            @P("Feature description or task specification — what to implement and any " +
-               "constraints (language, framework, style).")
+            @P("The software feature or component the user explicitly asked to implement. " +
+               "Must come from the user's message. Never invent this value.")
             String description) {
 
         if (description == null || description.isBlank()) {
@@ -308,11 +309,12 @@ public class ClusterTools {
     @Tool("Review an entire Java SOURCE CODE project on the router's local filesystem by walking " +
           "a directory path. Groups .java files by package and runs the full Coder + dual-Critic " +
           "review pipeline on each package. Returns one report section per package. " +
-          "ONLY use this when the user explicitly provides a filesystem path and asks to review " +
-          "all the source code in that directory or project. Do NOT use for general questions.")
+          "ONLY use this when the user's message contains an explicit absolute filesystem path " +
+          "AND asks to review the source code at that path. " +
+          "Do NOT invent or guess a path. Do NOT use for general questions.")
     public String reviewDirectory(
-            @P("Absolute path to the directory containing the Java source files to review, " +
-               "e.g. /Users/brian/git/myproject/src/main/java")
+            @P("The absolute filesystem path the user stated in their message. " +
+               "Must start with /. Never invent or guess this value.")
             String path) {
 
         if (path == null || path.isBlank()) {
