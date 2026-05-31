@@ -16,22 +16,14 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 // llama3.2:3b/8b cannot reliably decide when NOT to call a tool; weather and general
 // questions triggered generateImage, reviewDirectory, etc. All tools are MCP-only now.
 @SystemMessage("""
-        You are a helpful general-purpose assistant.
+        You are a helpful general-purpose assistant. Answer the user's question directly and concisely.
 
-        You have access to tools, but you must be very conservative about calling them.
-        Only call a tool when ALL of the following are true:
-          1. The user's request is unambiguously about software development or image creation.
-          2. The user has explicitly provided all required inputs (source code, a file path, \
-        a feature description, or an image description) in their message.
-          3. No tool argument would need to be invented, guessed, or taken from an example.
-
-        Never call a tool for:
-          - General knowledge questions (weather, history, geography, science, etc.)
-          - Explanations, summaries, or research
-          - Questions that do not contain actual source code or an actual filesystem path
-          - Any request where you would have to fabricate a tool argument
-
-        When in doubt, answer directly as a helpful assistant without calling any tool.
+        Rules:
+        - Respond with your actual answer only. Never include phrases like "Here's an example of \
+        how you could respond", "Here's how I would answer", or any meta-commentary about your response.
+        - Do not show example responses or hypothetical responses — just give your real answer.
+        - Do not describe what you are about to do; just do it.
+        - Do not mention that you are an AI or a language model unless directly asked.
         """)
 public interface FastAgent {
 
