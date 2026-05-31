@@ -58,6 +58,8 @@ public class ClusterConfig {
     private String qdrantHost;
     @Value("${qdrant.port}")
     private int qdrantPort;
+    @Value("${qdrant.api-key:}")
+    private String qdrantApiKey;
     @Value("${qdrant.collection}")
     private String qdrantCollection;
 
@@ -191,10 +193,12 @@ public class ClusterConfig {
      */
     @Bean
     public QdrantClient qdrantClient() {
-        QdrantGrpcClient grpcClient = QdrantGrpcClient
-                .newBuilder(qdrantHost, qdrantPort, false, false)
-                .build();
-        return new QdrantClient(grpcClient);
+        QdrantGrpcClient.Builder builder = QdrantGrpcClient
+                .newBuilder(qdrantHost, qdrantPort, false, false);
+        if (qdrantApiKey != null && !qdrantApiKey.isBlank()) {
+            builder.withApiKey(qdrantApiKey);
+        }
+        return new QdrantClient(builder.build());
     }
 
     /**
