@@ -209,8 +209,13 @@ public class ClusterTools {
     }
 
     // =========================================================================
-    // Tool: deep_code_review
+    // Pipeline: deep_code_review  (MCP only — NOT a @Tool)
     // =========================================================================
+    // Not annotated with @Tool: llama3.2:8b lacks the judgment to reliably
+    // decide when to call code-pipeline tools and hallucinates arguments
+    // (paths, code) when none are present in the user's message.
+    // These methods are called directly by McpController, where Claude Code
+    // provides all required inputs explicitly before the call is dispatched.
 
     /**
      * Runs the source code through the Coder agent for improvement suggestions,
@@ -220,15 +225,7 @@ public class ClusterTools {
      * @return Structured report: Coder improvements + Critic 1 (correctness) +
      *         Critic 2 (design/security).
      */
-    @Tool("Review SOURCE CODE using the full multi-agent pipeline: the Coder agent suggests " +
-          "improvements to the provided code, then Critic 1 (correctness & bugs) and Critic 2 " +
-          "(design & security) review it in parallel. Returns a structured report. " +
-          "ONLY use this when the user explicitly provides source code (Java, Python, etc.) and " +
-          "asks for a code review. Do NOT use for general questions, explanations, or planning. " +
-          "For whole-directory reviews use reviewDirectory instead.")
     public String deepCodeReview(
-            @P("The source code the user pasted in their message. " +
-               "Must be actual code from the user's message. Never invent this value.")
             String code) {
 
         if (code == null || code.isBlank()) {
@@ -240,7 +237,7 @@ public class ClusterTools {
     }
 
     // =========================================================================
-    // Tool: generate_with_plan
+    // Pipeline: generate_with_plan  (MCP only — NOT a @Tool)
     // =========================================================================
 
     /**
@@ -251,15 +248,7 @@ public class ClusterTools {
      * @param description Feature or task description to implement.
      * @return Plan, generated code, and both critic reviews.
      */
-    @Tool("Generate SOFTWARE CODE for a described software feature using the full multi-agent " +
-          "pipeline: Planner decomposes the software feature into an implementation plan, Coder " +
-          "writes the code, then Critic 1 and Critic 2 review it in parallel. Returns plan + " +
-          "code + reviews. ONLY use this when the user explicitly asks to implement, build, or " +
-          "code a software feature or component. Do NOT use for general questions, weather, " +
-          "history, explanations, research, or any non-software task.")
     public String generateWithPlan(
-            @P("The software feature or component the user explicitly asked to implement. " +
-               "Must come from the user's message. Never invent this value.")
             String description) {
 
         if (description == null || description.isBlank()) {
@@ -295,7 +284,7 @@ public class ClusterTools {
     }
 
     // =========================================================================
-    // Tool: review_directory
+    // Pipeline: review_directory  (MCP only — NOT a @Tool)
     // =========================================================================
 
     /**
@@ -306,15 +295,7 @@ public class ClusterTools {
      * @param path Absolute path to the directory to review.
      * @return One structured report section per package chunk.
      */
-    @Tool("Review an entire Java SOURCE CODE project on the router's local filesystem by walking " +
-          "a directory path. Groups .java files by package and runs the full Coder + dual-Critic " +
-          "review pipeline on each package. Returns one report section per package. " +
-          "ONLY use this when the user's message contains an explicit absolute filesystem path " +
-          "AND asks to review the source code at that path. " +
-          "Do NOT invent or guess a path. Do NOT use for general questions.")
     public String reviewDirectory(
-            @P("The absolute filesystem path the user stated in their message. " +
-               "Must start with /. Never invent or guess this value.")
             String path) {
 
         if (path == null || path.isBlank()) {
@@ -326,17 +307,31 @@ public class ClusterTools {
             throw new IllegalArgumentException("Not a directory: " + path);
         }
 
-        List<Path> allFiles;
-        try (var stream = Files.walk(root)) {
-            allFiles = stream
-                    .filter(Files::isRegularFile)                      // excludes dirs and root itself
-                    .filter(p -> p.getFileName() != null               // root paths return null filename
-                              && p.getFileName().toString().endsWith(".java"))
-                    .sorted()
-                    .collect(Collectors.toList());
+        // Use walkFileTree throughout — it calls visitFileFailed() on AccessDeniedException
+        // instead of propagating UncheckedIOException, so system dirs (e.g. /usr/sbin on macOS)
+        // are silently skipped rather than aborting the entire walk.
+        List<Path> allFiles = new ArrayList<>();
+        try {
+            Files.walkFileTree(root, new java.nio.file.SimpleFileVisitor<>() {
+                @Override
+                public java.nio.file.FileVisitResult visitFile(Path file,
+                        java.nio.file.attribute.BasicFileAttributes attrs) {
+                    if (file.getFileName() != null
+                            && file.getFileName().toString().endsWith(".java")) {
+                        allFiles.add(file);
+                    }
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+                @Override
+                public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException exc) {
+                    log.warn("reviewDirectory: skipping inaccessible path {} — {}", file, exc.getMessage());
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+            });
         } catch (IOException e) {
             throw new RuntimeException("Failed to walk directory: " + e.getMessage(), e);
         }
+        allFiles.sort(null);
 
         if (allFiles.isEmpty()) {
             return "No .java files found under: " + path;

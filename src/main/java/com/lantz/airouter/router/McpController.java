@@ -409,16 +409,30 @@ public class McpController {
             throw new IllegalArgumentException("Not a directory: " + pathStr);
         }
 
-        // Collect all .java files, sorted for deterministic ordering
-        List<Path> allFiles;
-        try (var stream = Files.walk(root)) {
-            allFiles = stream
-                    .filter(Files::isRegularFile)                      // excludes dirs and root itself
-                    .filter(p -> p.getFileName() != null               // root paths return null filename
-                              && p.getFileName().toString().endsWith(".java"))
-                    .sorted()
-                    .collect(Collectors.toList());
+        // Use walkFileTree — visitFileFailed() skips inaccessible paths (AccessDeniedException)
+        // instead of propagating UncheckedIOException and aborting the walk.
+        List<Path> allFiles = new ArrayList<>();
+        try {
+            Files.walkFileTree(root, new java.nio.file.SimpleFileVisitor<>() {
+                @Override
+                public java.nio.file.FileVisitResult visitFile(Path file,
+                        java.nio.file.attribute.BasicFileAttributes attrs) {
+                    if (file.getFileName() != null
+                            && file.getFileName().toString().endsWith(".java")) {
+                        allFiles.add(file);
+                    }
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+                @Override
+                public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException exc) {
+                    log.warn("review_directory: skipping inaccessible path {} — {}", file, exc.getMessage());
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException e) {
+            throw new RuntimeException("Failed to walk directory " + root + ": " + e.getMessage(), e);
         }
+        allFiles.sort(null);
 
         if (allFiles.isEmpty()) {
             return "No .java files found under: " + pathStr;
