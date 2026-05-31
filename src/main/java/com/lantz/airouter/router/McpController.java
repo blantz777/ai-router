@@ -258,9 +258,9 @@ public class McpController {
         if (code.isEmpty()) throw new IllegalArgumentException("'code' argument is required");
         return runReviewPipeline(code, memoryKey);
     }
-
     /**
      * Text-to-image generation via a direct call to Ollama's /api/generate endpoint.
+
      *
      * OllamaImageModel does not exist in langchain4j-ollama:1.0.0-beta1 (it was
      * added much later). Rather than upgrading the whole BOM, we call Ollama's

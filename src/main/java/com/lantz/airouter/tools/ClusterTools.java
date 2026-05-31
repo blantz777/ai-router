@@ -127,9 +127,10 @@ public class ClusterTools {
      * @param prompt Detailed description of the image to create.
      * @return Absolute path to the saved PNG file.
      */
-    @Tool("Generate an image from a text description using the local Ollama image model on " +
-          "the M4 Mini (10.0.1.251). Saves the result as a PNG file and returns the file " +
-          "path. Use this when the user asks to create, draw, generate, or visualise anything.")
+    @Tool("Generate a visual image or picture from a text description using the local Ollama " +
+          "image model on the M4 Mini. Saves the result as a PNG file and returns the file path. " +
+          "ONLY use this when the user explicitly asks to create, draw, paint, or generate a " +
+          "visual image or picture. Do NOT use for text questions, explanations, or code tasks.")
     public String generateImage(
             @P("Detailed description of the image — subject, style, mood, colours, " +
                "composition. The more specific, the better the result.")
@@ -219,11 +220,12 @@ public class ClusterTools {
      * @return Structured report: Coder improvements + Critic 1 (correctness) +
      *         Critic 2 (design/security).
      */
-    @Tool("Review source code using the full multi-agent pipeline: the Coder agent suggests " +
-          "improvements, then Critic 1 (correctness & bugs) and Critic 2 (design & security) " +
-          "run in parallel. Returns a structured report. Use this when the user asks for a " +
-          "thorough code review of a snippet or file. For whole-directory reviews use " +
-          "reviewDirectory instead.")
+    @Tool("Review SOURCE CODE using the full multi-agent pipeline: the Coder agent suggests " +
+          "improvements to the provided code, then Critic 1 (correctness & bugs) and Critic 2 " +
+          "(design & security) review it in parallel. Returns a structured report. " +
+          "ONLY use this when the user explicitly provides source code (Java, Python, etc.) and " +
+          "asks for a code review. Do NOT use for general questions, explanations, or planning. " +
+          "For whole-directory reviews use reviewDirectory instead.")
     public String deepCodeReview(
             @P("Source code to review. Paste the full file or the relevant snippet.")
             String code) {
@@ -248,11 +250,12 @@ public class ClusterTools {
      * @param description Feature or task description to implement.
      * @return Plan, generated code, and both critic reviews.
      */
-    @Tool("Generate code using the full multi-agent pipeline: Planner decomposes the feature " +
-          "description into an ordered implementation plan, Coder implements each step, then " +
-          "Critic 1 and Critic 2 review the output in parallel. Returns the plan, the generated " +
-          "code, and both review reports. Use this when the user asks to implement a non-trivial " +
-          "feature or wants a plan before the code is written.")
+    @Tool("Generate SOFTWARE CODE for a described software feature using the full multi-agent " +
+          "pipeline: Planner decomposes the software feature into an implementation plan, Coder " +
+          "writes the code, then Critic 1 and Critic 2 review it in parallel. Returns plan + " +
+          "code + reviews. ONLY use this when the user explicitly asks to implement, build, or " +
+          "code a software feature or component. Do NOT use for general questions, weather, " +
+          "history, explanations, research, or any non-software task.")
     public String generateWithPlan(
             @P("Feature description or task specification — what to implement and any " +
                "constraints (language, framework, style).")
@@ -302,11 +305,11 @@ public class ClusterTools {
      * @param path Absolute path to the directory to review.
      * @return One structured report section per package chunk.
      */
-    @Tool("Review an entire Java project on the router's local filesystem. Walks the directory, " +
-          "groups .java files by package, and runs the full Coder + dual-Critic review pipeline " +
-          "on each package (splitting large packages into sub-chunks). Returns one report section " +
-          "per package. Each chunk requires three model calls so expect several minutes for a " +
-          "typical project. Use this when the user asks to review a whole project or directory.")
+    @Tool("Review an entire Java SOURCE CODE project on the router's local filesystem by walking " +
+          "a directory path. Groups .java files by package and runs the full Coder + dual-Critic " +
+          "review pipeline on each package. Returns one report section per package. " +
+          "ONLY use this when the user explicitly provides a filesystem path and asks to review " +
+          "all the source code in that directory or project. Do NOT use for general questions.")
     public String reviewDirectory(
             @P("Absolute path to the directory containing the Java source files to review, " +
                "e.g. /Users/brian/git/myproject/src/main/java")

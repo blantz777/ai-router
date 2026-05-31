@@ -61,6 +61,22 @@ public class ClusterConfig {
     @Value("${qdrant.collection}")
     private String qdrantCollection;
 
+    // Per-agent retriever tuning (retriever.* properties)
+    @Value("${retriever.planner.max-results:5}")
+    private int plannerMaxResults;
+    @Value("${retriever.planner.min-score:0.72}")
+    private double plannerMinScore;
+
+    @Value("${retriever.coder.max-results:5}")
+    private int coderMaxResults;
+    @Value("${retriever.coder.min-score:0.75}")
+    private double coderMinScore;
+
+    @Value("${retriever.rag.max-results:8}")
+    private int ragMaxResults;
+    @Value("${retriever.rag.min-score:0.65}")
+    private double ragMinScore;
+
     /** Planner: llama3:70b on Mac Pro (10.0.1.250:11434) */
     @Bean
     public OllamaChatModel plannerModel() {
@@ -136,17 +152,10 @@ public class ClusterConfig {
     public Map<String, String> modelAliasRegistry() {
         return Map.ofEntries(
                 // ── Anthropic model names (sent by Claude Code) ───────────────────────
-                // Claude Code always sends its own model name in every request; these
-                // entries exist only to avoid registry-miss log spam. All Claude models
-                // map to "fast" so requests reach FastAgent, the only agent with @Tool
-                // support. The LLM then decides whether to call a tool (image gen,
-                // code review, etc.) or respond directly. Routing to a specialist agent
-                // here would bypass tools entirely — the Ollama model name entries below
-                // are the right way to explicitly target a specialist.
-                Map.entry("claude-opus-4-5",    "fast"),
-                Map.entry("claude-opus-4-6",    "fast"),
-                Map.entry("claude-sonnet-4-5",  "fast"),
-                Map.entry("claude-sonnet-4-6",  "fast"),
+                Map.entry("claude-opus-4-5",    "plan"),
+                Map.entry("claude-opus-4-6",    "plan"),
+                Map.entry("claude-sonnet-4-5",  "code"),
+                Map.entry("claude-sonnet-4-6",  "code"),
                 Map.entry("claude-haiku-4-5",   "fast"),
                 // ── Ollama model names ────────────────────────────────────────────────
                 Map.entry("llama3:70b",              "plan"),
@@ -172,18 +181,55 @@ public class ClusterConfig {
         );
     }
 
-    /** Qdrant-backed content retriever for the RAG agent */
+    /**
+     * Single shared Qdrant gRPC client.  One connection shared across all three
+     * retriever beans — avoids opening multiple gRPC channels to the same host.
+     *
+     * checkCompatibility=false: suppresses the startup WARN that QdrantGrpcClient
+     * logs when it cannot reach the server during Spring context initialisation
+     * (e.g. CI, cold boot, or Qdrant not yet running).
+     */
     @Bean
-    public ContentRetriever contentRetriever() {
-        // Build the Qdrant client manually so we can pass checkCompatibility=false.
-        // Without this, QdrantGrpcClient tries to fetch the server version at startup
-        // and logs a WARN when it can't reach the server (e.g. during CI or cold boot).
-        // Signature: newBuilder(host, port, useTls, checkCompatibility)
+    public QdrantClient qdrantClient() {
         QdrantGrpcClient grpcClient = QdrantGrpcClient
                 .newBuilder(qdrantHost, qdrantPort, false, false)
                 .build();
-        QdrantClient qdrantClient = new QdrantClient(grpcClient);
+        return new QdrantClient(grpcClient);
+    }
 
+    /**
+     * Planner retriever — minScore=0.72, maxResults=5.
+     * Moderate threshold: planning benefits from broader project context,
+     * but irrelevant chunks can derail the decomposition step.
+     */
+    @Bean
+    public ContentRetriever plannerRetriever(QdrantClient qdrantClient) {
+        return buildRetriever(qdrantClient, plannerMaxResults, plannerMinScore);
+    }
+
+    /**
+     * Coder retriever — minScore=0.75, maxResults=5.
+     * Highest threshold: code snippets injected as context must be precise.
+     * A near-miss chunk with subtly different semantics produces wrong code.
+     */
+    @Bean
+    public ContentRetriever coderRetriever(QdrantClient qdrantClient) {
+        return buildRetriever(qdrantClient, coderMaxResults, coderMinScore);
+    }
+
+    /**
+     * RAG retriever — minScore=0.65, maxResults=8.
+     * Lowest threshold + most results: the dedicated Q&A agent wants broad
+     * coverage so it can synthesise an answer from multiple document chunks.
+     */
+    @Bean
+    public ContentRetriever ragRetriever(QdrantClient qdrantClient) {
+        return buildRetriever(qdrantClient, ragMaxResults, ragMinScore);
+    }
+
+    /** Shared factory — builds an EmbeddingStoreContentRetriever against Qdrant. */
+    private ContentRetriever buildRetriever(QdrantClient qdrantClient,
+                                             int maxResults, double minScore) {
         QdrantEmbeddingStore store = QdrantEmbeddingStore.builder()
                 .client(qdrantClient)
                 .collectionName(qdrantCollection)
@@ -192,8 +238,8 @@ public class ClusterConfig {
         return EmbeddingStoreContentRetriever.builder()
                 .embeddingStore(store)
                 .embeddingModel(new AllMiniLmL6V2EmbeddingModel())
-                .maxResults(5)
-                .minScore(0.7)
+                .maxResults(maxResults)
+                .minScore(minScore)
                 .build();
     }
 

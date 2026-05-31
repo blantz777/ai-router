@@ -9,8 +9,11 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 @AiService(
         wiringMode = AiServiceWiringMode.EXPLICIT,
         chatModel = "coderModel",
-        chatMemoryProvider = "coderMemoryProvider"
+        chatMemoryProvider = "coderMemoryProvider",
+        contentRetriever = "coderRetriever"
         // qwen2.5-coder:32b does not support the Ollama tools API — no tools here
+        // coderRetriever: minScore=0.75, maxResults=5 — highest threshold so only
+        // precise code-context chunks are injected (near-misses produce wrong code)
 )
 @SystemMessage("""
         You are an expert Java developer. Write clean, well-structured code that follows
