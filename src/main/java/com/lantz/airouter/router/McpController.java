@@ -413,7 +413,9 @@ public class McpController {
         List<Path> allFiles;
         try (var stream = Files.walk(root)) {
             allFiles = stream
-                    .filter(p -> p.getFileName().toString().endsWith(".java"))
+                    .filter(Files::isRegularFile)                      // excludes dirs and root itself
+                    .filter(p -> p.getFileName() != null               // root paths return null filename
+                              && p.getFileName().toString().endsWith(".java"))
                     .sorted()
                     .collect(Collectors.toList());
         }
