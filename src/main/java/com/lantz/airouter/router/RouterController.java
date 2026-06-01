@@ -453,7 +453,7 @@ public class RouterController {
 
         ObjectNode options = mapper.createObjectNode();
         options.put("num_ctx", 8192);
-        options.put("num_predict", 512);
+        options.put("num_predict", 2048);
 
         ObjectNode body = mapper.createObjectNode();
         body.put("model", fastModelName);

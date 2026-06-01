@@ -141,7 +141,7 @@ public class ClusterConfig {
                 .modelName(exoModel)
                 .timeout(parseDuration(exoTimeout))
                 .numCtx(8192)
-                .numPredict(512)   // cap response length — prevents runaway verbosity
+                .numPredict(2048)  // ~50s at qwen2.5:7b's 40 tok/s — well within 180s timeout
                 .build();
     }
 
