@@ -14,14 +14,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -130,8 +130,7 @@ public class RouterController {
 
     @PostMapping(value = "/v1/chat/completions",
                  consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<?> openAiChat(@RequestBody JsonNode body,
-                                        HttpServletRequest req) {
+    public Object openAiChat(@RequestBody JsonNode body, HttpServletRequest req) {
         String prompt    = adapter.extractPrompt(body, FormatAdapter.Format.OPENAI);
         String model     = adapter.extractModel(body);
         String convId    = adapter.extractConversationId(body);
@@ -142,14 +141,23 @@ public class RouterController {
         String specialistCategory = resolveSpecialistCategory(model);
 
         if (stream) {
+            long timeoutMs = parseTimeoutSecs(fastModelTimeout, 180) * 1000;
+            SseEmitter emitter = new SseEmitter(timeoutMs);
             if (specialistCategory != null) {
-                // Specialist: compute synchronously, wrap as SSE
-                String response = routeByCategory(specialistCategory, sessionId, prompt);
-                return sseResponse(out -> writeOpenAiSse(response, model, true, out));
+                String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
+                String response = routeByCategory(specialistCategory, sid, prompt);
+                CompletableFuture.runAsync(() -> {
+                    try { writeOpenAiSse(response, model, emitter); emitter.complete(); }
+                    catch (Exception e) { emitter.completeWithError(e); }
+                });
             } else {
-                // FastAgent: real Ollama streaming
-                return sseResponse(out -> streamOllamaToOpenAiSse(prompt, model, out));
+                String capturedPrompt = prompt;
+                CompletableFuture.runAsync(() -> {
+                    try { streamOllamaToOpenAiSse(capturedPrompt, model, emitter); emitter.complete(); }
+                    catch (Exception e) { emitter.completeWithError(e); }
+                });
             }
+            return emitter;
         }
 
         String response = dispatch(prompt, model, sessionId);
@@ -178,8 +186,7 @@ public class RouterController {
 
     @PostMapping(value = "/v1/messages",
                  consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<?> anthropicMessages(@RequestBody JsonNode body,
-                                               HttpServletRequest req) {
+    public Object anthropicMessages(@RequestBody JsonNode body, HttpServletRequest req) {
         String prompt    = adapter.extractPrompt(body, FormatAdapter.Format.ANTHROPIC);
         String model     = adapter.extractModel(body);
         String apiKey    = req.getHeader("x-api-key");
@@ -189,14 +196,23 @@ public class RouterController {
         String specialistCategory = resolveSpecialistCategory(model);
 
         if (stream) {
+            long timeoutMs = parseTimeoutSecs(fastModelTimeout, 180) * 1000;
+            SseEmitter emitter = new SseEmitter(timeoutMs);
             if (specialistCategory != null) {
-                // Specialist: compute synchronously, wrap as SSE
-                String response = routeByCategory(specialistCategory, sessionId, prompt);
-                return sseResponse(out -> writeAnthropicSse(response, model, out));
+                String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
+                String response = routeByCategory(specialistCategory, sid, prompt);
+                CompletableFuture.runAsync(() -> {
+                    try { writeAnthropicSse(response, model, emitter); emitter.complete(); }
+                    catch (Exception e) { emitter.completeWithError(e); }
+                });
             } else {
-                // FastAgent: real Ollama streaming
-                return sseResponse(out -> streamOllamaToAnthropicSse(prompt, model, out));
+                String capturedPrompt = prompt;
+                CompletableFuture.runAsync(() -> {
+                    try { streamOllamaToAnthropicSse(capturedPrompt, model, emitter); emitter.complete(); }
+                    catch (Exception e) { emitter.completeWithError(e); }
+                });
             }
+            return emitter;
         }
 
         String response = dispatch(prompt, model, sessionId);
@@ -296,89 +312,14 @@ public class RouterController {
                 """.formatted(c1.join(), c2.join());
     }
 
-    // ── Streaming helpers ─────────────────────────────────────────────────
-
-    /** Wraps a StreamWriter in a text/event-stream ResponseEntity. */
-    private ResponseEntity<StreamingResponseBody> sseResponse(StreamWriter writer) {
-        StreamingResponseBody body = out -> {
-            try {
-                writer.write(out);
-            } catch (Exception e) {
-                log.error("SSE stream error: {}", e.getMessage(), e);
-            }
-        };
-        return ResponseEntity.ok()
-                .contentType(MediaType.TEXT_EVENT_STREAM)
-                .body(body);
-    }
-
-    @FunctionalInterface
-    private interface StreamWriter {
-        void write(OutputStream out) throws Exception;
-    }
+    // ── Streaming helpers (SseEmitter) ───────────────────────────────────
 
     /**
-     * Proxies Ollama's /api/chat stream and translates each chunk to the
-     * Anthropic SSE format (event: content_block_delta / text_delta).
+     * Proxies Ollama's /api/chat stream and emits Anthropic SSE events in real time.
+     * Runs on a CompletableFuture thread; SseEmitter delivers events to the client.
      */
     private void streamOllamaToAnthropicSse(String prompt, String modelHint,
-                                             OutputStream out) throws Exception {
-        String msgId   = "msg_" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
-        String display = (modelHint != null && !modelHint.isBlank()) ? modelHint : fastModelName;
-
-        // ── Anthropic SSE preamble ──────────────────────────────────────────
-        ObjectNode messageStart = mapper.createObjectNode();
-        messageStart.put("type", "message_start");
-        ObjectNode msg = messageStart.putObject("message");
-        msg.put("id", msgId);
-        msg.put("type", "message");
-        msg.put("role", "assistant");
-        msg.put("model", display);
-        msg.putNull("stop_reason");
-        msg.putNull("stop_sequence");
-        msg.putArray("content");
-        msg.putObject("usage").put("input_tokens", 0).put("output_tokens", 1);
-        writeSse(out, "message_start", messageStart);
-
-        ObjectNode blockStart = mapper.createObjectNode();
-        blockStart.put("type", "content_block_start");
-        blockStart.put("index", 0);
-        blockStart.putObject("content_block").put("type", "text").put("text", "");
-        writeSse(out, "content_block_start", blockStart);
-
-        writeSse(out, "ping", mapper.createObjectNode().put("type", "ping"));
-
-        // ── Stream from Ollama ──────────────────────────────────────────────
-        int outputTokens = ollamaStream(prompt, (text, done) -> {
-            if (!done && !text.isEmpty()) {
-                ObjectNode delta = mapper.createObjectNode();
-                delta.put("type", "content_block_delta");
-                delta.put("index", 0);
-                delta.putObject("delta").put("type", "text_delta").put("text", text);
-                writeSse(out, "content_block_delta", delta);
-            }
-        });
-
-        // ── Anthropic SSE epilogue ──────────────────────────────────────────
-        writeSse(out, "content_block_stop",
-                mapper.createObjectNode().put("type", "content_block_stop").put("index", 0));
-
-        ObjectNode msgDelta = mapper.createObjectNode();
-        msgDelta.put("type", "message_delta");
-        msgDelta.putObject("delta").put("stop_reason", "end_turn").putNull("stop_sequence");
-        msgDelta.putObject("usage").put("output_tokens", outputTokens);
-        writeSse(out, "message_delta", msgDelta);
-
-        writeSse(out, "message_stop", mapper.createObjectNode().put("type", "message_stop"));
-        out.flush();
-    }
-
-    /**
-     * Wraps a complete (synchronous) response as Anthropic SSE — used for
-     * specialist routes where the full response is computed before streaming.
-     */
-    private void writeAnthropicSse(String response, String modelHint,
-                                    OutputStream out) throws IOException {
+                                             SseEmitter emitter) throws Exception {
         String msgId   = "msg_" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
         String display = (modelHint != null && !modelHint.isBlank()) ? modelHint : fastModelName;
 
@@ -388,72 +329,104 @@ public class RouterController {
         msg.put("id", msgId).put("type", "message").put("role", "assistant").put("model", display);
         msg.putNull("stop_reason").putNull("stop_sequence").putArray("content");
         msg.putObject("usage").put("input_tokens", 0).put("output_tokens", 1);
-        writeSse(out, "message_start", messageStart);
+        emitSse(emitter, "message_start", messageStart);
 
         ObjectNode blockStart = mapper.createObjectNode();
         blockStart.put("type", "content_block_start").put("index", 0);
         blockStart.putObject("content_block").put("type", "text").put("text", "");
-        writeSse(out, "content_block_start", blockStart);
+        emitSse(emitter, "content_block_start", blockStart);
 
-        writeSse(out, "ping", mapper.createObjectNode().put("type", "ping"));
+        emitSse(emitter, "ping", mapper.createObjectNode().put("type", "ping"));
 
-        // Send the full response as a single delta
+        int outputTokens = ollamaStream(prompt, (text, done) -> {
+            if (!done && !text.isEmpty()) {
+                ObjectNode delta = mapper.createObjectNode();
+                delta.put("type", "content_block_delta").put("index", 0);
+                delta.putObject("delta").put("type", "text_delta").put("text", text);
+                emitSse(emitter, "content_block_delta", delta);
+            }
+        });
+
+        emitSse(emitter, "content_block_stop",
+                mapper.createObjectNode().put("type", "content_block_stop").put("index", 0));
+
+        ObjectNode msgDelta = mapper.createObjectNode();
+        msgDelta.put("type", "message_delta");
+        msgDelta.putObject("delta").put("stop_reason", "end_turn").putNull("stop_sequence");
+        msgDelta.putObject("usage").put("output_tokens", outputTokens);
+        emitSse(emitter, "message_delta", msgDelta);
+
+        emitSse(emitter, "message_stop", mapper.createObjectNode().put("type", "message_stop"));
+    }
+
+    /** Wraps a synchronous specialist response as Anthropic SSE. */
+    private void writeAnthropicSse(String response, String modelHint,
+                                    SseEmitter emitter) throws IOException {
+        String msgId   = "msg_" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
+        String display = (modelHint != null && !modelHint.isBlank()) ? modelHint : fastModelName;
+
+        ObjectNode messageStart = mapper.createObjectNode();
+        messageStart.put("type", "message_start");
+        ObjectNode msg = messageStart.putObject("message");
+        msg.put("id", msgId).put("type", "message").put("role", "assistant").put("model", display);
+        msg.putNull("stop_reason").putNull("stop_sequence").putArray("content");
+        msg.putObject("usage").put("input_tokens", 0).put("output_tokens", 1);
+        emitSse(emitter, "message_start", messageStart);
+
+        ObjectNode blockStart = mapper.createObjectNode();
+        blockStart.put("type", "content_block_start").put("index", 0);
+        blockStart.putObject("content_block").put("type", "text").put("text", "");
+        emitSse(emitter, "content_block_start", blockStart);
+
+        emitSse(emitter, "ping", mapper.createObjectNode().put("type", "ping"));
+
         ObjectNode delta = mapper.createObjectNode();
         delta.put("type", "content_block_delta").put("index", 0);
         delta.putObject("delta").put("type", "text_delta").put("text", response);
-        writeSse(out, "content_block_delta", delta);
+        emitSse(emitter, "content_block_delta", delta);
 
-        writeSse(out, "content_block_stop",
+        emitSse(emitter, "content_block_stop",
                 mapper.createObjectNode().put("type", "content_block_stop").put("index", 0));
 
         ObjectNode msgDelta = mapper.createObjectNode();
         msgDelta.put("type", "message_delta");
         msgDelta.putObject("delta").put("stop_reason", "end_turn").putNull("stop_sequence");
         msgDelta.putObject("usage").put("output_tokens", response.length() / 4);
-        writeSse(out, "message_delta", msgDelta);
+        emitSse(emitter, "message_delta", msgDelta);
 
-        writeSse(out, "message_stop", mapper.createObjectNode().put("type", "message_stop"));
-        out.flush();
+        emitSse(emitter, "message_stop", mapper.createObjectNode().put("type", "message_stop"));
     }
 
-    /**
-     * Proxies Ollama's /api/chat stream and translates each chunk to the
-     * OpenAI SSE format (data: {"choices":[{"delta":{"content":"..."}}]}).
-     */
+    /** Proxies Ollama's /api/chat stream as OpenAI SSE events. */
     private void streamOllamaToOpenAiSse(String prompt, String modelHint,
-                                          OutputStream out) throws Exception {
+                                          SseEmitter emitter) throws Exception {
         String chatId  = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
         String display = (modelHint != null && !modelHint.isBlank()) ? modelHint : fastModelName;
         long created   = Instant.now().getEpochSecond();
 
-        // Role delta (first chunk)
-        writeOpenAiChunk(out, chatId, display, created, "assistant", "", null);
+        emitOpenAiChunk(emitter, chatId, display, created, "assistant", "", null);
 
         ollamaStream(prompt, (text, done) -> {
             if (!done && !text.isEmpty()) {
-                writeOpenAiChunk(out, chatId, display, created, null, text, null);
+                emitOpenAiChunk(emitter, chatId, display, created, null, text, null);
             }
         });
 
-        writeOpenAiChunk(out, chatId, display, created, null, "", "stop");
-        out.write("data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8));
-        out.flush();
+        emitOpenAiChunk(emitter, chatId, display, created, null, "", "stop");
+        emitter.send(SseEmitter.event().data("[DONE]"));
     }
 
-    /**
-     * Wraps a complete response as OpenAI SSE — used for specialist routes.
-     */
-    private void writeOpenAiSse(String response, String modelHint, boolean done,
-                                  OutputStream out) throws IOException {
+    /** Wraps a synchronous specialist response as OpenAI SSE. */
+    private void writeOpenAiSse(String response, String modelHint,
+                                  SseEmitter emitter) throws IOException {
         String chatId  = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
         String display = (modelHint != null && !modelHint.isBlank()) ? modelHint : fastModelName;
         long created   = Instant.now().getEpochSecond();
 
-        writeOpenAiChunk(out, chatId, display, created, "assistant", "", null);
-        writeOpenAiChunk(out, chatId, display, created, null, response, null);
-        writeOpenAiChunk(out, chatId, display, created, null, "", "stop");
-        out.write("data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8));
-        out.flush();
+        emitOpenAiChunk(emitter, chatId, display, created, "assistant", "", null);
+        emitOpenAiChunk(emitter, chatId, display, created, null, response, null);
+        emitOpenAiChunk(emitter, chatId, display, created, null, "", "stop");
+        emitter.send(SseEmitter.event().data("[DONE]"));
     }
 
     // ── Low-level Ollama stream reader ────────────────────────────────────
@@ -528,37 +501,34 @@ public class RouterController {
         return tokenCount;
     }
 
-    // ── SSE write helpers ─────────────────────────────────────────────────
+    // ── SseEmitter send helpers ───────────────────────────────────────────
 
-    private void writeSse(OutputStream out, String event, ObjectNode data) throws IOException {
-        String s = "event: " + event + "\ndata: " + mapper.writeValueAsString(data) + "\n\n";
-        out.write(s.getBytes(StandardCharsets.UTF_8));
-        out.flush();
+    /** Sends a named SSE event with pre-serialised JSON data. */
+    private void emitSse(SseEmitter emitter, String event, ObjectNode data) throws IOException {
+        emitter.send(SseEmitter.event()
+                .name(event)
+                .data(mapper.writeValueAsString(data), MediaType.APPLICATION_JSON));
     }
 
-    private void writeOpenAiChunk(OutputStream out, String id, String model, long created,
-                                   String role, String content, String finishReason)
+    private void emitOpenAiChunk(SseEmitter emitter, String id, String model, long created,
+                                  String role, String content, String finishReason)
             throws IOException {
         ObjectNode delta = mapper.createObjectNode();
         if (role    != null) delta.put("role",    role);
         if (content != null) delta.put("content", content);
 
         ObjectNode choice = mapper.createObjectNode();
-        choice.put("index", 0);
-        choice.set("delta", delta);
+        choice.put("index", 0).set("delta", delta);
         if (finishReason != null) choice.put("finish_reason", finishReason);
         else choice.putNull("finish_reason");
 
         ObjectNode chunk = mapper.createObjectNode();
-        chunk.put("id",      id);
-        chunk.put("object",  "chat.completion.chunk");
-        chunk.put("created", created);
-        chunk.put("model",   model);
+        chunk.put("id", id).put("object", "chat.completion.chunk")
+             .put("created", created).put("model", model);
         chunk.putArray("choices").add(choice);
 
-        out.write(("data: " + mapper.writeValueAsString(chunk) + "\n\n")
-                .getBytes(StandardCharsets.UTF_8));
-        out.flush();
+        emitter.send(SseEmitter.event()
+                .data(mapper.writeValueAsString(chunk), MediaType.APPLICATION_JSON));
     }
 
     private static long parseTimeoutSecs(String value, long fallback) {
