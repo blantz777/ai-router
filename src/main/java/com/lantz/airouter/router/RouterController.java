@@ -262,15 +262,15 @@ public class RouterController {
         if (registryEnabled && modelHint != null) {
             String category = modelAliasRegistry.get(modelHint.toLowerCase());
             if (category != null && !category.equals("fast")) {
-                log.debug("Registry hit: '{}' → '{}' (session={})", modelHint, category, sid);
+                log.info("Routing: model='{}' → category='{}' session={}", modelHint, category, sid);
                 return routeByCategory(category, sid, prompt);
             }
             if (category == null && registryLogMisses) {
-                log.info("Registry miss for model '{}' — falling through to FastAgent", modelHint);
+                log.info("Registry miss for model='{}' — routing to FastAgent session={}", modelHint, sid);
             }
         }
 
-        log.debug("Routing to FastAgent. session={}", sid);
+        log.info("Routing: → FastAgent (qwen2.5:7b @ {}) session={}", fastModelUrl, sid);
         return fastAgent.chat(sid, prompt);
     }
 
@@ -285,12 +285,28 @@ public class RouterController {
     }
 
     private String routeByCategory(String category, String sid, String prompt) {
-        return switch (category) {
+        log.info("Dispatch: category='{}' → agent={} session={}",
+                category, agentLabel(category), sid);
+        long t = System.currentTimeMillis();
+        String result = switch (category) {
             case "code"   -> coderAgent.code(sid, prompt);
             case "plan"   -> plannerAgent.plan(sid, prompt);
             case "review" -> parallelCriticReview(sid, prompt);
             case "rag"    -> ragAgent.answer(sid, prompt);
             default       -> fastAgent.chat(sid, prompt);
+        };
+        log.info("Dispatch: category='{}' completed in {}ms session={}",
+                category, System.currentTimeMillis() - t, sid);
+        return result;
+    }
+
+    private String agentLabel(String category) {
+        return switch (category) {
+            case "plan"   -> "PlannerAgent (llama3:70b @ 10.0.1.250:11434)";
+            case "code"   -> "CoderAgent (qwen2.5-coder:32b @ 10.0.1.248:11434)";
+            case "review" -> "Critic1+2 (mistral:7b @ 10.0.1.252 | deepseek-coder:6.7b @ 10.0.1.253)";
+            case "rag"    -> "RagAgent (qwen2.5:7b + Qdrant @ 10.0.0.254:6334)";
+            default       -> "FastAgent (qwen2.5:7b @ 10.0.1.251:11434)";
         };
     }
 

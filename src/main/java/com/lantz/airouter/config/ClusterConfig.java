@@ -104,6 +104,7 @@ public class ClusterConfig {
                 .baseUrl(mini3Url)
                 .modelName(mini3Model)
                 .timeout(parseDuration(mini3Timeout))
+                .logRequests(true)
                 .build();
     }
 
@@ -114,6 +115,7 @@ public class ClusterConfig {
                 .baseUrl(mini1Url)
                 .modelName(mini1Model)
                 .timeout(parseDuration(mini1Timeout))
+                .logRequests(true)
                 .build();
     }
 
@@ -124,6 +126,7 @@ public class ClusterConfig {
                 .baseUrl(mini2Url)
                 .modelName(mini2Model)
                 .timeout(parseDuration(mini2Timeout))
+                .logRequests(true)
                 .build();
     }
 
@@ -141,7 +144,8 @@ public class ClusterConfig {
                 .modelName(exoModel)
                 .timeout(parseDuration(exoTimeout))
                 .numCtx(8192)
-                .numPredict(2048)  // ~50s at qwen2.5:7b's 40 tok/s — well within 180s timeout
+                .numPredict(2048)
+                .logRequests(true)
                 .build();
     }
 
