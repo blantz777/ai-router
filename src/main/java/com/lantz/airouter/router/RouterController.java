@@ -479,6 +479,16 @@ public class RouterController {
 
         long timeoutSecs = parseTimeoutSecs(fastModelTimeout, 180);
 
+        // ── Request logging ────────────────────────────────────────────────
+        // The streaming path bypasses LangChain4j entirely (direct java.net.http
+        // call), so LangChain4j's LoggingHttpClient never sees these requests.
+        // We log the key details here at INFO, and full prompt at DEBUG.
+        log.info("OllamaStream → {} model={} promptLen={} numCtx=8192 numPredict=2048",
+                fastModelUrl, fastModelName, prompt.length());
+        log.debug("OllamaStream prompt:\n{}", prompt);
+
+        long start = System.currentTimeMillis();
+
         HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
@@ -514,6 +524,8 @@ public class RouterController {
                 }
             }
         }
+
+        log.info("OllamaStream ← {} tokens in {}ms", tokenCount, System.currentTimeMillis() - start);
         return tokenCount;
     }
 
