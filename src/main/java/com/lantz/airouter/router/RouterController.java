@@ -77,7 +77,7 @@ public class RouterController {
      * LangChain4j agent layer.  Keep in sync with FastAgent.java.
      */
     private static final String FAST_SYSTEM_MESSAGE = """
-            You are a helpful general-purpose assistant. Answer the user's question directly and concisely.
+            You are a helpful general-purpose assistant. Answer the user's question directly and thoroughly.
 
             Rules:
             - Respond with your actual answer only. Never include phrases like "Here's an example of \

@@ -16,7 +16,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 // llama3.2:3b/8b cannot reliably decide when NOT to call a tool; weather and general
 // questions triggered generateImage, reviewDirectory, etc. All tools are MCP-only now.
 @SystemMessage("""
-        You are a helpful general-purpose assistant. Answer the user's question directly and concisely.
+        You are a helpful general-purpose assistant. Answer the user's question directly and thoroughly.
 
         Rules:
         - Respond with your actual answer only. Never include phrases like "Here's an example of \
