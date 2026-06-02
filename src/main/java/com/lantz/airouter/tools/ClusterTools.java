@@ -7,6 +7,8 @@ import com.lantz.airouter.agents.CoderAgent;
 import com.lantz.airouter.agents.Critic1Agent;
 import com.lantz.airouter.agents.Critic2Agent;
 import com.lantz.airouter.agents.PlannerAgent;
+import dev.langchain4j.agent.tool.P;
+import dev.langchain4j.agent.tool.Tool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -114,13 +116,12 @@ public class ClusterTools {
     }
 
     // =========================================================================
-    // Pipeline: generate_image  (MCP only — NOT a @Tool)
+    // Tool: generate_image
     // =========================================================================
-    // Not annotated with @Tool: small models (llama3.2:3b / :8b) cannot reliably
-    // decide when NOT to call this tool. Any query mentioning a place, season, or
-    // visual concept triggers it — even weather questions. Tool selection requires
-    // stronger reasoning than these models provide.
-    // Accessible via MCP: "Use generate_image to draw ..." in Claude Code.
+    // Re-enabled as @Tool with qwen2.5:7b. The earlier models (llama3.2:3b / :8b)
+    // could not reliably avoid calling it for non-image requests. qwen2.5:7b has
+    // proper function-calling support and respects the "only for visual content"
+    // boundary in the description.
 
     /**
      * Generates an image by calling Ollama's /api/generate directly (OllamaImageModel
@@ -130,7 +131,14 @@ public class ClusterTools {
      * @param prompt Detailed description of the image to create.
      * @return Absolute path to the saved PNG file.
      */
-    public String generateImage(String prompt) {
+    @Tool("Generate a visual image or picture from a text description using the local Ollama " +
+          "image model on the M4 Mini. Saves the result as a PNG file and returns the file path. " +
+          "Use this ONLY when the user explicitly asks to create, draw, generate, or visualise " +
+          "a visual image or picture. Do NOT use for text questions, code tasks, or explanations.")
+    public String generateImage(
+            @P("Detailed description of the image to generate — subject, style, mood, colours, " +
+               "and composition. Must be taken verbatim from the user's request.")
+            String prompt) {
 
         if (prompt == null || prompt.isBlank()) {
             throw new IllegalArgumentException("A non-empty image description is required.");
