@@ -542,11 +542,30 @@ public class RouterController {
             }
         }
 
-        log.info("OllamaStream ← {} tokens in {}ms", tokenCount, System.currentTimeMillis() - start);
+        log.info("OllamaStream ← {} tokens in {}ms doneMessage={}",
+                tokenCount, System.currentTimeMillis() - start,
+                doneMessage != null ? doneMessage.toString() : "null");
 
         // ── Tool call handling ─────────────────────────────────────────────
-        if (doneMessage != null && !doneMessage.path("tool_calls").isMissingNode()) {
-            JsonNode toolCalls = doneMessage.path("tool_calls");
+        // Ollama may represent the tool call in either:
+        //   a) message.tool_calls array (structured — preferred)
+        //   b) message.content as raw text containing <tool_call>...</tool_call> or JSON
+        JsonNode toolCalls = null;
+        if (doneMessage != null) {
+            JsonNode tc = doneMessage.path("tool_calls");
+            if (!tc.isMissingNode() && tc.isArray() && !tc.isEmpty()) {
+                toolCalls = tc;
+            } else {
+                // Fallback: some Ollama versions stream the call inside content text
+                String content = doneMessage.path("content").asText("");
+                if (content.contains("generateImage") || content.contains("generate_image")) {
+                    log.warn("OllamaStream: tool call found in content text, not tool_calls field. content={}", content);
+                    // Still log so we can see it — tool execution below won't fire without structured data
+                }
+            }
+        }
+
+        if (toolCalls != null) {
             for (JsonNode toolCall : toolCalls) {
                 String toolName = toolCall.path("function").path("name").asText();
                 if (!"generateImage".equals(toolName)) {
