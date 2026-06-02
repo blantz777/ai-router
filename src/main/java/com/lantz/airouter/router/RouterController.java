@@ -357,7 +357,30 @@ public class RouterController {
 
         emitSse(emitter, "ping", mapper.createObjectNode().put("type", "ping"));
 
-        int outputTokens = ollamaStream(prompt, (text, done) -> {
+        // ── Image generation pre-dispatch ──────────────────────────────────
+        // qwen2.5:7b produces empty output when tools are included in the Ollama
+        // request body, so we detect image requests by keyword and call
+        // generateImage() directly rather than relying on model tool selection.
+        ArrayNode streamMessages;
+        if (isImageRequest(prompt)) {
+            log.info("Image request detected — calling generateImage directly");
+            String imageResult;
+            try {
+                imageResult = clusterTools.generateImage(prompt);
+            } catch (Exception e) {
+                imageResult = "Image generation failed: " + e.getMessage();
+                log.error("streamOllamaToAnthropicSse: generateImage failed", e);
+            }
+            // Ask the model to narrate the result
+            streamMessages = buildMessages(
+                    "The user asked: " + prompt + "\n\n" +
+                    "The image generation tool returned: " + imageResult + "\n\n" +
+                    "Describe what was created and where the image was saved.");
+        } else {
+            streamMessages = buildMessages(prompt);
+        }
+
+        int outputTokens = ollamaStreamMessages(streamMessages, (text, done) -> {
             if (!done && !text.isEmpty()) {
                 ObjectNode delta = mapper.createObjectNode();
                 delta.put("type", "content_block_delta").put("index", 0);
@@ -425,7 +448,25 @@ public class RouterController {
 
         emitOpenAiChunk(emitter, chatId, display, created, "assistant", "", null);
 
-        ollamaStream(prompt, (text, done) -> {
+        ArrayNode streamMessages;
+        if (isImageRequest(prompt)) {
+            log.info("Image request detected — calling generateImage directly");
+            String imageResult;
+            try {
+                imageResult = clusterTools.generateImage(prompt);
+            } catch (Exception e) {
+                imageResult = "Image generation failed: " + e.getMessage();
+                log.error("streamOllamaToOpenAiSse: generateImage failed", e);
+            }
+            streamMessages = buildMessages(
+                    "The user asked: " + prompt + "\n\n" +
+                    "The image generation tool returned: " + imageResult + "\n\n" +
+                    "Describe what was created and where the image was saved.");
+        } else {
+            streamMessages = buildMessages(prompt);
+        }
+
+        ollamaStreamMessages(streamMessages, (text, done) -> {
             if (!done && !text.isEmpty()) {
                 emitOpenAiChunk(emitter, chatId, display, created, null, text, null);
             }
@@ -456,47 +497,33 @@ public class RouterController {
     }
 
     /**
-     * Entry point: builds the initial system+user message list, attaches the
-     * generateImage tool definition, and delegates to ollamaStreamWithMessages().
+     * Streams a prompt to Ollama.
+     *
+     * Image generation is handled BEFORE this call (see streamOllamaToAnthropicSse /
+     * streamOllamaToOpenAiSse): if the prompt is an image request, generateImage() is
+     * called directly and only the follow-up narration goes through here.
+     *
+     * We do NOT pass tools to Ollama in the HTTP request body. qwen2.5:7b accepts the
+     * tools parameter without error but produces zero output (empty content, no tool_calls)
+     * when tools are present — breaking both tool and non-tool requests.
      */
     private int ollamaStream(String prompt, ChunkHandler handler) throws Exception {
-        ArrayNode messages = mapper.createArrayNode();
-        messages.add(mapper.createObjectNode()
-                .put("role", "system").put("content", FAST_SYSTEM_MESSAGE));
-        messages.add(mapper.createObjectNode()
-                .put("role", "user").put("content", prompt));
-
-        return ollamaStreamWithMessages(messages, buildImageToolDefinition(), handler);
+        return ollamaStreamMessages(buildMessages(prompt), handler);
     }
 
-    /**
-     * Core streaming method. Sends messages (and optional tools) to Ollama,
-     * calls the handler for every text token, and handles tool calls:
-     *
-     *  1. If the final "done" chunk contains tool_calls, the tool is executed
-     *     synchronously, the result is appended to the message list, and a
-     *     second streaming request is made to produce the final answer.
-     *  2. The follow-up request is sent WITHOUT tools to prevent recursive calls.
-     *
-     * Only generateImage is supported as a streaming tool call; the pipeline
-     * tools (deepCodeReview, generateWithPlan, reviewDirectory) are MCP-only.
-     */
-    private int ollamaStreamWithMessages(ArrayNode messages, ArrayNode tools,
-                                          ChunkHandler handler) throws Exception {
+    /** Streams an already-assembled message list (used for follow-up after image generation). */
+    private int ollamaStreamMessages(ArrayNode messages, ChunkHandler handler) throws Exception {
         ObjectNode body = mapper.createObjectNode();
         body.put("model", fastModelName);
         body.set("messages", messages);
         body.put("stream", true);
         body.putObject("options").put("num_ctx", 8192).put("num_predict", 2048);
-        if (tools != null) body.set("tools", tools);
 
         long timeoutSecs = parseTimeoutSecs(fastModelTimeout, 180);
-        boolean withTools = tools != null;
 
-        log.info("OllamaStream → {} model={} promptLen={} tools={}",
+        log.info("OllamaStream → {} model={} promptLen={}",
                 fastModelUrl, fastModelName,
-                messages.get(messages.size() - 1).path("content").asText("").length(),
-                withTools);
+                messages.get(messages.size() - 1).path("content").asText("").length());
         log.debug("OllamaStream messages:\n{}", messages);
 
         long start = System.currentTimeMillis();
@@ -518,8 +545,6 @@ public class RouterController {
         }
 
         int tokenCount = 0;
-        JsonNode doneMessage = null;   // the final message node from the done=true chunk
-
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(ollamaResponse.body(), StandardCharsets.UTF_8))) {
             String line;
@@ -527,12 +552,9 @@ public class RouterController {
                 if (line.isBlank()) continue;
                 try {
                     JsonNode chunk = mapper.readTree(line);
-                    boolean done  = chunk.path("done").asBoolean(false);
-                    String text   = chunk.path("message").path("content").asText("");
-
-                    if (done) {
-                        doneMessage = chunk.path("message");
-                    } else if (!text.isEmpty()) {
+                    boolean done = chunk.path("done").asBoolean(false);
+                    String text  = chunk.path("message").path("content").asText("");
+                    if (!done && !text.isEmpty()) {
                         tokenCount++;
                         handler.handle(text, false);
                     }
@@ -542,105 +564,39 @@ public class RouterController {
             }
         }
 
-        log.info("OllamaStream ← {} tokens in {}ms doneMessage={}",
-                tokenCount, System.currentTimeMillis() - start,
-                doneMessage != null ? doneMessage.toString() : "null");
-
-        // ── Tool call handling ─────────────────────────────────────────────
-        // Ollama may represent the tool call in either:
-        //   a) message.tool_calls array (structured — preferred)
-        //   b) message.content as raw text containing <tool_call>...</tool_call> or JSON
-        JsonNode toolCalls = null;
-        if (doneMessage != null) {
-            JsonNode tc = doneMessage.path("tool_calls");
-            if (!tc.isMissingNode() && tc.isArray() && !tc.isEmpty()) {
-                toolCalls = tc;
-            } else {
-                // Fallback: some Ollama versions stream the call inside content text
-                String content = doneMessage.path("content").asText("");
-                if (content.contains("generateImage") || content.contains("generate_image")) {
-                    log.warn("OllamaStream: tool call found in content text, not tool_calls field. content={}", content);
-                    // Still log so we can see it — tool execution below won't fire without structured data
-                }
-            }
-        }
-
-        if (toolCalls != null) {
-            for (JsonNode toolCall : toolCalls) {
-                String toolName = toolCall.path("function").path("name").asText();
-                if (!"generateImage".equals(toolName)) {
-                    log.warn("OllamaStream: unexpected tool call '{}' — ignored", toolName);
-                    continue;
-                }
-
-                // Arguments may arrive as a JSON object or an escaped JSON string
-                JsonNode argsNode = toolCall.path("function").path("arguments");
-                String imagePrompt;
-                if (argsNode.isTextual()) {
-                    imagePrompt = mapper.readTree(argsNode.asText()).path("prompt").asText();
-                } else {
-                    imagePrompt = argsNode.path("prompt").asText();
-                }
-
-                log.info("OllamaStream: tool call generateImage(\"{}\")", imagePrompt);
-                String toolResult;
-                try {
-                    toolResult = clusterTools.generateImage(imagePrompt);
-                } catch (Exception e) {
-                    toolResult = "Image generation failed: " + e.getMessage();
-                    log.error("OllamaStream: generateImage failed", e);
-                }
-
-                // Append the assistant tool-call message and the tool result to messages
-                ArrayNode followUp = messages.deepCopy();
-
-                ObjectNode assistantMsg = mapper.createObjectNode();
-                assistantMsg.put("role", "assistant").put("content", "");
-                assistantMsg.set("tool_calls", toolCalls);
-                followUp.add(assistantMsg);
-
-                ObjectNode toolResultMsg = mapper.createObjectNode();
-                toolResultMsg.put("role", "tool").put("content", toolResult);
-                followUp.add(toolResultMsg);
-
-                // Second streaming pass — no tools (avoids infinite loop)
-                tokenCount += ollamaStreamWithMessages(followUp, null, handler);
-            }
-        }
-
+        log.info("OllamaStream ← {} tokens in {}ms", tokenCount, System.currentTimeMillis() - start);
         return tokenCount;
     }
 
+    /** Builds the initial system + user message list for a plain prompt. */
+    private ArrayNode buildMessages(String prompt) {
+        ArrayNode messages = mapper.createArrayNode();
+        messages.add(mapper.createObjectNode()
+                .put("role", "system").put("content", FAST_SYSTEM_MESSAGE));
+        messages.add(mapper.createObjectNode()
+                .put("role", "user").put("content", prompt));
+        return messages;
+    }
+
     /**
-     * Builds the Ollama tool definition for generateImage.
-     * Mirrors the @Tool / @P annotations on ClusterTools.generateImage().
+     * Returns true when the prompt clearly requests image/picture creation.
+     * Checked before ollamaStream so we can invoke generateImage() directly
+     * without relying on qwen2.5:7b's tool-calling API (which produces empty
+     * output when tools are included in the Ollama request body).
      */
-    private ArrayNode buildImageToolDefinition() {
-        ObjectNode promptParam = mapper.createObjectNode()
-                .put("type", "string")
-                .put("description", "Detailed description of the image to generate — " +
-                        "subject, style, mood, colours, composition.");
-
-        ObjectNode properties = mapper.createObjectNode();
-        properties.set("prompt", promptParam);
-
-        ObjectNode parameters = mapper.createObjectNode()
-                .put("type", "object");
-        parameters.set("properties", properties);
-        parameters.putArray("required").add("prompt");
-
-        ObjectNode function = mapper.createObjectNode()
-                .put("name", "generateImage")
-                .put("description", "Generate a visual image or picture from a text description " +
-                        "using the local Ollama image model on the M4 Mini. " +
-                        "Use ONLY when the user explicitly asks to create, draw, generate, or " +
-                        "visualise a visual image or picture.");
-        function.set("parameters", parameters);
-
-        ObjectNode tool = mapper.createObjectNode().put("type", "function");
-        tool.set("function", function);
-
-        return mapper.createArrayNode().add(tool);
+    static boolean isImageRequest(String prompt) {
+        if (prompt == null || prompt.isBlank()) return false;
+        String lower = prompt.toLowerCase();
+        boolean hasVerb = lower.contains("generate") || lower.contains("create")
+                || lower.contains("draw")  || lower.contains("make")
+                || lower.contains("paint") || lower.contains("render")
+                || lower.contains("produce");
+        boolean hasNoun = lower.contains("image")        || lower.contains("picture")
+                || lower.contains("photo")       || lower.contains("photograph")
+                || lower.contains("illustration") || lower.contains("artwork")
+                || lower.contains("painting")    || lower.contains("drawing")
+                || lower.contains("portrait")    || lower.contains("landscape");
+        return hasVerb && hasNoun;
     }
 
     // ── SseEmitter send helpers ───────────────────────────────────────────
