@@ -10,13 +10,11 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 @AiService(
         wiringMode = AiServiceWiringMode.EXPLICIT,
         chatModel = "fastModel",
-        chatMemoryProvider = "fastMemoryProvider",
-        tools = {"clusterTools"}
-        // generateImage is the only @Tool in clusterTools.
-        // qwen2.5:7b has proper function-calling support and respects the "only for
-        // visual content" boundary. The pipeline tools (deepCodeReview, generateWithPlan,
-        // reviewDirectory) remain plain methods called directly by McpController.
+        chatMemoryProvider = "fastMemoryProvider"
 )
+// clusterTools removed: no @Tool methods remain after moving all pipelines to MCP-only.
+// llama3.2:3b/8b cannot reliably decide when NOT to call a tool; weather and general
+// questions triggered generateImage, reviewDirectory, etc. All tools are MCP-only now.
 @SystemMessage("""
         You are a helpful general-purpose assistant. Answer the user's question directly and thoroughly.
 

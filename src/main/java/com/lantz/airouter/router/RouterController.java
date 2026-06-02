@@ -104,7 +104,6 @@ public class RouterController {
     private final Critic2Agent critic2Agent;
     private final RagAgent ragAgent;
     private final FastAgent fastAgent;
-    private final com.lantz.airouter.tools.ClusterTools clusterTools;
     private final FormatAdapter adapter;
     private final SessionIdExtractor sessionIdExtractor;
     private final ObjectMapper mapper = new ObjectMapper();
@@ -115,7 +114,6 @@ public class RouterController {
                             Critic2Agent critic2Agent,
                             RagAgent ragAgent,
                             FastAgent fastAgent,
-                            com.lantz.airouter.tools.ClusterTools clusterTools,
                             FormatAdapter adapter,
                             SessionIdExtractor sessionIdExtractor) {
         this.plannerAgent = plannerAgent;
@@ -124,7 +122,6 @@ public class RouterController {
         this.critic2Agent = critic2Agent;
         this.ragAgent = ragAgent;
         this.fastAgent = fastAgent;
-        this.clusterTools = clusterTools;
         this.adapter = adapter;
         this.sessionIdExtractor = sessionIdExtractor;
     }
@@ -357,30 +354,7 @@ public class RouterController {
 
         emitSse(emitter, "ping", mapper.createObjectNode().put("type", "ping"));
 
-        // ── Image generation pre-dispatch ──────────────────────────────────
-        // qwen2.5:7b produces empty output when tools are included in the Ollama
-        // request body, so we detect image requests by keyword and call
-        // generateImage() directly rather than relying on model tool selection.
-        ArrayNode streamMessages;
-        if (isImageRequest(prompt)) {
-            log.info("Image request detected — calling generateImage directly");
-            String imageResult;
-            try {
-                imageResult = clusterTools.generateImage(prompt);
-            } catch (Exception e) {
-                imageResult = "Image generation failed: " + e.getMessage();
-                log.error("streamOllamaToAnthropicSse: generateImage failed", e);
-            }
-            // Ask the model to narrate the result
-            streamMessages = buildMessages(
-                    "The user asked: " + prompt + "\n\n" +
-                    "The image generation tool returned: " + imageResult + "\n\n" +
-                    "Describe what was created and where the image was saved.");
-        } else {
-            streamMessages = buildMessages(prompt);
-        }
-
-        int outputTokens = ollamaStreamMessages(streamMessages, (text, done) -> {
+        int outputTokens = ollamaStream(prompt, (text, done) -> {
             if (!done && !text.isEmpty()) {
                 ObjectNode delta = mapper.createObjectNode();
                 delta.put("type", "content_block_delta").put("index", 0);
@@ -448,25 +422,7 @@ public class RouterController {
 
         emitOpenAiChunk(emitter, chatId, display, created, "assistant", "", null);
 
-        ArrayNode streamMessages;
-        if (isImageRequest(prompt)) {
-            log.info("Image request detected — calling generateImage directly");
-            String imageResult;
-            try {
-                imageResult = clusterTools.generateImage(prompt);
-            } catch (Exception e) {
-                imageResult = "Image generation failed: " + e.getMessage();
-                log.error("streamOllamaToOpenAiSse: generateImage failed", e);
-            }
-            streamMessages = buildMessages(
-                    "The user asked: " + prompt + "\n\n" +
-                    "The image generation tool returned: " + imageResult + "\n\n" +
-                    "Describe what was created and where the image was saved.");
-        } else {
-            streamMessages = buildMessages(prompt);
-        }
-
-        ollamaStreamMessages(streamMessages, (text, done) -> {
+        ollamaStream(prompt, (text, done) -> {
             if (!done && !text.isEmpty()) {
                 emitOpenAiChunk(emitter, chatId, display, created, null, text, null);
             }
@@ -497,40 +453,46 @@ public class RouterController {
     }
 
     /**
-     * Streams a prompt to Ollama.
-     *
-     * Image generation is handled BEFORE this call (see streamOllamaToAnthropicSse /
-     * streamOllamaToOpenAiSse): if the prompt is an image request, generateImage() is
-     * called directly and only the follow-up narration goes through here.
-     *
-     * We do NOT pass tools to Ollama in the HTTP request body. qwen2.5:7b accepts the
-     * tools parameter without error but produces zero output (empty content, no tool_calls)
-     * when tools are present — breaking both tool and non-tool requests.
+     * Opens a streaming /api/chat request to Ollama, calls handler for each token,
+     * and returns the total number of tokens received.
      */
     private int ollamaStream(String prompt, ChunkHandler handler) throws Exception {
-        return ollamaStreamMessages(buildMessages(prompt), handler);
-    }
+        ObjectNode sysMsg = mapper.createObjectNode();
+        sysMsg.put("role", "system").put("content", FAST_SYSTEM_MESSAGE);
 
-    /** Streams an already-assembled message list (used for follow-up after image generation). */
-    private int ollamaStreamMessages(ArrayNode messages, ChunkHandler handler) throws Exception {
+        ObjectNode userMsg = mapper.createObjectNode();
+        userMsg.put("role", "user").put("content", prompt);
+
+        ArrayNode messages = mapper.createArrayNode();
+        messages.add(sysMsg);
+        messages.add(userMsg);
+
+        ObjectNode options = mapper.createObjectNode();
+        options.put("num_ctx", 8192);
+        options.put("num_predict", 2048);
+
         ObjectNode body = mapper.createObjectNode();
         body.put("model", fastModelName);
         body.set("messages", messages);
         body.put("stream", true);
-        body.putObject("options").put("num_ctx", 8192).put("num_predict", 2048);
+        body.set("options", options);
 
         long timeoutSecs = parseTimeoutSecs(fastModelTimeout, 180);
 
-        log.info("OllamaStream → {} model={} promptLen={}",
-                fastModelUrl, fastModelName,
-                messages.get(messages.size() - 1).path("content").asText("").length());
-        log.debug("OllamaStream messages:\n{}", messages);
+        // ── Request logging ────────────────────────────────────────────────
+        // The streaming path bypasses LangChain4j entirely (direct java.net.http
+        // call), so LangChain4j's LoggingHttpClient never sees these requests.
+        // We log the key details here at INFO, and full prompt at DEBUG.
+        log.info("OllamaStream → {} model={} promptLen={} numCtx=8192 numPredict=2048",
+                fastModelUrl, fastModelName, prompt.length());
+        log.debug("OllamaStream prompt:\n{}", prompt);
 
         long start = System.currentTimeMillis();
 
         HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
+
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(fastModelUrl + "/api/chat"))
                 .header("Content-Type", "application/json")
@@ -538,65 +500,33 @@ public class RouterController {
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
                 .build();
 
-        HttpResponse<InputStream> ollamaResponse = client.send(request,
+        HttpResponse<InputStream> response = client.send(request,
                 HttpResponse.BodyHandlers.ofInputStream());
-        if (ollamaResponse.statusCode() != 200) {
-            throw new IllegalStateException("Ollama returned HTTP " + ollamaResponse.statusCode());
+
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("Ollama returned HTTP " + response.statusCode());
         }
 
         int tokenCount = 0;
         try (BufferedReader reader = new BufferedReader(
-                new InputStreamReader(ollamaResponse.body(), StandardCharsets.UTF_8))) {
+                new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
                 if (line.isBlank()) continue;
                 try {
                     JsonNode chunk = mapper.readTree(line);
-                    boolean done = chunk.path("done").asBoolean(false);
-                    String text  = chunk.path("message").path("content").asText("");
-                    if (!done && !text.isEmpty()) {
-                        tokenCount++;
-                        handler.handle(text, false);
-                    }
+                    boolean done   = chunk.path("done").asBoolean(false);
+                    String text    = chunk.path("message").path("content").asText("");
+                    if (!done && !text.isEmpty()) tokenCount++;
+                    handler.handle(text, done);
                 } catch (Exception e) {
-                    log.warn("OllamaStream: failed to parse chunk: {}", e.getMessage());
+                    log.warn("SSE: failed to parse Ollama chunk: {}", e.getMessage());
                 }
             }
         }
 
         log.info("OllamaStream ← {} tokens in {}ms", tokenCount, System.currentTimeMillis() - start);
         return tokenCount;
-    }
-
-    /** Builds the initial system + user message list for a plain prompt. */
-    private ArrayNode buildMessages(String prompt) {
-        ArrayNode messages = mapper.createArrayNode();
-        messages.add(mapper.createObjectNode()
-                .put("role", "system").put("content", FAST_SYSTEM_MESSAGE));
-        messages.add(mapper.createObjectNode()
-                .put("role", "user").put("content", prompt));
-        return messages;
-    }
-
-    /**
-     * Returns true when the prompt clearly requests image/picture creation.
-     * Checked before ollamaStream so we can invoke generateImage() directly
-     * without relying on qwen2.5:7b's tool-calling API (which produces empty
-     * output when tools are included in the Ollama request body).
-     */
-    static boolean isImageRequest(String prompt) {
-        if (prompt == null || prompt.isBlank()) return false;
-        String lower = prompt.toLowerCase();
-        boolean hasVerb = lower.contains("generate") || lower.contains("create")
-                || lower.contains("draw")  || lower.contains("make")
-                || lower.contains("paint") || lower.contains("render")
-                || lower.contains("produce");
-        boolean hasNoun = lower.contains("image")        || lower.contains("picture")
-                || lower.contains("photo")       || lower.contains("photograph")
-                || lower.contains("illustration") || lower.contains("artwork")
-                || lower.contains("painting")    || lower.contains("drawing")
-                || lower.contains("portrait")    || lower.contains("landscape");
-        return hasVerb && hasNoun;
     }
 
     // ── SseEmitter send helpers ───────────────────────────────────────────
