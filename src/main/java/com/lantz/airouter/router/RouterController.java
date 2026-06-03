@@ -187,7 +187,10 @@ public class RouterController {
     @PostMapping(value = "/v1/messages",
                  consumes = MediaType.APPLICATION_JSON_VALUE)
     public Object anthropicMessages(@RequestBody JsonNode body, HttpServletRequest req) {
-        String prompt    = adapter.extractPrompt(body, FormatAdapter.Format.ANTHROPIC);
+        // Strip Claude Code's <system-reminder> injections before the prompt reaches
+        // any model — they bloat the prompt to 20 KB+, overflow numCtx, and cause the
+        // model to produce near-empty responses that beat the real response to the client.
+        String prompt    = stripSystemReminders(adapter.extractPrompt(body, FormatAdapter.Format.ANTHROPIC));
         String model     = adapter.extractModel(body);
         String apiKey    = req.getHeader("x-api-key");
         String sessionId = sessionIdExtractor.extract(req, null, apiKey);
@@ -453,15 +456,33 @@ public class RouterController {
     }
 
     /**
+     * Removes {@code <system-reminder>…</system-reminder>} blocks that Claude Code
+     * prepends to every user message (CLAUDE.md content, skill lists, date, etc.).
+     * These are meta-instructions for Claude's own processing — not user content
+     * the router's model needs to see.  Leaving them in produces 19 KB+ prompts that
+     * overflow numCtx=8192, causing the model to emit near-empty responses that arrive
+     * before the clean parallel request and terminate the Claude Code session early.
+     */
+    static String stripSystemReminders(String prompt) {
+        if (prompt == null) return "";
+        return prompt.replaceAll("(?s)<system-reminder>.*?</system-reminder>", "")
+                     .replaceAll("[ \\t]+", " ")
+                     .strip();
+    }
+
+    /**
      * Opens a streaming /api/chat request to Ollama, calls handler for each token,
      * and returns the total number of tokens received.
      */
     private int ollamaStream(String prompt, ChunkHandler handler) throws Exception {
+        String cleanPrompt = stripSystemReminders(prompt);
+        log.debug("ollamaStream: original promptLen={} cleanLen={}", prompt.length(), cleanPrompt.length());
+
         ObjectNode sysMsg = mapper.createObjectNode();
         sysMsg.put("role", "system").put("content", FAST_SYSTEM_MESSAGE);
 
         ObjectNode userMsg = mapper.createObjectNode();
-        userMsg.put("role", "user").put("content", prompt);
+        userMsg.put("role", "user").put("content", cleanPrompt);
 
         ArrayNode messages = mapper.createArrayNode();
         messages.add(sysMsg);
