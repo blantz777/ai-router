@@ -525,11 +525,40 @@ public class RouterController {
      * overflow numCtx=8192, causing the model to emit near-empty responses that arrive
      * before the clean parallel request and terminate the Claude Code session early.
      */
+    /**
+     * Strips Claude Code injection blocks from the prompt before it reaches any model.
+     * Claude Code wraps its own meta-content in several tag patterns:
+     *   <system-reminder>…</system-reminder>  — CLAUDE.md content, skill lists, date
+     *   <session>…</session>                  — session context wrapper
+     * These are internal to Claude Code's agent loop and must not be forwarded to
+     * the router's models — they inflate the prompt to 20 KB+ and cause near-empty
+     * responses that race ahead of the real response.
+     */
+    /**
+     * Cleans Claude Code injection tags from the prompt before it reaches any model.
+     *
+     * <system-reminder>…</system-reminder> — CLAUDE.md, skill lists, date: REMOVE entirely.
+     *   These are meta-instructions for Claude's own loop, not user content.
+     *
+     * <session>…</session> — wraps the user's actual message as session context: UNWRAP.
+     *   The content inside IS the user's real request; the tags themselves are discarded.
+     *   Example input:  "<session>\ngenerate a picture of a full moon\n</session>"
+     *   Example output: "generate a picture of a full moon"
+     */
     static String stripSystemReminders(String prompt) {
         if (prompt == null) return "";
-        return prompt.replaceAll("(?s)<system-reminder>.*?</system-reminder>", "")
-                     .replaceAll("[ \\t]+", " ")
-                     .strip();
+
+        // Strip system-reminder blocks entirely (content is meta, not user content)
+        String cleaned = prompt.replaceAll("(?s)<system-reminder>.*?</system-reminder>", "");
+
+        // If the result is (or contains) a <session> wrapper, extract its content
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?s)<session>(.*?)</session>").matcher(cleaned);
+        if (m.find()) {
+            cleaned = m.group(1);
+        }
+
+        return cleaned.replaceAll("[ \\t]+", " ").strip();
     }
 
     /**
