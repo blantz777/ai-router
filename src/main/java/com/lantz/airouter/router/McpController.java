@@ -338,11 +338,17 @@ public class McpController {
         }
 
         JsonNode responseJson = mapper.readTree(httpResponse.body());
-        String base64Data = responseJson.path("response").asText("").strip();
+
+        // Image-generation models return base64 data in the "image" field.
+        // Text-completion models use "response". Check "image" first.
+        String base64Data = responseJson.path("image").asText("").strip();
+        if (base64Data.isEmpty()) {
+            base64Data = responseJson.path("response").asText("").strip();
+        }
 
         if (base64Data.isEmpty()) {
             throw new IllegalStateException(
-                    "Ollama returned no image data in the 'response' field. " +
+                    "Ollama returned no image data in the 'image' or 'response' field. " +
                     "Ensure '" + imageModelName + "' is an image-generation model " +
                     "(not a chat model) and is pulled on the server: " +
                     "ollama pull " + imageModelName);

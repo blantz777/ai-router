@@ -176,12 +176,18 @@ public class ClusterTools {
             }
 
             JsonNode responseJson = mapper.readTree(httpResponse.body());
-            String base64Data = responseJson.path("response").asText("").strip();
+
+            // Image-generation models return base64 data in the "image" field.
+            // Text-completion models use "response". Check "image" first.
+            String base64Data = responseJson.path("image").asText("").strip();
+            if (base64Data.isEmpty()) {
+                base64Data = responseJson.path("response").asText("").strip();
+            }
 
             if (base64Data.isEmpty()) {
                 throw new IllegalStateException(
-                        "Ollama returned no image data. Ensure '" + imageModel +
-                        "' is an image-generation model: ollama pull " + imageModel);
+                        "Ollama returned no image data in the 'image' or 'response' field. Ensure '" +
+                        imageModel + "' is an image-generation model: ollama pull " + imageModel);
             }
 
             // Strip optional data-URL prefix (e.g. "data:image/png;base64,...")
