@@ -71,6 +71,9 @@ public class ModelWarmupService {
     @Value("${cluster.mini3.url}")     private String mini3Url;
     @Value("${cluster.mini3.model}")   private String mini3Model;
 
+    @Value("${cluster.image.url}")     private String imageUrl;
+    @Value("${cluster.image.model}")   private String imageModel;
+
     private final ObjectMapper mapper = new ObjectMapper();
 
     @EventListener(ApplicationReadyEvent.class)
@@ -86,7 +89,7 @@ public class ModelWarmupService {
         nodes.put("Critic2Agent (" + mini2Model + ")",         new String[]{mini2Url,   mini2Model});
         nodes.put("CoderAgent (" + mini3Model + ")",           new String[]{mini3Url,   mini3Model});
 
-        ExecutorService executor = Executors.newFixedThreadPool(nodes.size() + 1);
+        ExecutorService executor = Executors.newFixedThreadPool(nodes.size() + 2); // +1 ONNX, +1 image
 
         // Warm up ONNX embedding model on its own thread
         CompletableFuture<Void> onnxFuture = CompletableFuture.runAsync(() -> {
@@ -114,17 +117,62 @@ public class ModelWarmupService {
             return CompletableFuture.runAsync(() -> warmUpModel(http, label, url, model), executor);
         }).toArray(CompletableFuture[]::new);
 
+        // Warm up the image model via /api/generate (not /api/chat)
+        CompletableFuture<Void> imageFuture = CompletableFuture.runAsync(
+                () -> warmUpImageModel(http), executor);
+
         // Wait for everything — do not block server startup (this runs in a background thread
         // spawned by the event system), but log completion so we know when the cluster is ready.
-        var all = new CompletableFuture[modelFutures.length + 1];
+        var all = new CompletableFuture[modelFutures.length + 2]; // +1 ONNX, +1 image
         all[0] = onnxFuture;
-        System.arraycopy(modelFutures, 0, all, 1, modelFutures.length);
+        all[1] = imageFuture;
+        System.arraycopy(modelFutures, 0, all, 2, modelFutures.length);
         CompletableFuture.allOf(all)
                 .whenComplete((v, ex) -> {
                     log.info("ModelWarmup: all nodes ready in {}ms",
                             System.currentTimeMillis() - start);
                     executor.shutdown();
                 });
+    }
+
+    /**
+     * Warms up the image generation model via Ollama's /api/generate endpoint.
+     * Image models use /api/generate (not /api/chat), so they need a separate warmup.
+     * We send keep_alive=-1 with an empty prompt to load the model into GPU memory
+     * without generating an actual image (which would take 60-90 seconds).
+     */
+    private void warmUpImageModel(HttpClient http) {
+        long t = System.currentTimeMillis();
+        String label = "ImageModel (" + imageModel + ")";
+        try {
+            ObjectNode body = mapper.createObjectNode();
+            body.put("model",      imageModel);
+            body.put("prompt",     "");        // empty prompt — loads the model without generating
+            body.put("stream",     false);
+            body.put("keep_alive", -1);
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(imageUrl + "/api/generate"))
+                    .header("Content-Type", "application/json; charset=utf-8")
+                    .timeout(Duration.ofMinutes(3))
+                    .version(java.net.http.HttpClient.Version.HTTP_1_1)
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                            mapper.writeValueAsString(body),
+                            java.nio.charset.StandardCharsets.UTF_8))
+                    .build();
+
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+
+            if (response.statusCode() == 200) {
+                log.info("ModelWarmup: {} ready in {}ms", label, System.currentTimeMillis() - t);
+            } else {
+                log.warn("ModelWarmup: {} returned HTTP {} in {}ms — {}",
+                        label, response.statusCode(), System.currentTimeMillis() - t,
+                        response.body().substring(0, Math.min(200, response.body().length())));
+            }
+        } catch (Exception e) {
+            log.warn("ModelWarmup: {} failed after {}ms — {}", label, System.currentTimeMillis() - t, e.getMessage());
+        }
     }
 
     /**
