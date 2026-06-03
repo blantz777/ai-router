@@ -309,15 +309,23 @@ public class McpController {
             catch (NumberFormatException ignored) {}
         }
 
+        // Force HTTP/1.1: Java's HttpClient prefers HTTP/2 by default; Ollama's HTTP/2
+        // implementation can silently drop or truncate large image responses. curl uses
+        // HTTP/1.1 by default which is why the same request succeeds there.
+        // Explicit UTF-8 charset on the body publisher avoids platform-default encoding.
         HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
+                .version(java.net.http.HttpClient.Version.HTTP_1_1)
                 .build();
+
+        String requestJson = mapper.writeValueAsString(requestBody);
+        log.debug("generate_image request body: {}", requestJson);
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(imageUrl + "/api/generate"))
-                .header("Content-Type", "application/json")
+                .header("Content-Type", "application/json; charset=utf-8")
                 .timeout(Duration.ofSeconds(timeoutSeconds))
-                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(requestBody)))
+                .POST(HttpRequest.BodyPublishers.ofString(requestJson, java.nio.charset.StandardCharsets.UTF_8))
                 .build();
 
         HttpResponse<String> httpResponse = client.send(request,

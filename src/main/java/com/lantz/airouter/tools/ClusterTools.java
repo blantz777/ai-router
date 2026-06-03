@@ -155,13 +155,17 @@ public class ClusterTools {
             catch (NumberFormatException ignored) {}
         }
 
-        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        HttpClient client = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .version(java.net.http.HttpClient.Version.HTTP_1_1)
+                .build();
         try {
+            String requestJson = mapper.writeValueAsString(requestBody);
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(imageUrl + "/api/generate"))
-                    .header("Content-Type", "application/json")
+                    .header("Content-Type", "application/json; charset=utf-8")
                     .timeout(Duration.ofSeconds(timeoutSecs))
-                    .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(requestBody)))
+                    .POST(HttpRequest.BodyPublishers.ofString(requestJson, java.nio.charset.StandardCharsets.UTF_8))
                     .build();
 
             HttpResponse<String> httpResponse = client.send(request, HttpResponse.BodyHandlers.ofString());
