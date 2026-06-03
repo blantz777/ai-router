@@ -104,6 +104,7 @@ public class RouterController {
     private final Critic2Agent critic2Agent;
     private final RagAgent ragAgent;
     private final FastAgent fastAgent;
+    private final com.lantz.airouter.tools.ClusterTools clusterTools;
     private final FormatAdapter adapter;
     private final SessionIdExtractor sessionIdExtractor;
     private final ObjectMapper mapper = new ObjectMapper();
@@ -114,6 +115,7 @@ public class RouterController {
                             Critic2Agent critic2Agent,
                             RagAgent ragAgent,
                             FastAgent fastAgent,
+                            com.lantz.airouter.tools.ClusterTools clusterTools,
                             FormatAdapter adapter,
                             SessionIdExtractor sessionIdExtractor) {
         this.plannerAgent = plannerAgent;
@@ -122,6 +124,7 @@ public class RouterController {
         this.critic2Agent = critic2Agent;
         this.ragAgent = ragAgent;
         this.fastAgent = fastAgent;
+        this.clusterTools = clusterTools;
         this.adapter = adapter;
         this.sessionIdExtractor = sessionIdExtractor;
     }
@@ -357,7 +360,29 @@ public class RouterController {
 
         emitSse(emitter, "ping", mapper.createObjectNode().put("type", "ping"));
 
-        int outputTokens = ollamaStream(prompt, (text, done) -> {
+        // ── Image generation pre-dispatch ──────────────────────────────────
+        // The router cannot pass tools to qwen2.5:7b via Ollama (it produces empty
+        // output when tools are present). Instead, detect image requests by keyword
+        // and invoke generateImage() directly before streaming the narration.
+        // The prompt is already stripped of <system-reminder> blocks at this point.
+        final String streamPrompt;
+        if (isImageRequest(prompt)) {
+            log.info("streamOllamaToAnthropicSse: image request detected, calling generateImage");
+            String imageResult;
+            try {
+                imageResult = clusterTools.generateImage(prompt);
+            } catch (Exception e) {
+                imageResult = "Image generation failed: " + e.getMessage();
+                log.error("streamOllamaToAnthropicSse: generateImage failed", e);
+            }
+            streamPrompt = "The user asked: " + prompt + "\n\n"
+                    + "Result: " + imageResult + "\n\n"
+                    + "Briefly confirm what was created and where the file was saved.";
+        } else {
+            streamPrompt = prompt;
+        }
+
+        int outputTokens = ollamaStream(streamPrompt, (text, done) -> {
             if (!done && !text.isEmpty()) {
                 ObjectNode delta = mapper.createObjectNode();
                 delta.put("type", "content_block_delta").put("index", 0);
@@ -376,6 +401,26 @@ public class RouterController {
         emitSse(emitter, "message_delta", msgDelta);
 
         emitSse(emitter, "message_stop", mapper.createObjectNode().put("type", "message_stop"));
+    }
+
+    /**
+     * Returns true when the (already-stripped) prompt is clearly an image generation request.
+     * Requires both an action verb AND a visual-output noun so phrases like
+     * "generate a plan" or "draw up a contract" are not matched.
+     */
+    static boolean isImageRequest(String prompt) {
+        if (prompt == null || prompt.isBlank()) return false;
+        String lower = prompt.toLowerCase();
+        boolean hasVerb = lower.contains("generate") || lower.contains("create")
+                || lower.contains("draw")  || lower.contains("make")
+                || lower.contains("paint") || lower.contains("render")
+                || lower.contains("produce");
+        boolean hasNoun = lower.contains("image")        || lower.contains("picture")
+                || lower.contains("photo")       || lower.contains("photograph")
+                || lower.contains("illustration") || lower.contains("artwork")
+                || lower.contains("painting")    || lower.contains("drawing")
+                || lower.contains("portrait")    || lower.contains("landscape");
+        return hasVerb && hasNoun;
     }
 
     /** Wraps a synchronous specialist response as Anthropic SSE. */
@@ -425,7 +470,24 @@ public class RouterController {
 
         emitOpenAiChunk(emitter, chatId, display, created, "assistant", "", null);
 
-        ollamaStream(prompt, (text, done) -> {
+        final String streamPrompt;
+        if (isImageRequest(prompt)) {
+            log.info("streamOllamaToOpenAiSse: image request detected, calling generateImage");
+            String imageResult;
+            try {
+                imageResult = clusterTools.generateImage(prompt);
+            } catch (Exception e) {
+                imageResult = "Image generation failed: " + e.getMessage();
+                log.error("streamOllamaToOpenAiSse: generateImage failed", e);
+            }
+            streamPrompt = "The user asked: " + prompt + "\n\n"
+                    + "Result: " + imageResult + "\n\n"
+                    + "Briefly confirm what was created and where the file was saved.";
+        } else {
+            streamPrompt = prompt;
+        }
+
+        ollamaStream(streamPrompt, (text, done) -> {
             if (!done && !text.isEmpty()) {
                 emitOpenAiChunk(emitter, chatId, display, created, null, text, null);
             }
