@@ -94,6 +94,8 @@ public class ClusterTools {
     private int imageHeight;
     @Value("${cluster.image.timeout}")
     private String imageTimeout;
+    @Value("${router.base-url:http://10.0.1.251:8080}")
+    private String routerBaseUrl;
 
     // ── Sub-agents used by the review / generation tools ─────────────────────
     private final PlannerAgent plannerAgent;
@@ -200,11 +202,12 @@ public class ClusterTools {
             Path outPath = IMAGE_DIR.resolve(filename);
             Files.write(outPath, Base64.getDecoder().decode(base64Data));
 
-            log.info("ClusterTools.generateImage: saved {} bytes to {}",
-                    outPath.toFile().length(), outPath);
+            String imageUrl2 = routerBaseUrl.stripTrailing() + "/images/" + filename;
+            log.info("ClusterTools.generateImage: saved {} bytes → {}",
+                    outPath.toFile().length(), imageUrl2);
 
             return "Image generated successfully.\n" +
-                   "File:   " + outPath.toAbsolutePath() + "\n" +
+                   "URL:    " + imageUrl2 + "\n" +
                    "Model:  " + imageModel + "\n" +
                    "Prompt: " + prompt;
 

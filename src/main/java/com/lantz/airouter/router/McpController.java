@@ -166,47 +166,55 @@ public class McpController {
 
         tools.add(toolDef(
                 "deep_code_review",
-                "Runs a code snippet through the Coder agent for improvement suggestions, " +
-                "then through both Critic agents in parallel — Critic 1 focuses on correctness " +
-                "and bugs, Critic 2 on design quality and security. Returns all three analyses " +
-                "as a structured report. For whole-project reviews use review_directory instead.",
+                "Use this tool whenever the user asks you to review, critique, analyse, or " +
+                "check source code for quality, bugs, or improvements. " +
+                "Passes the code through a Coder agent for improvement suggestions, then " +
+                "through two Critic agents in parallel (Critic 1: correctness and bugs; " +
+                "Critic 2: design quality and security). " +
+                "Returns a structured multi-part report. " +
+                "For reviewing an entire project directory use review_directory instead.",
                 "code",
-                "Source code to review. Paste the full file or the relevant snippet."
+                "The complete source code to review — paste the full file or the relevant snippet."
         ));
 
         tools.add(toolDef(
                 "generate_with_plan",
-                "Full multi-agent code generation pipeline: the Planner decomposes the " +
-                "feature description into an ordered implementation plan, the Coder implements " +
-                "each step, then both Critics review the output in parallel. Returns the plan, " +
-                "the generated code, and both review reports.",
+                "Use this tool whenever the user asks you to implement, build, or create a " +
+                "software feature, component, or system. " +
+                "Runs a full multi-agent pipeline: Planner decomposes the requirement into a " +
+                "numbered implementation plan, Coder implements each step, then both Critics " +
+                "review the result in parallel. " +
+                "Returns the plan, the generated code, and both review reports.",
                 "description",
-                "Feature description or task specification to implement."
+                "The software feature or task to implement, exactly as the user described it."
         ));
 
         tools.add(toolDef(
                 "review_directory",
-                "Server-side whole-project review. Walks a directory on the router machine, " +
-                "collects all .java files, groups them by package, and runs the full Coder + " +
-                "dual-Critic review pipeline on each package (splitting large packages into " +
-                "sub-chunks to respect the models' context windows). Returns one structured " +
-                "report section per package. Expect one to several minutes for a typical project " +
-                "— each chunk requires three sequential model calls (Coder then two Critics in parallel).",
+                "Use this tool whenever the user asks you to review, audit, or analyse all " +
+                "the source code in a project directory. " +
+                "Walks the given directory on the router machine, groups .java files by package, " +
+                "and runs the full Coder + dual-Critic review pipeline on each package. " +
+                "Returns one report section per package. Expect several minutes for a typical " +
+                "project (three model calls per package chunk).",
                 "path",
-                "Absolute path to the directory containing the Java source files to review, " +
-                "e.g. /Users/brian/git/myproject/src/main/java"
+                "Absolute filesystem path to the directory to review (e.g. /home/user/myproject/src/main/java). " +
+                "Must be a path that exists on the router machine."
         ));
 
         tools.add(toolDef(
                 "generate_image",
-                "Text-to-image generation using OllamaImageModel on the M4 Mini " +
-                "(10.0.1.251:11434). Returns the generated image as an inline PNG. " +
-                "The model and default resolution are configured in application.properties " +
-                "(cluster.image.*). Generation typically takes 15–90 seconds depending on " +
-                "the model and resolution.",
+                "Use this tool whenever the user asks you to generate, create, draw, paint, " +
+                "produce, or visualise any image, picture, photo, illustration, artwork, or " +
+                "other visual content. " +
+                "This is the ONLY way to actually produce an image — do NOT describe what an " +
+                "image would look like instead of calling this tool. " +
+                "Generates a PNG image using a local AI image model and returns it inline so " +
+                "it appears directly in the conversation. " +
+                "Takes 15–90 seconds to complete.",
                 "prompt",
-                "Detailed description of the image to generate. Be specific about subject, " +
-                "style, lighting, and composition for best results."
+                "A detailed visual description of the image to generate: subject, style, " +
+                "mood, lighting, colours, and composition. More detail produces better results."
         ));
 
         ObjectNode result = mapper.createObjectNode();
