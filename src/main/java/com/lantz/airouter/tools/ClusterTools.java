@@ -76,6 +76,17 @@ public class ClusterTools {
     private static final Path IMAGE_DIR = Path.of("/tmp/ai-router-images");
 
     /**
+     * Deduplicates concurrent image generation requests with the same prompt.
+     * Claude Code sends parallel requests; both hit isImageRequest() and would
+     * both generate an image. The second caller waits for the first to finish
+     * and receives the same result rather than generating a duplicate.
+     * Keys are normalized prompts; values are in-progress CompletableFutures.
+     */
+    private final java.util.concurrent.ConcurrentHashMap<String,
+            java.util.concurrent.CompletableFuture<String>> inProgressImages =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
      * Maximum characters per review chunk sent to the sub-agent models.
      * 12 000 chars ≈ 3 000 tokens — fits inside the 4 096-token context
      * windows of mistral:7b and deepseek-coder:6.7b with room for the
@@ -137,6 +148,19 @@ public class ClusterTools {
         if (prompt == null || prompt.isBlank()) {
             throw new IllegalArgumentException("A non-empty image description is required.");
         }
+
+        // Deduplicate: if a generation for the same prompt is already in progress
+        // (Claude Code sends parallel requests), wait for the first and return its result.
+        String key = prompt.toLowerCase().strip();
+        java.util.concurrent.CompletableFuture<String> existing = inProgressImages.get(key);
+        if (existing != null) {
+            log.info("ClusterTools.generateImage: duplicate request for '{}' — waiting for in-progress result", prompt);
+            try { return existing.get(); }
+            catch (Exception e) { throw new RuntimeException("Image generation failed: " + e.getMessage(), e); }
+        }
+
+        java.util.concurrent.CompletableFuture<String> future = new java.util.concurrent.CompletableFuture<>();
+        inProgressImages.put(key, future);
         log.info("ClusterTools.generateImage: model='{}' prompt='{}'", imageModel, prompt);
 
         ObjectNode requestBody = mapper.createObjectNode();
@@ -206,14 +230,21 @@ public class ClusterTools {
             log.info("ClusterTools.generateImage: saved {} bytes → {}",
                     outPath.toFile().length(), imageUrl2);
 
-            return "Image generated successfully.\n" +
+            String result = "Image generated successfully.\n" +
                    "URL:    " + imageUrl2 + "\n" +
                    "Model:  " + imageModel + "\n" +
                    "Prompt: " + prompt;
 
+            future.complete(result);
+            inProgressImages.remove(key);
+            return result;
+
         } catch (IOException | InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Image generation failed: " + e.getMessage(), e);
+            RuntimeException ex = new RuntimeException("Image generation failed: " + e.getMessage(), e);
+            future.completeExceptionally(ex);
+            inProgressImages.remove(key);
+            throw ex;
         }
     }
 
