@@ -43,15 +43,15 @@ public class McpTools implements McpToolProvider {
     private final List<ToolDefinition> tools;
 
     /**
-     * Constructs McpTools wiring both local cluster tools and external stdio MCP tools.
+     * Constructs McpTools combining the cluster's own tools with any external tools
+     * discovered by {@link ExternalMcpRegistry} from bundled MCP server JARs.
      *
-     * @param clusterTools      provides implementations for the cluster's own tools
-     *                          (image generation, code review, directory review, plan+generate)
-     * @param mcpClientSupport  manages the external mcpsample subprocess and its weather tool;
-     *                          the weather ToolDefinition is included only when the subprocess
-     *                          is available — see {@link McpClientSupport#isAvailable()}
+     * @param clusterTools       provides implementations for the cluster's internal tools
+     * @param externalMcpRegistry auto-discovers external MCP servers and their tools;
+     *                            its {@link ExternalMcpRegistry#allToolDefinitions()} is
+     *                            appended to the internal list
      */
-    public McpTools(ClusterTools clusterTools, McpClientSupport mcpClientSupport) {
+    public McpTools(ClusterTools clusterTools, ExternalMcpRegistry externalMcpRegistry) {
         // ── Internal cluster tools ─────────────────────────────────────────────
         List<ToolDefinition> internal = List.of(
 
@@ -111,33 +111,14 @@ public class McpTools implements McpToolProvider {
                 (args, key) -> textContent(clusterTools.generateWithPlan(arg(args, "description"))))
         );
 
-        // ── External stdio MCP tools ───────────────────────────────────────────
-        // Pattern: each external MCP server gets a McpClientSupport bean.
-        // Its tools are added here as ToolDefinitions that delegate execution
-        // to McpClientSupport.executeAsContent().  The tool is omitted when the
-        // subprocess failed to start (e.g. Java not found, JAR missing).
-        List<ToolDefinition> external = new java.util.ArrayList<>();
+        // ── External tools from auto-discovered MCP servers ───────────────────
+        // ExternalMcpRegistry scans classpath:/mcp/*.jar, launches each as a
+        // subprocess, calls listTools(), and converts the results to ToolDefinitions.
+        // New MCP servers just need their JAR dropped in src/main/resources/mcp/.
+        List<ToolDefinition> external = externalMcpRegistry.allToolDefinitions();
+        log.info("McpTools: {} internal tool(s), {} external tool(s) from ExternalMcpRegistry",
+                internal.size(), external.size());
 
-        if (mcpClientSupport.isAvailable()) {
-            external.add(ToolDefinition.of(
-                "get_weather_forecast",
-                "Use this tool whenever the user asks about the weather, temperature, " +
-                "forecast, or climate conditions for any location. " +
-                "Returns current conditions plus a 3-day forecast including temperature, " +
-                "weather description, humidity, and wind speed. " +
-                "Powered by an external mcpsample subprocess using the wttr.in API.",
-                List.of(new ToolParameter("location",
-                        "City name, address, or landmark to get the weather for. " +
-                        "Examples: \"London\", \"New York\", \"Sydney, Australia\", \"Eiffel Tower\".")),
-                McpTools::isWeatherRequest,
-                (args, key) -> mcpClientSupport.executeAsContent("get_weather_forecast", args)
-            ));
-            log.info("McpTools: weather tool registered via mcpClientSupport");
-        } else {
-            log.info("McpTools: mcpClientSupport unavailable — weather tool not registered");
-        }
-
-        // Combine internal + external into the final immutable list
         List<ToolDefinition> all = new java.util.ArrayList<>(internal);
         all.addAll(external);
         this.tools = java.util.Collections.unmodifiableList(all);
@@ -157,17 +138,6 @@ public class McpTools implements McpToolProvider {
     // ── Static prompt-detection methods ──────────────────────────────────────
     // Passed as method references to ToolDefinition.of() above.
     // Routing/detection concern — kept here rather than in ClusterTools.
-
-    /** True when the prompt asks about weather conditions for a location. */
-    public static boolean isWeatherRequest(String prompt) {
-        if (prompt == null || prompt.isBlank()) return false;
-        String lower = prompt.toLowerCase();
-        return lower.contains("weather")    || lower.contains("forecast")
-            || lower.contains("temperature") || lower.contains("rain")
-            || lower.contains("snow")        || lower.contains("sunny")
-            || lower.contains("cloudy")      || lower.contains("humidity")
-            || lower.contains("wind")        || lower.contains("climate");
-    }
 
     public static boolean isImageRequest(String prompt) {
         if (prompt == null || prompt.isBlank()) return false;
@@ -219,15 +189,47 @@ public class McpTools implements McpToolProvider {
     /**
      * Builds the tool_use input JSON for the given tool name by extracting the
      * relevant content from the natural-language prompt.
+     *
+     * <p>Internal cluster tools use explicit extraction logic (code blocks, file
+     * paths, etc.).  For all other tools — including dynamically discovered external
+     * tools from {@link ExternalMcpRegistry} — the first parameter declared in the
+     * tool's {@link com.lantz.mcp.ToolDefinition} is looked up from {@code provider}
+     * and the prompt is used as its value.  This ensures the correct parameter name
+     * (e.g. {@code "location"} for a weather tool) is used rather than the generic
+     * {@code "input"} fallback, which would cause the downstream MCP server to reject
+     * the call with a missing-parameter error.</p>
+     *
+     * @param mapper   Jackson ObjectMapper for node creation
+     * @param provider the McpToolProvider whose tool definitions are consulted for
+     *                 parameter name lookup when the tool is not an internal cluster tool
+     * @param toolName the MCP tool name to build arguments for
+     * @param prompt   the (already-stripped) user prompt
+     * @return an ObjectNode of tool arguments ready to embed in a tool_use SSE block
      */
-    public static ObjectNode buildToolArguments(ObjectMapper mapper, String toolName, String prompt) {
+    public static ObjectNode buildToolArguments(ObjectMapper mapper,
+                                                 com.lantz.mcp.McpToolProvider provider,
+                                                 String toolName, String prompt) {
         ObjectNode args = mapper.createObjectNode();
         switch (toolName) {
-            case "generate_image"    -> args.put("prompt",      prompt);
-            case "deep_code_review"  -> args.put("code",        extractCodeBlock(prompt));
-            case "review_directory"  -> args.put("path",        extractPath(prompt));
-            case "generate_with_plan"-> args.put("description", prompt);
-            default                  -> args.put("input",       prompt);
+            // ── Internal cluster tools — explicit argument extraction ──────────
+            case "generate_image"     -> args.put("prompt",      prompt);
+            case "deep_code_review"   -> args.put("code",        extractCodeBlock(prompt));
+            case "review_directory"   -> args.put("path",        extractPath(prompt));
+            case "generate_with_plan" -> args.put("description", prompt);
+
+            // ── External / dynamically discovered tools ───────────────────────
+            // Look up the tool's first parameter name from the ToolDefinition so
+            // the correct key (e.g. "location") is used in the arguments object.
+            default -> {
+                String paramName = provider.toolDefinitions().stream()
+                        .filter(t -> t.name().equalsIgnoreCase(toolName))
+                        .findFirst()
+                        .flatMap(td -> td.parameters().isEmpty()
+                                ? java.util.Optional.empty()
+                                : java.util.Optional.of(td.parameters().get(0).name()))
+                        .orElse("input");
+                args.put(paramName, prompt);
+            }
         }
         return args;
     }

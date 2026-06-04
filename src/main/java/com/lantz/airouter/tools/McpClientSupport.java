@@ -4,14 +4,24 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.lantz.mcp.ToolDefinition;
+import com.lantz.mcp.ToolParameter;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.model.chat.request.json.JsonArraySchema;
+import dev.langchain4j.model.chat.request.json.JsonBooleanSchema;
+import dev.langchain4j.model.chat.request.json.JsonEnumSchema;
+import dev.langchain4j.model.chat.request.json.JsonIntegerSchema;
+import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
+import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
+import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
+import dev.langchain4j.model.chat.request.json.JsonStringSchema;
 import dev.langchain4j.mcp.client.DefaultMcpClient;
 import dev.langchain4j.mcp.client.McpClient;
+import dev.langchain4j.mcp.client.transport.McpTransport;
 import dev.langchain4j.mcp.client.transport.stdio.StdioMcpTransport;
-import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -19,184 +29,334 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;  // used by JsonObjectSchema.properties() return type
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
- * Manages a stdio-transport MCP client that talks to the bundled
- * {@code mcpsample} subprocess ({@code src/main/resources/mcp/mcpsample-1.0.0.jar}).
+ * Framework class for connecting to a single external MCP server and exposing
+ * its tools as {@link ToolDefinition} instances.
  *
- * <h2>Pattern</h2>
- * This class demonstrates how to embed and run an external MCP server as a
- * subprocess and call its tools from the router.  The same pattern applies to
- * any stdio-capable MCP server:
- * <ol>
- *   <li>Bundle the server JAR (or binary) in {@code src/main/resources/mcp/}.</li>
- *   <li>Extract it to a temp file at startup so it is runnable from a fat-JAR context.</li>
- *   <li>Build a {@link StdioMcpTransport} pointing at the extracted file.</li>
- *   <li>Build a {@link DefaultMcpClient} using that transport.</li>
- *   <li>Expose an {@link #executeAsContent} method that the router's
- *       {@link McpTools} {@link com.lantz.mcp.ToolDefinition} executors call.</li>
- * </ol>
+ * <p>This class is <strong>not</strong> a Spring bean — it is created and managed
+ * by {@link ExternalMcpRegistry}, which auto-discovers servers and handles lifecycle.</p>
  *
- * <h2>Lifecycle</h2>
- * The subprocess is launched when this bean is constructed and killed when the
- * Spring context closes (via {@link #close()}).  If the JAR cannot be extracted
- * or the subprocess fails to start, {@link #isAvailable()} returns {@code false}
- * and all execute calls return an error content block rather than throwing.
+ * <h2>Transport support</h2>
+ * <ul>
+ *   <li><strong>Stdio (current)</strong> — the server runs as a subprocess, communicating
+ *       over stdin/stdout. Use {@link #forStdio(String, List, Duration)} to create an instance.</li>
+ *   <li><strong>HTTP (future)</strong> — the server is a running HTTP service. Use
+ *       {@link #forHttp(String, String, Duration)} when the server is available over HTTP/SSE.</li>
+ * </ul>
  *
- * <h2>Adding a new external MCP server</h2>
- * <ol>
- *   <li>Drop the server JAR into {@code src/main/resources/mcp/}.</li>
- *   <li>Add a new {@code McpClientSupport}-style bean for it.</li>
- *   <li>Add a {@link com.lantz.mcp.ToolDefinition} to {@link McpTools} that
- *       delegates its executor to the new bean's {@code executeAsContent}.</li>
- * </ol>
+ * <h2>Tool discovery</h2>
+ * {@link #buildToolDefinitions()} calls {@code listTools()} on the connected server and
+ * converts each {@link ToolSpecification} to a {@link ToolDefinition}:
+ * <ul>
+ *   <li>Name and description come directly from the server's tool spec.</li>
+ *   <li>Parameters are extracted from {@code parameters().properties()} (the non-deprecated
+ *       {@link ToolSpecification#parameters()} method returning {@link JsonObjectSchema}).</li>
+ *   <li>The {@code hasTool} predicate is derived automatically from significant words
+ *       in the tool name (e.g. {@code get_weather_forecast} → prompts containing
+ *       "weather" or "forecast" trigger the tool).</li>
+ * </ul>
  */
-@Component
-public class McpClientSupport {
+public class McpClientSupport implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(McpClientSupport.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** Classpath resource path of the bundled MCP server JAR. */
-    private static final String JAR_RESOURCE = "/mcp/mcpsample-1.0.0.jar";
+    /**
+     * Common short words excluded from auto-generated {@code hasTool} predicates.
+     * These occur in many tool names but carry no discriminating intent signal.
+     */
+    private static final Set<String> SKIP_WORDS = Set.of(
+            "get", "set", "list", "fetch", "a", "an", "the", "by",
+            "in", "to", "from", "for", "of", "on", "at", "up");
 
-    private final McpClient client;
-    private final boolean available;
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final String      name;
+    private final McpClient   client;
+    private final boolean     available;
 
-    public McpClientSupport() {
-        McpClient builtClient = null;
-        boolean ok = false;
+    // ── Private constructor — use static factories ────────────────────────────
 
+    private McpClientSupport(String name, McpClient client, boolean available) {
+        this.name      = name;
+        this.client    = client;
+        this.available = available;
+    }
+
+    // ── Static factories ──────────────────────────────────────────────────────
+
+    /**
+     * Creates a support instance backed by a <strong>stdio transport</strong>.
+     *
+     * <p>The {@code command} list is passed directly to {@link StdioMcpTransport}; the
+     * process is started immediately.  A {@code listTools()} call verifies the connection
+     * before the instance is returned.  If anything fails, an instance with
+     * {@link #isAvailable()} returning {@code false} is returned instead of throwing.</p>
+     *
+     * @param name    display name used in log messages (typically derived from the JAR filename)
+     * @param command the command to launch, e.g. {@code ["java", "-jar", "/tmp/server.jar"]}
+     * @param timeout per-tool-call execution timeout
+     * @return a configured {@code McpClientSupport}; never {@code null}
+     */
+    public static McpClientSupport forStdio(String name, List<String> command, Duration timeout) {
         try {
-            Path jarPath = extractJar();
-            log.info("McpClientSupport: extracted mcpsample JAR to {}", jarPath);
-
-            StdioMcpTransport transport = new StdioMcpTransport.Builder()
-                    .command(List.of("java", "-jar", jarPath.toString()))
+            McpTransport transport = new StdioMcpTransport.Builder()
+                    .command(command)
                     .logEvents(false)
                     .build();
 
-            builtClient = new DefaultMcpClient.Builder()
+            McpClient client = new DefaultMcpClient.Builder()
                     .transport(transport)
                     .clientName("ai-router")
                     .clientVersion("1.0.0")
-                    .toolExecutionTimeout(Duration.ofSeconds(90))
+                    .toolExecutionTimeout(timeout)
                     .build();
 
-            // Verify the server responds by listing its tools
-            var tools = builtClient.listTools();
-            log.info("McpClientSupport: connected to mcpsample, tools available: {}",
-                    tools.stream().map(t -> t.name()).toList());
-            ok = true;
+            var tools = client.listTools();
+            log.info("McpClientSupport[{}]: connected via stdio, tools={}",
+                    name, tools.stream().map(ToolSpecification::name).toList());
+
+            return new McpClientSupport(name, client, true);
 
         } catch (Exception e) {
-            log.warn("McpClientSupport: failed to start mcpsample subprocess — " +
-                     "weather tool will be unavailable: {}", e.getMessage());
+            log.warn("McpClientSupport[{}]: stdio connection failed — {}", name, e.getMessage());
+            return new McpClientSupport(name, null, false);
         }
+    }
 
-        this.client = builtClient;
-        this.available = ok;
+    /**
+     * Creates a support instance backed by an <strong>HTTP/SSE transport</strong>.
+     *
+     * <p>Currently a stub — returns an unavailable instance.  Implement using
+     * {@code HttpMcpTransport} from {@code langchain4j-mcp} when the HTTP transport
+     * is needed:</p>
+     * <pre>
+     * HttpMcpTransport transport = new HttpMcpTransport.Builder()
+     *         .sseUrl(baseUrl + "/mcp/sse")
+     *         .postUrl(baseUrl + "/mcp")
+     *         .build();
+     * </pre>
+     *
+     * @param name    display name for log messages
+     * @param baseUrl base URL of the MCP HTTP server, e.g. {@code "http://host:8090"}
+     * @param timeout per-tool-call execution timeout
+     * @return a configured {@code McpClientSupport}; never {@code null}
+     */
+    public static McpClientSupport forHttp(String name, String baseUrl, Duration timeout) {
+        // TODO: implement when HTTP MCP servers are needed.
+        // McpTransport transport = new HttpMcpTransport.Builder()
+        //         .sseUrl(baseUrl + "/mcp/sse")
+        //         .postUrl(baseUrl + "/mcp")
+        //         .build();
+        // ... rest of setup same as forStdio ...
+        log.warn("McpClientSupport[{}]: HTTP transport not yet implemented", name);
+        return new McpClientSupport(name, null, false);
     }
 
     // ── Public API ────────────────────────────────────────────────────────────
 
     /**
-     * Returns {@code true} if the subprocess started successfully and is ready
-     * to handle tool calls.
+     * Returns the display name of this client (typically the JAR filename without extension).
      *
-     * @return {@code true} when the MCP client is operational
+     * @return display name; never {@code null}
      */
-    public boolean isAvailable() {
-        return available;
+    public String name() { return name; }
+
+    /**
+     * Returns {@code true} if the connection to the external server was established
+     * successfully and tool calls can be made.
+     *
+     * @return {@code true} when operational
+     */
+    public boolean isAvailable() { return available; }
+
+    /**
+     * Fetches the tool list from the connected server and converts each
+     * {@link ToolSpecification} to a {@link ToolDefinition}.
+     *
+     * <p>The {@code hasTool} predicate for each tool is auto-generated from
+     * significant words in the tool name.  The executor delegates back to
+     * {@link #executeAsContent(String, JsonNode)}.</p>
+     *
+     * @return list of {@code ToolDefinition} instances; empty if the client is unavailable
+     */
+    public List<ToolDefinition> buildToolDefinitions() {
+        if (!available || client == null) return List.of();
+
+        List<ToolDefinition> result = new ArrayList<>();
+        try {
+            for (ToolSpecification spec : client.listTools()) {
+                result.add(toToolDefinition(spec));
+                log.debug("McpClientSupport[{}]: registered tool '{}'", name, spec.name());
+            }
+        } catch (Exception e) {
+            log.warn("McpClientSupport[{}]: failed to list tools — {}", name, e.getMessage());
+        }
+        return List.copyOf(result);
     }
 
     /**
-     * Calls the named tool on the external MCP server and returns the result
-     * as an MCP content-block array suitable for a {@link com.lantz.mcp.ToolDefinition}
-     * executor.
+     * Executes the named tool on the external server and wraps the result as an
+     * MCP content-block {@link ArrayNode}.
      *
-     * <p>The {@code arguments} {@link JsonNode} is serialised to a JSON string
-     * before being passed to the MCP client.  The text result from the server
-     * is wrapped in a single {@code {"type":"text","text":"..."}} block.</p>
+     * <p>If the client is unavailable, or if the call fails, an error text block is
+     * returned rather than throwing, allowing the router to return a graceful response.</p>
      *
-     * <p>If the client is unavailable, an error content block is returned
-     * instead of throwing so the router can still return a graceful response.</p>
-     *
-     * @param toolName  the MCP tool name, e.g. {@code "get_weather_forecast"}
+     * @param toolName  the MCP tool name to call
      * @param arguments the tool arguments as a {@link JsonNode} object
      * @return MCP content-block array with the tool result or an error message
      */
     public ArrayNode executeAsContent(String toolName, JsonNode arguments) {
         JsonNodeFactory f = JsonNodeFactory.instance;
-
         if (!available || client == null) {
-            return f.arrayNode().add(f.objectNode()
-                    .put("type", "text")
-                    .put("text", "Weather service is unavailable (mcpsample subprocess not running)."));
+            return f.arrayNode().add(f.objectNode().put("type", "text")
+                    .put("text", name + " is unavailable."));
         }
-
         try {
-            String argsJson = mapper.writeValueAsString(arguments);
-            log.info("McpClientSupport: calling tool='{}' args={}", toolName, argsJson);
+            String argsJson = MAPPER.writeValueAsString(arguments);
+            log.info("McpClientSupport[{}]: calling tool='{}' args={}", name, toolName, argsJson);
 
-            ToolExecutionRequest request = ToolExecutionRequest.builder()
+            String result = client.executeTool(ToolExecutionRequest.builder()
                     .id(UUID.randomUUID().toString())
                     .name(toolName)
                     .arguments(argsJson)
-                    .build();
+                    .build());
 
-            String result = client.executeTool(request);
-            log.info("McpClientSupport: tool='{}' returned {} chars", toolName,
-                    result != null ? result.length() : 0);
+            log.info("McpClientSupport[{}]: tool='{}' returned {} chars",
+                    name, toolName, result != null ? result.length() : 0);
 
-            return f.arrayNode().add(f.objectNode()
-                    .put("type", "text")
+            return f.arrayNode().add(f.objectNode().put("type", "text")
                     .put("text", result != null ? result : ""));
 
         } catch (Exception e) {
-            log.error("McpClientSupport: tool '{}' failed: {}", toolName, e.getMessage(), e);
-            return f.arrayNode().add(f.objectNode()
-                    .put("type", "text")
+            log.error("McpClientSupport[{}]: tool '{}' failed: {}", name, toolName, e.getMessage(), e);
+            return f.arrayNode().add(f.objectNode().put("type", "text")
                     .put("text", "Tool execution failed: " + e.getMessage()));
         }
     }
 
-    // ── Lifecycle ─────────────────────────────────────────────────────────────
-
-    /** Closes the MCP client and terminates the subprocess on Spring context shutdown. */
-    @PreDestroy
+    /** Closes the MCP client and terminates the subprocess (if stdio). */
+    @Override
     public void close() {
         if (client != null) {
-            try {
-                client.close();
-                log.info("McpClientSupport: MCP client closed");
-            } catch (Exception e) {
-                log.warn("McpClientSupport: error closing MCP client: {}", e.getMessage());
-            }
+            try { client.close(); log.info("McpClientSupport[{}]: closed", name); }
+            catch (Exception e) { log.warn("McpClientSupport[{}]: error closing — {}", name, e.getMessage()); }
         }
     }
 
-    // ── Private helpers ───────────────────────────────────────────────────────
+    // ── Helpers ───────────────────────────────────────────────────────────────
 
     /**
-     * Extracts the bundled JAR from the classpath to a temp file so it can be
-     * executed as a subprocess.  Necessary because resources inside a fat JAR
-     * cannot be directly passed to {@code java -jar}.
+     * Extracts a JAR resource from the classpath to a temporary file so it can be
+     * launched as a subprocess.  Resources embedded in a fat-JAR cannot be exec'd directly.
      *
-     * @return the path of the extracted temp file
+     * @param resourcePath classpath-relative path, e.g. {@code "/mcp/server.jar"}
+     * @return path of the extracted temp file
      * @throws IOException if the resource is missing or cannot be written
      */
-    private Path extractJar() throws IOException {
-        try (InputStream in = McpClientSupport.class.getResourceAsStream(JAR_RESOURCE)) {
-            if (in == null) {
-                throw new IOException("Resource not found on classpath: " + JAR_RESOURCE);
-            }
-            Path dest = Files.createTempFile("mcpsample-", ".jar");
+    public static Path extractJar(String resourcePath) throws IOException {
+        try (InputStream in = McpClientSupport.class.getResourceAsStream(resourcePath)) {
+            if (in == null) throw new IOException("Classpath resource not found: " + resourcePath);
+            Path dest = Files.createTempFile("mcp-", ".jar");
             dest.toFile().deleteOnExit();
             Files.copy(in, dest, StandardCopyOption.REPLACE_EXISTING);
             return dest;
         }
+    }
+
+    // ── ToolDefinition construction ───────────────────────────────────────────
+
+    private ToolDefinition toToolDefinition(ToolSpecification spec) {
+        List<ToolParameter> params = extractParameters(spec);
+        Predicate<String>   pred   = predicateFromName(spec.name());
+        String              desc   = spec.description() != null ? spec.description() : spec.name();
+        String              toolName = spec.name();
+
+        return ToolDefinition.of(
+                toolName,
+                desc,
+                params,
+                pred,
+                (args, key) -> executeAsContent(toolName, args)
+        );
+    }
+
+    /**
+     * Extracts {@link ToolParameter} instances from a {@link ToolSpecification}.
+     *
+     * <p>Uses {@link ToolSpecification#parameters()} (the non-deprecated replacement for
+     * {@code toolParameters()}) which returns a {@link JsonObjectSchema}.  Each entry in
+     * {@code properties()} is a {@link JsonSchemaElement} subtype; the description is
+     * read via a pattern switch since {@code JsonSchemaElement} itself does not declare
+     * a {@code description()} method.</p>
+     */
+    private static List<ToolParameter> extractParameters(ToolSpecification spec) {
+        JsonObjectSchema schema = spec.parameters();
+        if (schema == null || schema.properties() == null) {
+            return List.of();
+        }
+        List<ToolParameter> result = new ArrayList<>();
+        for (Map.Entry<String, JsonSchemaElement> entry : schema.properties().entrySet()) {
+            String name = entry.getKey();
+            String desc = descriptionOf(entry.getValue());
+            result.add(new ToolParameter(name, desc != null ? desc : ""));
+        }
+        return List.copyOf(result);
+    }
+
+    /**
+     * Extracts the {@code description} from any {@link JsonSchemaElement} subtype.
+     * Every known concrete type exposes {@code description()}, but the interface itself
+     * does not declare the method, so a pattern switch is required.
+     *
+     * @param element a schema element from {@link JsonObjectSchema#properties()}
+     * @return the description string, or {@code null} if the type is unrecognised
+     */
+    private static String descriptionOf(JsonSchemaElement element) {
+        return switch (element) {
+            case JsonStringSchema  s -> s.description();
+            case JsonNumberSchema  s -> s.description();
+            case JsonIntegerSchema s -> s.description();
+            case JsonBooleanSchema s -> s.description();
+            case JsonArraySchema   s -> s.description();
+            case JsonEnumSchema    s -> s.description();
+            case JsonObjectSchema  s -> s.description();
+            default                 -> null;
+        };
+    }
+
+    /**
+     * Derives a {@code hasTool} predicate from significant words in the tool name.
+     *
+     * <p>The tool name is split on {@code _}, common short words are filtered out,
+     * and a predicate is built that returns {@code true} if the prompt contains
+     * any of the remaining words.  For example, {@code get_weather_forecast} produces
+     * a predicate matching prompts that contain "weather" or "forecast".</p>
+     *
+     * <p>If no significant words remain after filtering, the predicate always returns
+     * {@code false} (the tool will only be called via explicit MCP invocation).</p>
+     *
+     * @param toolName the MCP tool name, e.g. {@code "get_weather_forecast"}
+     * @return a prompt-matching predicate; never {@code null}
+     */
+    static Predicate<String> predicateFromName(String toolName) {
+        List<String> keywords = Arrays.stream(toolName.toLowerCase().split("_"))
+                .filter(w -> w.length() > 2 && !SKIP_WORDS.contains(w))
+                .distinct()
+                .toList();
+
+        if (keywords.isEmpty()) return prompt -> false;
+
+        return prompt -> {
+            if (prompt == null || prompt.isBlank()) return false;
+            String lower = prompt.toLowerCase();
+            return keywords.stream().anyMatch(lower::contains);
+        };
     }
 }

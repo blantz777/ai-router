@@ -179,7 +179,10 @@ public class AnthropicController {
 
     private void emitToolUse(String toolName, String prompt, SseEmitter emitter) throws IOException {
         String toolId  = "toolu_" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
-        ObjectNode toolArgs = McpTools.buildToolArguments(mapper, toolName, prompt);
+        // Pass the McpToolProvider so buildToolArguments can look up the tool's actual
+        // parameter names for dynamically discovered external tools (e.g. "location" for
+        // a weather tool rather than the generic "input" fallback).
+        ObjectNode toolArgs = McpTools.buildToolArguments(mapper, dispatch.mcpTools, toolName, prompt);
         String argsJson;
         try { argsJson = mapper.writeValueAsString(toolArgs); } catch (Exception e) { argsJson = "{}"; }
 

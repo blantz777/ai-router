@@ -1,361 +1,236 @@
 # External MCP Integration in ai-router
 
-This document explains how the ai-router integrates external MCP (Model Context Protocol)
-servers as subprocesses, using the bundled weather service as a worked example, and gives
-step-by-step instructions for adding any new external MCP server.
+This document explains how the router integrates external MCP (Model Context Protocol)
+servers as subprocesses, how tools are auto-discovered from those servers, and how to
+add new ones.
 
 ---
 
-## How it works
+## Architecture
 
-### Two-layer tool architecture
-
-The router exposes tools in two complementary ways:
+### Two-layer tool system
 
 ```
-                 ┌─────────────────────────────────────────────┐
-                 │               McpTools                      │
-                 │  implements McpToolProvider                  │
-                 │                                             │
-                 │  ┌─────────────────────────────────────┐   │
-                 │  │  Internal tools (ClusterTools)      │   │
-                 │  │  • generate_image                   │   │
-                 │  │  • deep_code_review                 │   │
-                 │  │  • review_directory                 │   │
-                 │  │  • generate_with_plan               │   │
-                 │  └─────────────────────────────────────┘   │
-                 │                                             │
-                 │  ┌─────────────────────────────────────┐   │
-                 │  │  External tools (McpClientSupport)  │   │
-                 │  │  • get_weather_forecast             │   │
-                 │  │  • ... (your new tools here)        │   │
-                 │  └─────────────────────────────────────┘   │
-                 └─────────────────────────────────────────────┘
+                 ┌──────────────────────────────────────────────┐
+                 │                  McpTools                    │
+                 │          implements McpToolProvider          │
+                 │                                              │
+                 │  ┌──────────────────────────────────────┐   │
+                 │  │  Internal tools (ClusterTools)       │   │
+                 │  │  • generate_image                    │   │
+                 │  │  • deep_code_review                  │   │
+                 │  │  • review_directory                  │   │
+                 │  │  • generate_with_plan                │   │
+                 │  └──────────────────────────────────────┘   │
+                 │                                              │
+                 │  ┌──────────────────────────────────────┐   │
+                 │  │  External tools (ExternalMcpRegistry)│   │
+                 │  │  Auto-discovered from /mcp/*.jar     │   │
+                 │  │  • get_weather_forecast (mcpsample)  │   │
+                 │  │  • ... any JAR you drop in           │   │
+                 │  └──────────────────────────────────────┘   │
+                 └──────────────────────────────────────────────┘
 ```
 
-- **Internal tools** are implemented directly in Java by `ClusterTools`. They call the
-  cluster's Ollama models, walk directories, and generate images.
-- **External tools** run as separate processes (stdio MCP servers). The router launches
-  them as subprocesses and communicates over stdin/stdout using JSON-RPC 2.0.
+**Internal tools** are implemented in `ClusterTools` and call the cluster's own Ollama models,
+generate images, and walk directories.
+
+**External tools** run as separate subprocesses (or future HTTP services). The router
+launches them, discovers their tools automatically, and delegates calls to them.
 
 ---
 
-## How the stdio MCP client works
-
-### Key classes
+## Key classes
 
 | Class | Role |
 |---|---|
-| `McpClientSupport` | Spring `@Component` that manages one external MCP server subprocess |
-| `StdioMcpTransport` | LangChain4j transport that reads/writes JSON-RPC over stdin/stdout |
-| `DefaultMcpClient` | LangChain4j client — wraps the transport, handles initialize/listTools/executeTool |
-| `McpTools` | Combines internal `ToolDefinition` list with external ones from `McpClientSupport` |
+| `McpClientSupport` | Framework class — connects to one MCP server (stdio or HTTP), fetches its tool list, executes calls |
+| `ExternalMcpRegistry` | Spring `@Component` — scans `classpath:/mcp/*.jar` at startup, creates one `McpClientSupport` per JAR, aggregates tools |
+| `McpTools` | Spring `@Component` — combines internal `ToolDefinition` list with `ExternalMcpRegistry.allToolDefinitions()` |
 
-### Lifecycle
+---
+
+## How tool auto-discovery works
+
+### Startup sequence
 
 ```
 Spring startup
   │
-  ├── McpClientSupport() constructor runs
-  │     1. Extract bundled JAR from classpath to temp file
-  │        (resources inside a fat-JAR cannot be exec'd directly)
-  │     2. Build StdioMcpTransport → launch subprocess via java -jar
-  │     3. Build DefaultMcpClient → sends MCP initialize handshake
-  │     4. Call client.listTools() to verify connection
-  │     5. Set available = true  (false if any step fails)
+  ├── ExternalMcpRegistry() constructor
+  │     1. PathMatchingResourcePatternResolver scans classpath:/mcp/*.jar
+  │     2. For each JAR found:
+  │          a. McpClientSupport.extractJar() copies it to a temp file
+  │          b. McpClientSupport.forStdio() launches: java -jar <temp-file>
+  │          c. StdioMcpTransport sends MCP initialize handshake over stdin
+  │          d. DefaultMcpClient.listTools() returns List<ToolSpecification>
+  │          e. Each ToolSpecification → ToolDefinition via buildToolDefinitions()
+  │          f. ToolDefinitions added to the registry's aggregated list
+  │     3. Logs total tools registered
   │
-  ├── McpTools() constructor runs
-  │     • Builds ToolDefinition list from ClusterTools (always present)
-  │     • If mcpClientSupport.isAvailable():
-  │         adds get_weather_forecast ToolDefinition with
-  │         executor = (args, key) -> mcpClientSupport.executeAsContent(...)
+  ├── McpTools(ClusterTools, ExternalMcpRegistry) constructor
+  │     • Internal ToolDefinition list built from ClusterTools
+  │     • externalMcpRegistry.allToolDefinitions() appended
+  │     • Combined list stored as immutable List<ToolDefinition>
   │
-  └── Router ready to serve requests
-         │
-         └── When prompt matches isWeatherRequest():
-               McpTools.findMcpTool() → "get_weather_forecast"
-               AnthropicController emits tool_use SSE block
-               Claude Code calls POST /mcp tools/call
-               McpController.handleToolsCall() → McpTools.dispatchToolCall()
-               → McpClientSupport.executeAsContent()
-               → client.executeTool(ToolExecutionRequest)
-               → StdioMcpTransport writes JSON-RPC to subprocess stdin
-               → subprocess executes, writes result to stdout
-               → result returned as MCP content block
-
-Spring shutdown (@PreDestroy)
-  └── McpClientSupport.close() → client.close() → subprocess terminates
+  └── Router ready — all tools visible in McpToolProvider.getToolInfo()
 ```
 
-### Graceful degradation
+### ToolDefinition construction from ToolSpecification
 
-If the subprocess fails to start (Java not found, JAR missing, port conflict, etc.),
-`McpClientSupport.isAvailable()` returns `false`. The `ToolDefinition` for that service
-is simply not added to `McpTools`, so the router continues operating normally without
-the external tool. No startup failure, no exception propagation.
+`DefaultMcpClient.listTools()` returns LangChain4j `ToolSpecification` objects.
+`McpClientSupport.buildToolDefinitions()` converts each one:
+
+| ToolSpecification field | ToolDefinition field |
+|---|---|
+| `name()` | `name()` |
+| `description()` | `description()` |
+| `toolParameters().properties()` entries | `parameters()` — name from map key, description from `"description"` value |
+| _(derived from name)_ | `hasTool` predicate |
+
+**Predicate derivation**: The tool name is split on `_`, common words (`get`, `set`, `list`,
+`fetch`, `a`, `the`, etc.) are filtered out, and the remaining words become the prompt
+keywords. For example:
+
+```
+get_weather_forecast  →  keywords: ["weather", "forecast"]
+                      →  predicate: prompt.contains("weather") || prompt.contains("forecast")
+
+convert_currency      →  keywords: ["convert", "currency"]
+                      →  predicate: prompt.contains("convert") || prompt.contains("currency")
+```
+
+If no keywords remain after filtering, the predicate returns `false` (tool is only callable
+via explicit MCP, not via the router's chat-path keyword detection).
 
 ---
 
-## The weather example (`mcpsample`)
+## Adding a new external MCP server
 
-### Files involved
+### Step 1 — Build a stdio MCP server JAR
 
-```
-src/main/resources/mcp/
-└── mcpsample-1.0.0.jar          ← bundled mcpsample subprocess JAR
+The server must:
+- Read JSON-RPC 2.0 messages from stdin (newline-delimited)
+- Write JSON-RPC 2.0 responses to stdout
+- Implement `initialize`, `tools/list`, and `tools/call`
 
-src/main/java/com/lantz/airouter/tools/
-├── McpClientSupport.java         ← manages the mcpsample subprocess
-└── McpTools.java                 ← adds get_weather_forecast ToolDefinition
-```
+Use `com.lantz:mcpserver` to build one quickly — see `../mcpsample` for a complete
+Spring Boot example. Any other MCP-compatible process works too.
 
-### `McpClientSupport` (weather server)
+### Step 2 — Drop the JAR into resources
 
-```java
-@Component
-public class McpClientSupport {
-
-    public McpClientSupport() {
-        Path jarPath = extractJar();   // copies /mcp/mcpsample-1.0.0.jar to temp file
-
-        StdioMcpTransport transport = new StdioMcpTransport.Builder()
-                .command(List.of("java", "-jar", jarPath.toString()))
-                .logEvents(false)
-                .build();
-
-        client = new DefaultMcpClient.Builder()
-                .transport(transport)
-                .clientName("ai-router")
-                .toolExecutionTimeout(Duration.ofSeconds(90))
-                .build();
-
-        client.listTools();   // verifies connection; sets available = true
-    }
-
-    public ArrayNode executeAsContent(String toolName, JsonNode arguments) {
-        // serialises arguments to JSON, calls client.executeTool(),
-        // wraps the text result as an MCP content block
-    }
-}
-```
-
-### `ToolDefinition` in `McpTools`
-
-```java
-if (mcpClientSupport.isAvailable()) {
-    external.add(ToolDefinition.of(
-        "get_weather_forecast",
-        "Use this tool whenever the user asks about the weather...",
-        List.of(new ToolParameter("location", "City name or landmark.")),
-        McpTools::isWeatherRequest,         // prompt-detection predicate
-        (args, key) -> mcpClientSupport.executeAsContent("get_weather_forecast", args)
-    ));
-}
-```
-
----
-
-## Adding a new external MCP server — step by step
-
-### Prerequisites
-
-- A working stdio MCP server JAR (see `../mcpsample` for a Spring Boot example, or use any
-  MCP-compatible process that reads stdin / writes stdout).
-- The server must implement the MCP 2024-11-05 Streamable HTTP stdio protocol (newline-delimited
-  JSON-RPC 2.0).
-
-### Step 1 — Bundle the JAR
-
-Copy the server JAR into:
 ```
 src/main/resources/mcp/my-service-1.0.0.jar
 ```
 
-It will be embedded in the fat-JAR and extracted to a temp file at runtime.
+Rebuild the router. The JAR will be embedded in the fat-JAR and automatically extracted
+at runtime.
 
-### Step 2 — Create a support bean
+### Step 3 — That's it
 
-Create `src/main/java/com/lantz/airouter/tools/MyServiceClientSupport.java`:
+Restart the router. `ExternalMcpRegistry` will find the new JAR, launch it, and add its
+tools to `McpTools`. No code changes needed.
 
-```java
-@Component
-public class MyServiceClientSupport {
-
-    private static final Logger log = LoggerFactory.getLogger(MyServiceClientSupport.class);
-    private static final String JAR_RESOURCE = "/mcp/my-service-1.0.0.jar";
-
-    private final McpClient client;
-    private final boolean available;
-
-    public MyServiceClientSupport() {
-        McpClient builtClient = null;
-        boolean ok = false;
-        try {
-            Path jarPath = extractJar();
-
-            StdioMcpTransport transport = new StdioMcpTransport.Builder()
-                    .command(List.of("java", "-jar", jarPath.toString()))
-                    .logEvents(false)
-                    .build();
-
-            builtClient = new DefaultMcpClient.Builder()
-                    .transport(transport)
-                    .clientName("ai-router")
-                    .toolExecutionTimeout(Duration.ofSeconds(30))  // tune for your tool
-                    .build();
-
-            var tools = builtClient.listTools();
-            log.info("MyServiceClientSupport: connected, tools={}", 
-                     tools.stream().map(t -> t.name()).toList());
-            ok = true;
-
-        } catch (Exception e) {
-            log.warn("MyServiceClientSupport: unavailable — {}", e.getMessage());
-        }
-        this.client = builtClient;
-        this.available = ok;
-    }
-
-    public boolean isAvailable() { return available; }
-
-    public ArrayNode executeAsContent(String toolName, JsonNode arguments) {
-        JsonNodeFactory f = JsonNodeFactory.instance;
-        if (!available || client == null) {
-            return f.arrayNode().add(f.objectNode()
-                    .put("type", "text")
-                    .put("text", "Service unavailable."));
-        }
-        try {
-            String result = client.executeTool(
-                    ToolExecutionRequest.builder()
-                            .id(UUID.randomUUID().toString())
-                            .name(toolName)
-                            .arguments(new ObjectMapper().writeValueAsString(arguments))
-                            .build());
-            return f.arrayNode().add(f.objectNode()
-                    .put("type", "text")
-                    .put("text", result != null ? result : ""));
-        } catch (Exception e) {
-            log.error("MyServiceClientSupport: tool '{}' failed: {}", toolName, e.getMessage(), e);
-            return f.arrayNode().add(f.objectNode()
-                    .put("type", "text")
-                    .put("text", "Tool failed: " + e.getMessage()));
-        }
-    }
-
-    @PreDestroy
-    public void close() {
-        if (client != null) try { client.close(); } catch (Exception ignored) {}
-    }
-
-    private Path extractJar() throws IOException {
-        try (InputStream in = getClass().getResourceAsStream(JAR_RESOURCE)) {
-            if (in == null) throw new IOException("Resource not found: " + JAR_RESOURCE);
-            Path dest = Files.createTempFile("my-service-", ".jar");
-            dest.toFile().deleteOnExit();
-            Files.copy(in, dest, StandardCopyOption.REPLACE_EXISTING);
-            return dest;
-        }
-    }
-}
+Verify in the startup logs:
+```
+ExternalMcpRegistry: found 2 MCP JAR(s) to connect
+McpClientSupport[my-service]: connected via stdio, tools=[my_tool_one, my_tool_two]
+ExternalMcpRegistry: [my-service] registered 2 tool(s): [my_tool_one, my_tool_two]
+ExternalMcpRegistry: 3 external tool(s) registered across 2 server(s)
+McpTools: 4 internal tool(s), 3 external tool(s) from ExternalMcpRegistry
 ```
 
-### Step 3 — Add the prompt-detection predicate to `McpTools`
+### Optional: tune the timeout
 
-In `McpTools.java`, add a static method:
+If your tool takes longer than the default 90 seconds to respond, set in
+`application.properties`:
 
-```java
-public static boolean isMyServiceRequest(String prompt) {
-    if (prompt == null || prompt.isBlank()) return false;
-    String lower = prompt.toLowerCase();
-    return lower.contains("your keyword") || lower.contains("another keyword");
-}
+```properties
+# Per-tool-call timeout for all external stdio MCP clients
+mcp.external.tool-timeout-seconds=120
 ```
-
-### Step 4 — Wire the `ToolDefinition` in `McpTools`
-
-Update the `McpTools` constructor to accept and use the new bean:
-
-```java
-public McpTools(ClusterTools clusterTools,
-                McpClientSupport mcpClientSupport,
-                MyServiceClientSupport myServiceClientSupport) {
-
-    // ... existing internal tools ...
-
-    List<ToolDefinition> external = new ArrayList<>();
-
-    // Existing weather tool
-    if (mcpClientSupport.isAvailable()) {
-        external.add(ToolDefinition.of("get_weather_forecast", ...));
-    }
-
-    // New tool from your service
-    if (myServiceClientSupport.isAvailable()) {
-        external.add(ToolDefinition.of(
-            "my_tool_name",
-            "Use this tool when the user asks about X. " +
-            "Returns Y. Powered by my-service.",
-            List.of(new ToolParameter("param_name", "What the parameter means.")),
-            McpTools::isMyServiceRequest,
-            (args, key) -> myServiceClientSupport.executeAsContent("my_tool_name", args)
-        ));
-    }
-
-    List<ToolDefinition> all = new ArrayList<>(internal);
-    all.addAll(external);
-    this.tools = Collections.unmodifiableList(all);
-}
-```
-
-That's all. The `ToolDefinition` auto-appears in:
-- `GET /mcp tools/list` (MCP clients see it)
-- `AnthropicController` keyword routing (Claude Code via chat path)
-- `DispatchService.mcpTools.findMcpTool()` (router's tool dispatch)
 
 ---
 
-## HTTP transport (alternative)
+## Graceful degradation
 
-If the external MCP server is already running as an HTTP service (not a subprocess),
-use `HttpMcpTransport` instead of `StdioMcpTransport`:
+If a JAR fails to start (Java not found, JAR corrupt, process exits immediately),
+`McpClientSupport.isAvailable()` returns `false`, the client's tools are omitted from
+the registry, and the router continues operating without them. No startup failure.
 
-```java
-import dev.langchain4j.mcp.client.transport.http.HttpMcpTransport;
-
-HttpMcpTransport transport = new HttpMcpTransport.Builder()
-        .sseUrl("http://my-service:8090/mcp/sse")    // SSE endpoint
-        .postUrl("http://my-service:8090/mcp")       // POST endpoint
-        .build();
-
-client = new DefaultMcpClient.Builder()
-        .transport(transport)
-        .clientName("ai-router")
-        .build();
+Startup log when a server is unavailable:
 ```
-
-No JAR extraction needed. The `executeAsContent` and `ToolDefinition` wiring remain identical.
+McpClientSupport[my-service]: stdio connection failed — Process exited with code 1
+ExternalMcpRegistry: [my-service] unavailable — tools not registered
+```
 
 ---
 
-## Dependencies
+## HTTP transport (future)
 
-External MCP client support is provided by:
-```groovy
-// build.gradle — already present
-implementation 'dev.langchain4j:langchain4j-mcp'
+`McpClientSupport.forHttp(name, baseUrl, timeout)` is a stub that currently returns an
+unavailable instance. To activate it when you have an HTTP-based MCP server:
+
+1. Uncomment and complete the `forHttp` body in `McpClientSupport.java` using
+   `HttpMcpTransport` from `langchain4j-mcp`:
+
+```java
+public static McpClientSupport forHttp(String name, String baseUrl, Duration timeout) {
+    McpTransport transport = new HttpMcpTransport.Builder()
+            .sseUrl(baseUrl + "/mcp/sse")
+            .postUrl(baseUrl + "/mcp")
+            .build();
+    McpClient client = new DefaultMcpClient.Builder()
+            .transport(transport)
+            .clientName("ai-router")
+            .toolExecutionTimeout(timeout)
+            .build();
+    var tools = client.listTools();
+    // ...rest same as forStdio
+}
 ```
 
-This module is managed by the LangChain4j BOM (`1.0.0-beta1`) so no explicit version needed.
+2. Inject the target URL as a `@Value` and add a call to `forHttp` in
+   `ExternalMcpRegistry` after the stdio loop:
+
+```java
+@Value("${mcp.external.my-service.url:}")
+private String myServiceUrl;
+
+// in discoverStdioClients() or a new discoverHttpClients() method:
+if (!myServiceUrl.isBlank()) {
+    McpClientSupport client = McpClientSupport.forHttp(
+            "my-service", myServiceUrl, Duration.ofSeconds(30));
+    clients.add(client);
+    allTools.addAll(client.buildToolDefinitions());
+}
+```
+
+The `buildToolDefinitions()`, `executeAsContent()`, and `ToolDefinition` wiring work
+identically for HTTP and stdio — only the transport changes.
+
+---
+
+## Source layout
+
+```
+src/main/resources/mcp/
+└── mcpsample-1.0.0.jar              ← bundled weather service subprocess
+
+src/main/java/com/lantz/airouter/tools/
+├── McpClientSupport.java             ← framework: connects, discovers, executes
+├── ExternalMcpRegistry.java          ← Spring bean: scans JARs, aggregates tools
+└── McpTools.java                     ← combines internal + external ToolDefinitions
+```
 
 ---
 
 ## Troubleshooting
 
-| Symptom | Likely cause | Fix |
+| Symptom | Cause | Fix |
 |---|---|---|
-| `McpClientSupport: unavailable` at startup | `java` not on PATH, or JAR not found | Verify `java` is in the environment; check the resource path in `JAR_RESOURCE` |
-| Tool not appearing in `tools/list` | `isAvailable()` returned false | See startup log for the actual exception |
-| Tool returns "Service unavailable" | subprocess died after startup | Check stderr output from the subprocess; increase `toolExecutionTimeout` |
-| Tool times out | subprocess too slow | Increase `toolExecutionTimeout(Duration.ofSeconds(...))` in the builder |
-| `Resource not found: /mcp/xxx.jar` | JAR not in `src/main/resources/mcp/` | Copy the JAR and rebuild |
+| No external tools registered | No JARs in `/mcp/` or all failed | Check startup log; verify JAR is in `src/main/resources/mcp/` |
+| `McpClientSupport[x]: unavailable` | Subprocess failed to start | Check if `java` is on PATH; check JAR is valid |
+| Tool times out | Subprocess too slow | Increase `mcp.external.tool-timeout-seconds` |
+| Tool not triggered by prompt | Predicate keywords don't match | Tool name keywords are derived from the name; check `McpClientSupport.predicateFromName()` |
+| `Resource not found: /mcp/x.jar` | JAR not in resources | Ensure file is in `src/main/resources/mcp/` and rebuild |
