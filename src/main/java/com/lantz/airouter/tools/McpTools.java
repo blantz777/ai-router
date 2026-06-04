@@ -371,8 +371,11 @@ public class McpTools implements McpToolProvider {
 
         // Match "... in <location>" or "... for <location>"
         // Capture up to but not including trailing time qualifiers like "today", "this week"
+        // [\w \t,'-] uses literal space + tab instead of \s to prevent the lazy
+        // quantifier from spanning a newline when buildPromptMessage text and
+        // <command-args> content appear on separate lines in the same prompt.
         java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("(?i)\\b(?:in|for)\\s+([A-Z][\\w\\s,'-]+?)(?:\\s+(?:today|tonight|this\\s+\\w+|tomorrow|next\\s+\\w+))?$")
+                .compile("(?i)\\b(?:in|for)\\s+([A-Z][\\w \\t,'-]+?)(?:\\s+(?:today|tonight|this\\s+\\w+|tomorrow|next\\s+\\w+))?$")
                 .matcher(clean);
         if (m.find()) {
             return m.group(1).replaceAll(",+$", "").strip();

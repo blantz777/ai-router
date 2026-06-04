@@ -324,6 +324,28 @@ public class DispatchService {
     }
 
     /**
+     * Extracts the content of the {@code <command-args>} tag, if present.
+     *
+     * <p>For MCP prompt slash commands the raw user argument (e.g. {@code "Tampa, FL"}
+     * or {@code "the weather tomorrow in Tampa, FL"}) lives in {@code <command-args>}.
+     * Using this directly for argument extraction avoids the problem of the
+     * {@link com.lantz.mcp.McpToolProvider#buildPromptMessage} text appearing as plain
+     * text alongside {@code <command-args>} in the prompt, which confuses location
+     * parsing when the lazy regex spans the newline between them.</p>
+     *
+     * @param rawPrompt the unstripped prompt text
+     * @return the {@code <command-args>} content, or {@code null} if absent or blank
+     */
+    public static String extractSlashCommandArgs(String rawPrompt) {
+        if (rawPrompt == null || rawPrompt.isBlank()) return null;
+        Matcher m = Pattern.compile("(?s)<command-args>(.*?)</command-args>")
+                           .matcher(rawPrompt);
+        if (!m.find()) return null;
+        String content = m.group(1).strip();
+        return content.isEmpty() ? null : content;
+    }
+
+    /**
      * Extracts the bare MCP tool name from a {@code <command-name>} tag, if present.
      *
      * <p>When Claude Code fires a slash command such as
