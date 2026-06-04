@@ -48,6 +48,20 @@ public class AnthropicController {
     private final SessionIdExtractor sessionIdExtractor;
     private final ObjectMapper mapper = new ObjectMapper();
 
+    /**
+     * Tracks recently-emitted tool_use blocks to deduplicate concurrent requests.
+     * Claude Code routinely sends two parallel /v1/messages requests for the same
+     * prompt; both would detect the same tool and emit duplicate tool_use SSE blocks,
+     * causing Claude Code to call /mcp tools/call twice.
+     *
+     * Key: sessionId + ":" + toolName — Value: timestamp of the last emission.
+     * An entry is considered fresh for {@link #TOOL_USE_DEDUP_WINDOW_MS} milliseconds.
+     * Expired entries are evicted lazily on insertion.
+     */
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> recentToolUses =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long TOOL_USE_DEDUP_WINDOW_MS = 30_000; // 30 s
+
     public AnthropicController(DispatchService dispatch,
                                 FormatAdapter adapter,
                                 SessionIdExtractor sessionIdExtractor) {
@@ -84,7 +98,8 @@ public class AnthropicController {
                 String response = dispatch.routeByCategory(category, sid, prompt);
                 return sseEmitter(out -> writeAnthropicSse(response, model, out));
             }
-            return sseEmitter(out -> streamOllamaToAnthropicSse(prompt, model, out));
+            String sid = sid(sessionId);
+            return sseEmitter(out -> streamOllamaToAnthropicSse(prompt, model, sid, out));
         }
 
         return ResponseEntity.ok(adapter.wrapAnthropic(
@@ -94,7 +109,7 @@ public class AnthropicController {
     // ── Anthropic SSE — streaming from Ollama ─────────────────────────────────
 
     private void streamOllamaToAnthropicSse(String prompt, String modelHint,
-                                             SseEmitter emitter) throws Exception {
+                                             String sessionId, SseEmitter emitter) throws Exception {
         String msgId   = msgId();
         String display = display(modelHint);
 
@@ -102,6 +117,23 @@ public class AnthropicController {
         // content blocks have different types and cannot be mixed in one message.
         String matchedTool = dispatch.mcpTools.findMcpTool(prompt);
         if (matchedTool != null) {
+            // ── Duplicate detection ────────────────────────────────────────────
+            // Claude Code sends two parallel /v1/messages requests for the same prompt.
+            // Both would detect the same tool and emit duplicate tool_use blocks, causing
+            // /mcp tools/call to be called twice.  Guard with a per-session dedup window.
+            String dedupKey = sessionId + ":" + matchedTool;
+            long   now      = System.currentTimeMillis();
+            Long   last     = recentToolUses.get(dedupKey);
+            if (last != null && now - last < TOOL_USE_DEDUP_WINDOW_MS) {
+                log.info("AnthropicController: dedup — suppressing duplicate tool_use '{}' for session={}",
+                        matchedTool, sessionId);
+                // Complete the emitter silently; Claude Code ignores the empty second response.
+                return;
+            }
+            recentToolUses.put(dedupKey, now);
+            // Evict stale entries lazily so the map doesn't grow unboundedly
+            recentToolUses.entrySet().removeIf(e -> now - e.getValue() > TOOL_USE_DEDUP_WINDOW_MS);
+
             log.info("AnthropicController: tool='{}' detected, emitting tool_use SSE", matchedTool);
             emitMessageStart(msgId, display, emitter);
             emitToolUse(matchedTool, prompt, emitter);

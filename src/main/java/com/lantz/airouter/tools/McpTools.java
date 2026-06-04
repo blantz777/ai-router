@@ -122,6 +122,16 @@ public class McpTools implements McpToolProvider {
         List<ToolDefinition> all = new java.util.ArrayList<>(internal);
         all.addAll(external);
         this.tools = java.util.Collections.unmodifiableList(all);
+
+        // Evict any stale cache entry for this class so the FIRST call to getToolInfo()
+        // always builds from the just-constructed tool list.  The static TOOL_CATALOG_CACHE
+        // on McpToolProvider persists across Spring bean restarts within the same JVM, so a
+        // cache entry from a previous context (e.g. during test runs or hot-reload) could
+        // return a list that omits external tools discovered by ExternalMcpRegistry.
+        McpToolProvider.TOOL_CATALOG_CACHE.remove(this.getClass());
+        log.info("McpTools: tool catalog ready — {} tool(s): {}",
+                this.tools.size(),
+                this.tools.stream().map(ToolDefinition::name).toList());
     }
 
     @Override
