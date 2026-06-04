@@ -258,15 +258,41 @@ public class DispatchService {
     // ── Static prompt utilities ───────────────────────────────────────────────
 
     /**
-     * Strips Claude Code meta-injection blocks from a prompt:
-     *   <system-reminder>…</system-reminder> — CLAUDE.md, skills, date → removed entirely
-     *   <session>…</session>                 — session wrapper → content extracted
+     * Strips all Claude Code meta-injection blocks from a prompt, leaving only
+     * the actual user text.
+     *
+     * <p>Tag patterns removed:</p>
+     * <ul>
+     *   <li>{@code <system-reminder>…</system-reminder>} — CLAUDE.md, skills, date</li>
+     *   <li>{@code <command-name>…</command-name>} — slash-command name, e.g. {@code /mcp}</li>
+     *   <li>{@code <command-message>…</command-message>} — slash-command description</li>
+     *   <li>{@code <command-args>…</command-args>} — slash-command arguments</li>
+     *   <li>{@code <local-command-stdout>…</local-command-stdout>} — command output</li>
+     *   <li>{@code <local-command-stderr>…</local-command-stderr>} — command stderr</li>
+     *   <li>{@code <session>…</session>} — session context wrapper; the inner text
+     *       IS the user message, so the tags are stripped but the content is kept</li>
+     * </ul>
+     *
+     * <p>If any of these tags are left in the prompt they reach tool argument
+     * builders (e.g. weather location extraction) and produce malformed requests
+     * to downstream services.</p>
      */
     public static String stripSystemReminders(String prompt) {
         if (prompt == null) return "";
-        String cleaned = prompt.replaceAll("(?s)<system-reminder>.*?</system-reminder>", "");
+
+        // Remove blocks whose entire content is meta (not user text)
+        String cleaned = prompt
+                .replaceAll("(?s)<system-reminder>.*?</system-reminder>", "")
+                .replaceAll("(?s)<command-name>.*?</command-name>", "")
+                .replaceAll("(?s)<command-message>.*?</command-message>", "")
+                .replaceAll("(?s)<command-args>.*?</command-args>", "")
+                .replaceAll("(?s)<local-command-stdout>.*?</local-command-stdout>", "")
+                .replaceAll("(?s)<local-command-stderr>.*?</local-command-stderr>", "");
+
+        // <session> wraps the actual user message — extract the content, discard the tags
         Matcher m = Pattern.compile("(?s)<session>(.*?)</session>").matcher(cleaned);
         if (m.find()) cleaned = m.group(1);
+
         return cleaned.replaceAll("[ \\t]+", " ").strip();
     }
 
