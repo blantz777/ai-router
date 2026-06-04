@@ -2,7 +2,11 @@ package com.lantz.airouter.memory;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.memory.chat.TokenWindowChatMemory;
@@ -96,7 +100,17 @@ public class ChatMemoryConfig {
 
         @Override
         public int estimateTokenCountInMessage(ChatMessage message) {
-            return estimateTokenCountInText(message.text());
+            // ChatMessage.text() is deprecated and marked for removal.
+            // Dispatch to each concrete subtype's own non-deprecated text() method.
+            // AiMessage.text() can be null for tool-use-only responses; guard accordingly.
+            String text = switch (message) {
+                case SystemMessage            sm -> sm.text();
+                case UserMessage              um -> um.singleText();
+                case AiMessage               am -> am.text() != null ? am.text() : "";
+                case ToolExecutionResultMessage r -> r.text();
+                default                         -> message.toString();
+            };
+            return estimateTokenCountInText(text);
         }
 
         @Override
