@@ -358,8 +358,11 @@ public class McpTools implements McpToolProvider {
      * </ul>
      */
     private static String extractLocation(String prompt) {
-        // Strip trailing punctuation
-        String clean = prompt.replaceAll("[?!.]+$", "").strip();
+        // Strip trailing punctuation and commas.
+        // Commas are included because slash-command inline argument parsing splits
+        // "Tampa, FL" on the space and passes "Tampa," as the location token —
+        // stripping the trailing comma recovers the city name cleanly.
+        String clean = prompt.replaceAll("[?!.,]+$", "").strip();
 
         // Strip the "Use toolname: " prefix produced by the default buildPromptMessage
         // when a tool is invoked directly via MCP prompt slash command.
@@ -372,7 +375,7 @@ public class McpTools implements McpToolProvider {
                 .compile("(?i)\\b(?:in|for)\\s+([A-Z][\\w\\s,'-]+?)(?:\\s+(?:today|tonight|this\\s+\\w+|tomorrow|next\\s+\\w+))?$")
                 .matcher(clean);
         if (m.find()) {
-            return m.group(1).strip();
+            return m.group(1).replaceAll(",+$", "").strip();
         }
 
         // Fallback: strip common question preambles
