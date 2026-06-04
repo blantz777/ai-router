@@ -139,6 +139,43 @@ public class McpTools implements McpToolProvider {
         return tools;
     }
 
+    /**
+     * Produces the user message injected into the conversation when a prompt slash
+     * command is invoked (e.g. {@code /mcp__private-cluster__generate_image}).
+     *
+     * <p>Each message is crafted to trigger the corresponding {@code is*Request}
+     * detection predicate in {@link #toolDefinitions()} so the router fires the
+     * correct tool automatically:</p>
+     * <ul>
+     *   <li>{@code generate_image}     — "Please generate an image: {prompt}"
+     *       → {@link #isImageRequest} matches ("generate" + "image")</li>
+     *   <li>{@code deep_code_review}   — wraps code in fences
+     *       → {@link #isCodeReviewRequest} matches ("review" + code block)</li>
+     *   <li>{@code generate_with_plan} — "Please generate with a plan: {description}"
+     *       → {@link #isGenerateWithPlanRequest} matches</li>
+     *   <li>{@code review_directory}   — "Please review directory: {path}"
+     *       → {@link #isReviewDirectoryRequest} matches</li>
+     *   <li>External tools (default)   — "Use {toolName}: {value}"; the tool name
+     *       contains the keywords (e.g. "get_weather_forecast" → "weather")</li>
+     * </ul>
+     */
+    @Override
+    public String buildPromptMessage(ToolDefinition tool,
+                                     com.fasterxml.jackson.databind.JsonNode args) {
+        return switch (tool.name()) {
+            case "generate_image" ->
+                    "Please generate an image: " + args.path("prompt").asText();
+            case "deep_code_review" ->
+                    "Please review this code:\n```\n" + args.path("code").asText() + "\n```";
+            case "generate_with_plan" ->
+                    "Please generate with a plan: " + args.path("description").asText();
+            case "review_directory" ->
+                    "Please review directory: " + args.path("path").asText();
+            default ->
+                    McpToolProvider.super.buildPromptMessage(tool, args);
+        };
+    }
+
     @Override
     public String mcpServerName() { return "private-cluster"; }
 
