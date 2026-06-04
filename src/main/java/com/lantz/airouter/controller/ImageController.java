@@ -2,6 +2,7 @@ package com.lantz.airouter.controller;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -11,14 +12,24 @@ import org.springframework.web.bind.annotation.RestController;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Instant;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Serves generated images stored under /tmp/ai-router-images/.
+ * Serves generated images stored under /tmp/ai-router-images/ and automatically
+ * evicts files older than {@code image.eviction-minutes} (default 60 minutes).
  *
  * Images are created by ClusterTools.generateImage() and McpController.generateImage()
  * and saved as PNG files with UUID-based filenames.  This endpoint makes them
  * accessible to any client on the LAN by URL rather than requiring direct
  * filesystem access to the router machine.
+ *
+ * Eviction runs every 10 minutes on a daemon thread — the same cadence as
+ * SessionMemoryStore — keeping /tmp/ai-router-images/ from growing unboundedly.
  *
  * Example: GET http://10.0.1.251:8080/images/generated_abc123.png
  */
@@ -27,6 +38,20 @@ public class ImageController {
 
     private static final Logger log = LoggerFactory.getLogger(ImageController.class);
     private static final Path IMAGE_DIR = Path.of("/tmp/ai-router-images");
+
+    private final long evictionMinutes;
+
+    public ImageController(
+            @Value("${image.eviction-minutes:60}") long evictionMinutes) {
+        this.evictionMinutes = evictionMinutes;
+
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "image-eviction");
+            t.setDaemon(true);
+            return t;
+        });
+        scheduler.scheduleAtFixedRate(this::evictOldImages, 10, 10, TimeUnit.MINUTES);
+    }
 
     @GetMapping("/images/{filename}")
     public ResponseEntity<byte[]> serveImage(@PathVariable String filename) throws IOException {
@@ -54,5 +79,36 @@ public class ImageController {
         return ResponseEntity.ok()
                 .contentType(MediaType.IMAGE_PNG)
                 .body(Files.readAllBytes(imagePath));
+    }
+
+    // ── Eviction ──────────────────────────────────────────────────────────────
+
+    private void evictOldImages() {
+        if (!Files.isDirectory(IMAGE_DIR)) return;
+
+        Instant cutoff = Instant.now().minusSeconds(evictionMinutes * 60);
+        AtomicInteger deleted = new AtomicInteger();
+
+        try (var stream = Files.list(IMAGE_DIR)) {
+            stream.filter(Files::isRegularFile).forEach(file -> {
+                try {
+                    BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class);
+                    if (attrs.lastModifiedTime().toInstant().isBefore(cutoff)) {
+                        Files.delete(file);
+                        deleted.incrementAndGet();
+                        log.debug("Evicted image: {}", file.getFileName());
+                    }
+                } catch (IOException e) {
+                    log.warn("Could not evict image {}: {}", file.getFileName(), e.getMessage());
+                }
+            });
+        } catch (IOException e) {
+            log.warn("Image eviction scan failed: {}", e.getMessage());
+        }
+
+        if (deleted.get() > 0) {
+            log.info("Image eviction: deleted {} file(s) older than {} minutes",
+                    deleted.get(), evictionMinutes);
+        }
     }
 }
