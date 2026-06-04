@@ -48,6 +48,7 @@ dependencies {
     implementation 'dev.langchain4j:langchain4j-qdrant'
     implementation 'com.fasterxml.jackson.core:jackson-databind'
     implementation 'com.lantz:mcpserver:1.2.0'
+    implementation 'dev.langchain4j:langchain4j-mcp'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
 }
 

@@ -42,8 +42,18 @@ public class McpTools implements McpToolProvider {
 
     private final List<ToolDefinition> tools;
 
-    public McpTools(ClusterTools clusterTools) {
-        this.tools = List.of(
+    /**
+     * Constructs McpTools wiring both local cluster tools and external stdio MCP tools.
+     *
+     * @param clusterTools      provides implementations for the cluster's own tools
+     *                          (image generation, code review, directory review, plan+generate)
+     * @param mcpClientSupport  manages the external mcpsample subprocess and its weather tool;
+     *                          the weather ToolDefinition is included only when the subprocess
+     *                          is available — see {@link McpClientSupport#isAvailable()}
+     */
+    public McpTools(ClusterTools clusterTools, McpClientSupport mcpClientSupport) {
+        // ── Internal cluster tools ─────────────────────────────────────────────
+        List<ToolDefinition> internal = List.of(
 
             ToolDefinition.of(
                 "generate_image",
@@ -100,6 +110,37 @@ public class McpTools implements McpToolProvider {
                 McpTools::isGenerateWithPlanRequest,
                 (args, key) -> textContent(clusterTools.generateWithPlan(arg(args, "description"))))
         );
+
+        // ── External stdio MCP tools ───────────────────────────────────────────
+        // Pattern: each external MCP server gets a McpClientSupport bean.
+        // Its tools are added here as ToolDefinitions that delegate execution
+        // to McpClientSupport.executeAsContent().  The tool is omitted when the
+        // subprocess failed to start (e.g. Java not found, JAR missing).
+        List<ToolDefinition> external = new java.util.ArrayList<>();
+
+        if (mcpClientSupport.isAvailable()) {
+            external.add(ToolDefinition.of(
+                "get_weather_forecast",
+                "Use this tool whenever the user asks about the weather, temperature, " +
+                "forecast, or climate conditions for any location. " +
+                "Returns current conditions plus a 3-day forecast including temperature, " +
+                "weather description, humidity, and wind speed. " +
+                "Powered by an external mcpsample subprocess using the wttr.in API.",
+                List.of(new ToolParameter("location",
+                        "City name, address, or landmark to get the weather for. " +
+                        "Examples: \"London\", \"New York\", \"Sydney, Australia\", \"Eiffel Tower\".")),
+                McpTools::isWeatherRequest,
+                (args, key) -> mcpClientSupport.executeAsContent("get_weather_forecast", args)
+            ));
+            log.info("McpTools: weather tool registered via mcpClientSupport");
+        } else {
+            log.info("McpTools: mcpClientSupport unavailable — weather tool not registered");
+        }
+
+        // Combine internal + external into the final immutable list
+        List<ToolDefinition> all = new java.util.ArrayList<>(internal);
+        all.addAll(external);
+        this.tools = java.util.Collections.unmodifiableList(all);
     }
 
     @Override
@@ -116,6 +157,17 @@ public class McpTools implements McpToolProvider {
     // ── Static prompt-detection methods ──────────────────────────────────────
     // Passed as method references to ToolDefinition.of() above.
     // Routing/detection concern — kept here rather than in ClusterTools.
+
+    /** True when the prompt asks about weather conditions for a location. */
+    public static boolean isWeatherRequest(String prompt) {
+        if (prompt == null || prompt.isBlank()) return false;
+        String lower = prompt.toLowerCase();
+        return lower.contains("weather")    || lower.contains("forecast")
+            || lower.contains("temperature") || lower.contains("rain")
+            || lower.contains("snow")        || lower.contains("sunny")
+            || lower.contains("cloudy")      || lower.contains("humidity")
+            || lower.contains("wind")        || lower.contains("climate");
+    }
 
     public static boolean isImageRequest(String prompt) {
         if (prompt == null || prompt.isBlank()) return false;
