@@ -1,0 +1,307 @@
+package com.lantz.airouter.tools;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.agents.*;
+import com.lantz.mcp.McpToolProvider;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Shared routing and streaming logic used by all protocol controllers.
+ *
+ * Responsibilities
+ * ────────────────
+ *   dispatch()               — registry + FastAgent routing
+ *   resolveSpecialistCategory() — registry-only lookup (null → FastAgent)
+ *   routeByCategory()        — delegate to the right agent
+ *   parallelCriticReview()   — run Critic1 + Critic2 concurrently
+ *   ollamaStream()           — proxy Ollama /api/chat as a token stream
+ *   stripSystemReminders()   — clean Claude Code meta-injection from prompts
+ *   extractToolResultText()  — detect tool_result follow-ups from Claude Code
+ */
+@Service
+public class DispatchService {
+
+    private static final Logger log = LoggerFactory.getLogger(DispatchService.class);
+
+    /**
+     * System message for the direct Ollama streaming path (bypasses FastAgent).
+     * Keep in sync with FastAgent.java's @SystemMessage.
+     */
+    static final String FAST_SYSTEM_MESSAGE = """
+            You are a helpful general-purpose assistant. Answer the user's question directly and thoroughly.
+
+            Rules:
+            - Respond with your actual answer only. Never include phrases like "Here's an example of \
+            how you could respond", "Here's how I would answer", or any meta-commentary about your response.
+            - Do not show example responses or hypothetical responses — just give your real answer.
+            - Do not describe what you are about to do; just do it.
+            - Do not mention that you are an AI or a language model unless directly asked.
+            """;
+
+    // ── Fast model ────────────────────────────────────────────────────────────
+    @Value("${langchain4j.ollama.chat-model.base-url}")
+    private String fastModelUrl;
+
+    @Value("${langchain4j.ollama.chat-model.model-name}")
+    private String fastModelName;
+
+    @Value("${langchain4j.ollama.chat-model.timeout:180s}")
+    private String fastModelTimeout;
+
+    // ── Registry ──────────────────────────────────────────────────────────────
+    @Autowired
+    private Map<String, String> modelAliasRegistry;
+
+    @Value("${registry.enabled:true}")
+    private boolean registryEnabled;
+
+    @Value("${registry.log-misses:true}")
+    private boolean registryLogMisses;
+
+    // ── Agents ────────────────────────────────────────────────────────────────
+    private final PlannerAgent  plannerAgent;
+    private final CoderAgent    coderAgent;
+    private final Critic1Agent  critic1Agent;
+    private final Critic2Agent  critic2Agent;
+    private final RagAgent      ragAgent;
+    private final FastAgent     fastAgent;
+    public final McpToolProvider mcpTools;
+
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    public DispatchService(PlannerAgent plannerAgent, CoderAgent coderAgent,
+                           Critic1Agent critic1Agent, Critic2Agent critic2Agent,
+                           RagAgent ragAgent, FastAgent fastAgent,
+                           McpToolProvider mcpTools) {
+        this.plannerAgent = plannerAgent;
+        this.coderAgent   = coderAgent;
+        this.critic1Agent = critic1Agent;
+        this.critic2Agent = critic2Agent;
+        this.ragAgent     = ragAgent;
+        this.fastAgent    = fastAgent;
+        this.mcpTools     = mcpTools;
+    }
+
+    // ── Routing ───────────────────────────────────────────────────────────────
+
+    public String dispatch(String prompt, String modelHint, String sessionId) {
+        final String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
+
+        if (registryEnabled && modelHint != null) {
+            String category = modelAliasRegistry.get(modelHint.toLowerCase());
+            if (category != null && !category.equals("fast")) {
+                log.info("Routing: model='{}' → category='{}' session={}", modelHint, category, sid);
+                return routeByCategory(category, sid, prompt);
+            }
+            if (category == null && registryLogMisses) {
+                log.info("Registry miss for model='{}' — routing to FastAgent session={}", modelHint, sid);
+            }
+        }
+
+        log.info("Routing: → FastAgent ({} @ {}) session={}", fastModelName, fastModelUrl, sid);
+        return fastAgent.chat(sid, prompt);
+    }
+
+    /**
+     * Returns the specialist category for a model hint if the registry maps it to
+     * plan/code/review/rag, or null if the request should go to FastAgent.
+     */
+    public String resolveSpecialistCategory(String modelHint) {
+        if (!registryEnabled || modelHint == null) return null;
+        String category = modelAliasRegistry.get(modelHint.toLowerCase());
+        return (category != null && !category.equals("fast")) ? category : null;
+    }
+
+    public String routeByCategory(String category, String sid, String prompt) {
+        log.info("Dispatch: category='{}' → {} session={}", category, agentLabel(category), sid);
+        long t = System.currentTimeMillis();
+        String result = switch (category) {
+            case "code"   -> coderAgent.code(sid, prompt);
+            case "plan"   -> plannerAgent.plan(sid, prompt);
+            case "review" -> parallelCriticReview(sid, prompt);
+            case "rag"    -> ragAgent.answer(sid, prompt);
+            default       -> fastAgent.chat(sid, prompt);
+        };
+        log.info("Dispatch: category='{}' completed in {}ms session={}",
+                category, System.currentTimeMillis() - t, sid);
+        return result;
+    }
+
+    private String agentLabel(String category) {
+        return switch (category) {
+            case "plan"   -> "PlannerAgent (llama3:70b @ 10.0.1.250:11434)";
+            case "code"   -> "CoderAgent (qwen2.5-coder:32b @ 10.0.1.248:11434)";
+            case "review" -> "Critic1+2 (mistral:7b @ .252 | deepseek-coder:6.7b @ .253)";
+            case "rag"    -> "RagAgent (qwen2.5:7b + Qdrant @ 10.0.0.254:6334)";
+            default       -> "FastAgent (qwen2.5:7b @ 10.0.1.251:11434)";
+        };
+    }
+
+    public String parallelCriticReview(String sessionId, String code) {
+        CompletableFuture<String> c1 = CompletableFuture.supplyAsync(
+                () -> critic1Agent.review(sessionId, code));
+        CompletableFuture<String> c2 = CompletableFuture.supplyAsync(
+                () -> critic2Agent.review(sessionId, code));
+        return """
+                ## Critic 1 — Correctness & Bug Review
+
+                %s
+
+                ---
+
+                ## Critic 2 — Design Quality & Security Review
+
+                %s
+                """.formatted(c1.join(), c2.join());
+    }
+
+    // ── Ollama streaming ──────────────────────────────────────────────────────
+
+    /**
+     * Functional interface for Ollama chunk callbacks.
+     * Declared here so controllers can pass typed lambdas without extra imports.
+     */
+    @FunctionalInterface
+    public interface ChunkHandler {
+        void handle(String text, boolean done) throws IOException;
+    }
+
+    /**
+     * Opens a streaming /api/chat call to Ollama, invokes handler for each token,
+     * and returns the total token count.
+     */
+    public int ollamaStream(String prompt, ChunkHandler handler) throws Exception {
+        ObjectNode sysMsg  = mapper.createObjectNode().put("role","system").put("content", FAST_SYSTEM_MESSAGE);
+        ObjectNode userMsg = mapper.createObjectNode().put("role","user").put("content", prompt);
+        ArrayNode messages = mapper.createArrayNode().add(sysMsg).add(userMsg);
+
+        ObjectNode body = mapper.createObjectNode();
+        body.put("model", fastModelName);
+        body.set("messages", messages);
+        body.put("stream", true);
+        body.putObject("options").put("num_ctx", 8192).put("num_predict", 2048);
+
+        long timeoutSecs = parseTimeoutSecs(fastModelTimeout, 180);
+        log.info("OllamaStream → {} model={} promptLen={}",
+                fastModelUrl, fastModelName, prompt.length());
+        log.debug("OllamaStream prompt:\n{}", prompt);
+        long start = System.currentTimeMillis();
+
+        HttpClient client = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10)).build();
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(fastModelUrl + "/api/chat"))
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(timeoutSecs))
+                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
+                .build();
+
+        HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        if (response.statusCode() != 200)
+            throw new IllegalStateException("Ollama returned HTTP " + response.statusCode());
+
+        int tokenCount = 0;
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.isBlank()) continue;
+                try {
+                    JsonNode chunk = mapper.readTree(line);
+                    boolean done  = chunk.path("done").asBoolean(false);
+                    String  text  = chunk.path("message").path("content").asText("");
+                    if (!done && !text.isEmpty()) tokenCount++;
+                    handler.handle(text, done);
+                } catch (Exception e) {
+                    log.warn("OllamaStream: failed to parse chunk: {}", e.getMessage());
+                }
+            }
+        }
+        log.info("OllamaStream ← {} tokens in {}ms", tokenCount, System.currentTimeMillis() - start);
+        return tokenCount;
+    }
+
+    // ── Accessors used by controllers ─────────────────────────────────────────
+
+    public String getFastModelName() { return fastModelName; }
+
+    /** SseEmitter timeout derived from the fast-model timeout property. */
+    public long getSseTimeoutMs() {
+        return parseTimeoutSecs(fastModelTimeout, 180) * 1000L;
+    }
+
+    public Map<String, String> getModelAliasRegistry() { return modelAliasRegistry; }
+
+    // ── Static prompt utilities ───────────────────────────────────────────────
+
+    /**
+     * Strips Claude Code meta-injection blocks from a prompt:
+     *   <system-reminder>…</system-reminder> — CLAUDE.md, skills, date → removed entirely
+     *   <session>…</session>                 — session wrapper → content extracted
+     */
+    public static String stripSystemReminders(String prompt) {
+        if (prompt == null) return "";
+        String cleaned = prompt.replaceAll("(?s)<system-reminder>.*?</system-reminder>", "");
+        Matcher m = Pattern.compile("(?s)<session>(.*?)</session>").matcher(cleaned);
+        if (m.find()) cleaned = m.group(1);
+        return cleaned.replaceAll("[ \\t]+", " ").strip();
+    }
+
+    /**
+     * If the last user message in the body is a tool_result (Claude Code returning
+     * the MCP tool's output), extracts and returns the text content. Returns null
+     * for a normal user prompt.
+     */
+    public static String extractToolResultText(JsonNode body) {
+        JsonNode messages = body.path("messages");
+        if (!messages.isArray() || messages.isEmpty()) return null;
+        JsonNode lastMsg = messages.get(messages.size() - 1);
+        if (!"user".equals(lastMsg.path("role").asText())) return null;
+        JsonNode content = lastMsg.path("content");
+        if (!content.isArray()) return null;
+        for (JsonNode block : content) {
+            if ("tool_result".equals(block.path("type").asText())) {
+                JsonNode tc = block.path("content");
+                if (tc.isTextual()) return tc.asText();
+                if (tc.isArray()) {
+                    StringBuilder sb = new StringBuilder();
+                    for (JsonNode item : tc)
+                        if ("text".equals(item.path("type").asText())) sb.append(item.path("text").asText());
+                    return sb.toString();
+                }
+            }
+        }
+        return null;
+    }
+
+    public static long parseTimeoutSecs(String value, long fallback) {
+        if (value != null && value.endsWith("s")) {
+            try { return Long.parseLong(value.substring(0, value.length() - 1)); }
+            catch (NumberFormatException ignored) {}
+        }
+        return fallback;
+    }
+}

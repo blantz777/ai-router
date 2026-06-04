@@ -10,6 +10,7 @@ java.sourceCompatibility = JavaVersion.VERSION_21
 
 
 repositories {
+    mavenLocal()    // picks up com.lantz:mcpserver published via ./gradlew publishToMavenLocal
     mavenCentral()
 }
 
@@ -46,6 +47,7 @@ dependencies {
     implementation 'dev.langchain4j:langchain4j-embeddings-all-minilm-l6-v2'
     implementation 'dev.langchain4j:langchain4j-qdrant'
     implementation 'com.fasterxml.jackson.core:jackson-databind'
+    implementation 'com.lantz:mcpserver:1.2.0'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
 }
 

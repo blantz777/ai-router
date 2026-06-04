@@ -1,4 +1,4 @@
-package com.lantz.airouter.router;
+package com.lantz.airouter.controller;
 
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,14 +26,13 @@ public class DashboardStatusController {
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(2);
 
     private static final Map<String, String> ENDPOINTS = Map.of(
-            "exo",       "http://10.0.1.251:52415",
-            "qdrant",    "http://10.0.0.254:6333/healthz",
-            "actuator",  "http://10.0.1.251:8080/actuator/health",
-            "ollama_m4", "http://10.0.1.251:11434/api/tags",
-            "ollama_pro","http://10.0.1.250:11434/api/tags",
+            "qdrant",     "http://10.0.0.254:6333/healthz",
+            "actuator",   "http://10.0.1.251:8080/actuator/health",
+            "ollama_m4",  "http://10.0.1.251:11434/api/tags",
+            "ollama_pro", "http://10.0.1.250:11434/api/tags",
             "ollama_mini","http://10.0.1.248:11434/api/tags",
-            "mini1",     "http://10.0.1.252:11434/api/tags",
-            "mini2",     "http://10.0.1.253:11434/api/tags"
+            "mini1",      "http://10.0.1.252:11434/api/tags",
+            "mini2",      "http://10.0.1.253:11434/api/tags"
     );
 
     private final HttpClient http = HttpClient.newBuilder()

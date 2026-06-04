@@ -56,11 +56,11 @@ public class ClusterConfig {
     // Fast / RAG agent — reads from the same properties the auto-configuration uses,
     // so the explicit fastModel bean and the auto-configured bean point to the same endpoint.
     @Value("${langchain4j.ollama.chat-model.base-url}")
-    private String exoUrl;
+    private String fastUrl;
     @Value("${langchain4j.ollama.chat-model.model-name}")
-    private String exoModel;
+    private String fastModel;
     @Value("${langchain4j.ollama.chat-model.timeout}")
-    private String exoTimeout;
+    private String fastTimeout;
 
     @Value("${qdrant.host}")
     private String qdrantHost;
@@ -140,9 +140,9 @@ public class ClusterConfig {
     @Bean
     public OllamaChatModel fastModel() {
         return OllamaChatModel.builder()
-                .baseUrl(exoUrl)
-                .modelName(exoModel)
-                .timeout(parseDuration(exoTimeout))
+                .baseUrl(fastUrl)
+                .modelName(fastModel)
+                .timeout(parseDuration(fastTimeout))
                 .numCtx(8192)
                 .numPredict(2048)
                 .logRequests(true)

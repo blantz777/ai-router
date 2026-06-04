@@ -1,4 +1,4 @@
-package com.lantz.airouter.router;
+package com.lantz.airouter.controller;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

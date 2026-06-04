@@ -1,4 +1,4 @@
-package com.lantz.airouter.router;
+package com.lantz.airouter.tools;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -137,7 +137,7 @@ public class FormatAdapter {
                 {"qwen2.5-coder:32b",    "2018 Mac Mini — Coder agent"},
                 {"mistral:7b",           "Intel Mini #1 — Critic 1 agent"},
                 {"deepseek-coder:6.7b",  "Intel Mini #2 — Critic 2 agent"},
-                {"llama3.2:8b",          "M4 Mini (Exo) — RAG + Fast agent"},
+                {"llama3.2:8b",          "M4 Mini — RAG + Fast agent"},
                 {"private-cluster",      "Auto-routing across all agents"},
         }) {
             ObjectNode model = mapper.createObjectNode();

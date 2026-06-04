@@ -1,0 +1,232 @@
+package com.lantz.airouter.tools;
+
+import com.lantz.mcp.McpToolProvider;
+import com.lantz.mcp.ToolDefinition;
+import com.lantz.mcp.ToolParameter;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
+import java.util.List;
+
+/**
+ * Implements {@link McpToolProvider} for the private AI cluster.
+ *
+ * The only abstract method is {@link #toolDefinitions()} — a list of
+ * {@link ToolDefinition} instances that each carry name, description,
+ * parameter metadata, prompt-detection logic, and execution logic.
+ * {@link McpToolProvider#findMcpTool}, {@link McpToolProvider#dispatchToolCall},
+ * and {@link McpToolProvider#getToolInfo} are all derived from that list
+ * via default methods on the interface.
+ *
+ * Tool descriptions (previously {@code @Tool}/{@code @P} on ClusterTools) are
+ * now embedded in the {@code ToolDefinition.of()} calls below, making
+ * LangChain4j annotations unnecessary for MCP purposes.
+ *
+ * Implementation note: ClusterTools is still injected for its method bodies
+ * (image HTTP call, agent orchestration, directory walking). Only the
+ * annotation-based metadata has moved here.
+ */
+@Component
+public class McpTools implements McpToolProvider {
+
+    private static final Logger log = LoggerFactory.getLogger(McpTools.class);
+
+    private final List<ToolDefinition> tools;
+
+    public McpTools(ClusterTools clusterTools) {
+        this.tools = List.of(
+
+            ToolDefinition.of(
+                "generate_image",
+                "Use this tool whenever the user asks you to generate, create, draw, paint, " +
+                "produce, or visualise any image, picture, photo, illustration, artwork, or " +
+                "other visual content. " +
+                "This is the ONLY way to actually produce an image — do NOT describe what an " +
+                "image would look like instead of calling this tool. " +
+                "Generates a PNG image using a local AI image model and returns it inline. " +
+                "Takes 15–90 seconds to complete.",
+                List.of(new ToolParameter("prompt",
+                        "A detailed visual description of the image to generate: subject, style, " +
+                        "mood, lighting, colours, and composition. More detail produces better results.")),
+                McpTools::isImageRequest,
+                (args, key) -> generateImageContent(args, clusterTools)),
+
+            ToolDefinition.of(
+                "deep_code_review",
+                "Use this tool whenever the user asks you to review, critique, analyse, or " +
+                "check source code for quality, bugs, or improvements. " +
+                "Passes the code through a Coder agent for improvement suggestions, then " +
+                "through two Critic agents in parallel (Critic 1: correctness and bugs; " +
+                "Critic 2: design quality and security). " +
+                "Returns a structured multi-part report. " +
+                "For reviewing an entire project directory use review_directory instead.",
+                List.of(new ToolParameter("code",
+                        "The complete source code to review — paste the full file or the relevant snippet.")),
+                McpTools::isCodeReviewRequest,
+                (args, key) -> textContent(clusterTools.deepCodeReview(arg(args, "code")))),
+
+            ToolDefinition.of(
+                "review_directory",
+                "Use this tool whenever the user asks you to review, audit, or analyse all " +
+                "the source code in a project directory. " +
+                "Walks the given directory on the router machine, groups .java files by package, " +
+                "and runs the full Coder + dual-Critic review pipeline on each package. " +
+                "Returns one report section per package. Expect several minutes for a typical project.",
+                List.of(new ToolParameter("path",
+                        "Absolute filesystem path to the directory to review. " +
+                        "Must be a path that exists on the router machine.")),
+                McpTools::isReviewDirectoryRequest,
+                (args, key) -> textContent(clusterTools.reviewDirectory(arg(args, "path")))),
+
+            ToolDefinition.of(
+                "generate_with_plan",
+                "Use this tool whenever the user asks you to implement, build, or create a " +
+                "software feature, component, or system. " +
+                "Runs a full multi-agent pipeline: Planner decomposes the requirement into a " +
+                "numbered implementation plan, Coder implements each step, then both Critics " +
+                "review the result in parallel. " +
+                "Returns the plan, the generated code, and both review reports.",
+                List.of(new ToolParameter("description",
+                        "The software feature or task to implement, exactly as the user described it.")),
+                McpTools::isGenerateWithPlanRequest,
+                (args, key) -> textContent(clusterTools.generateWithPlan(arg(args, "description"))))
+        );
+    }
+
+    @Override
+    public List<ToolDefinition> toolDefinitions() {
+        return tools;
+    }
+
+    @Override
+    public String mcpServerName() { return "private-cluster"; }
+
+    @Override
+    public String mcpServerVersion() { return "1.0.0"; }
+
+    // ── Static prompt-detection methods ──────────────────────────────────────
+    // Passed as method references to ToolDefinition.of() above.
+    // Routing/detection concern — kept here rather than in ClusterTools.
+
+    public static boolean isImageRequest(String prompt) {
+        if (prompt == null || prompt.isBlank()) return false;
+        String lower = prompt.toLowerCase();
+        boolean hasVerb = lower.contains("generate") || lower.contains("create")
+                || lower.contains("draw")    || lower.contains("make")
+                || lower.contains("paint")   || lower.contains("render")
+                || lower.contains("produce");
+        boolean hasNoun = lower.contains("image")         || lower.contains("picture")
+                || lower.contains("photo")        || lower.contains("photograph")
+                || lower.contains("illustration") || lower.contains("artwork")
+                || lower.contains("painting")     || lower.contains("drawing")
+                || lower.contains("portrait")     || lower.contains("landscape");
+        return hasVerb && hasNoun;
+    }
+
+    public static boolean isCodeReviewRequest(String prompt) {
+        if (prompt == null || prompt.isBlank()) return false;
+        String lower = prompt.toLowerCase();
+        boolean hasReviewIntent = lower.contains("review") || lower.contains("critique")
+                || lower.contains("check this code") || lower.contains("deep_code_review");
+        boolean hasCode = prompt.contains("```");
+        return hasReviewIntent && hasCode;
+    }
+
+    public static boolean isGenerateWithPlanRequest(String prompt) {
+        if (prompt == null || prompt.isBlank()) return false;
+        String lower = prompt.toLowerCase();
+        return lower.contains("generate_with_plan")
+                || lower.contains("generate with a plan")
+                || lower.contains("implement with a plan")
+                || lower.contains("build with a plan")
+                || lower.contains("create with a plan");
+    }
+
+    public static boolean isReviewDirectoryRequest(String prompt) {
+        if (prompt == null || prompt.isBlank()) return false;
+        String lower = prompt.toLowerCase();
+        boolean hasVerb = lower.contains("review directory") || lower.contains("review folder")
+                || lower.contains("review the directory") || lower.contains("review the project")
+                || lower.contains("review_directory")     || lower.contains("audit")
+                || lower.contains("analyse")              || lower.contains("analyze");
+        boolean hasPath = prompt.matches("(?s).*[/~][\\w./~-]{4,}.*");
+        return hasVerb && hasPath;
+    }
+
+    // ── Router helper ─────────────────────────────────────────────────────────
+
+    /**
+     * Builds the tool_use input JSON for the given tool name by extracting the
+     * relevant content from the natural-language prompt.
+     */
+    public static ObjectNode buildToolArguments(ObjectMapper mapper, String toolName, String prompt) {
+        ObjectNode args = mapper.createObjectNode();
+        switch (toolName) {
+            case "generate_image"    -> args.put("prompt",      prompt);
+            case "deep_code_review"  -> args.put("code",        extractCodeBlock(prompt));
+            case "review_directory"  -> args.put("path",        extractPath(prompt));
+            case "generate_with_plan"-> args.put("description", prompt);
+            default                  -> args.put("input",       prompt);
+        }
+        return args;
+    }
+
+    // ── Private helpers ───────────────────────────────────────────────────────
+
+    private static ArrayNode generateImageContent(JsonNode arguments, ClusterTools clusterTools)
+            throws Exception {
+        String prompt = arg(arguments, "prompt");
+        String result = clusterTools.generateImage(prompt);
+
+        String imageUrl = "";
+        for (String line : result.split("\n"))
+            if (line.startsWith("URL:")) { imageUrl = line.substring(4).strip(); break; }
+
+        JsonNodeFactory f = JsonNodeFactory.instance;
+        ArrayNode content = f.arrayNode();
+        content.add(f.objectNode().put("type", "text").put("text", result));
+
+        if (!imageUrl.isBlank()) {
+            String filename = imageUrl.substring(imageUrl.lastIndexOf('/') + 1);
+            Path imagePath = Path.of("/tmp/ai-router-images").resolve(filename);
+            if (Files.exists(imagePath)) {
+                String base64 = Base64.getEncoder().encodeToString(Files.readAllBytes(imagePath));
+                content.add(f.objectNode()
+                        .put("type", "image").put("data", base64).put("mimeType", "image/png"));
+            }
+        }
+        return content;
+    }
+
+    private static String arg(JsonNode arguments, String name) {
+        String value = arguments.path(name).asText("").strip();
+        if (value.isEmpty()) throw new IllegalArgumentException("'" + name + "' argument is required");
+        return value;
+    }
+
+    private static ArrayNode textContent(String text) {
+        return JsonNodeFactory.instance.arrayNode()
+                .add(JsonNodeFactory.instance.objectNode().put("type", "text").put("text", text));
+    }
+
+    private static String extractCodeBlock(String prompt) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("```(?:\\w+)?\\n?(.*?)```", java.util.regex.Pattern.DOTALL).matcher(prompt);
+        return m.find() ? m.group(1).strip() : prompt;
+    }
+
+    private static String extractPath(String prompt) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("([/~][\\w./~-]{4,})").matcher(prompt);
+        return m.find() ? m.group(1) : prompt;
+    }
+}
