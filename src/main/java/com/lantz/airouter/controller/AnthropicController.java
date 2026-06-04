@@ -102,9 +102,30 @@ public class AnthropicController {
         // sends the result back here as a tool_result message.
         String toolResult = DispatchService.extractToolResultText(body);
         if (toolResult != null) {
-            log.info("AnthropicController: received tool_result");
-            if (stream) return sseEmitter(out -> writeAnthropicSse(toolResult, model, out));
-            return ResponseEntity.ok(adapter.wrapAnthropic(toolResult, model));
+            // Deduplicate tool_results: both parallel requests send the result back.
+            // Suppress the second by checking the tool_use_id.
+            String toolUseId = extractToolUseId(body);
+            if (toolUseId != null) {
+                String resultDedupKey = sessionId + ":result:" + toolUseId;
+                long   now = System.currentTimeMillis();
+                PendingToolUse existing = recentToolUses.get(resultDedupKey);
+                if (existing != null && now - existing.timestamp() < TOOL_USE_DEDUP_WINDOW_MS) {
+                    log.info("AnthropicController: dedup — suppressing duplicate tool_result for id={}", toolUseId);
+                    return sseEmitter(out -> emitEmptyMessage(msgId(), display(model), out));
+                }
+                recentToolUses.put(resultDedupKey, new PendingToolUse(now, toolUseId));
+            }
+
+            // Pass the tool result + original question to qwen2.5:7b for conversational narration.
+            // Real Anthropic Claude does this automatically; we replicate it here so the user
+            // gets a readable response rather than raw tool output.
+            String originalQuestion = extractFirstUserMessage(body);
+            String narrationPrompt  = buildNarrationPrompt(originalQuestion, toolResult);
+            log.info("AnthropicController: received tool_result — narrating via ollamaStream");
+            String sid = sid(sessionId);
+            if (stream) return sseEmitter(out -> streamNarration(narrationPrompt, model, sid, out));
+            return ResponseEntity.ok(adapter.wrapAnthropic(
+                    dispatch.dispatch(narrationPrompt, model, sid), model));
         }
 
         // ── Normal prompt ──────────────────────────────────────────────────────
@@ -229,6 +250,16 @@ public class AnthropicController {
 
     // ── tool_use SSE ──────────────────────────────────────────────────────────
 
+    /** Emits a well-formed but empty Anthropic SSE sequence — used for duplicate suppression. */
+    private void emitEmptyMessage(String msgId, String display, SseEmitter emitter) throws IOException {
+        emitMessageStart(msgId, display, emitter);
+        ObjectNode msgDelta = mapper.createObjectNode().put("type", "message_delta");
+        msgDelta.putObject("delta").put("stop_reason", "end_turn").putNull("stop_sequence");
+        msgDelta.putObject("usage").put("output_tokens", 0);
+        emitSse(emitter, "message_delta", msgDelta);
+        emitSse(emitter, "message_stop", mapper.createObjectNode().put("type", "message_stop"));
+    }
+
     private void emitMessageStart(String msgId, String display, SseEmitter emitter) throws IOException {
         ObjectNode ms = mapper.createObjectNode().put("type", "message_start");
         ObjectNode msg = ms.putObject("message");
@@ -307,5 +338,107 @@ public class AnthropicController {
 
     private static String sid(String sessionId) {
         return (sessionId != null) ? sessionId : UUID.randomUUID().toString();
+    }
+
+    // ── Tool-result narration helpers ─────────────────────────────────────────
+
+    /**
+     * Streams the tool-result narration through qwen2.5:7b without triggering
+     * tool detection.  The prompt already contains the structured data; we just
+     * want the model to turn it into a conversational response.
+     */
+    private void streamNarration(String narrationPrompt, String modelHint,
+                                  String sessionId, SseEmitter emitter) throws Exception {
+        String msgId   = msgId();
+        String display = display(modelHint);
+
+        emitMessageStart(msgId, display, emitter);
+
+        ObjectNode blockStart = mapper.createObjectNode()
+                .put("type", "content_block_start").put("index", 0);
+        blockStart.putObject("content_block").put("type", "text").put("text", "");
+        emitSse(emitter, "content_block_start", blockStart);
+        emitSse(emitter, "ping", mapper.createObjectNode().put("type", "ping"));
+
+        int outputTokens = dispatch.ollamaStream(narrationPrompt, (text, done) -> {
+            if (!done && !text.isEmpty()) {
+                ObjectNode delta = mapper.createObjectNode()
+                        .put("type", "content_block_delta").put("index", 0);
+                delta.putObject("delta").put("type", "text_delta").put("text", text);
+                emitSse(emitter, "content_block_delta", delta);
+            }
+        });
+
+        emitSse(emitter, "content_block_stop",
+                mapper.createObjectNode().put("type", "content_block_stop").put("index", 0));
+        ObjectNode msgDelta = mapper.createObjectNode().put("type", "message_delta");
+        msgDelta.putObject("delta").put("stop_reason", "end_turn").putNull("stop_sequence");
+        msgDelta.putObject("usage").put("output_tokens", outputTokens);
+        emitSse(emitter, "message_delta", msgDelta);
+        emitSse(emitter, "message_stop", mapper.createObjectNode().put("type", "message_stop"));
+    }
+
+    /**
+     * Builds a narration prompt that asks qwen2.5:7b to summarise tool output
+     * conversationally. The structured data from the tool is embedded verbatim so
+     * the model can reference all the details without calling the tool again.
+     */
+    private static String buildNarrationPrompt(String originalQuestion, String toolResult) {
+        String questionLine = (originalQuestion != null && !originalQuestion.isBlank())
+                ? "The user asked: " + originalQuestion + "\n\n"
+                : "";
+        return questionLine
+                + "The following information was retrieved:\n\n"
+                + toolResult
+                + "\n\nPlease provide a concise, conversational response based on this data.";
+    }
+
+    /**
+     * Extracts the {@code tool_use_id} from the most recent tool_result block so
+     * duplicate tool_result submissions (from Claude Code's parallel requests) can
+     * be detected and suppressed.
+     */
+    private static String extractToolUseId(JsonNode body) {
+        JsonNode messages = body.path("messages");
+        if (!messages.isArray() || messages.isEmpty()) return null;
+        JsonNode lastMsg = messages.get(messages.size() - 1);
+        JsonNode content = lastMsg.path("content");
+        if (!content.isArray()) return null;
+        for (JsonNode block : content) {
+            if ("tool_result".equals(block.path("type").asText())) {
+                String id = block.path("tool_use_id").asText("");
+                return id.isBlank() ? null : id;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Extracts the first user message text from the conversation history so the
+     * narration prompt can reference what the user originally asked.
+     */
+    private static String extractFirstUserMessage(JsonNode body) {
+        JsonNode messages = body.path("messages");
+        if (!messages.isArray()) return null;
+        for (JsonNode msg : messages) {
+            if (!"user".equals(msg.path("role").asText())) continue;
+            JsonNode content = msg.path("content");
+            // Simple string content
+            if (content.isTextual()) return content.asText();
+            // Array of content blocks — find the first text block
+            if (content.isArray()) {
+                for (JsonNode block : content) {
+                    if ("text".equals(block.path("type").asText())) {
+                        String t = block.path("text").asText("");
+                        // Skip blocks that are themselves tool results
+                        if (!t.isBlank() && !block.has("tool_use_id")) {
+                            String stripped = DispatchService.stripSystemReminders(t);
+                            if (!stripped.isBlank()) return stripped;
+                        }
+                    }
+                }
+            }
+        }
+        return null;
     }
 }
