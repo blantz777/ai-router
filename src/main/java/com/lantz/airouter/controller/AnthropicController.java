@@ -459,9 +459,17 @@ public class AnthropicController {
             JsonNode msg = messages.get(i);
             if (!"user".equals(msg.path("role").asText())) continue;
             JsonNode content = msg.path("content");
-            // Simple string content — always a real question
+            // Simple string content — always a real question.
+            // For MCP prompt slash commands the raw text contains both the
+            // buildPromptMessage text (e.g. "Weather forecast for Tampa, FL")
+            // and <command-args> (e.g. "Tampa, FL"). Prefer <command-args>
+            // when present — it is the actual user input and makes a cleaner
+            // narration question than the combined multi-line string.
             if (content.isTextual()) {
-                String stripped = DispatchService.stripSystemReminders(content.asText());
+                String raw     = content.asText();
+                String cmdArgs = DispatchService.extractSlashCommandArgs(raw);
+                if (cmdArgs != null) return cmdArgs;
+                String stripped = DispatchService.stripSystemReminders(raw);
                 if (!stripped.isBlank()) return stripped;
             }
             // Array of content blocks — skip messages whose blocks are all tool_result
@@ -475,11 +483,15 @@ public class AnthropicController {
                     }
                 }
                 if (allToolResults) continue;
-                // Extract text from the non-tool_result blocks
+                // Extract text from the non-tool_result blocks.
+                // Prefer <command-args> content (clean user input) over the full
+                // stripped text which may include buildPromptMessage boilerplate.
                 for (JsonNode block : content) {
                     if ("text".equals(block.path("type").asText())) {
                         String t = block.path("text").asText("");
                         if (!t.isBlank()) {
+                            String cmdArgs = DispatchService.extractSlashCommandArgs(t);
+                            if (cmdArgs != null) return cmdArgs;
                             String stripped = DispatchService.stripSystemReminders(t);
                             if (!stripped.isBlank()) return stripped;
                         }
