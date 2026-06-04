@@ -113,6 +113,8 @@ public class ClusterTools {
     private String fastModelUrl;
     @Value("${langchain4j.ollama.chat-model.model-name}")
     private String fastModelName;
+    @Value("${cluster.image.enhance-prompt:true}")
+    private boolean enhancePrompt;
 
     /**
      * System prompt for the Subject-Context-Style image prompt enhancement.
@@ -192,13 +194,20 @@ public class ClusterTools {
         java.util.concurrent.CompletableFuture<String> future = new java.util.concurrent.CompletableFuture<>();
         inProgressImages.put(key, future);
 
-        // Enhance the prompt with the Subject-Context-Style framework before
-        // sending to Flux.  Falls through to the original on any failure.
-        log.info("ClusterTools.generateImage: enhancing prompt — original='{}'", prompt);
-        String enhancedPrompt = enhanceImagePrompt(prompt);
-        log.info("ClusterTools.generateImage: enhanced prompt — result='{}'", enhancedPrompt);
-        log.info("ClusterTools.generateImage: sending to model='{}' ({})",
-                imageModel, enhancedPrompt.equals(prompt) ? "unchanged" : "enhanced");
+        // Optionally enhance the prompt with the Subject-Context-Style framework.
+        // Controlled by cluster.image.enhance-prompt (default: true).
+        String enhancedPrompt;
+        if (enhancePrompt) {
+            log.info("ClusterTools.generateImage: enhancing prompt — original='{}'", prompt);
+            enhancedPrompt = enhanceImagePrompt(prompt);
+            log.info("ClusterTools.generateImage: enhanced prompt — result='{}'", enhancedPrompt);
+            log.info("ClusterTools.generateImage: sending to model='{}' ({})",
+                    imageModel, enhancedPrompt.equals(prompt) ? "unchanged" : "enhanced");
+        } else {
+            log.info("ClusterTools.generateImage: model='{}' prompt='{}' (enhancement disabled)",
+                    imageModel, prompt);
+            enhancedPrompt = prompt;
+        }
 
         ObjectNode requestBody = mapper.createObjectNode();
         requestBody.put("model",  imageModel);

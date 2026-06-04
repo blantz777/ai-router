@@ -128,10 +128,36 @@ Tool definitions live in `McpTools` constructor, each created via `ToolDefinitio
 
 | Tool | Input | Pipeline |
 |------|-------|----------|
-| `generate_image` | `prompt` | Ollama `/api/generate` → saves PNG → returns URL + inline base64 |
+| `generate_image` | `prompt` | SCS enhancement → Ollama `/api/generate` → saves PNG → returns URL + inline base64 |
 | `deep_code_review` | `code` | Coder suggestions → Critic 1 + 2 in parallel |
 | `generate_with_plan` | `description` | Planner → Coder → Critic 1 + 2 in parallel |
 | `review_directory` | `path` | Walks directory, chunks by package, full pipeline per chunk |
+
+### Image prompt enhancement
+
+Before sending to the image model, `ClusterTools.generateImage()` calls qwen2.5:7b with a
+Subject-Context-Style (SCS) system prompt to enrich the bare user description into a detailed
+single-paragraph prompt covering subject, context, and style. Adds 1–3 s; negligible against
+Flux’s 60–90 s generation time.
+
+Controlled by `application.properties`:
+```properties
+# true  — enrich prompt via qwen2.5:7b before sending to Flux (default)
+# false — send the raw user prompt directly (useful for A/B testing or pre-detailed prompts)
+cluster.image.enhance-prompt=true
+```
+
+Override at runtime without rebuilding:
+```bash
+./run.sh --cluster.image.enhance-prompt=false
+```
+
+The log shows before/after on every generation:
+```
+INFO  ClusterTools.generateImage: enhancing prompt — original='a sunset over the ocean'
+INFO  ClusterTools.generateImage: enhanced prompt  — result='A blazing sun descends toward...'
+INFO  ClusterTools.generateImage: sending to model='x/flux2-klein:4b' (enhanced)
+```
 
 ### Image serving
 

@@ -261,16 +261,16 @@ public class DispatchService {
      * Strips all Claude Code meta-injection blocks from a prompt, leaving only
      * the actual user text.
      *
-     * <p>Tag patterns removed:</p>
+     * <p>Tag patterns and their handling:</p>
      * <ul>
-     *   <li>{@code <system-reminder>…</system-reminder>} — CLAUDE.md, skills, date</li>
-     *   <li>{@code <command-name>…</command-name>} — slash-command name, e.g. {@code /mcp}</li>
-     *   <li>{@code <command-message>…</command-message>} — slash-command description</li>
-     *   <li>{@code <command-args>…</command-args>} — slash-command arguments</li>
-     *   <li>{@code <local-command-stdout>…</local-command-stdout>} — command output</li>
-     *   <li>{@code <local-command-stderr>…</local-command-stderr>} — command stderr</li>
-     *   <li>{@code <session>…</session>} — session context wrapper; the inner text
-     *       IS the user message, so the tags are stripped but the content is kept</li>
+     *   <li>{@code <system-reminder>…</system-reminder>} — removed entirely (CLAUDE.md, skills, date)</li>
+     *   <li>{@code <command-name>…</command-name>} — removed entirely (tool identifier, not user text)</li>
+     *   <li>{@code <command-message>…</command-message>} — removed entirely (tool description)</li>
+     *   <li>{@code <command-args>…</command-args>} — <strong>tags stripped, content kept</strong>:
+     *       the content IS the user's input to the slash command and must not be discarded</li>
+     *   <li>{@code <local-command-stdout>…</local-command-stdout>} — removed entirely</li>
+     *   <li>{@code <local-command-stderr>…</local-command-stderr>} — removed entirely</li>
+     *   <li>{@code <session>…</session>} — tags stripped, content kept (same as command-args)</li>
      * </ul>
      *
      * <p>If any of these tags are left in the prompt they reach tool argument
@@ -285,15 +285,38 @@ public class DispatchService {
                 .replaceAll("(?s)<system-reminder>.*?</system-reminder>", "")
                 .replaceAll("(?s)<command-name>.*?</command-name>", "")
                 .replaceAll("(?s)<command-message>.*?</command-message>", "")
-                .replaceAll("(?s)<command-args>.*?</command-args>", "")
                 .replaceAll("(?s)<local-command-stdout>.*?</local-command-stdout>", "")
                 .replaceAll("(?s)<local-command-stderr>.*?</local-command-stderr>", "");
 
-        // <session> wraps the actual user message — extract the content, discard the tags
-        Matcher m = Pattern.compile("(?s)<session>(.*?)</session>").matcher(cleaned);
-        if (m.find()) cleaned = m.group(1);
+        // <command-args> and <session> wrap real user text — strip the tags, keep the content
+        Matcher cmdArgs = Pattern.compile("(?s)<command-args>(.*?)</command-args>").matcher(cleaned);
+        if (cmdArgs.find()) cleaned = cmdArgs.replaceAll("$1");
+
+        Matcher session = Pattern.compile("(?s)<session>(.*?)</session>").matcher(cleaned);
+        if (session.find()) cleaned = session.group(1);
 
         return cleaned.replaceAll("[ \\t]+", " ").strip();
+    }
+
+    /**
+     * Extracts the bare MCP tool name from a {@code <command-name>} tag, if present.
+     *
+     * <p>When Claude Code fires a slash command such as
+     * {@code /mcp__private-cluster__generate_image}, it injects the full qualified
+     * name into the message as
+     * {@code <command-name>mcp__server__toolName</command-name>}.  This method
+     * extracts the bare tool name (e.g. {@code generate_image}) so the router can
+     * skip keyword detection and directly invoke the right tool.</p>
+     *
+     * @param rawPrompt the unstripped prompt text (before {@link #stripSystemReminders})
+     * @return the bare tool name (e.g. {@code "generate_image"}), or {@code null} if
+     *         the message is not an MCP slash command invocation
+     */
+    public static String extractSlashCommandTool(String rawPrompt) {
+        if (rawPrompt == null || rawPrompt.isBlank()) return null;
+        Matcher m = Pattern.compile("<command-name>mcp__[^_]+__([^<]+)</command-name>")
+                           .matcher(rawPrompt);
+        return m.find() ? m.group(1).strip() : null;
     }
 
     /**

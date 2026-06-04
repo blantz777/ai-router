@@ -116,9 +116,13 @@ public class AnthropicController {
         }
 
         // ── Normal prompt ──────────────────────────────────────────────────────
-        String prompt   = DispatchService.stripSystemReminders(
-                adapter.extractPrompt(body, FormatAdapter.Format.ANTHROPIC));
-        String category = dispatch.resolveSpecialistCategory(model);
+        // Extract the raw prompt before stripping so we can detect slash-command
+        // tool invocations whose tool name lives in <command-name> (stripped away)
+        // while the actual user input lives in <command-args> (content preserved).
+        String rawPrompt    = adapter.extractPrompt(body, FormatAdapter.Format.ANTHROPIC);
+        String slashTool    = DispatchService.extractSlashCommandTool(rawPrompt);
+        String prompt       = DispatchService.stripSystemReminders(rawPrompt);
+        String category     = dispatch.resolveSpecialistCategory(model);
 
         if (stream) {
             if (category != null) {
@@ -127,7 +131,7 @@ public class AnthropicController {
                 return sseEmitter(out -> writeAnthropicSse(response, model, out));
             }
             String sid = sid(sessionId);
-            return sseEmitter(out -> streamOllamaToAnthropicSse(prompt, model, sid, out));
+            return sseEmitter(out -> streamOllamaToAnthropicSse(prompt, slashTool, model, sid, out));
         }
 
         return ResponseEntity.ok(adapter.wrapAnthropic(
@@ -136,14 +140,24 @@ public class AnthropicController {
 
     // ── Anthropic SSE — streaming from Ollama ─────────────────────────────────
 
-    private void streamOllamaToAnthropicSse(String prompt, String modelHint,
+    /**
+     * @param slashTool bare tool name extracted from a {@code <command-name>} tag before
+     *                  stripping (e.g. {@code "generate_image"}), or {@code null} for a
+     *                  normal natural-language prompt.  When non-null, tool detection via
+     *                  keyword matching is bypassed and this tool is used directly — needed
+     *                  because the stripped {@code <command-args>} content (e.g.
+     *                  {@code "a full moon at dusk"}) rarely contains detection keywords.
+     */
+    private void streamOllamaToAnthropicSse(String prompt, String slashTool, String modelHint,
                                              String sessionId, SseEmitter emitter) throws Exception {
         String msgId   = msgId();
         String display = display(modelHint);
 
         // Check for MCP tool BEFORE emitting any SSE events — tool_use and text
         // content blocks have different types and cannot be mixed in one message.
-        String matchedTool = dispatch.mcpTools.findMcpTool(prompt);
+        // Slash commands supply the tool name explicitly; natural-language prompts
+        // use keyword detection.
+        String matchedTool = (slashTool != null) ? slashTool : dispatch.mcpTools.findMcpTool(prompt);
         if (matchedTool != null) {
             // ── Duplicate detection ────────────────────────────────────────────
             // Claude Code sends two parallel /v1/messages requests for the same prompt.
