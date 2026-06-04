@@ -50,15 +50,22 @@ public class AnthropicController {
 
     /**
      * Tracks recently-emitted tool_use blocks to deduplicate concurrent requests.
-     * Claude Code routinely sends two parallel /v1/messages requests for the same
-     * prompt; both would detect the same tool and emit duplicate tool_use SSE blocks,
-     * causing Claude Code to call /mcp tools/call twice.
      *
-     * Key: sessionId + ":" + toolName — Value: timestamp of the last emission.
-     * An entry is considered fresh for {@link #TOOL_USE_DEDUP_WINDOW_MS} milliseconds.
-     * Expired entries are evicted lazily on insertion.
+     * <p>Claude Code routinely sends two parallel /v1/messages requests for the same
+     * prompt. The correct behaviour mirrors the real Anthropic API: both requests must
+     * return the <em>same</em> {@code tool_use} block with the <em>same</em>
+     * {@code tool_id}. Claude Code then deduplicates tool calls by {@code tool_id} and
+     * only calls the MCP server once. If the duplicate returns a different
+     * {@code stop_reason} (e.g. {@code end_turn}) the duplicate response wins and the
+     * tool is never invoked.</p>
+     *
+     * <p>Key: {@code sessionId + ":" + toolName}.<br>
+     * Value: a {@link PendingToolUse} carrying the timestamp and the {@code tool_id}
+     * that was emitted to the first request. Expired entries (older than
+     * {@link #TOOL_USE_DEDUP_WINDOW_MS}) are evicted lazily.</p>
      */
-    private final java.util.concurrent.ConcurrentHashMap<String, Long> recentToolUses =
+    private record PendingToolUse(long timestamp, String toolId) {}
+    private final java.util.concurrent.ConcurrentHashMap<String, PendingToolUse> recentToolUses =
             new java.util.concurrent.ConcurrentHashMap<>();
     private static final long TOOL_USE_DEDUP_WINDOW_MS = 30_000; // 30 s
 
@@ -119,30 +126,33 @@ public class AnthropicController {
         if (matchedTool != null) {
             // ── Duplicate detection ────────────────────────────────────────────
             // Claude Code sends two parallel /v1/messages requests for the same prompt.
-            // Both would detect the same tool and emit duplicate tool_use blocks, causing
-            // /mcp tools/call to be called twice.  Guard with a per-session dedup window.
-            String dedupKey = sessionId + ":" + matchedTool;
-            long   now      = System.currentTimeMillis();
-            Long   last     = recentToolUses.get(dedupKey);
-            if (last != null && now - last < TOOL_USE_DEDUP_WINDOW_MS) {
-                log.info("AnthropicController: dedup — suppressing duplicate tool_use '{}' for session={}",
-                        matchedTool, sessionId);
-                // Emit a complete but content-free Anthropic SSE sequence rather than
-                // closing the stream abruptly.  An abrupt close leaves Claude Code unable
-                // to determine which of its two parallel responses is authoritative, causing
-                // it to fall back to generating its own text answer.  A proper empty message
-                // (stop_reason: end_turn, zero output tokens) is a clean "nothing to add"
-                // signal that Claude Code discards without generating a fallback response.
-                emitEmptyMessage(msgId, display, emitter);
-                return;
-            }
-            recentToolUses.put(dedupKey, now);
-            // Evict stale entries lazily so the map doesn't grow unboundedly
-            recentToolUses.entrySet().removeIf(e -> now - e.getValue() > TOOL_USE_DEDUP_WINDOW_MS);
+            // The correct response mirrors real Anthropic: BOTH requests must return the
+            // SAME tool_use block with the SAME tool_id.  Claude Code deduplicates tool
+            // calls by tool_id and only calls /mcp once.  Returning a different
+            // stop_reason (e.g. end_turn) on the duplicate causes Claude Code to treat
+            // the duplicate as authoritative and suppress the first tool_use entirely.
+            String         dedupKey = sessionId + ":" + matchedTool;
+            long           now      = System.currentTimeMillis();
+            PendingToolUse pending  = recentToolUses.get(dedupKey);
 
-            log.info("AnthropicController: tool='{}' detected, emitting tool_use SSE", matchedTool);
+            String toolId; // the tool_id that appears in the tool_use block
+            if (pending != null && now - pending.timestamp() < TOOL_USE_DEDUP_WINDOW_MS) {
+                // Duplicate: replay the same tool_use block with the same tool_id
+                // so Claude Code can deduplicate and fire the MCP call exactly once.
+                toolId = pending.toolId();
+                log.info("AnthropicController: dedup — replaying tool_use '{}' id={} for session={}",
+                        matchedTool, toolId, sessionId);
+            } else {
+                // First occurrence: generate a new tool_id and register it
+                toolId = "toolu_" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
+                recentToolUses.put(dedupKey, new PendingToolUse(now, toolId));
+                // Evict stale entries lazily
+                recentToolUses.entrySet().removeIf(e -> now - e.getValue().timestamp() > TOOL_USE_DEDUP_WINDOW_MS);
+            }
+
+            log.info("AnthropicController: tool='{}' id={} emitting tool_use SSE", matchedTool, toolId);
             emitMessageStart(msgId, display, emitter);
-            emitToolUse(matchedTool, prompt, emitter);
+            emitToolUse(toolId, matchedTool, prompt, emitter);
             return;
         }
 
@@ -206,25 +216,6 @@ public class AnthropicController {
 
     // ── tool_use SSE ──────────────────────────────────────────────────────────
 
-    /**
-     * Emits a complete, well-formed Anthropic SSE sequence with no content — used for
-     * suppressed duplicate requests.  The sequence is:
-     * {@code message_start → message_delta(stop_reason=end_turn) → message_stop}
-     *
-     * <p>Claude Code treats this as "the model completed with nothing to say" and
-     * discards the response, relying on the first (non-suppressed) request instead.
-     * An abruptly-closed empty stream causes Claude Code to generate its own fallback
-     * text answer, which is why a proper completion is necessary.</p>
-     */
-    private void emitEmptyMessage(String msgId, String display, SseEmitter emitter) throws IOException {
-        emitMessageStart(msgId, display, emitter);
-        ObjectNode msgDelta = mapper.createObjectNode().put("type", "message_delta");
-        msgDelta.putObject("delta").put("stop_reason", "end_turn").putNull("stop_sequence");
-        msgDelta.putObject("usage").put("output_tokens", 0);
-        emitSse(emitter, "message_delta", msgDelta);
-        emitSse(emitter, "message_stop", mapper.createObjectNode().put("type", "message_stop"));
-    }
-
     private void emitMessageStart(String msgId, String display, SseEmitter emitter) throws IOException {
         ObjectNode ms = mapper.createObjectNode().put("type", "message_start");
         ObjectNode msg = ms.putObject("message");
@@ -234,8 +225,8 @@ public class AnthropicController {
         emitSse(emitter, "message_start", ms);
     }
 
-    private void emitToolUse(String toolName, String prompt, SseEmitter emitter) throws IOException {
-        String toolId  = "toolu_" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
+    private void emitToolUse(String toolId, String toolName, String prompt,
+                              SseEmitter emitter) throws IOException {
         // Pass the McpToolProvider so buildToolArguments can look up the tool's actual
         // parameter names for dynamically discovered external tools (e.g. "location" for
         // a weather tool rather than the generic "input" fallback).
