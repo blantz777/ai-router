@@ -369,6 +369,16 @@ public class McpTools implements McpToolProvider {
         // e.g. "Use get_weather_forecast: Tampa, FL" → "Tampa, FL"
         clean = clean.replaceAll("(?i)^Use [\\w_]+:\\s*", "");
 
+        // If the prompt spans multiple lines (e.g. buildPromptMessage text and
+        // <command-args> both present), use only the first non-empty line.
+        // This prevents the lazy regex from failing to reach $ across the newline
+        // and stops the fallback from returning both lines concatenated.
+        int nl = clean.indexOf('\n');
+        if (nl >= 0) {
+            String firstLine = clean.substring(0, nl).strip();
+            if (!firstLine.isEmpty()) clean = firstLine;
+        }
+
         // Match "... in <location>" or "... for <location>"
         // Capture up to but not including trailing time qualifiers like "today", "this week"
         // [\w \t,'-] uses literal space + tab instead of \s to prevent the lazy
