@@ -1,5 +1,6 @@
 package com.lantz.airouter.controller;
 
+import com.lantz.airouter.tools.ExternalMcpRegistry;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -12,13 +13,26 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Probes all cluster service endpoints in parallel and returns a JSON map of
- * service key → "up" | "down". Called by the dashboard page every 30 seconds.
+ * service key → status string. Called by the dashboard page every 30 seconds.
  *
- * The browser cannot directly ping cross-origin endpoints, so the router acts
- * as a health-check proxy to avoid CORS issues on the dashboard.
+ * <p>The browser cannot directly ping cross-origin endpoints, so the router acts
+ * as a health-check proxy to avoid CORS issues on the dashboard.</p>
+ *
+ * <h2>Entry types</h2>
+ * <ul>
+ *   <li><strong>Cluster nodes</strong> (Ollama, Qdrant, actuator) — HTTP GET probe;
+ *       returns {@code "up"} or {@code "down"}.</li>
+ *   <li><strong>External MCP servers</strong> — live {@code listTools()} JSON-RPC round-trip
+ *       via {@link com.lantz.airouter.tools.McpClientSupport#liveStatus()}; returns
+ *       {@code "up [tool1, tool2]"} or {@code "down"}.
+ *       Keys are prefixed with {@code "mcp_"} (e.g. {@code "mcp_mcpsample"}).</li>
+ * </ul>
+ *
+ * <p>All probes run in parallel and are bounded by {@link #PROBE_TIMEOUT}.</p>
  */
 @RestController
 public class DashboardStatusController {
@@ -35,18 +49,36 @@ public class DashboardStatusController {
             "mini2",      "http://10.0.1.253:11434/api/tags"
     );
 
-    private final HttpClient http = HttpClient.newBuilder()
-            .connectTimeout(PROBE_TIMEOUT)
-            .build();
+    private final HttpClient         http;
+    private final ExternalMcpRegistry mcpRegistry;
+
+    public DashboardStatusController(ExternalMcpRegistry mcpRegistry) {
+        this.mcpRegistry = mcpRegistry;
+        this.http = HttpClient.newBuilder()
+                .connectTimeout(PROBE_TIMEOUT)
+                .build();
+    }
 
     @GetMapping(value = "/api/status", produces = MediaType.APPLICATION_JSON_VALUE)
     public Map<String, String> status() {
         Map<String, CompletableFuture<String>> futures = new LinkedHashMap<>();
 
+        // ── HTTP probes (cluster nodes) ───────────────────────────────────────
         for (Map.Entry<String, String> entry : ENDPOINTS.entrySet()) {
             String key = entry.getKey();
             String url = entry.getValue();
             futures.put(key, CompletableFuture.supplyAsync(() -> probe(url)));
+        }
+
+        // ── MCP live probes ───────────────────────────────────────────────────
+        // Each probe calls listTools() on the live server (stdio subprocess or HTTP).
+        // Fast on a healthy server (single JSON-RPC round-trip); throws quickly
+        // if the subprocess has died (broken-pipe/EOF).  Bounded by PROBE_TIMEOUT.
+        for (var client : mcpRegistry.clients()) {
+            futures.put("mcp_" + client.name(),
+                    CompletableFuture.supplyAsync(client::liveStatus)
+                            .orTimeout(PROBE_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)
+                            .exceptionally(e -> "down"));
         }
 
         Map<String, String> result = new LinkedHashMap<>();

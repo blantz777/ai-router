@@ -78,6 +78,19 @@ public class ExternalMcpRegistry {
         return List.copyOf(allTools);
     }
 
+    /**
+     * Returns an unmodifiable snapshot of all registered MCP clients.
+     *
+     * <p>Intended for health-check callers (e.g. {@code DashboardStatusController}) that
+     * need to probe each server individually.  Each client exposes
+     * {@link McpClientSupport#liveStatus()} for a synchronous round-trip check.</p>
+     *
+     * @return snapshot of all clients; may be empty if no external JARs were found
+     */
+    public List<McpClientSupport> clients() {
+        return List.copyOf(clients);
+    }
+
     /** Closes all MCP clients and terminates their subprocesses on Spring shutdown. */
     @PreDestroy
     public void closeAll() {

@@ -241,6 +241,33 @@ public class McpClientSupport implements AutoCloseable {
         }
     }
 
+    /**
+     * Performs a live health check by calling {@code listTools()} on the server.
+     *
+     * <p>For stdio servers the JSON-RPC round-trip is typically a few milliseconds.
+     * If the subprocess has died, the transport throws quickly (broken-pipe / EOF).
+     * For HTTP servers the result depends on network latency to the remote host.</p>
+     *
+     * <p>This method is blocking; callers should wrap it in a
+     * {@code CompletableFuture.supplyAsync} and apply an
+     * {@code orTimeout} to bound the probe window.</p>
+     *
+     * @return {@code "up [tool1, tool2, ...]"} on success, or {@code "down"} on any failure
+     */
+    public String liveStatus() {
+        if (client == null) return "down";
+        try {
+            List<ToolSpecification> tools = client.listTools();
+            String names = tools.stream()
+                    .map(ToolSpecification::name)
+                    .collect(java.util.stream.Collectors.joining(", "));
+            return "up [" + names + "]";
+        } catch (Exception e) {
+            log.debug("McpClientSupport[{}]: live check failed — {}", name, e.getMessage());
+            return "down";
+        }
+    }
+
     /** Closes the MCP client and terminates the subprocess (if stdio). */
     @Override
     public void close() {
