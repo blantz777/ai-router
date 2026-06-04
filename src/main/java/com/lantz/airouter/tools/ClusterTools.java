@@ -108,6 +108,36 @@ public class ClusterTools {
     @Value("${router.base-url:http://10.0.1.251:8080}")
     private String routerBaseUrl;
 
+    // ── Fast model (used for prompt enhancement) ──────────────────────────────
+    @Value("${langchain4j.ollama.chat-model.base-url}")
+    private String fastModelUrl;
+    @Value("${langchain4j.ollama.chat-model.model-name}")
+    private String fastModelName;
+
+    /**
+     * System prompt for the Subject-Context-Style image prompt enhancement.
+     * Distilled from the SCS framework (https://github.com/shinpr/mcp-image).
+     */
+    private static final String IMAGE_ENHANCE_SYSTEM = """
+            You are an expert image prompt engineer. Rewrite the given prompt using the \
+            Subject-Context-Style framework:
+
+              SUBJECT — physical characteristics, actions, poses, expressions, \
+            distinctive features
+              CONTEXT — setting, background, spatial relationships, time of day, \
+            weather, atmosphere, mood
+              STYLE   — artistic or photographic approach, artist references, \
+            camera details, focal length, aperture, lighting angle
+
+            Rules:
+            - Preserve the user's intent exactly. Only add unspecified visual details.
+            - Positive descriptions only — describe what IS present, never what to exclude.
+            - Be specific: "golden hour sunlight at 15° angle" not "nice lighting".
+            - Return a single flowing paragraph. No bullet points, no preamble, \
+            no explanation — just the enhanced prompt.
+            - If the original prompt is already highly detailed, return it unchanged.
+            """;
+
     // ── Sub-agents used by the review / generation tools ─────────────────────
     private final PlannerAgent plannerAgent;
     private final CoderAgent   coderAgent;
@@ -161,11 +191,18 @@ public class ClusterTools {
 
         java.util.concurrent.CompletableFuture<String> future = new java.util.concurrent.CompletableFuture<>();
         inProgressImages.put(key, future);
-        log.info("ClusterTools.generateImage: model='{}' prompt='{}'", imageModel, prompt);
+
+        // Enhance the prompt with the Subject-Context-Style framework before
+        // sending to Flux.  Falls through to the original on any failure.
+        log.info("ClusterTools.generateImage: enhancing prompt — original='{}'", prompt);
+        String enhancedPrompt = enhanceImagePrompt(prompt);
+        log.info("ClusterTools.generateImage: enhanced prompt — result='{}'", enhancedPrompt);
+        log.info("ClusterTools.generateImage: sending to model='{}' ({})",
+                imageModel, enhancedPrompt.equals(prompt) ? "unchanged" : "enhanced");
 
         ObjectNode requestBody = mapper.createObjectNode();
         requestBody.put("model",  imageModel);
-        requestBody.put("prompt", prompt);
+        requestBody.put("prompt", enhancedPrompt);
         requestBody.put("stream", false);
 
         if (imageWidth > 0 || imageHeight > 0) {
@@ -233,7 +270,8 @@ public class ClusterTools {
             String result = "Image generated successfully.\n" +
                    "URL:    " + imageUrl2 + "\n" +
                    "Model:  " + imageModel + "\n" +
-                   "Prompt: " + prompt;
+                   "Prompt: " + enhancedPrompt +
+                   (enhancedPrompt.equals(prompt) ? "" : "\nOriginal prompt: " + prompt);
 
             future.complete(result);
             inProgressImages.remove(key);
@@ -430,6 +468,56 @@ public class ClusterTools {
     // =========================================================================
     // Private helpers
     // =========================================================================
+
+    /**
+     * Enhances a bare image prompt using the Subject-Context-Style framework.
+     *
+     * <p>Calls qwen2.5:7b (fastModel) synchronously with the SCS system prompt.
+     * Takes 1–3 s on the M4 Mini — negligible against Flux's 60–90 s generation
+     * time.  Returns the original prompt unchanged on any failure, so image
+     * generation always proceeds.</p>
+     *
+     * @param rawPrompt the user's original image description
+     * @return an enriched single-paragraph prompt, or {@code rawPrompt} on failure
+     */
+    private String enhanceImagePrompt(String rawPrompt) {
+        try {
+            ObjectNode sysMsg  = mapper.createObjectNode()
+                    .put("role", "system").put("content", IMAGE_ENHANCE_SYSTEM);
+            ObjectNode userMsg = mapper.createObjectNode()
+                    .put("role", "user").put("content", rawPrompt);
+            ObjectNode body = mapper.createObjectNode();
+            body.put("model", fastModelName);
+            body.set("messages", mapper.createArrayNode().add(sysMsg).add(userMsg));
+            body.put("stream", false);
+            body.putObject("options").put("num_ctx", 2048).put("num_predict", 256);
+
+            HttpClient client = HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofSeconds(10))
+                    .build();
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(fastModelUrl + "/api/chat"))
+                    .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(30))
+                    .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
+                    .build();
+
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                log.warn("ClusterTools.enhanceImagePrompt: Ollama returned {} — using original",
+                        response.statusCode());
+                return rawPrompt;
+            }
+
+            String enhanced = mapper.readTree(response.body())
+                    .path("message").path("content").asText("").strip();
+            return enhanced.isEmpty() ? rawPrompt : enhanced;
+
+        } catch (Exception e) {
+            log.warn("ClusterTools.enhanceImagePrompt: failed ({}) — using original", e.getMessage());
+            return rawPrompt;
+        }
+    }
 
     /**
      * Runs the standard Coder → parallel-Critics pipeline.
