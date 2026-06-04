@@ -357,6 +357,11 @@ public class McpTools implements McpToolProvider {
         // Strip trailing punctuation
         String clean = prompt.replaceAll("[?!.]+$", "").strip();
 
+        // Strip the "Use toolname: " prefix produced by the default buildPromptMessage
+        // when a tool is invoked directly via MCP prompt slash command.
+        // e.g. "Use get_weather_forecast: Tampa, FL" → "Tampa, FL"
+        clean = clean.replaceAll("(?i)^Use [\\w_]+:\\s*", "");
+
         // Match "... in <location>" or "... for <location>"
         // Capture up to but not including trailing time qualifiers like "today", "this week"
         java.util.regex.Matcher m = java.util.regex.Pattern
