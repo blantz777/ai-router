@@ -171,6 +171,10 @@ public class McpTools implements McpToolProvider {
                     "Please generate with a plan: " + args.path("description").asText();
             case "review_directory" ->
                     "Please review directory: " + args.path("path").asText();
+            // External tools from ExternalMcpRegistry — natural templates keep the
+            // injected message readable for both detection predicates and narration.
+            case "get_weather_forecast" ->
+                    "Weather forecast for " + args.path("location").asText();
             default ->
                     McpToolProvider.super.buildPromptMessage(tool, args);
         };

@@ -107,6 +107,13 @@ public class AnthropicController {
             // Real Anthropic Claude does this automatically; we replicate it here so the user
             // gets a readable response rather than raw tool output.
             String originalQuestion = extractMostRecentUserQuestion(body);
+            // Strip the "Use toolname: " prefix that the default buildPromptMessage injects
+            // for MCP prompt slash commands — qwen2.5:7b should see a natural question, not
+            // a tool invocation string, when narrating the tool result.
+            if (originalQuestion != null) {
+                String stripped = originalQuestion.replaceFirst("(?i)^Use [\\w_]+:\\s*", "").strip();
+                if (!stripped.isEmpty()) originalQuestion = stripped;
+            }
             String narrationPrompt  = buildNarrationPrompt(originalQuestion, toolResult);
             log.info("AnthropicController: received tool_result — narrating via ollamaStream");
             String sid = sid(sessionId);
