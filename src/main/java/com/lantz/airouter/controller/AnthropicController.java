@@ -131,11 +131,15 @@ public class AnthropicController {
         // stripSystemReminders discards <command-message> content, so we extract it
         // before stripping and use it as the effective prompt when present.
         String rawPrompt    = adapter.extractPrompt(body, FormatAdapter.Format.ANTHROPIC);
+        // slashTool: bare tool name extracted from <command-name> or <command-message>.
+        // Checked in both tags because Claude Code's format varies; also handles a
+        // leading "/" that some versions inject before the mcp__ qualified name.
         String slashTool    = DispatchService.extractSlashCommandTool(rawPrompt);
-        String slashMessage = DispatchService.extractSlashCommandMessage(rawPrompt);
-        String prompt       = (slashMessage != null)
-                ? slashMessage
-                : DispatchService.stripSystemReminders(rawPrompt);
+        // Always use the stripped prompt for argument extraction — this preserves
+        // <command-args> content (e.g. "Tampa, FL") while discarding the command
+        // identifier tags. <command-message> is intentionally stripped because it
+        // contains the command name/identifier, not the user's argument value.
+        String prompt       = DispatchService.stripSystemReminders(rawPrompt);
         String category     = dispatch.resolveSpecialistCategory(model);
 
         if (stream) {

@@ -339,8 +339,14 @@ public class DispatchService {
      */
     public static String extractSlashCommandTool(String rawPrompt) {
         if (rawPrompt == null || rawPrompt.isBlank()) return null;
-        Matcher m = Pattern.compile("<command-name>mcp__[^_]+__([^<]+)</command-name>")
-                           .matcher(rawPrompt);
+        // Claude Code may place the qualified MCP tool name in either <command-name>
+        // or <command-message>, with or without a leading "/".
+        // Pattern:  mcp__serverName__toolName
+        //   [^_<]+  — server name (hyphens OK, stops at underscore)
+        //   [^<\s]+ — tool name (underscores OK, stops at < or whitespace)
+        Matcher m = Pattern.compile(
+                "(?i)<command-(?:name|message)>\\s*/?mcp__[^_<]+__([^<\\s]+)")
+                .matcher(rawPrompt);
         return m.find() ? m.group(1).strip() : null;
     }
 
