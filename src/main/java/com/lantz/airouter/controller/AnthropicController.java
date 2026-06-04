@@ -106,7 +106,7 @@ public class AnthropicController {
             // Pass the tool result + original question to qwen2.5:7b for conversational narration.
             // Real Anthropic Claude does this automatically; we replicate it here so the user
             // gets a readable response rather than raw tool output.
-            String originalQuestion = extractFirstUserMessage(body);
+            String originalQuestion = extractMostRecentUserQuestion(body);
             String narrationPrompt  = buildNarrationPrompt(originalQuestion, toolResult);
             log.info("AnthropicController: received tool_result — narrating via ollamaStream");
             String sid = sid(sessionId);
@@ -401,24 +401,48 @@ public class AnthropicController {
     }
 
     /**
-     * Extracts the first user message text from the conversation history so the
-     * narration prompt can reference what the user originally asked.
+     * Extracts the most recent user question from the conversation history.
+     *
+     * <p>In multi-turn conversations the messages array can contain several user
+     * messages: the original question, then tool_result follow-ups, then a new
+     * question, another tool_result, etc.  Walking forward and taking the first
+     * user message would return a stale question from a previous turn.  Instead
+     * we walk <em>backwards</em> to find the nearest user message that is not a
+     * pure {@code tool_result} block — that is the question that triggered the
+     * current tool call.</p>
+     *
+     * <p>Example: if the history is {@code ["weather in LV?", tool_result,
+     * "generate moon image", tool_result]}, this returns "generate moon image",
+     * not "weather in LV?".</p>
      */
-    private static String extractFirstUserMessage(JsonNode body) {
+    private static String extractMostRecentUserQuestion(JsonNode body) {
         JsonNode messages = body.path("messages");
         if (!messages.isArray()) return null;
-        for (JsonNode msg : messages) {
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            JsonNode msg = messages.get(i);
             if (!"user".equals(msg.path("role").asText())) continue;
             JsonNode content = msg.path("content");
-            // Simple string content
-            if (content.isTextual()) return content.asText();
-            // Array of content blocks — find the first text block
+            // Simple string content — always a real question
+            if (content.isTextual()) {
+                String stripped = DispatchService.stripSystemReminders(content.asText());
+                if (!stripped.isBlank()) return stripped;
+            }
+            // Array of content blocks — skip messages whose blocks are all tool_result
+            // (those are tool responses, not the user's question)
             if (content.isArray()) {
+                boolean allToolResults = true;
+                for (JsonNode block : content) {
+                    if (!"tool_result".equals(block.path("type").asText())) {
+                        allToolResults = false;
+                        break;
+                    }
+                }
+                if (allToolResults) continue;
+                // Extract text from the non-tool_result blocks
                 for (JsonNode block : content) {
                     if ("text".equals(block.path("type").asText())) {
                         String t = block.path("text").asText("");
-                        // Skip blocks that are themselves tool results
-                        if (!t.isBlank() && !block.has("tool_use_id")) {
+                        if (!t.isBlank()) {
                             String stripped = DispatchService.stripSystemReminders(t);
                             if (!stripped.isBlank()) return stripped;
                         }
