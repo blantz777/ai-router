@@ -247,10 +247,17 @@ public class AnthropicController {
         String argsJson;
         try { argsJson = mapper.writeValueAsString(toolArgs); } catch (Exception e) { argsJson = "{}"; }
 
+        // Claude Code namespaces MCP tools as "mcp__{serverKey}__{toolName}".
+        // The tool_use block must use this qualified name so Claude Code can match
+        // it against its catalog and know which MCP server to call.
+        // The serverKey comes from the key in ~/.claude/settings.json mcpServers,
+        // which matches McpTools.mcpServerName() ("private-cluster").
+        String qualifiedName = "mcp__" + dispatch.mcpTools.mcpServerName() + "__" + toolName;
+
         ObjectNode blockStart = mapper.createObjectNode()
                 .put("type", "content_block_start").put("index", 0);
         ObjectNode cb = blockStart.putObject("content_block");
-        cb.put("type", "tool_use").put("id", toolId).put("name", toolName);
+        cb.put("type", "tool_use").put("id", toolId).put("name", qualifiedName);
         cb.putObject("input");
         emitSse(emitter, "content_block_start", blockStart);
 
@@ -267,7 +274,7 @@ public class AnthropicController {
         msgDelta.putObject("usage").put("output_tokens", 10);
         emitSse(emitter, "message_delta", msgDelta);
         emitSse(emitter, "message_stop", mapper.createObjectNode().put("type", "message_stop"));
-        log.info("emitToolUse: tool='{}' prompt='{}'", toolName, prompt);
+        log.info("emitToolUse: qualifiedName='{}' prompt='{}'", qualifiedName, prompt);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
