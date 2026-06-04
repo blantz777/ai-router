@@ -84,19 +84,6 @@ public class AnthropicController {
         String sessionId = sessionIdExtractor.extract(req, null, apiKey);
         boolean stream   = body.path("stream").asBoolean(false);
 
-        // ── Diagnostic: log tool names Claude Code sends in the tools[] array ────
-        // Claude Code may namespace MCP tools as "serverName__toolName".
-        // Log once per request so we can see the exact format.
-        com.fasterxml.jackson.databind.JsonNode toolsArray = body.path("tools");
-        if (toolsArray.isArray() && !toolsArray.isEmpty()) {
-            java.util.List<String> sentToolNames = new java.util.ArrayList<>();
-            for (com.fasterxml.jackson.databind.JsonNode t : toolsArray) {
-                String n = t.path("name").asText("");
-                if (!n.isEmpty()) sentToolNames.add(n);
-            }
-            log.info("AnthropicController: tools[] sent by Claude Code = {}", sentToolNames);
-        }
-
         // ── tool_result follow-up ─────────────────────────────────────────────
         // After the router emits a tool_use block, Claude Code calls /mcp, then
         // sends the result back here as a tool_result message.
@@ -305,7 +292,7 @@ public class AnthropicController {
         msgDelta.putObject("usage").put("output_tokens", 10);
         emitSse(emitter, "message_delta", msgDelta);
         emitSse(emitter, "message_stop", mapper.createObjectNode().put("type", "message_stop"));
-        log.info("emitToolUse: qualifiedName='{}' prompt='{}'", qualifiedName, prompt);
+        log.info("emitToolUse: qualifiedName='{}'", qualifiedName);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

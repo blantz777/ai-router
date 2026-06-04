@@ -139,22 +139,6 @@ public class McpTools implements McpToolProvider {
         return tools;
     }
 
-    /**
-     * Diagnostic override — logs the available tool names and the requested name
-     * so we can confirm whether the tool exists in the list when the MCP call arrives.
-     * Remove once the "No such tool available" root cause is confirmed.
-     */
-    @Override
-    public com.fasterxml.jackson.databind.node.ArrayNode dispatchToolCall(
-            String toolName,
-            com.fasterxml.jackson.databind.JsonNode arguments,
-            String memoryKey) throws Exception {
-        log.info("McpTools.dispatchToolCall: requested='{}' available={}",
-                toolName,
-                tools.stream().map(com.lantz.mcp.ToolDefinition::name).toList());
-        return McpToolProvider.super.dispatchToolCall(toolName, arguments, memoryKey);
-    }
-
     @Override
     public String mcpServerName() { return "private-cluster"; }
 
