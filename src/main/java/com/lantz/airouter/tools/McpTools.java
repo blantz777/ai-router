@@ -244,8 +244,9 @@ public class McpTools implements McpToolProvider {
             case "generate_with_plan" -> args.put("description", prompt);
 
             // ── External / dynamically discovered tools ───────────────────────
-            // Look up the tool's first parameter name from the ToolDefinition so
-            // the correct key (e.g. "location") is used in the arguments object.
+            // Look up the tool's first parameter name and extract a clean value.
+            // The prompt is a natural-language sentence; downstream MCP servers
+            // expect a specific value (e.g. a city name, not the whole question).
             default -> {
                 String paramName = provider.toolDefinitions().stream()
                         .filter(t -> t.name().equalsIgnoreCase(toolName))
@@ -254,7 +255,8 @@ public class McpTools implements McpToolProvider {
                                 ? java.util.Optional.empty()
                                 : java.util.Optional.of(td.parameters().get(0).name()))
                         .orElse("input");
-                args.put(paramName, prompt);
+                String value = extractParamValue(paramName, prompt);
+                args.put(paramName, value);
             }
         }
         return args;
@@ -296,6 +298,61 @@ public class McpTools implements McpToolProvider {
     private static ArrayNode textContent(String text) {
         return JsonNodeFactory.instance.arrayNode()
                 .add(JsonNodeFactory.instance.objectNode().put("type", "text").put("text", text));
+    }
+
+    /**
+     * Extracts a clean, concise value for an external tool parameter from a
+     * natural-language prompt.
+     *
+     * <p>The prompt is what the user typed ("what is the weather today in New Orleans?").
+     * External MCP servers expect a specific value ("New Orleans"), not the full sentence.
+     * This method applies heuristics based on the parameter name:</p>
+     *
+     * <ul>
+     *   <li>{@code location} — strips common question preambles and extracts the
+     *       place name after "in" / "for" (e.g. "New Orleans" from "weather today in New Orleans?")</li>
+     *   <li>Everything else — returns the prompt as-is; the downstream server can
+     *       parse it if it understands natural language</li>
+     * </ul>
+     */
+    private static String extractParamValue(String paramName, String prompt) {
+        if ("location".equalsIgnoreCase(paramName)) {
+            return extractLocation(prompt);
+        }
+        return prompt;
+    }
+
+    /**
+     * Extracts a place name from a natural-language weather/location query.
+     * Handles patterns like:
+     * <ul>
+     *   <li>"what is the weather today in New Orleans?"  → "New Orleans"</li>
+     *   <li>"weather in Paris"                           → "Paris"</li>
+     *   <li>"forecast for Sydney, Australia"             → "Sydney, Australia"</li>
+     *   <li>"temperature in New York this week"          → "New York"</li>
+     * </ul>
+     */
+    private static String extractLocation(String prompt) {
+        // Strip trailing punctuation
+        String clean = prompt.replaceAll("[?!.]+$", "").strip();
+
+        // Match "... in <location>" or "... for <location>"
+        // Capture up to but not including trailing time qualifiers like "today", "this week"
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?i)\\b(?:in|for)\\s+([A-Z][\\w\\s,'-]+?)(?:\\s+(?:today|tonight|this\\s+\\w+|tomorrow|next\\s+\\w+))?$")
+                .matcher(clean);
+        if (m.find()) {
+            return m.group(1).strip();
+        }
+
+        // Fallback: strip common question preambles
+        String stripped = clean
+                .replaceAll("(?i)^(what(?:'s| is) the |how is the |is it going to |will it )", "")
+                .replaceAll("(?i)^(weather|forecast|temperature|rain|snow|climate)\\s+(today\\s+|tonight\\s+)?", "")
+                .replaceAll("(?i)^(in|for)\\s+", "")
+                .strip();
+
+        return stripped.isEmpty() ? prompt : stripped;
     }
 
     private static String extractCodeBlock(String prompt) {
