@@ -123,12 +123,19 @@ public class AnthropicController {
         }
 
         // ── Normal prompt ──────────────────────────────────────────────────────
-        // Extract the raw prompt before stripping so we can detect slash-command
-        // tool invocations whose tool name lives in <command-name> (stripped away)
-        // while the actual user input lives in <command-args> (content preserved).
+        // Extract raw prompt before stripping.
+        // For MCP prompt slash commands Claude Code injects three tags:
+        //   <command-name>  — the qualified tool name, used to set slashTool
+        //   <command-message> — text from buildPromptMessage(); keyword-rich, use as prompt
+        //   <command-args>  — raw user argument (e.g. "Tampa, FL"); may lack keywords
+        // stripSystemReminders discards <command-message> content, so we extract it
+        // before stripping and use it as the effective prompt when present.
         String rawPrompt    = adapter.extractPrompt(body, FormatAdapter.Format.ANTHROPIC);
         String slashTool    = DispatchService.extractSlashCommandTool(rawPrompt);
-        String prompt       = DispatchService.stripSystemReminders(rawPrompt);
+        String slashMessage = DispatchService.extractSlashCommandMessage(rawPrompt);
+        String prompt       = (slashMessage != null)
+                ? slashMessage
+                : DispatchService.stripSystemReminders(rawPrompt);
         String category     = dispatch.resolveSpecialistCategory(model);
 
         if (stream) {

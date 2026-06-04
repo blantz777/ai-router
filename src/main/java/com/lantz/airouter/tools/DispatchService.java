@@ -299,6 +299,31 @@ public class DispatchService {
     }
 
     /**
+     * Extracts the content of the {@code <command-message>} tag, if present.
+     *
+     * <p>When Claude Code fires an MCP prompt slash command (e.g.
+     * {@code /mcp__private-cluster__get_weather_forecast Tampa, FL}), it injects
+     * the text returned by {@link com.lantz.mcp.McpToolProvider#buildPromptMessage}
+     * into the message as {@code <command-message>Weather forecast for Tampa, FL</command-message>}.
+     * {@link #stripSystemReminders} discards this tag's content along with the others;
+     * this method extracts it <em>before</em> stripping so the caller can use it as
+     * the effective prompt — preserving the keyword-rich text that triggers tool
+     * detection even when the raw {@code <command-args>} value is bare (e.g. just
+     * {@code "Tampa, FL"} with no weather-related keywords).</p>
+     *
+     * @param rawPrompt the unstripped prompt text
+     * @return the {@code <command-message>} content, or {@code null} if absent or blank
+     */
+    public static String extractSlashCommandMessage(String rawPrompt) {
+        if (rawPrompt == null || rawPrompt.isBlank()) return null;
+        Matcher m = Pattern.compile("(?s)<command-message>(.*?)</command-message>")
+                           .matcher(rawPrompt);
+        if (!m.find()) return null;
+        String content = m.group(1).strip();
+        return content.isEmpty() ? null : content;
+    }
+
+    /**
      * Extracts the bare MCP tool name from a {@code <command-name>} tag, if present.
      *
      * <p>When Claude Code fires a slash command such as
