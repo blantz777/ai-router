@@ -127,7 +127,13 @@ public class AnthropicController {
             if (last != null && now - last < TOOL_USE_DEDUP_WINDOW_MS) {
                 log.info("AnthropicController: dedup — suppressing duplicate tool_use '{}' for session={}",
                         matchedTool, sessionId);
-                // Complete the emitter silently; Claude Code ignores the empty second response.
+                // Emit a complete but content-free Anthropic SSE sequence rather than
+                // closing the stream abruptly.  An abrupt close leaves Claude Code unable
+                // to determine which of its two parallel responses is authoritative, causing
+                // it to fall back to generating its own text answer.  A proper empty message
+                // (stop_reason: end_turn, zero output tokens) is a clean "nothing to add"
+                // signal that Claude Code discards without generating a fallback response.
+                emitEmptyMessage(msgId, display, emitter);
                 return;
             }
             recentToolUses.put(dedupKey, now);
@@ -199,6 +205,25 @@ public class AnthropicController {
     }
 
     // ── tool_use SSE ──────────────────────────────────────────────────────────
+
+    /**
+     * Emits a complete, well-formed Anthropic SSE sequence with no content — used for
+     * suppressed duplicate requests.  The sequence is:
+     * {@code message_start → message_delta(stop_reason=end_turn) → message_stop}
+     *
+     * <p>Claude Code treats this as "the model completed with nothing to say" and
+     * discards the response, relying on the first (non-suppressed) request instead.
+     * An abruptly-closed empty stream causes Claude Code to generate its own fallback
+     * text answer, which is why a proper completion is necessary.</p>
+     */
+    private void emitEmptyMessage(String msgId, String display, SseEmitter emitter) throws IOException {
+        emitMessageStart(msgId, display, emitter);
+        ObjectNode msgDelta = mapper.createObjectNode().put("type", "message_delta");
+        msgDelta.putObject("delta").put("stop_reason", "end_turn").putNull("stop_sequence");
+        msgDelta.putObject("usage").put("output_tokens", 0);
+        emitSse(emitter, "message_delta", msgDelta);
+        emitSse(emitter, "message_stop", mapper.createObjectNode().put("type", "message_stop"));
+    }
 
     private void emitMessageStart(String msgId, String display, SseEmitter emitter) throws IOException {
         ObjectNode ms = mapper.createObjectNode().put("type", "message_start");
