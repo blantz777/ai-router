@@ -55,9 +55,24 @@ public class OllamaService {
         String  sessionId = sessionIdExtractor.extract(req, convId, null);
         boolean stream    = body.path("stream").asBoolean(false);
 
+        // Always respond as NDJSON — the CLI sends Accept: application/x-ndjson regardless of stream flag.
+        res.setContentType("application/x-ndjson");
+
         if (!stream) {
-            return ResponseEntity.ok(adapter.wrapOllama(
-                    dispatch.dispatch(prompt, model, sessionId), model));
+            // Non-streaming: single NDJSON line with the complete response and done:true
+            return (StreamingResponseBody) out -> {
+                String response = dispatch.dispatch(prompt, model, sessionId);
+                ObjectNode msg  = mapper.createObjectNode()
+                        .put("role", "assistant").put("content", response);
+                ObjectNode done = mapper.createObjectNode()
+                        .put("model",       model)
+                        .put("created_at",  Instant.now().toString())
+                        .put("done",        true)
+                        .put("done_reason", "stop");
+                done.set("message", msg);
+                out.write((mapper.writeValueAsString(done) + "\n").getBytes(StandardCharsets.UTF_8));
+                out.flush();
+            };
         }
 
         // Streaming: NDJSON — each chunk is {"message":{"role":"assistant","content":"..."},"done":false}
