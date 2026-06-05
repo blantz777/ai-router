@@ -47,14 +47,51 @@ public class OllamaService {
 
     // ── Entry points ──────────────────────────────────────────────────────────
 
-    public ResponseEntity<ObjectNode> handleChat(JsonNode body, HttpServletRequest req) {
-        String prompt    = adapter.extractPrompt(body, FormatAdapter.Format.OLLAMA);
-        String model     = adapter.extractModel(body);
-        String convId    = adapter.extractConversationId(body);
-        String sessionId = sessionIdExtractor.extract(req, convId, null);
+    public Object handleChat(JsonNode body, HttpServletRequest req,
+                              jakarta.servlet.http.HttpServletResponse res) {
+        String  prompt    = adapter.extractPrompt(body, FormatAdapter.Format.OLLAMA);
+        String  model     = adapter.extractModel(body);
+        String  convId    = adapter.extractConversationId(body);
+        String  sessionId = sessionIdExtractor.extract(req, convId, null);
+        boolean stream    = body.path("stream").asBoolean(false);
 
-        return ResponseEntity.ok(adapter.wrapOllama(
-                dispatch.dispatch(prompt, model, sessionId), model));
+        if (!stream) {
+            return ResponseEntity.ok(adapter.wrapOllama(
+                    dispatch.dispatch(prompt, model, sessionId), model));
+        }
+
+        // Streaming: NDJSON — each chunk is {"message":{"role":"assistant","content":"..."},"done":false}
+        res.setContentType("application/x-ndjson");
+        return (StreamingResponseBody) out -> {
+            try {
+                ollamaUtils.ollamaStream(prompt, (text, done) -> {
+                    if (!done && !text.isEmpty()) {
+                        ObjectNode message = mapper.createObjectNode()
+                                .put("role", "assistant").put("content", text);
+                        ObjectNode chunk = mapper.createObjectNode()
+                                .put("model",      model)
+                                .put("created_at", Instant.now().toString())
+                                .put("done",       false);
+                        chunk.set("message", message);
+                        out.write((mapper.writeValueAsString(chunk) + "\n")
+                                .getBytes(StandardCharsets.UTF_8));
+                        out.flush();
+                    }
+                });
+            } catch (Exception e) {
+                // best-effort; fall through to done marker
+            }
+            ObjectNode doneMsg = mapper.createObjectNode()
+                    .put("role", "assistant").put("content", "");
+            ObjectNode done = mapper.createObjectNode()
+                    .put("model",       model)
+                    .put("created_at",  Instant.now().toString())
+                    .put("done",        true)
+                    .put("done_reason", "stop");
+            done.set("message", doneMsg);
+            out.write((mapper.writeValueAsString(done) + "\n").getBytes(StandardCharsets.UTF_8));
+            out.flush();
+        };
     }
 
     /** Returns an empty user object for {@code POST /api/me} (auth endpoint used by interactive mode). */

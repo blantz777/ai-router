@@ -60,10 +60,10 @@ public class OllamaController {
     }
 
     @PostMapping(value = {"/ollama/api/chat", "/api/chat"},
-                 consumes = MediaType.APPLICATION_JSON_VALUE,
-                 produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<ObjectNode> chat(@RequestBody JsonNode body, HttpServletRequest req) {
-        return service.handleChat(body, req);
+                 consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Object chat(@RequestBody JsonNode body, HttpServletRequest req,
+                       jakarta.servlet.http.HttpServletResponse res) {
+        return service.handleChat(body, req, res);
     }
 
     @GetMapping(value = {"/ollama/api/version", "/api/version"},
