@@ -6,12 +6,16 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.config.LocalConfig;
 import com.lantz.airouter.tools.FormatAdapter;
+import com.lantz.airouter.tools.OllamaUtils;
 import com.lantz.airouter.memory.SessionIdExtractor;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.UUID;
 
 /**
  * Business logic for the Ollama API wire format.
@@ -26,16 +30,19 @@ public class OllamaService {
     private final FormatAdapter      adapter;
     private final SessionIdExtractor sessionIdExtractor;
     private final LocalConfig        localConfig;
+    private final OllamaUtils        ollamaUtils;
     private final ObjectMapper       mapper = new ObjectMapper();
 
     public OllamaService(DispatchService dispatch,
                           FormatAdapter adapter,
                           SessionIdExtractor sessionIdExtractor,
-                          LocalConfig localConfig) {
+                          LocalConfig localConfig,
+                          OllamaUtils ollamaUtils) {
         this.dispatch           = dispatch;
         this.adapter            = adapter;
         this.sessionIdExtractor = sessionIdExtractor;
         this.localConfig        = localConfig;
+        this.ollamaUtils        = ollamaUtils;
     }
 
     // ── Entry points ──────────────────────────────────────────────────────────
@@ -53,6 +60,61 @@ public class OllamaService {
     /** Returns an empty user object for {@code POST /api/me} (auth endpoint used by interactive mode). */
     public ResponseEntity<ObjectNode> handleMe() {
         return ResponseEntity.ok(mapper.createObjectNode());
+    }
+
+    /**
+     * Handles {@code POST /api/generate} — the Ollama text-generation endpoint used by
+     * the CLI chat mode.  Returns NDJSON (one JSON object per line) when streaming.
+     * Each chunk is {@code {"model":"...","created_at":"...","response":"...","done":false}},
+     * with a final line where {@code "done": true}.
+     */
+    public Object handleGenerate(JsonNode body) {
+        String  model  = body.path("model").asText("");
+        String  prompt = body.path("prompt").asText("");
+        boolean stream = body.path("stream").asBoolean(true);
+        String  sid    = UUID.randomUUID().toString();
+
+        if (!stream) {
+            String response = dispatch.dispatch(prompt, model, sid);
+            ObjectNode result = mapper.createObjectNode()
+                    .put("model",       model)
+                    .put("created_at",  Instant.now().toString())
+                    .put("response",    response)
+                    .put("done",        true)
+                    .put("done_reason", "stop");
+            return ResponseEntity.ok(result);
+        }
+
+        StreamingResponseBody responseBody = out -> {
+            try {
+                ollamaUtils.ollamaStream(prompt, (text, done) -> {
+                    if (!done && !text.isEmpty()) {
+                        ObjectNode chunk = mapper.createObjectNode()
+                                .put("model",      model)
+                                .put("created_at", Instant.now().toString())
+                                .put("response",   text)
+                                .put("done",       false);
+                        out.write((mapper.writeValueAsString(chunk) + "\n")
+                                .getBytes(StandardCharsets.UTF_8));
+                        out.flush();
+                    }
+                });
+            } catch (Exception e) {
+                // best-effort; fall through to done marker
+            }
+            ObjectNode done = mapper.createObjectNode()
+                    .put("model",       model)
+                    .put("created_at",  Instant.now().toString())
+                    .put("response",    "")
+                    .put("done",        true)
+                    .put("done_reason", "stop");
+            out.write((mapper.writeValueAsString(done) + "\n").getBytes(StandardCharsets.UTF_8));
+            out.flush();
+        };
+
+        return ResponseEntity.ok()
+                .header("Content-Type", "application/x-ndjson")
+                .body(responseBody);
     }
 
     public ResponseEntity<ObjectNode> handleVersion() {
