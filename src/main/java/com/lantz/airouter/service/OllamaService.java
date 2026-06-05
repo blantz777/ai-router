@@ -61,18 +61,49 @@ public class OllamaService {
         return ResponseEntity.ok(root);
     }
 
+    /**
+     * Returns minimal model metadata for {@code POST /api/show}.
+     * The Ollama CLI calls this for each model during {@code ollama list}
+     * to populate size, digest, and details fields.
+     */
+    public ResponseEntity<ObjectNode> handleShow(JsonNode body) {
+        ObjectNode details = mapper.createObjectNode()
+                .put("parent_model",       "")
+                .put("format",             "")
+                .put("family",             "")
+                .put("parameter_size",     "")
+                .put("quantization_level", "");
+        details.putArray("families");
+
+        ObjectNode root = mapper.createObjectNode()
+                .put("license",    "")
+                .put("modelfile",  "")
+                .put("parameters", "")
+                .put("template",   "");
+        root.set("details", details);
+        return ResponseEntity.ok(root);
+    }
+
     public ResponseEntity<ObjectNode> handleModelTags() {
         ObjectNode root   = mapper.createObjectNode();
         ArrayNode  models = mapper.createArrayNode();
         String now = Instant.now().toString();
         for (String[] entry : localConfig.getModelsList()) {
+            ObjectNode details = mapper.createObjectNode()
+                    .put("parent_model",       "")
+                    .put("format",             "")
+                    .put("family",             "")
+                    .put("parameter_size",     "")
+                    .put("quantization_level", "");
+            details.putArray("families");   // empty array, not null
+
             ObjectNode model = mapper.createObjectNode();
             model.put("name",        entry[0])
                  .put("model",       entry[0])
                  .put("modified_at", now)
                  .put("size",        0L)
                  .put("digest",      "");
-            model.set("details", mapper.createObjectNode());
+            model.set("details", details);
             models.add(model);
         }
         root.set("models", models);

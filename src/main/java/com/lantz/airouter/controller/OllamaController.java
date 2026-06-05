@@ -48,6 +48,13 @@ public class OllamaController {
         return service.handlePs();
     }
 
+    @PostMapping(value = {"/ollama/api/show", "/api/show"},
+                 consumes = MediaType.APPLICATION_JSON_VALUE,
+                 produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<ObjectNode> show(@RequestBody JsonNode body) {
+        return service.handleShow(body);
+    }
+
     @GetMapping(value = {"/ollama/api/tags", "/api/tags"},
                 produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ObjectNode> modelTags() {
