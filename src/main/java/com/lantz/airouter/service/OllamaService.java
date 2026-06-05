@@ -71,14 +71,40 @@ public class OllamaService {
         if (toolName != null) {
             return (StreamingResponseBody) out -> {
                 try {
-                    com.fasterxml.jackson.databind.node.ObjectNode args =
-                            anthropicUtils.buildToolArguments(mapper, mcpTools, toolName, prompt);
-                    com.fasterxml.jackson.databind.node.ArrayNode result =
-                            mcpTools.dispatchToolCall(toolName, args, sessionId);
-                    String toolText  = anthropicUtils.extractTextFromToolResult(result);
+                    ObjectNode args = anthropicUtils.buildToolArguments(mapper, mcpTools, toolName, prompt);
+
+                    // Run the tool in a background thread so the streaming thread can
+                    // send keepalive pings every 10 s while waiting.  This prevents the
+                    // Ollama CLI from closing the connection during long operations
+                    // (e.g. image generation which can take 60–90 s).
+                    java.util.concurrent.CompletableFuture<com.fasterxml.jackson.databind.node.ArrayNode>
+                            future = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                        try { return mcpTools.dispatchToolCall(toolName, args, sessionId); }
+                        catch (Exception e) { throw new RuntimeException(e); }
+                    });
+
+                    while (!future.isDone()) {
+                        try { Thread.sleep(10_000); }
+                        catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
+                        if (!future.isDone()) {
+                            // Empty content chunk — keeps the TCP connection alive
+                            ObjectNode ping = mapper.createObjectNode()
+                                    .put("model", model)
+                                    .put("created_at", Instant.now().toString())
+                                    .put("done", false);
+                            ping.set("message", mapper.createObjectNode()
+                                    .put("role", "assistant").put("content", ""));
+                            out.write((mapper.writeValueAsString(ping) + "\n")
+                                    .getBytes(StandardCharsets.UTF_8));
+                            out.flush();
+                        }
+                    }
+
+                    String toolText  = anthropicUtils.extractTextFromToolResult(future.get());
                     String narration = "The following information was retrieved:\n\n"
                             + toolText
                             + "\n\nPlease provide a concise, conversational response based on this data.";
+
                     ollamaUtils.ollamaStream(narration, (text, done) -> {
                         if (!done && !text.isEmpty()) {
                             ObjectNode msg   = mapper.createObjectNode()
