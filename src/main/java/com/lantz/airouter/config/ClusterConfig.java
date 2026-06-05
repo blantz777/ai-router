@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lantz.airouter.mcp.ExternalMcpRegistry;
 import com.lantz.mcp.tools.ToolDefinition;
+import com.lantz.mcp.config.LocalConfig;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
