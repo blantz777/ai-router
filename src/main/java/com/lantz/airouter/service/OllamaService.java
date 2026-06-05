@@ -50,6 +50,10 @@ public class OllamaService {
                 dispatch.dispatch(prompt, model, sessionId), model));
     }
 
+    public ResponseEntity<ObjectNode> handleVersion() {
+        return ResponseEntity.ok(mapper.createObjectNode().put("version", "0.0.1"));
+    }
+
     public ResponseEntity<ObjectNode> handleModelTags() {
         ObjectNode root   = mapper.createObjectNode();
         ArrayNode  models = mapper.createArrayNode();

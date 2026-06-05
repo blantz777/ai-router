@@ -32,6 +32,11 @@ public class OllamaController {
         return service.handleChat(body, req);
     }
 
+    @GetMapping(value = "/ollama/api/version", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<ObjectNode> version() {
+        return service.handleVersion();
+    }
+
     @GetMapping(value = "/ollama/api/tags", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ObjectNode> modelTags() {
         return service.handleModelTags();
