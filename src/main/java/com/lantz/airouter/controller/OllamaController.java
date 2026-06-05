@@ -29,6 +29,24 @@ public class OllamaController {
         this.service = service;
     }
 
+    /**
+     * The Ollama CLI sends {@code HEAD /} to verify it is talking to an Ollama-compatible
+     * server before making any API calls.  Our dashboard serves HTML at {@code GET /},
+     * which Spring's content-negotiation rejects with 406 when the CLI's Accept header
+     * does not include text/html.  An explicit HEAD handler bypasses content negotiation
+     * and returns 200 unconditionally.  The matching GET returns the plain-text string
+     * the real Ollama server returns, satisfying any follow-up GET the CLI might make.
+     */
+    @RequestMapping(value = "/", method = RequestMethod.HEAD)
+    public ResponseEntity<Void> ollamaHealthHead() {
+        return ResponseEntity.ok().build();
+    }
+
+    @GetMapping(value = "/", produces = "text/plain")
+    public ResponseEntity<String> ollamaHealth() {
+        return ResponseEntity.ok("Ollama is running");
+    }
+
     @PostMapping(value = {"/ollama/api/chat", "/api/chat"},
                  consumes = MediaType.APPLICATION_JSON_VALUE,
                  produces = MediaType.APPLICATION_JSON_VALUE)
