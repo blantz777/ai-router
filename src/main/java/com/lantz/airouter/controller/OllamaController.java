@@ -39,8 +39,8 @@ public class OllamaController {
      */
     @PostMapping(value = {"/ollama/api/generate", "/api/generate"},
                  consumes = MediaType.APPLICATION_JSON_VALUE)
-    public Object generate(@RequestBody JsonNode body) {
-        return service.handleGenerate(body);
+    public Object generate(@RequestBody JsonNode body, jakarta.servlet.http.HttpServletResponse res) {
+        return service.handleGenerate(body, res);
     }
 
     @PostMapping(value = {"/ollama/api/me", "/api/me"},

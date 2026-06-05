@@ -68,7 +68,7 @@ public class OllamaService {
      * Each chunk is {@code {"model":"...","created_at":"...","response":"...","done":false}},
      * with a final line where {@code "done": true}.
      */
-    public Object handleGenerate(JsonNode body) {
+    public Object handleGenerate(JsonNode body, jakarta.servlet.http.HttpServletResponse res) {
         String  model  = body.path("model").asText("");
         String  prompt = body.path("prompt").asText("");
         boolean stream = body.path("stream").asBoolean(true);
@@ -85,7 +85,10 @@ public class OllamaService {
             return ResponseEntity.ok(result);
         }
 
-        StreamingResponseBody responseBody = out -> {
+        // Return StreamingResponseBody directly (not wrapped in ResponseEntity) so Spring's
+        // StreamingResponseBodyReturnValueHandler picks it up; set Content-Type on the response.
+        res.setContentType("application/x-ndjson");
+        return (StreamingResponseBody) out -> {
             try {
                 ollamaUtils.ollamaStream(prompt, (text, done) -> {
                     if (!done && !text.isEmpty()) {
@@ -111,10 +114,6 @@ public class OllamaService {
             out.write((mapper.writeValueAsString(done) + "\n").getBytes(StandardCharsets.UTF_8));
             out.flush();
         };
-
-        return ResponseEntity.ok()
-                .header("Content-Type", "application/x-ndjson")
-                .body(responseBody);
     }
 
     public ResponseEntity<ObjectNode> handleVersion() {
