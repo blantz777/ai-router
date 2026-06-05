@@ -83,22 +83,25 @@ public class OllamaService {
                         catch (Exception e) { throw new RuntimeException(e); }
                     });
 
-                    while (!future.isDone()) {
-                        try { Thread.sleep(10_000); }
-                        catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
-                        if (!future.isDone()) {
-                            // Empty content chunk — keeps the TCP connection alive
-                            ObjectNode ping = mapper.createObjectNode()
-                                    .put("model", model)
-                                    .put("created_at", Instant.now().toString())
-                                    .put("done", false);
-                            ping.set("message", mapper.createObjectNode()
-                                    .put("role", "assistant").put("content", ""));
-                            out.write((mapper.writeValueAsString(ping) + "\n")
-                                    .getBytes(StandardCharsets.UTF_8));
-                            out.flush();
-                        }
-                    }
+                    // Keepalive pings disabled — re-enable if the CLI drops the connection
+                    // during long tool calls (e.g. image generation) by uncommenting below.
+                    //
+                    // while (!future.isDone()) {
+                    //     try { Thread.sleep(10_000); }
+                    //     catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
+                    //     if (!future.isDone()) {
+                    //         ObjectNode ping = mapper.createObjectNode()
+                    //                 .put("model", model).put("created_at", Instant.now().toString())
+                    //                 .put("done", false);
+                    //         ping.set("message", mapper.createObjectNode()
+                    //                 .put("role", "assistant").put("content", ""));
+                    //         out.write((mapper.writeValueAsString(ping) + "\n")
+                    //                 .getBytes(StandardCharsets.UTF_8));
+                    //         out.flush();
+                    //     }
+                    // }
+
+                    future.join(); // wait for tool completion without pings
 
                     String toolText = anthropicUtils.extractTextFromToolResult(future.get());
 
