@@ -1,6 +1,6 @@
 package com.lantz.airouter.controller;
 
-import com.lantz.airouter.tools.ExternalMcpRegistry;
+import com.lantz.airouter.mcp.ExternalMcpRegistry;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit;
  *   <li><strong>Cluster nodes</strong> (Ollama, Qdrant, actuator) — HTTP GET probe;
  *       returns {@code "up"} or {@code "down"}.</li>
  *   <li><strong>External MCP servers</strong> — live {@code listTools()} JSON-RPC round-trip
- *       via {@link com.lantz.airouter.tools.McpClientSupport#liveStatus()}; returns
+ *       via {@link com.lantz.airouter.mcp.McpClientSupport#liveStatus()}; returns
  *       {@code "up [tool1, tool2]"} or {@code "down"}.
  *       Keys are prefixed with {@code "mcp_"} (e.g. {@code "mcp_mcpsample"}).</li>
  * </ul>

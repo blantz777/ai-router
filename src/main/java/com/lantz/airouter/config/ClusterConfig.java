@@ -11,6 +11,10 @@ import io.qdrant.client.QdrantClient;
 import io.qdrant.client.QdrantGrpcClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.lantz.airouter.mcp.ExternalMcpRegistry;
+import com.lantz.mcp.ToolDefinition;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -21,7 +25,7 @@ import java.util.List;
 import java.util.Map;
 
 @Configuration
-public class ClusterConfig {
+public class ClusterConfig implements LocalConfig {
 
     private static final Logger log = LoggerFactory.getLogger(ClusterConfig.class);
 
@@ -62,6 +66,12 @@ public class ClusterConfig {
     @Value("${langchain4j.ollama.chat-model.timeout}")
     private String fastTimeout;
 
+    @Value("${mcp.server.name:private-cluster}")
+    private String serverName;
+
+    @Autowired
+    private ExternalMcpRegistry externalMcpRegistry;
+
     @Value("${qdrant.host}")
     private String qdrantHost;
     @Value("${qdrant.port}")
@@ -86,6 +96,55 @@ public class ClusterConfig {
     private int ragMaxResults;
     @Value("${retriever.rag.min-score:0.65}")
     private double ragMinScore;
+
+    // ── LocalConfig ───────────────────────────────────────────────────────────
+
+    /**
+     * Cluster model catalogue for {@code GET /v1/models}.
+     * Uses the injected model-name properties so the list stays in sync with
+     * the actual agents rather than duplicating strings.
+     */
+    @Override
+    public String[][] getModelsList() {
+        return new String[][]{
+            {macProModel,  "Mac Pro — Planner agent"},
+            {mini3Model,   "2018 Mac Mini — Coder agent"},
+            {mini1Model,   "Intel Mini #1 — Critic 1 agent"},
+            {mini2Model,   "Intel Mini #2 — Critic 2 agent"},
+            {fastModel,    "M4 Mini — RAG + Fast agent"},
+            {serverName,   "Auto-routing across all agents"},
+        };
+    }
+
+    /** Delegates to {@link ExternalMcpRegistry} for all discovered external tool definitions. */
+    @Override
+    public List<ToolDefinition> allToolDefinitions() {
+        return externalMcpRegistry.allToolDefinitions();
+    }
+
+    /** Delegates to {@link ExternalMcpRegistry} for tool-specific prompt templates. */
+    @Override
+    public String buildPromptMessage(ToolDefinition tool, JsonNode args) {
+        return externalMcpRegistry.buildPromptMessage(tool, args);
+    }
+
+    @Override public String getDefaultModelUrl()     { return fastUrl; }
+    @Override public String getDefaultModelName()    { return fastModel; }
+    @Override public String getDefaultModelTimeout() { return fastTimeout; }
+
+    @Override
+    public String getSystemMessage() {
+        return """
+                You are a helpful general-purpose assistant. Answer the user's question directly and thoroughly.
+
+                Rules:
+                - Respond with your actual answer only. Never include phrases like "Here's an example of \
+                how you could respond", "Here's how I would answer", or any meta-commentary about your response.
+                - Do not show example responses or hypothetical responses — just give your real answer.
+                - Do not describe what you are about to do; just do it.
+                - Do not mention that you are an AI or a language model unless directly asked.
+                """;
+    }
 
     /** Planner: llama3:70b on Mac Pro (10.0.1.250:11434) */
     @Bean

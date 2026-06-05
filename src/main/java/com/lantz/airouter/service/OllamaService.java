@@ -1,0 +1,70 @@
+package com.lantz.airouter.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.tools.FormatAdapter;
+import com.lantz.airouter.memory.SessionIdExtractor;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.ResponseEntity;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+
+/**
+ * Business logic for the Ollama API wire format.
+ *
+ * Handles {@code POST /ollama/api/chat} and {@code GET /ollama/api/tags}.
+ * {@link com.lantz.airouter.controller.OllamaController} is a thin delegate.
+ */
+@Service
+public class OllamaService {
+
+    private final DispatchService    dispatch;
+    private final FormatAdapter      adapter;
+    private final SessionIdExtractor sessionIdExtractor;
+    private final LocalConfig        localConfig;
+    private final ObjectMapper       mapper = new ObjectMapper();
+
+    public OllamaService(DispatchService dispatch,
+                          FormatAdapter adapter,
+                          SessionIdExtractor sessionIdExtractor,
+                          LocalConfig localConfig) {
+        this.dispatch           = dispatch;
+        this.adapter            = adapter;
+        this.sessionIdExtractor = sessionIdExtractor;
+        this.localConfig        = localConfig;
+    }
+
+    // ── Entry points ──────────────────────────────────────────────────────────
+
+    public ResponseEntity<ObjectNode> handleChat(JsonNode body, HttpServletRequest req) {
+        String prompt    = adapter.extractPrompt(body, FormatAdapter.Format.OLLAMA);
+        String model     = adapter.extractModel(body);
+        String convId    = adapter.extractConversationId(body);
+        String sessionId = sessionIdExtractor.extract(req, convId, null);
+
+        return ResponseEntity.ok(adapter.wrapOllama(
+                dispatch.dispatch(prompt, model, sessionId), model));
+    }
+
+    public ResponseEntity<ObjectNode> handleModelTags() {
+        ObjectNode root   = mapper.createObjectNode();
+        ArrayNode  models = mapper.createArrayNode();
+        String now = Instant.now().toString();
+        for (String[] entry : localConfig.getModelsList()) {
+            ObjectNode model = mapper.createObjectNode();
+            model.put("name",        entry[0])
+                 .put("model",       entry[0])
+                 .put("modified_at", now)
+                 .put("size",        0L)
+                 .put("digest",      "");
+            model.set("details", mapper.createObjectNode());
+            models.add(model);
+        }
+        root.set("models", models);
+        return ResponseEntity.ok(root);
+    }
+}

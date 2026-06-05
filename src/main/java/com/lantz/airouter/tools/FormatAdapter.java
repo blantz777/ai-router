@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.config.LocalConfig;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.UUID;
@@ -11,29 +13,36 @@ import java.util.UUID;
 /**
  * Translates between Anthropic, OpenAI, and Ollama request/response wire formats.
  *
- * Incoming formats accepted by RouterController:
+ * All wire-format logic lives here. Deployment-specific configuration
+ * (e.g. the model catalogue) is supplied by the injected {@link LocalConfig}.
+ *
+ * Incoming formats:
  *   POST /v1/chat/completions  — OpenAI
  *   POST /v1/messages          — Anthropic
  *   POST /ollama/api/chat      — Ollama
- *
- * All are normalised to a plain prompt string for agent dispatch,
- * then the response is wrapped back in the originating format.
  */
 @Component
 public class FormatAdapter {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    @Value("${mcp.server.name:private-cluster}")
+    private String serverName;
+
+    private final LocalConfig    localConfig;
+    private final ObjectMapper   mapper = new ObjectMapper();
+
+    public FormatAdapter(LocalConfig localConfig) {
+        this.localConfig = localConfig;
+    }
 
     public enum Format { OPENAI, ANTHROPIC, OLLAMA }
 
-    // ── Inbound normalisation ────────────────────────────────────────────────
+    // ── Inbound normalisation ─────────────────────────────────────────────────
 
     /** Extract the last user message from any format as a plain string. */
     public String extractPrompt(JsonNode body, Format format) {
         return switch (format) {
             case OPENAI, OLLAMA -> extractLastUserContent(body.path("messages"));
             case ANTHROPIC -> {
-                // Anthropic: messages[].content can be a string or an array of blocks
                 JsonNode messages = body.path("messages");
                 yield extractLastUserContent(messages);
             }
@@ -52,7 +61,7 @@ public class FormatAdapter {
         return model.isMissingNode() ? null : model.asText(null);
     }
 
-    // ── Outbound wrapping ────────────────────────────────────────────────────
+    // ── Outbound wrapping ─────────────────────────────────────────────────────
 
     /** Wrap a plain text response in the OpenAI chat completions format. */
     public ObjectNode wrapOpenAi(String responseText, String model) {
@@ -60,7 +69,7 @@ public class FormatAdapter {
         root.put("id", "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8));
         root.put("object", "chat.completion");
         root.put("created", System.currentTimeMillis() / 1000);
-        root.put("model", model != null ? model : "private-cluster");
+        root.put("model", model != null ? model : serverName);
 
         ObjectNode message = mapper.createObjectNode();
         message.put("role", "assistant");
@@ -90,7 +99,7 @@ public class FormatAdapter {
         root.put("id", "msg_" + UUID.randomUUID().toString().replace("-", "").substring(0, 24));
         root.put("type", "message");
         root.put("role", "assistant");
-        root.put("model", model != null ? model : "private-cluster");
+        root.put("model", model != null ? model : serverName);
         root.put("stop_reason", "end_turn");
         root.putNull("stop_sequence");
 
@@ -113,7 +122,7 @@ public class FormatAdapter {
     /** Wrap a plain text response in the Ollama chat format. */
     public ObjectNode wrapOllama(String responseText, String model) {
         ObjectNode root = mapper.createObjectNode();
-        root.put("model", model != null ? model : "private-cluster");
+        root.put("model", model != null ? model : serverName);
         root.put("created_at", java.time.Instant.now().toString());
 
         ObjectNode message = mapper.createObjectNode();
@@ -126,25 +135,22 @@ public class FormatAdapter {
         return root;
     }
 
-    // ── /v1/models list ──────────────────────────────────────────────────────
+    // ── /v1/models list ───────────────────────────────────────────────────────
 
+    /**
+     * Builds the OpenAI-format {@code GET /v1/models} response using the
+     * model entries supplied by the injected {@link LocalConfig}.
+     */
     public ObjectNode buildModelsList() {
         ObjectNode root = mapper.createObjectNode();
         root.put("object", "list");
         ArrayNode data = mapper.createArrayNode();
-        for (String[] entry : new String[][]{
-                {"llama3:70b",           "Mac Pro — Planner agent"},
-                {"qwen2.5-coder:32b",    "2018 Mac Mini — Coder agent"},
-                {"mistral:7b",           "Intel Mini #1 — Critic 1 agent"},
-                {"deepseek-coder:6.7b",  "Intel Mini #2 — Critic 2 agent"},
-                {"llama3.2:8b",          "M4 Mini — RAG + Fast agent"},
-                {"private-cluster",      "Auto-routing across all agents"},
-        }) {
+        for (String[] entry : localConfig.getModelsList()) {
             ObjectNode model = mapper.createObjectNode();
-            model.put("id", entry[0]);
-            model.put("object", "model");
-            model.put("created", 0);
-            model.put("owned_by", "private-cluster");
+            model.put("id",          entry[0]);
+            model.put("object",      "model");
+            model.put("created",     0);
+            model.put("owned_by",    serverName);
             model.put("description", entry[1]);
             data.add(model);
         }
@@ -152,23 +158,20 @@ public class FormatAdapter {
         return root;
     }
 
-    // ── Helpers ──────────────────────────────────────────────────────────────
+    // ── Helpers ───────────────────────────────────────────────────────────────
 
     private String extractLastUserContent(JsonNode messages) {
         if (!messages.isArray() || messages.isEmpty()) return "";
-        // Walk backwards to find the last user message
         for (int i = messages.size() - 1; i >= 0; i--) {
             JsonNode msg = messages.get(i);
             if ("user".equals(msg.path("role").asText(""))) {
                 JsonNode content = msg.path("content");
                 if (content.isTextual()) return content.asText();
                 if (content.isArray()) {
-                    // Anthropic block format: [{type: "text", text: "..."}]
                     StringBuilder sb = new StringBuilder();
                     for (JsonNode block : content) {
-                        if ("text".equals(block.path("type").asText(""))) {
+                        if ("text".equals(block.path("type").asText("")))
                             sb.append(block.path("text").asText(""));
-                        }
                     }
                     return sb.toString();
                 }

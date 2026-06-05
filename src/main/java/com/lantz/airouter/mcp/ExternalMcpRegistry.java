@@ -1,6 +1,7 @@
-package com.lantz.airouter.tools;
+package com.lantz.airouter.mcp;
 
 import com.lantz.mcp.ToolDefinition;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +49,10 @@ public class ExternalMcpRegistry {
     @Value("${mcp.external.tool-timeout-seconds:90}")
     private int toolTimeoutSeconds;
 
+    /** Version reported to external MCP servers when this router acts as an MCP client. */
+    @Value("${mcp.server.version:1.0.0}")
+    private String clientVersion;
+
     private final List<McpClientSupport> clients = new ArrayList<>();
     private final List<ToolDefinition>   allTools = new ArrayList<>();
 
@@ -55,17 +60,12 @@ public class ExternalMcpRegistry {
      * Scans the classpath for {@code /mcp/*.jar} resources, launches each as a
      * stdio MCP subprocess, and aggregates the resulting tool definitions.
      *
-     * <p>Called by Spring immediately after property injection (the {@code @Value}
-     * fields are set before the constructor body in a {@code @Component}, but we
-     * need the timeout value — so this is an explicit init rather than a
-     * {@code @PostConstruct} to keep the constructor simple and testable).</p>
+     * <p>Runs after Spring has injected all {@code @Value} fields so
+     * {@link #toolTimeoutSeconds} and {@link #clientVersion} are available.</p>
      */
-    public ExternalMcpRegistry() {
-        // Note: @Value fields are NOT yet injected at this point in a plain constructor.
-        // The actual init is deferred to initClients() which is called lazily from
-        // allToolDefinitions() with the injected timeout, or at Spring readiness time
-        // via the warmup service.  We use a default here and allow override.
-        discoverStdioClients(Duration.ofSeconds(90));
+    @PostConstruct
+    public void init() {
+        discoverStdioClients(Duration.ofSeconds(toolTimeoutSeconds), clientVersion);
     }
 
     /**
@@ -91,6 +91,27 @@ public class ExternalMcpRegistry {
         return List.copyOf(clients);
     }
 
+    /**
+     * Builds the prompt message for an external tool discovered by this registry.
+     *
+     * <p>Returns a tool-specific natural-language string that both triggers the
+     * router's keyword-detection predicate and reads well as a narration question.
+     * Returns {@code null} for tools with no custom template; callers should fall
+     * back to {@link com.lantz.mcp.McpToolProvider#buildPromptMessage} in that case.</p>
+     *
+     * @param tool the external tool definition
+     * @param args the argument values supplied by the user at the slash command
+     * @return a prompt message string, or {@code null} to use the generic default
+     */
+    public String buildPromptMessage(com.lantz.mcp.ToolDefinition tool,
+                                      com.fasterxml.jackson.databind.JsonNode args) {
+        return switch (tool.name()) {
+            case "get_weather_forecast" ->
+                    "Weather forecast for " + args.path("location").asText();
+            default -> null;
+        };
+    }
+
     /** Closes all MCP clients and terminates their subprocesses on Spring shutdown. */
     @PreDestroy
     public void closeAll() {
@@ -106,7 +127,7 @@ public class ExternalMcpRegistry {
      * Scans {@code classpath:/mcp/*.jar}, extracts each to a temp file, and
      * creates a {@link McpClientSupport} per JAR via the stdio transport.
      */
-    private void discoverStdioClients(Duration timeout) {
+    private void discoverStdioClients(Duration timeout, String clientVersion) {
         PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver();
         Resource[] resources;
         try {
@@ -131,7 +152,8 @@ public class ExternalMcpRegistry {
                 McpClientSupport client = McpClientSupport.forStdio(
                         serverName,
                         List.of("java", "-jar", jarPath.toString()),
-                        timeout);
+                        timeout,
+                        clientVersion);
 
                 clients.add(client);
 

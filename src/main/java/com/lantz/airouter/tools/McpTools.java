@@ -4,12 +4,12 @@ import com.lantz.mcp.McpToolProvider;
 import com.lantz.mcp.ToolDefinition;
 import com.lantz.mcp.ToolParameter;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.config.LocalConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Files;
@@ -41,6 +41,7 @@ public class McpTools implements McpToolProvider {
     private static final Logger log = LoggerFactory.getLogger(McpTools.class);
 
     private final List<ToolDefinition> tools;
+    private final LocalConfig          localConfig;
 
     /**
      * Constructs McpTools combining the cluster's own tools with any external tools
@@ -51,7 +52,8 @@ public class McpTools implements McpToolProvider {
      *                            its {@link ExternalMcpRegistry#allToolDefinitions()} is
      *                            appended to the internal list
      */
-    public McpTools(ClusterTools clusterTools, ExternalMcpRegistry externalMcpRegistry) {
+    public McpTools(ClusterTools clusterTools, LocalConfig localConfig) {
+        this.localConfig = localConfig;
         // ── Internal cluster tools ─────────────────────────────────────────────
         List<ToolDefinition> internal = List.of(
 
@@ -115,8 +117,8 @@ public class McpTools implements McpToolProvider {
         // ExternalMcpRegistry scans classpath:/mcp/*.jar, launches each as a
         // subprocess, calls listTools(), and converts the results to ToolDefinitions.
         // New MCP servers just need their JAR dropped in src/main/resources/mcp/.
-        List<ToolDefinition> external = externalMcpRegistry.allToolDefinitions();
-        log.info("McpTools: {} internal tool(s), {} external tool(s) from ExternalMcpRegistry",
+        List<ToolDefinition> external = localConfig.allToolDefinitions();
+        log.info("McpTools: {} internal tool(s), {} external tool(s) from LocalConfig",
                 internal.size(), external.size());
 
         List<ToolDefinition> all = new java.util.ArrayList<>(internal);
@@ -171,20 +173,26 @@ public class McpTools implements McpToolProvider {
                     "Please generate with a plan: " + args.path("description").asText();
             case "review_directory" ->
                     "Please review directory: " + args.path("path").asText();
-            // External tools from ExternalMcpRegistry — natural templates keep the
-            // injected message readable for both detection predicates and narration.
-            case "get_weather_forecast" ->
-                    "Weather forecast for " + args.path("location").asText();
-            default ->
-                    McpToolProvider.super.buildPromptMessage(tool, args);
+            // External tools — delegate to LocalConfig which owns the
+            // tool-specific prompt templates for this deployment.
+            default -> {
+                String external = localConfig.buildPromptMessage(tool, args);
+                yield external != null ? external : McpToolProvider.super.buildPromptMessage(tool, args);
+            }
         };
     }
 
-    @Override
-    public String mcpServerName() { return "private-cluster"; }
+    @Value("${mcp.server.name:private-cluster}")
+    private String mcpServerName;
+
+    @Value("${mcp.server.version:1.0.0}")
+    private String mcpServerVersion;
 
     @Override
-    public String mcpServerVersion() { return "1.0.0"; }
+    public String mcpServerName() { return mcpServerName; }
+
+    @Override
+    public String mcpServerVersion() { return mcpServerVersion; }
 
     // ── Static prompt-detection methods ──────────────────────────────────────
     // Passed as method references to ToolDefinition.of() above.
@@ -235,58 +243,6 @@ public class McpTools implements McpToolProvider {
         return hasVerb && hasPath;
     }
 
-    // ── Router helper ─────────────────────────────────────────────────────────
-
-    /**
-     * Builds the tool_use input JSON for the given tool name by extracting the
-     * relevant content from the natural-language prompt.
-     *
-     * <p>Internal cluster tools use explicit extraction logic (code blocks, file
-     * paths, etc.).  For all other tools — including dynamically discovered external
-     * tools from {@link ExternalMcpRegistry} — the first parameter declared in the
-     * tool's {@link com.lantz.mcp.ToolDefinition} is looked up from {@code provider}
-     * and the prompt is used as its value.  This ensures the correct parameter name
-     * (e.g. {@code "location"} for a weather tool) is used rather than the generic
-     * {@code "input"} fallback, which would cause the downstream MCP server to reject
-     * the call with a missing-parameter error.</p>
-     *
-     * @param mapper   Jackson ObjectMapper for node creation
-     * @param provider the McpToolProvider whose tool definitions are consulted for
-     *                 parameter name lookup when the tool is not an internal cluster tool
-     * @param toolName the MCP tool name to build arguments for
-     * @param prompt   the (already-stripped) user prompt
-     * @return an ObjectNode of tool arguments ready to embed in a tool_use SSE block
-     */
-    public static ObjectNode buildToolArguments(ObjectMapper mapper,
-                                                 com.lantz.mcp.McpToolProvider provider,
-                                                 String toolName, String prompt) {
-        ObjectNode args = mapper.createObjectNode();
-        switch (toolName) {
-            // ── Internal cluster tools — explicit argument extraction ──────────
-            case "generate_image"     -> args.put("prompt",      prompt);
-            case "deep_code_review"   -> args.put("code",        extractCodeBlock(prompt));
-            case "review_directory"   -> args.put("path",        extractPath(prompt));
-            case "generate_with_plan" -> args.put("description", prompt);
-
-            // ── External / dynamically discovered tools ───────────────────────
-            // Look up the tool's first parameter name and extract a clean value.
-            // The prompt is a natural-language sentence; downstream MCP servers
-            // expect a specific value (e.g. a city name, not the whole question).
-            default -> {
-                String paramName = provider.toolDefinitions().stream()
-                        .filter(t -> t.name().equalsIgnoreCase(toolName))
-                        .findFirst()
-                        .flatMap(td -> td.parameters().isEmpty()
-                                ? java.util.Optional.empty()
-                                : java.util.Optional.of(td.parameters().get(0).name()))
-                        .orElse("input");
-                String value = extractParamValue(paramName, prompt);
-                args.put(paramName, value);
-            }
-        }
-        return args;
-    }
-
     // ── Private helpers ───────────────────────────────────────────────────────
 
     private static ArrayNode generateImageContent(JsonNode arguments, ClusterTools clusterTools)
@@ -325,91 +281,4 @@ public class McpTools implements McpToolProvider {
                 .add(JsonNodeFactory.instance.objectNode().put("type", "text").put("text", text));
     }
 
-    /**
-     * Extracts a clean, concise value for an external tool parameter from a
-     * natural-language prompt.
-     *
-     * <p>The prompt is what the user typed ("what is the weather today in New Orleans?").
-     * External MCP servers expect a specific value ("New Orleans"), not the full sentence.
-     * This method applies heuristics based on the parameter name:</p>
-     *
-     * <ul>
-     *   <li>{@code location} — strips common question preambles and extracts the
-     *       place name after "in" / "for" (e.g. "New Orleans" from "weather today in New Orleans?")</li>
-     *   <li>Everything else — returns the prompt as-is; the downstream server can
-     *       parse it if it understands natural language</li>
-     * </ul>
-     */
-    private static String extractParamValue(String paramName, String prompt) {
-        if ("location".equalsIgnoreCase(paramName)) {
-            return extractLocation(prompt);
-        }
-        return prompt;
-    }
-
-    /**
-     * Extracts a place name from a natural-language weather/location query.
-     * Handles patterns like:
-     * <ul>
-     *   <li>"what is the weather today in New Orleans?"  → "New Orleans"</li>
-     *   <li>"weather in Paris"                           → "Paris"</li>
-     *   <li>"forecast for Sydney, Australia"             → "Sydney, Australia"</li>
-     *   <li>"temperature in New York this week"          → "New York"</li>
-     * </ul>
-     */
-    private static String extractLocation(String prompt) {
-        // Strip trailing punctuation and commas.
-        // Commas are included because slash-command inline argument parsing splits
-        // "Tampa, FL" on the space and passes "Tampa," as the location token —
-        // stripping the trailing comma recovers the city name cleanly.
-        String clean = prompt.replaceAll("[?!.,]+$", "").strip();
-
-        // Strip the "Use toolname: " prefix produced by the default buildPromptMessage
-        // when a tool is invoked directly via MCP prompt slash command.
-        // e.g. "Use get_weather_forecast: Tampa, FL" → "Tampa, FL"
-        clean = clean.replaceAll("(?i)^Use [\\w_]+:\\s*", "");
-
-        // If the prompt spans multiple lines (e.g. buildPromptMessage text and
-        // <command-args> both present), use only the first non-empty line.
-        // This prevents the lazy regex from failing to reach $ across the newline
-        // and stops the fallback from returning both lines concatenated.
-        int nl = clean.indexOf('\n');
-        if (nl >= 0) {
-            String firstLine = clean.substring(0, nl).strip();
-            if (!firstLine.isEmpty()) clean = firstLine;
-        }
-
-        // Match "... in <location>" or "... for <location>"
-        // Capture up to but not including trailing time qualifiers like "today", "this week"
-        // [\w \t,'-] uses literal space + tab instead of \s to prevent the lazy
-        // quantifier from spanning a newline when buildPromptMessage text and
-        // <command-args> content appear on separate lines in the same prompt.
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("(?i)\\b(?:in|for)\\s+([A-Z][\\w \\t,'-]+?)(?:\\s+(?:today|tonight|this\\s+\\w+|tomorrow|next\\s+\\w+))?$")
-                .matcher(clean);
-        if (m.find()) {
-            return m.group(1).replaceAll(",+$", "").strip();
-        }
-
-        // Fallback: strip common question preambles
-        String stripped = clean
-                .replaceAll("(?i)^(what(?:'s| is) the |how is the |is it going to |will it )", "")
-                .replaceAll("(?i)^(weather|forecast|temperature|rain|snow|climate)\\s+(today\\s+|tonight\\s+)?", "")
-                .replaceAll("(?i)^(in|for)\\s+", "")
-                .strip();
-
-        return stripped.isEmpty() ? prompt : stripped;
-    }
-
-    private static String extractCodeBlock(String prompt) {
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("```(?:\\w+)?\\n?(.*?)```", java.util.regex.Pattern.DOTALL).matcher(prompt);
-        return m.find() ? m.group(1).strip() : prompt;
-    }
-
-    private static String extractPath(String prompt) {
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("([/~][\\w./~-]{4,})").matcher(prompt);
-        return m.find() ? m.group(1) : prompt;
-    }
 }

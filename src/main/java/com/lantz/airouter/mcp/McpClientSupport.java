@@ -1,4 +1,4 @@
-package com.lantz.airouter.tools;
+package com.lantz.airouter.mcp;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -104,7 +104,8 @@ public class McpClientSupport implements AutoCloseable {
      * @param timeout per-tool-call execution timeout
      * @return a configured {@code McpClientSupport}; never {@code null}
      */
-    public static McpClientSupport forStdio(String name, List<String> command, Duration timeout) {
+    public static McpClientSupport forStdio(String name, List<String> command,
+                                             Duration timeout, String clientVersion) {
         try {
             McpTransport transport = new StdioMcpTransport.Builder()
                     .command(command)
@@ -114,7 +115,7 @@ public class McpClientSupport implements AutoCloseable {
             McpClient client = new DefaultMcpClient.Builder()
                     .transport(transport)
                     .clientName("ai-router")
-                    .clientVersion("1.0.0")
+                    .clientVersion(clientVersion)
                     .toolExecutionTimeout(timeout)
                     .build();
 
