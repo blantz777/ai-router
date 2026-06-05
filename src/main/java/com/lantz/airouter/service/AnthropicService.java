@@ -248,7 +248,7 @@ public class AnthropicService {
 
     private void emitToolUse(String toolId, String toolName, String prompt,
                               SseEmitter emitter) throws IOException {
-        ObjectNode toolArgs = buildToolArguments(mapper, dispatch.getMcpTools(), toolName, prompt);
+        ObjectNode toolArgs = utils.buildToolArguments(mapper, dispatch.getMcpTools(), toolName, prompt);
         String argsJson;
         try { argsJson = mapper.writeValueAsString(toolArgs); } catch (Exception e) { argsJson = "{}"; }
 
@@ -425,62 +425,4 @@ public class AnthropicService {
         return null;
     }
 
-    // ── Tool argument construction ────────────────────────────────────────────
-
-    private static ObjectNode buildToolArguments(ObjectMapper mapper,
-                                                  com.lantz.mcp.McpToolProvider provider,
-                                                  String toolName, String prompt) {
-        ObjectNode args = mapper.createObjectNode();
-        switch (toolName) {
-            case "generate_image"     -> args.put("prompt",      prompt);
-            case "deep_code_review"   -> args.put("code",        extractCodeBlock(prompt));
-            case "review_directory"   -> args.put("path",        extractPath(prompt));
-            case "generate_with_plan" -> args.put("description", prompt);
-            default -> {
-                String paramName = provider.toolDefinitions().stream()
-                        .filter(t -> t.name().equalsIgnoreCase(toolName))
-                        .findFirst()
-                        .flatMap(td -> td.parameters().isEmpty()
-                                ? java.util.Optional.empty()
-                                : java.util.Optional.of(td.parameters().get(0).name()))
-                        .orElse("input");
-                args.put(paramName, extractParamValue(paramName, prompt));
-            }
-        }
-        return args;
-    }
-
-    private static String extractParamValue(String paramName, String prompt) {
-        if ("location".equalsIgnoreCase(paramName)) return extractLocation(prompt);
-        return prompt;
-    }
-
-    private static String extractLocation(String prompt) {
-        String clean = prompt.replaceAll("[?!.,]+$", "").strip();
-        clean = clean.replaceAll("(?i)^Use [\\w_]+:\\s*", "");
-        int nl = clean.indexOf('\n');
-        if (nl >= 0) { String f = clean.substring(0, nl).strip(); if (!f.isEmpty()) clean = f; }
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("(?i)\\b(?:in|for)\\s+([A-Z][\\w \\t,'-]+?)(?:\\s+(?:today|tonight|this\\s+\\w+|tomorrow|next\\s+\\w+))?$")
-                .matcher(clean);
-        if (m.find()) return m.group(1).replaceAll(",+$", "").strip();
-        String stripped = clean
-                .replaceAll("(?i)^(what(?:'s| is) the |how is the |is it going to |will it )", "")
-                .replaceAll("(?i)^(weather|forecast|temperature|rain|snow|climate)\\s+(today\\s+|tonight\\s+)?", "")
-                .replaceAll("(?i)^(in|for)\\s+", "")
-                .strip();
-        return stripped.isEmpty() ? prompt : stripped;
-    }
-
-    private static String extractCodeBlock(String prompt) {
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("```(?:\\w+)?\\n?(.*?)```", java.util.regex.Pattern.DOTALL).matcher(prompt);
-        return m.find() ? m.group(1).strip() : prompt;
-    }
-
-    private static String extractPath(String prompt) {
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("([/~][\\w./~-]{4,})").matcher(prompt);
-        return m.find() ? m.group(1) : prompt;
-    }
 }

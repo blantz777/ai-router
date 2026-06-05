@@ -5,9 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.tools.AnthropicUtils;
 import com.lantz.airouter.tools.FormatAdapter;
 import com.lantz.airouter.tools.OllamaUtils;
 import com.lantz.airouter.memory.SessionIdExtractor;
+import com.lantz.mcp.McpToolProvider;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -31,18 +33,24 @@ public class OllamaService {
     private final SessionIdExtractor sessionIdExtractor;
     private final LocalConfig        localConfig;
     private final OllamaUtils        ollamaUtils;
+    private final McpToolProvider    mcpTools;
+    private final AnthropicUtils     anthropicUtils;
     private final ObjectMapper       mapper = new ObjectMapper();
 
     public OllamaService(DispatchService dispatch,
                           FormatAdapter adapter,
                           SessionIdExtractor sessionIdExtractor,
                           LocalConfig localConfig,
-                          OllamaUtils ollamaUtils) {
-        this.dispatch           = dispatch;
-        this.adapter            = adapter;
+                          OllamaUtils ollamaUtils,
+                          McpToolProvider mcpTools,
+                          AnthropicUtils anthropicUtils) {
+        this.dispatch        = dispatch;
+        this.adapter         = adapter;
         this.sessionIdExtractor = sessionIdExtractor;
-        this.localConfig        = localConfig;
-        this.ollamaUtils        = ollamaUtils;
+        this.localConfig     = localConfig;
+        this.ollamaUtils     = ollamaUtils;
+        this.mcpTools        = mcpTools;
+        this.anthropicUtils  = anthropicUtils;
     }
 
     // ── Entry points ──────────────────────────────────────────────────────────
@@ -57,6 +65,45 @@ public class OllamaService {
 
         // Always respond as NDJSON — the CLI sends Accept: application/x-ndjson regardless of stream flag.
         res.setContentType("application/x-ndjson");
+
+        // ── MCP tool detection ────────────────────────────────────────────────
+        String toolName = mcpTools.findMcpTool(prompt);
+        if (toolName != null) {
+            return (StreamingResponseBody) out -> {
+                try {
+                    com.fasterxml.jackson.databind.node.ObjectNode args =
+                            anthropicUtils.buildToolArguments(mapper, mcpTools, toolName, prompt);
+                    com.fasterxml.jackson.databind.node.ArrayNode result =
+                            mcpTools.dispatchToolCall(toolName, args, sessionId);
+                    String toolText  = anthropicUtils.extractTextFromToolResult(result);
+                    String narration = "The following information was retrieved:\n\n"
+                            + toolText
+                            + "\n\nPlease provide a concise, conversational response based on this data.";
+                    ollamaUtils.ollamaStream(narration, (text, done) -> {
+                        if (!done && !text.isEmpty()) {
+                            ObjectNode msg   = mapper.createObjectNode()
+                                    .put("role", "assistant").put("content", text);
+                            ObjectNode chunk = mapper.createObjectNode()
+                                    .put("model", model).put("created_at", Instant.now().toString())
+                                    .put("done", false);
+                            chunk.set("message", msg);
+                            out.write((mapper.writeValueAsString(chunk) + "\n")
+                                    .getBytes(StandardCharsets.UTF_8));
+                            out.flush();
+                        }
+                    });
+                } catch (Exception e) {
+                    // best-effort; fall through to done marker
+                }
+                ObjectNode doneMsg = mapper.createObjectNode().put("role","assistant").put("content","");
+                ObjectNode done    = mapper.createObjectNode()
+                        .put("model", model).put("created_at", Instant.now().toString())
+                        .put("done", true).put("done_reason", "stop");
+                done.set("message", doneMsg);
+                out.write((mapper.writeValueAsString(done) + "\n").getBytes(StandardCharsets.UTF_8));
+                out.flush();
+            };
+        }
 
         if (!stream) {
             // Non-streaming: single NDJSON line with the complete response and done:true

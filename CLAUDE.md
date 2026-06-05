@@ -309,7 +309,7 @@ export ANTHROPIC_MODEL=claude-sonnet-4-6   # any claude-* routes to FastAgent
 }
 ```
 
-**OpenWebUI:** Set Ollama Base URL to `http://10.0.1.251:8080/ollama`, default model `auto`.
+**OpenWebUI:** Set Ollama Base URL to `http://10.0.1.251:8080`, default model `auto`.
 
 **Ollama CLI:** Go's URL resolver strips the `/ollama` path prefix, so use the bare host:
 ```bash
