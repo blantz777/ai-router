@@ -100,24 +100,45 @@ public class OllamaService {
                         }
                     }
 
-                    String toolText  = anthropicUtils.extractTextFromToolResult(future.get());
-                    String narration = "The following information was retrieved:\n\n"
-                            + toolText
-                            + "\n\nPlease provide a concise, conversational response based on this data.";
+                    String toolText = anthropicUtils.extractTextFromToolResult(future.get());
 
-                    ollamaUtils.ollamaStream(narration, (text, done) -> {
-                        if (!done && !text.isEmpty()) {
-                            ObjectNode msg   = mapper.createObjectNode()
-                                    .put("role", "assistant").put("content", text);
-                            ObjectNode chunk = mapper.createObjectNode()
-                                    .put("model", model).put("created_at", Instant.now().toString())
-                                    .put("done", false);
-                            chunk.set("message", msg);
-                            out.write((mapper.writeValueAsString(chunk) + "\n")
-                                    .getBytes(StandardCharsets.UTF_8));
-                            out.flush();
+                    if (toolText.contains("Image generated successfully")) {
+                        // Extract and display the URL directly — do not narrate, since
+                        // qwen2.5:7b has no way to see the image and will hallucinate a description.
+                        String url = "";
+                        for (String line : toolText.split("\n")) {
+                            if (line.startsWith("URL:")) { url = line.substring(4).strip(); break; }
                         }
-                    });
+                        String display = url.isBlank()
+                                ? toolText
+                                : "Image generated successfully.\nView it at: " + url;
+                        ObjectNode msg   = mapper.createObjectNode()
+                                .put("role", "assistant").put("content", display);
+                        ObjectNode chunk = mapper.createObjectNode()
+                                .put("model", model).put("created_at", Instant.now().toString())
+                                .put("done", false);
+                        chunk.set("message", msg);
+                        out.write((mapper.writeValueAsString(chunk) + "\n")
+                                .getBytes(StandardCharsets.UTF_8));
+                        out.flush();
+                    } else {
+                        String narration = "The following information was retrieved:\n\n"
+                                + toolText
+                                + "\n\nPlease provide a concise, conversational response based on this data.";
+                        ollamaUtils.ollamaStream(narration, (text, done) -> {
+                            if (!done && !text.isEmpty()) {
+                                ObjectNode msg   = mapper.createObjectNode()
+                                        .put("role", "assistant").put("content", text);
+                                ObjectNode chunk = mapper.createObjectNode()
+                                        .put("model", model).put("created_at", Instant.now().toString())
+                                        .put("done", false);
+                                chunk.set("message", msg);
+                                out.write((mapper.writeValueAsString(chunk) + "\n")
+                                        .getBytes(StandardCharsets.UTF_8));
+                                out.flush();
+                            }
+                        });
+                    }
                 } catch (Exception e) {
                     // best-effort; fall through to done marker
                 }
