@@ -97,12 +97,15 @@ public class OllamaService {
                     .put("quantization_level", "");
             details.putArray("families");   // empty array, not null
 
+            // digest must be ≥ 12 chars — the CLI slices [:12] for display and panics on "".
+            // Use a deterministic placeholder (64 zeros, SHA256-length) for routing aliases
+            // that don't correspond to actual Ollama model files.
             ObjectNode model = mapper.createObjectNode();
             model.put("name",        entry[0])
                  .put("model",       entry[0])
                  .put("modified_at", now)
                  .put("size",        0L)
-                 .put("digest",      "");
+                 .put("digest",      "0".repeat(64));
             model.set("details", details);
             models.add(model);
         }
