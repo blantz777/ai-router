@@ -369,7 +369,38 @@ public class DispatchService {
         Matcher m = Pattern.compile(
                 "(?i)<command-(?:name|message)>\\s*/?mcp__[^_<]+__([^<\\s]+)")
                 .matcher(rawPrompt);
-        return m.find() ? m.group(1).strip() : null;
+        if (m.find()) return m.group(1).strip();
+
+        // For multi-word arguments Claude Code may fail to invoke the MCP prompt
+        // and inject <local-command-stdout>Unknown command: /mcp__server__tool</local-command-stdout>.
+        // Extract the tool name from that failure output so the router can still route the call.
+        Matcher failed = Pattern.compile(
+                "(?i)<local-command-stdout>\\s*Unknown command:\\s*/?mcp__[^_<\\s]+__([^<\\s]+)")
+                .matcher(rawPrompt);
+        return failed.find() ? failed.group(1).strip() : null;
+    }
+
+    /**
+     * Extracts the argument portion of an inline slash command invocation.
+     *
+     * <p>When the user types {@code /mcp__server__tool some arguments here} and Claude Code
+     * fails to parse the multi-word argument through the normal prompt mechanism, the raw
+     * message text still contains the full command line.  This method finds that line and
+     * returns everything after the tool name as the argument string.</p>
+     *
+     * <p>Example: {@code "/mcp__private-cluster__get_weather_forecast the weather tomorrow in Tampa, FL"}
+     * → {@code "the weather tomorrow in Tampa, FL"}</p>
+     *
+     * @param rawPrompt the unstripped prompt text
+     * @return the inline argument, or {@code null} if no slash-command line is found
+     */
+    public static String extractInlineSlashCommandArgs(String rawPrompt) {
+        if (rawPrompt == null || rawPrompt.isBlank()) return null;
+        Matcher m = Pattern.compile("(?m)^/?mcp__[^_\\s]+__\\S+\\s+(.+)$")
+                           .matcher(rawPrompt);
+        if (!m.find()) return null;
+        String args = m.group(1).strip();
+        return args.isEmpty() ? null : args;
     }
 
     /**

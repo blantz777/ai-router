@@ -135,13 +135,17 @@ public class AnthropicController {
         // Checked in both because Claude Code's format varies; also handles a leading
         // "/" that some versions inject before the mcp__ qualified name.
         String slashTool    = DispatchService.extractSlashCommandTool(rawPrompt);
-        // For MCP prompt slash commands (slashTool set), use <command-args> content
-        // directly as the prompt — it is the clean user input without any
-        // buildPromptMessage text that may appear as plain text outside a tag and
-        // would otherwise confuse location/argument extraction.
-        // Fall back to stripSystemReminders for regular prompts.
-        String slashArgs    = slashTool != null
-                ? DispatchService.extractSlashCommandArgs(rawPrompt) : null;
+        // For MCP prompt slash commands (slashTool set), prefer <command-args> content
+        // (clean, tagged argument). If absent — e.g. when Claude Code fails to parse a
+        // multi-word inline argument and injects <local-command-stdout>Unknown command
+        // instead — fall back to extracting the argument from the raw slash command text.
+        String slashArgs    = null;
+        if (slashTool != null) {
+            slashArgs = DispatchService.extractSlashCommandArgs(rawPrompt);
+            if (slashArgs == null) {
+                slashArgs = DispatchService.extractInlineSlashCommandArgs(rawPrompt);
+            }
+        }
         String prompt       = (slashArgs != null)
                 ? slashArgs
                 : DispatchService.stripSystemReminders(rawPrompt);
@@ -408,14 +412,40 @@ public class AnthropicController {
      * the model can reference all the details without calling the tool again.
      */
     private static String buildNarrationPrompt(String originalQuestion, String toolResult) {
-        String questionLine = (originalQuestion != null && !originalQuestion.isBlank())
-                ? "The user asked: " + originalQuestion + "\n\n"
+        String question = originalQuestion;
+
+        // When the question is a bare location name (e.g. "Tampa, fl" from a slash-command
+        // <command-args>) with no weather keywords, qwen2.5:7b lacks context and may ask
+        // for clarification instead of narrating the data.  Detect this by checking for
+        // weather-related words; if none are present AND the result looks like weather data,
+        // wrap the location in a natural question so the model narrates correctly.
+        // Strip slash-command prefix if the question starts with the raw command text
+        // (e.g. "/mcp__private-cluster__get_weather_forecast the weather tomorrow in Tampa, FL")
+        if (question != null) {
+            question = question.replaceFirst("(?i)^/?mcp__[^_\\s]+__\\S+\\s+", "").strip();
+            if (question.isEmpty()) question = null;
+        }
+
+        if (question != null && !question.isBlank()
+                && toolResult != null && toolResult.startsWith("# Weather for")) {
+            String lower = question.toLowerCase();
+            boolean hasWeatherContext =
+                    lower.contains("weather") || lower.contains("forecast")
+                    || lower.contains("temperature") || lower.contains("rain")
+                    || lower.contains("snow")  || lower.contains("wind")
+                    || lower.contains("humid") || lower.contains("climate");
+            if (!hasWeatherContext) {
+                question = "What is the weather in " + question + "?";
+            }
+        }
+
+        String questionLine = (question != null && !question.isBlank())
+                ? "The user asked: " + question + "\n\n"
                 : "";
         return questionLine
                 + "The following information was retrieved:\n\n"
                 + toolResult
-                + "\n\nUsing only the information above, write a concise, friendly 2–3 sentence"
-                + " summary for the user. Do not ask for clarification or additional details.";
+                + "\n\nPlease provide a concise, conversational response based on this data.";
     }
 
     /**
