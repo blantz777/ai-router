@@ -1,4 +1,4 @@
-package com.lantz.airouter.tools;
+package com.lantz.airouter.utils;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

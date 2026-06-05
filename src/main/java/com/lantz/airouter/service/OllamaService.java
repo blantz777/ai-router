@@ -5,11 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.config.LocalConfig;
-import com.lantz.airouter.tools.AnthropicUtils;
-import com.lantz.airouter.tools.FormatAdapter;
-import com.lantz.airouter.tools.OllamaUtils;
+import com.lantz.airouter.utils.AnthropicUtils;
+import com.lantz.airouter.utils.FormatAdapter;
+import com.lantz.airouter.utils.OllamaUtils;
 import com.lantz.airouter.memory.SessionIdExtractor;
-import com.lantz.mcp.McpToolProvider;
+import com.lantz.mcp.tools.McpToolProvider;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -71,7 +71,7 @@ public class OllamaService {
         if (toolName != null) {
             return (StreamingResponseBody) out -> {
                 try {
-                    ObjectNode args = anthropicUtils.buildToolArguments(mapper, mcpTools, toolName, prompt);
+                    ObjectNode args = dispatch.buildToolArguments(mapper, mcpTools, toolName, prompt);
 
                     // Run the tool in a background thread so the streaming thread can
                     // send keepalive pings every 10 s while waiting.  This prevents the
@@ -83,25 +83,7 @@ public class OllamaService {
                         catch (Exception e) { throw new RuntimeException(e); }
                     });
 
-                    // Keepalive pings disabled — re-enable if the CLI drops the connection
-                    // during long tool calls (e.g. image generation) by uncommenting below.
-                    //
-                    // while (!future.isDone()) {
-                    //     try { Thread.sleep(10_000); }
-                    //     catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
-                    //     if (!future.isDone()) {
-                    //         ObjectNode ping = mapper.createObjectNode()
-                    //                 .put("model", model).put("created_at", Instant.now().toString())
-                    //                 .put("done", false);
-                    //         ping.set("message", mapper.createObjectNode()
-                    //                 .put("role", "assistant").put("content", ""));
-                    //         out.write((mapper.writeValueAsString(ping) + "\n")
-                    //                 .getBytes(StandardCharsets.UTF_8));
-                    //         out.flush();
-                    //     }
-                    // }
-
-                    future.join(); // wait for tool completion without pings
+                    future.join(); // wait for tool completion
 
                     String toolText = anthropicUtils.extractTextFromToolResult(future.get());
 

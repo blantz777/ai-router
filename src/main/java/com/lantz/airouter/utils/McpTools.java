@@ -1,8 +1,8 @@
-package com.lantz.airouter.tools;
+package com.lantz.airouter.utils;
 
-import com.lantz.mcp.McpToolProvider;
-import com.lantz.mcp.ToolDefinition;
-import com.lantz.mcp.ToolParameter;
+import com.lantz.mcp.tools.McpToolProvider;
+import com.lantz.mcp.tools.ToolDefinition;
+import com.lantz.mcp.tools.ToolParameter;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
