@@ -414,7 +414,8 @@ public class AnthropicController {
         return questionLine
                 + "The following information was retrieved:\n\n"
                 + toolResult
-                + "\n\nPlease provide a concise, conversational response based on this data.";
+                + "\n\nUsing only the information above, write a concise, friendly 2–3 sentence"
+                + " summary for the user. Do not ask for clarification or additional details.";
     }
 
     /**
