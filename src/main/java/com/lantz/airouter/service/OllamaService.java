@@ -54,6 +54,13 @@ public class OllamaService {
         return ResponseEntity.ok(mapper.createObjectNode().put("version", "0.0.1"));
     }
 
+    /** Returns an empty running-model list for {@code GET /api/ps}. */
+    public ResponseEntity<ObjectNode> handlePs() {
+        ObjectNode root = mapper.createObjectNode();
+        root.putArray("models");
+        return ResponseEntity.ok(root);
+    }
+
     public ResponseEntity<ObjectNode> handleModelTags() {
         ObjectNode root   = mapper.createObjectNode();
         ArrayNode  models = mapper.createArrayNode();

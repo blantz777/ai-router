@@ -42,6 +42,12 @@ public class OllamaController {
         return service.handleVersion();
     }
 
+    @GetMapping(value = {"/ollama/api/ps", "/api/ps"},
+                produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<ObjectNode> ps() {
+        return service.handlePs();
+    }
+
     @GetMapping(value = {"/ollama/api/tags", "/api/tags"},
                 produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ObjectNode> modelTags() {
