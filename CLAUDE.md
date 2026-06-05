@@ -56,8 +56,12 @@ Exo passes raw Llama tool-call tokens through as text; native Ollama converts th
 | `/v1/messages`         | POST   | Anthropic           | Claude Code (stream:true supported) |
 | `/v1/chat/completions` | POST   | OpenAI              | Continue.dev, React apps |
 | `/v1/models`           | GET    | OpenAI              | Model enumeration |
-| `/ollama/api/chat`     | POST   | Ollama              | OpenWebUI        |
+| `/ollama/api/chat`     | POST   | Ollama              | OpenWebUI (string-concatenates base URL) |
+| `/api/chat`            | POST   | Ollama              | Ollama CLI (Go resolver strips path prefix) |
 | `/ollama/api/tags`     | GET    | Ollama              | OpenWebUI model list |
+| `/api/tags`            | GET    | Ollama              | Ollama CLI model list |
+| `/ollama/api/version`  | GET    | Ollama              | Version handshake |
+| `/api/version`         | GET    | Ollama              | Version handshake (Ollama CLI) |
 | `/mcp`                 | POST   | MCP JSON-RPC 2.0    | Claude Code MCP tools |
 | `/mcp`                 | GET    | —                   | Returns 405 (no SSE stream) |
 | `/images/{filename}`   | GET    | PNG                 | Serve generated images |
@@ -306,6 +310,12 @@ export ANTHROPIC_MODEL=claude-sonnet-4-6   # any claude-* routes to FastAgent
 ```
 
 **OpenWebUI:** Set Ollama Base URL to `http://10.0.1.251:8080/ollama`, default model `auto`.
+
+**Ollama CLI:** Go's URL resolver strips the `/ollama` path prefix, so use the bare host:
+```bash
+OLLAMA_HOST=http://10.0.1.251:8080 ollama list
+OLLAMA_HOST=http://10.0.1.251:8080 ollama run auto
+```
 
 **React / React Native:**
 ```js

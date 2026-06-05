@@ -11,10 +11,14 @@ import org.springframework.web.bind.annotation.*;
 /**
  * Ollama API endpoint — delegates all logic to {@link OllamaService}.
  *
- * Endpoints
+ * Endpoints (each mapped at both the prefixed and bare paths)
  * ─────────
- *   POST /ollama/api/chat — used by OpenWebUI
- *   GET  /ollama/api/tags — model discovery (populates OpenWebUI's model dropdown)
+ *   POST /ollama/api/chat  — used by OpenWebUI (string-concatenates the base URL)
+ *   POST /api/chat         — used by the Ollama CLI (Go URL resolver strips /ollama)
+ *   GET  /ollama/api/tags  — model list for OpenWebUI
+ *   GET  /api/tags         — model list for Ollama CLI
+ *   GET  /ollama/api/version
+ *   GET  /api/version
  */
 @RestController
 public class OllamaController {
@@ -25,19 +29,21 @@ public class OllamaController {
         this.service = service;
     }
 
-    @PostMapping(value = "/ollama/api/chat",
+    @PostMapping(value = {"/ollama/api/chat", "/api/chat"},
                  consumes = MediaType.APPLICATION_JSON_VALUE,
                  produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ObjectNode> chat(@RequestBody JsonNode body, HttpServletRequest req) {
         return service.handleChat(body, req);
     }
 
-    @GetMapping(value = "/ollama/api/version", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(value = {"/ollama/api/version", "/api/version"},
+                produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ObjectNode> version() {
         return service.handleVersion();
     }
 
-    @GetMapping(value = "/ollama/api/tags", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(value = {"/ollama/api/tags", "/api/tags"},
+                produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ObjectNode> modelTags() {
         return service.handleModelTags();
     }
