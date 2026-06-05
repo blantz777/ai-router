@@ -50,6 +50,11 @@ public class OllamaService {
                 dispatch.dispatch(prompt, model, sessionId), model));
     }
 
+    /** Returns an empty user object for {@code POST /api/me} (auth endpoint used by interactive mode). */
+    public ResponseEntity<ObjectNode> handleMe() {
+        return ResponseEntity.ok(mapper.createObjectNode());
+    }
+
     public ResponseEntity<ObjectNode> handleVersion() {
         return ResponseEntity.ok(mapper.createObjectNode().put("version", "0.0.1"));
     }

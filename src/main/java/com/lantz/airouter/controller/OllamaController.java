@@ -37,6 +37,12 @@ public class OllamaController {
      * and returns 200 unconditionally.  The matching GET returns the plain-text string
      * the real Ollama server returns, satisfying any follow-up GET the CLI might make.
      */
+    @PostMapping(value = {"/ollama/api/me", "/api/me"},
+                 produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<ObjectNode> me() {
+        return service.handleMe();
+    }
+
     @RequestMapping(value = "/", method = RequestMethod.HEAD)
     public ResponseEntity<Void> ollamaHealthHead() {
         return ResponseEntity.ok().build();
