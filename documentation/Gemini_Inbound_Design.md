@@ -305,26 +305,21 @@ public String extract(HttpServletRequest req, GeminiRequest body) {
 }
 ```
 
-### 4.4 Model alias routing
+### 4.4 Model name routing
 
 The `{model}` path variable flows into `DispatchService.dispatch()` as the `modelHint`.
-The existing alias registry handles the rest:
+Routing follows the standard model-name lookup:
 
 | Gemini path model | Resolved agent |
 |---|---|
-| `gemini-2.0-flash` | FastAgent (no alias match → default) |
-| `gemini-2.5-pro` | FastAgent (or map to Planner in registry) |
+| `gemini-2.0-flash` | FastAgent (no match → default) |
+| `gemini-2.5-pro` | FastAgent (or add a keyword mapping in `ClusterService`) |
 | `planner` | PlannerAgent |
 | `coder` | CoderAgent |
 | `gemini/gemini-2.0-flash` | External Gemini via ProxyService (if provider registered) |
 
-Add Gemini model aliases to `ClusterConfig.modelAliasRegistry()` if you want
-`gemini-2.0-flash` to mean something specific locally:
-
-```java
-registry.put("gemini-2.0-flash", AgentCategory.FAST);
-registry.put("gemini-2.5-pro",   AgentCategory.PLAN);
-```
+To hard-map a Gemini model name to a specific local agent, add a case in
+`ClusterService.resolveSpecialistCategory()`.
 
 ---
 
@@ -593,8 +588,8 @@ ssh brian@10.0.1.251 'tail -f ~/nohup.out | grep GeminiController'
 
 6. **Extend `SessionIdExtractor`** with the Gemini overload.
 
-7. **Register Gemini model aliases** in `ClusterConfig.modelAliasRegistry()` if local
-   routing of `gemini-2.0-flash` → FastAgent is desired.
+7. **Add Gemini model name mappings** in `ClusterService.resolveSpecialistCategory()` if
+   local routing of `gemini-2.0-flash` → FastAgent is desired.
 
 8. **Test with Gemini CLI or Antigravity CLI** pointed at `GEMINI_API_BASE_URL=http://10.0.1.251:8080`.
    Both speak the same wire format; Antigravity CLI is the preferred target for free-tier accounts.

@@ -6,6 +6,18 @@ import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.spring.AiService;
 import dev.langchain4j.service.spring.AiServiceWiringMode;
 
+/**
+ * LangChain4j AI service for design-quality and security-focused code review.
+ *
+ * <p>Backed by {@code deepseek-coder:6.7b} on Intel Mini #2 (10.0.1.253:11434). Focuses on
+ * SOLID/DRY/KISS violations, design patterns, security vulnerabilities, performance, and
+ * maintainability. Runs in parallel with {@link Critic1Agent} during the review pipeline.</p>
+ *
+ * <p>The model does not support the Ollama tools API, so no {@code @Tool} wiring is included.</p>
+ *
+ * <p>Session memory is bounded by a {@code TokenWindowChatMemory} (4 096 tokens) defined
+ * in {@link com.lantz.airouter.memory.ChatMemoryConfig#critic2MemoryProvider}.</p>
+ */
 @AiService(
         wiringMode = AiServiceWiringMode.EXPLICIT,
         chatModel = "critic2Model",
@@ -22,5 +34,13 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
         List each issue with a severity (critical / major / minor) and a suggested improvement.
         """)
 public interface Critic2Agent {
+    /**
+     * Reviews the given code for design quality and security issues.
+     *
+     * @param sessionId LangChain4j memory key for conversation continuity
+     * @param code      source code (or original + improved version) to review
+     * @return structured review listing design and security issues with severity and
+     *         suggested improvements
+     */
     String review(@MemoryId String sessionId, @UserMessage String code);
 }

@@ -1,0 +1,188 @@
+package com.lantz.protocol.utils;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.protocol.interfaces.LocalConfig;
+import com.lantz.mcpserver.config.McpToolProvider;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass;
+import org.springframework.stereotype.Component;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Shared protocol utilities: Ollama streaming infrastructure and MCP tool
+ * argument/result helpers used across the Anthropic, Ollama, and OpenAI
+ * service paths.
+ */
+@Component
+@ConditionalOnMissingClass("com.lantz.protocol.ProtocolUtils")
+public class ProtocolUtils {
+
+    private static final Logger log = LoggerFactory.getLogger(ProtocolUtils.class);
+
+    private final LocalConfig  localConfig;
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    public ProtocolUtils(LocalConfig localConfig) {
+        this.localConfig = localConfig;
+    }
+
+    // ── Ollama streaming ──────────────────────────────────────────────────────
+
+    /** Token-stream callback passed to {@link #ollamaStream}. */
+    @FunctionalInterface
+    public interface ChunkHandler {
+        void handle(String text, boolean done) throws IOException;
+    }
+
+    /**
+     * Opens a streaming {@code /api/chat} call to Ollama, invokes {@code handler}
+     * for each token, and returns the total token count.
+     */
+    public int ollamaStream(String prompt, ChunkHandler handler) throws Exception {
+        String url     = localConfig.getDefaultModelUrl();
+        String model   = localConfig.getDefaultModelName();
+        long   timeout = parseTimeoutSecs(localConfig.getDefaultModelTimeout(), 180);
+
+        ObjectNode sysMsg  = mapper.createObjectNode().put("role", "system").put("content", localConfig.getSystemMessage());
+        ObjectNode userMsg = mapper.createObjectNode().put("role", "user").put("content", prompt);
+        ArrayNode messages = mapper.createArrayNode().add(sysMsg).add(userMsg);
+
+        ObjectNode body = mapper.createObjectNode();
+        body.put("model", model);
+        body.set("messages", messages);
+        body.put("stream", true);
+        body.putObject("options").put("num_ctx", 8192).put("num_predict", 2048);
+
+        log.info("OllamaStream → {} model={} promptLen={}", url, model, prompt.length());
+        log.debug("OllamaStream prompt:\n{}", prompt);
+        long start = System.currentTimeMillis();
+
+        HttpClient client = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10)).build();
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(url + "/api/chat"))
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(timeout))
+                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
+                .build();
+
+        HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        if (response.statusCode() != 200)
+            throw new IllegalStateException("Ollama returned HTTP " + response.statusCode());
+
+        int tokenCount = 0;
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.isBlank()) continue;
+                try {
+                    JsonNode chunk = mapper.readTree(line);
+                    boolean done  = chunk.path("done").asBoolean(false);
+                    String  text  = chunk.path("message").path("content").asText("");
+                    if (!done && !text.isEmpty()) tokenCount++;
+                    handler.handle(text, done);
+                } catch (Exception e) {
+                    log.warn("OllamaStream: failed to parse chunk: {}", e.getMessage());
+                }
+            }
+        }
+        log.info("OllamaStream ← {} tokens in {}ms", tokenCount, System.currentTimeMillis() - start);
+        return tokenCount;
+    }
+
+    // ── MCP tool argument construction ────────────────────────────────────────
+
+    /**
+     * Builds the tool input JSON for the given tool name by extracting the relevant
+     * content from the natural-language prompt.
+     */
+    public ObjectNode buildToolArguments(ObjectMapper om, McpToolProvider provider,
+                                         String toolName, String prompt) {
+        ObjectNode args = om.createObjectNode();
+        switch (toolName) {
+            case "generate_image"     -> args.put("prompt",      prompt);
+            case "deep_code_review"   -> args.put("code",        extractCodeBlock(prompt));
+            case "review_directory"   -> args.put("path",        extractPath(prompt));
+            case "generate_with_plan" -> args.put("description", prompt);
+            default -> {
+                String paramName = provider.toolDefinitions().stream()
+                        .filter(t -> t.name().equalsIgnoreCase(toolName))
+                        .findFirst()
+                        .flatMap(td -> td.parameters().isEmpty()
+                                ? java.util.Optional.empty()
+                                : java.util.Optional.of(td.parameters().get(0).name()))
+                        .orElse("input");
+                args.put(paramName, extractParamValue(paramName, prompt));
+            }
+        }
+        return args;
+    }
+
+    /** Extracts plain text from an MCP tool result content array. */
+    public String extractTextFromToolResult(ArrayNode result) {
+        StringBuilder sb = new StringBuilder();
+        for (JsonNode item : result)
+            if ("text".equals(item.path("type").asText()))
+                sb.append(item.path("text").asText(""));
+        return sb.toString();
+    }
+
+    // ── Private helpers ───────────────────────────────────────────────────────
+
+    private String extractParamValue(String paramName, String prompt) {
+        if ("location".equalsIgnoreCase(paramName)) return extractLocation(prompt);
+        return prompt;
+    }
+
+    private String extractLocation(String prompt) {
+        String clean = prompt.replaceAll("[?!.,]+$", "").strip();
+        clean = clean.replaceAll("(?i)^Use [\\w_]+:\\s*", "");
+        int nl = clean.indexOf('\n');
+        if (nl >= 0) { String f = clean.substring(0, nl).strip(); if (!f.isEmpty()) clean = f; }
+        Matcher m = Pattern.compile(
+                "(?i)\\b(?:in|for)\\s+([A-Z][\\w \\t,'-]+?)(?:\\s+(?:today|tonight|this\\s+\\w+|tomorrow|next\\s+\\w+))?$")
+                .matcher(clean);
+        if (m.find()) return m.group(1).replaceAll(",+$", "").strip();
+        String stripped = clean
+                .replaceAll("(?i)^(what(?:'s| is) the |how is the |is it going to |will it )", "")
+                .replaceAll("(?i)^(weather|forecast|temperature|rain|snow|climate)\\s+(today\\s+|tonight\\s+)?", "")
+                .replaceAll("(?i)^(in|for)\\s+", "")
+                .strip();
+        return stripped.isEmpty() ? prompt : stripped;
+    }
+
+    private String extractCodeBlock(String prompt) {
+        Matcher m = Pattern.compile("```(?:\\w+)?\\n?(.*?)```", Pattern.DOTALL).matcher(prompt);
+        return m.find() ? m.group(1).strip() : prompt;
+    }
+
+    private String extractPath(String prompt) {
+        Matcher m = Pattern.compile("([/~][\\w./~-]{4,})").matcher(prompt);
+        return m.find() ? m.group(1) : prompt;
+    }
+
+    private static long parseTimeoutSecs(String value, long fallback) {
+        if (value != null && value.endsWith("s")) {
+            try { return Long.parseLong(value.substring(0, value.length() - 1)); }
+            catch (NumberFormatException ignored) {}
+        }
+        return fallback;
+    }
+}

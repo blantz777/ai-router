@@ -232,7 +232,7 @@ public String dispatch(String prompt, String modelHint, String sessionId) {
         return proxyService.forward(prompt, external.get(), sessionId);
     }
 
-    // 2. Existing local routing (alias registry, classifier, FastAgent default...)
+    // 2. Existing local routing (model name lookup, classifier, FastAgent default...)
     // ... unchanged ...
 }
 ```

@@ -12,8 +12,9 @@ import io.qdrant.client.QdrantGrpcClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.lantz.airouter.mcp.ExternalMcpRegistry;
-import com.lantz.mcp.ToolDefinition;
+import com.lantz.mcpclient.ExternalMcpRegistry;
+import com.lantz.protocol.interfaces.LocalConfig;
+import com.lantz.mcpserver.pojo.ToolDefinition;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -24,6 +25,23 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Spring configuration for the private AI cluster.
+ *
+ * <p>Provides all infrastructure beans required by the five LangChain4j agents:</p>
+ * <ul>
+ *   <li>{@code OllamaChatModel} beans — one per agent, each pointing to a distinct
+ *       Ollama node on the LAN (Mac Pro, Mac Mini #1/#2/#3, M4 Mini)</li>
+ *   <li>{@code ContentRetriever} beans — Qdrant-backed embedding retrievers with
+ *       per-agent threshold and result-count tuning</li>
+ *   <li>{@code QdrantClient} — single shared gRPC connection to the Qdrant server</li>
+ *   <li>{@code Map<String,String> modelAliasRegistry} — maps incoming model-name strings
+ *       to routing categories ({@code plan / code / review / rag / fast})</li>
+ * </ul>
+ *
+ * <p>Also implements {@link LocalConfig} to supply the model catalogue, system message,
+ * default model coordinates, and external MCP tool definitions to the protocol layer.</p>
+ */
 @Configuration
 public class ClusterConfig implements LocalConfig {
 
@@ -128,10 +146,23 @@ public class ClusterConfig implements LocalConfig {
         return externalMcpRegistry.buildPromptMessage(tool, args);
     }
 
+    /** {@inheritDoc} Returns the base URL of the fast (M4 Mini) Ollama node. */
     @Override public String getDefaultModelUrl()     { return fastUrl; }
+
+    /** {@inheritDoc} Returns the model name configured for the fast agent. */
     @Override public String getDefaultModelName()    { return fastModel; }
+
+    /** {@inheritDoc} Returns the request timeout string (e.g. {@code "180s"}) for the fast model. */
     @Override public String getDefaultModelTimeout() { return fastTimeout; }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>The system message is kept in sync with the {@code @SystemMessage} annotation on
+     * {@link com.lantz.airouter.agents.FastAgent} so that both the LangChain4j agent path
+     * and the direct Ollama streaming path ({@link com.lantz.protocol.utils.ProtocolUtils#ollamaStream})
+     * use identical instructions.</p>
+     */
     @Override
     public String getSystemMessage() {
         return """
@@ -221,7 +252,7 @@ public class ClusterConfig implements LocalConfig {
      *
      * Implementation note: maps to category strings ("plan", "code", "review", "rag", "fast")
      * rather than raw ChatLanguageModel beans. This means dispatch still flows through the
-     * @AiService agents, preserving system prompts and session memory for all paths.
+     * {@code @AiService} agents, preserving system prompts and session memory for all paths.
      */
     @Bean
     public Map<String, String> modelAliasRegistry() {
@@ -298,7 +329,7 @@ public class ClusterConfig implements LocalConfig {
 
     /**
      * RAG retriever — minScore=0.65, maxResults=8.
-     * Lowest threshold + most results: the dedicated Q&A agent wants broad
+     * Lowest threshold + most results: the dedicated Q&amp;A agent wants broad
      * coverage so it can synthesise an answer from multiple document chunks.
      */
     @Bean
@@ -360,6 +391,13 @@ public class ClusterConfig implements LocalConfig {
         }
     }
 
+    /**
+     * Parses a duration string in the form {@code "Ns"} (e.g. {@code "60s"}, {@code "180s"})
+     * into a {@link Duration}. Falls back to 60 seconds if the format is not recognised.
+     *
+     * @param value a duration property value ending with {@code "s"}
+     * @return the parsed {@link Duration}
+     */
     private Duration parseDuration(String value) {
         // Handles "60s", "120s", "180s" format from properties
         if (value.endsWith("s")) {

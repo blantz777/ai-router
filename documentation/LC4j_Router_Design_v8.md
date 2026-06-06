@@ -84,7 +84,7 @@ translated back to the format the client expects.
 | Coder    | qwen2.5-coder:32b               | 2018 Mac Mini  | 10.0.1.248:11434                       | Code generation, refactoring, code review |
 | Critic 1 | mistral:7b                      | Intel Mini #1  | 10.0.1.252:11434                       | Correctness, bugs, edge cases |
 | Critic 2 | deepseek-coder:6.7b             | Intel Mini #2  | 10.0.1.253:11434                       | Code quality, design patterns, security |
-| RAG/Fast | llama3.2:8b + Qdrant            | M4 Mini (Exo)  | 10.0.1.251:52415 + 10.0.0.254:6333    | Document Q&A and simple/fast queries |
+| RAG/Fast | qwen2.5:7b + Qdrant             | M4 Mini (Ollama) | 10.0.1.251:11434 + 10.0.0.254:6334  | Document Q&A and simple/fast queries |
 
 ## 2.2 Routing logic
 
@@ -100,7 +100,7 @@ to categorise the incoming prompt. The categories map directly to agents:
 
 The classification adds roughly 200–400 ms latency on the first hop. For low-latency paths where
 the client specifies a model explicitly (e.g. `ANTHROPIC_MODEL=llama3:70b`), the router bypasses
-classification and routes directly using known model aliases.
+classification and routes directly by model name.
 
 ## 2.3 Multi-agent pipeline (Planner + Coder + Critic)
 
@@ -122,26 +122,49 @@ response.
 
 # 3. Project Structure
 
-The project is a standard Spring Boot 3.3 application. The source tree under
-`src/main/java/com/lantz/airouter/` contains four packages:
+The project is a standard Spring Boot 3.5.3 application. The source tree splits into two
+top-level packages:
+
+**`com.lantz.airouter`** — cluster-specific code:
 
 | Package / File | Responsibility |
 |---|---|
-| `config/ClusterConfig.java` | Defines `OllamaChatModel` Spring beans for each cluster node (Mac Pro, 2018 Mini, Mini #1, Mini #2, Exo). The default Ollama bean covers the Fast agent; the others are explicit named beans here. |
-| `agents/PlannerAgent.java` | `@AiService` interface. System prompt instructs the model to decompose tasks into a numbered plan. Injected with the `plannerModel` bean (70B on Mac Pro). |
-| `agents/CoderAgent.java` | `@AiService` interface. System prompt instructs the model to write clean, well-commented Java (or the language specified). Injected with the `coderModel` bean (qwen2.5-coder:32b on 2018 Mac Mini). |
-| `agents/Critic1Agent.java` | `@AiService` focused on correctness, bugs, and edge cases (mistral:7b on Mini #1, 10.0.1.252). |
-| `agents/Critic2Agent.java` | `@AiService` focused on code quality, design patterns, and security (deepseek-coder:6.7b on Mini #2, 10.0.1.253). Both Critics called in parallel via `CompletableFuture`. |
-| `agents/RagAgent.java` | `@AiService` interface with a `ContentRetriever` injected. Retrieves relevant document chunks from Qdrant before answering. Uses the Fast agent model for generation. |
-| `agents/FastAgent.java` | `@AiService` interface. No retriever, no tools. Used for simple Q&A and as the classifier. Injected with the default Ollama bean (llama3.2:8b on Exo via :52415). |
-| `memory/ChatMemoryConfig.java` | `ChatMemoryProvider` beans per agent — see Section 6. |
-| `memory/SessionMemoryStore.java` | `ConcurrentHashMap`-backed `ChatMemoryStore` with scheduled eviction. |
-| `memory/SessionIdExtractor.java` | Per-client session ID strategy — see Section 6.2. |
-| `router/RouterController.java` | REST controller. Exposes `/v1/chat/completions`, `/v1/messages`, `/ollama/api/chat`. Classifies the request using `FastAgent`, then delegates to the correct agent or pipeline. |
-| `router/McpController.java` | Exposes `/mcp/tools`. Implements `deep_code_review` and `generate_with_plan`. |
-| `router/FormatAdapter.java` | Translates between Anthropic, OpenAI, and Ollama request/response formats. `RouterController` delegates serialisation here. |
-| `router/DashboardStatusController.java` | Exposes `GET /api/status`. Probes all eight service endpoints in parallel. |
-| `resources/static/index.html` | Static dashboard page served by Spring Boot at `/`. |
+| `config/ClusterConfig.java` | `OllamaChatModel` beans per cluster node; QdrantClient; RAG content retrievers |
+| `agents/PlannerAgent.java` | `@AiService` — llama3:70b on Mac Pro; plannerRetriever |
+| `agents/CoderAgent.java` | `@AiService` — qwen2.5-coder:32b on 2018 Mini; coderRetriever |
+| `agents/Critic1Agent.java` | `@AiService` — mistral:7b on Mini #1 (10.0.1.252) |
+| `agents/Critic2Agent.java` | `@AiService` — deepseek-coder:6.7b on Mini #2 (10.0.1.253). Critics called in parallel via `CompletableFuture`. |
+| `agents/RagAgent.java` | `@AiService` with `ContentRetriever` — retrieves from Qdrant, generates with qwen2.5:7b |
+| `agents/FastAgent.java` | `@AiService` — qwen2.5:7b on M4 Mini native Ollama (:11434). General chat and default path. |
+| `memory/ChatMemoryConfig.java` | `ChatMemoryProvider` beans per agent — see Section 6 |
+| `memory/SessionMemoryStore.java` | `ConcurrentHashMap`-backed `ChatMemoryStore` with 30-min idle eviction |
+| `service/ClusterService.java` | Implements `DispatchService`; routes prompts to agents by model name or keyword |
+| `tools/ClusterMcpTools.java` | Implements `McpToolProvider`; combines internal + external tools; used by `McpController` |
+| `tools/ClusterTools.java` | Tool implementations: `generateImage`, `deepCodeReview`, `generateWithPlan`, `reviewDirectory` |
+| `mcp/ExternalMcpRegistry.java` | Scans `classpath:/mcp/*.jar`, launches subprocesses, aggregates external tool definitions |
+| `mcp/McpClientSupport.java` | Connects to one MCP server (stdio or HTTP), discovers tools, executes calls |
+| `controller/DashboardStatusController.java` | `GET /api/status` — probes all cluster endpoints in parallel |
+| `controller/ImageController.java` | `GET /images/{filename}` — serves generated images |
+| `warmup/ModelWarmupService.java` | Fires on startup; pre-loads all models; sets `keep_alive=-1` |
+
+**`com.lantz.protocol`** — generic protocol layer (target: move to `com.lantz:mcpserver`):
+
+| Package / File | Responsibility |
+|---|---|
+| `interfaces/DispatchService.java` | Interface: route prompt → response |
+| `interfaces/LocalConfig.java` | Interface: deployment-specific config (server name, timeout) |
+| `utils/FormatAdapter.java` | Anthropic ↔ OpenAI ↔ Ollama wire-format translation |
+| `utils/ProtocolUtils.java` | Ollama streaming + MCP tool argument/result helpers |
+| `utils/SessionIdExtractor.java` | Per-client session ID strategy — see Section 6.2 |
+| `anthropic/AnthropicController.java` | `POST /v1/messages` |
+| `anthropic/AnthropicService.java` | Anthropic SSE logic, `tool_use` detection and deduplication |
+| `anthropic/AnthropicUtils.java` | Prompt sanitisation, slash-command parsing |
+| `ollama/OllamaController.java` | `POST /ollama/api/chat`, `POST /api/chat`, `GET /ollama/api/tags`, etc. |
+| `ollama/OllamaService.java` | Ollama NDJSON streaming logic, MCP tool keyword detection |
+| `openai/OpenAiController.java` | `POST /v1/chat/completions`, `GET /v1/models` |
+| `openai/OpenAiService.java` | OpenAI SSE logic |
+
+`resources/static/index.html` — cluster dashboard served at `/`.
 
 ---
 
@@ -157,7 +180,7 @@ Do not specify individual version numbers for LangChain4j artifacts.
 
 ```groovy
 plugins {
-    id 'org.springframework.boot' version '3.3.6'
+    id 'org.springframework.boot' version '3.5.3'
     id 'io.spring.dependency-management' version '1.1.7'
     id 'java'
 }
@@ -199,8 +222,8 @@ tasks.named('test') { useJUnitPlatform() }
 server.port=8080
 
 # ── Fast agent / default model (M4 Mini — Exo :52415) ──────────────────────
-langchain4j.ollama.chat-model.base-url=http://10.0.1.251:52415
-langchain4j.ollama.chat-model.model-name=llama3.2:8b
+langchain4j.ollama.chat-model.base-url=http://10.0.1.251:11434
+langchain4j.ollama.chat-model.model-name=qwen2.5:7b
 langchain4j.ollama.chat-model.timeout=60s
 
 # ── Cluster node URLs ────────────────────────────────────────────────────────
@@ -222,7 +245,7 @@ cluster.mini3.timeout=120s
 
 # ── Qdrant ───────────────────────────────────────────────────────────────────
 qdrant.host=10.0.0.254
-qdrant.port=6333
+qdrant.port=6334
 qdrant.collection=documents
 
 # ── Chat Memory ───────────────────────────────────────────────────────────────
@@ -354,7 +377,7 @@ public interface FastAgent {
 A `@RestController` that handles all three API formats. The core dispatch method:
 
 - Extracts the model hint from the request (if present) and short-circuits routing if it matches
-  a known alias.
+  a known model name or category keyword.
 - Otherwise calls `fastAgent.classify(prompt)` to determine the category.
 - Delegates to the selected agent, then wraps the response in the correct format via
   `FormatAdapter`. For `review` routing, both `Critic1Agent` and `Critic2Agent` are called in

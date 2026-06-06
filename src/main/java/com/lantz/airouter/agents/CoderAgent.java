@@ -6,6 +6,19 @@ import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.spring.AiService;
 import dev.langchain4j.service.spring.AiServiceWiringMode;
 
+/**
+ * LangChain4j AI service for code generation, refactoring, and implementation tasks.
+ *
+ * <p>Backed by {@code qwen2.5-coder:32b} on the 2018 Mac Mini (10.0.1.248:11434). The model
+ * does not support the Ollama tools API, so no {@code @Tool} wiring is included.</p>
+ *
+ * <p>The {@code coderRetriever} uses the highest precision threshold ({@code minScore=0.75},
+ * {@code maxResults=5}) because near-miss RAG chunks with subtly different semantics produce
+ * incorrect code.</p>
+ *
+ * <p>Session memory is bounded by a {@code TokenWindowChatMemory} (6 144 tokens) defined
+ * in {@link com.lantz.airouter.memory.ChatMemoryConfig#coderMemoryProvider}.</p>
+ */
 @AiService(
         wiringMode = AiServiceWiringMode.EXPLICIT,
         chatModel = "coderModel",
@@ -22,5 +35,12 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
         follow its conventions instead.
         """)
 public interface CoderAgent {
+    /**
+     * Generates or refactors code according to the given specification.
+     *
+     * @param sessionId     LangChain4j memory key for conversation continuity
+     * @param specification feature description, implementation plan, or code to refactor
+     * @return generated or improved source code
+     */
     String code(@MemoryId String sessionId, @UserMessage String specification);
 }

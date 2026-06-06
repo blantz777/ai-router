@@ -1,8 +1,9 @@
 package com.lantz.airouter.service;
 
 import com.lantz.airouter.agents.*;
-import com.lantz.airouter.config.LocalConfig;
-import com.lantz.mcp.McpToolProvider;
+import com.lantz.protocol.interfaces.LocalConfig;
+import com.lantz.protocol.interfaces.DispatchService;
+import com.lantz.mcpserver.config.McpToolProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,6 +62,20 @@ public class ClusterService implements DispatchService {
 
     // ── DispatchService ───────────────────────────────────────────────────────
 
+    /**
+     * Routes a prompt to the appropriate agent based on the model hint.
+     *
+     * <p>If the registry maps {@code modelHint} to a specialist category ({@code plan},
+     * {@code code}, or {@code review}), the request goes directly to that agent.
+     * All other requests — including registry misses and the {@code "fast"} category —
+     * fall through to {@link FastAgent}.</p>
+     *
+     * @param prompt    the user prompt
+     * @param modelHint optional model name or alias from the request (may be {@code null})
+     * @param sessionId optional session ID for memory continuity; a random UUID is used
+     *                  if {@code null}
+     * @return the agent's text response
+     */
     @Override
     public String dispatch(String prompt, String modelHint, String sessionId) {
         final String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
@@ -92,6 +107,20 @@ public class ClusterService implements DispatchService {
         return (category != null && !category.equals("fast")) ? category : null;
     }
 
+    /**
+     * Dispatches a prompt to the agent that corresponds to the given routing category.
+     *
+     * <p>Valid categories: {@code "plan"} → {@link PlannerAgent},
+     * {@code "code"} → {@link CoderAgent},
+     * {@code "review"} → parallel {@link Critic1Agent} + {@link Critic2Agent},
+     * {@code "rag"} → {@link RagAgent},
+     * any other value → {@link FastAgent}.</p>
+     *
+     * @param category routing category string
+     * @param sid      session ID for agent memory continuity
+     * @param prompt   user prompt
+     * @return the agent's text response
+     */
     public String routeByCategory(String category, String sid, String prompt) {
         log.info("Dispatch: category='{}' → {} session={}", category, agentLabel(category), sid);
         long t = System.currentTimeMillis();
@@ -117,6 +146,16 @@ public class ClusterService implements DispatchService {
         };
     }
 
+    /**
+     * Runs {@link Critic1Agent} (correctness) and {@link Critic2Agent} (design/security)
+     * concurrently and merges their reports into a single Markdown string.
+     *
+     * <p>Total latency is bounded by the slower of the two critics, not their sum.</p>
+     *
+     * @param sessionId session ID shared by both critic calls for memory continuity
+     * @param code      source code (or original + improved version) to review
+     * @return a Markdown report with two sections: Critic 1 and Critic 2
+     */
     public String parallelCriticReview(String sessionId, String code) {
         CompletableFuture<String> c1 = CompletableFuture.supplyAsync(
                 () -> critic1Agent.review(sessionId, code));
@@ -137,9 +176,21 @@ public class ClusterService implements DispatchService {
 
     // ── Accessors ─────────────────────────────────────────────────────────────
 
+    /** Returns the full model-alias registry (model name → routing category). */
     public Map<String, String> getModelAliasRegistry() { return modelAliasRegistry; }
 
+    /**
+     * Scans the MCP tool catalogue for a tool whose detection predicate matches
+     * {@code prompt} and returns the tool name, or {@code null} if no tool matches.
+     *
+     * @param prompt the incoming user prompt to check
+     * @return a matching MCP tool name, or {@code null}
+     */
     public String findMcpTool(String prompt)    { return mcpTools.findMcpTool(prompt); }
+
+    /** Returns the MCP server name advertised during the {@code initialize} handshake. */
     public String getMcpServerName()            { return mcpTools.mcpServerName(); }
+
+    /** Returns the {@link McpToolProvider} that manages the cluster's MCP tool catalogue. */
     public McpToolProvider getMcpTools()        { return mcpTools; }
 }

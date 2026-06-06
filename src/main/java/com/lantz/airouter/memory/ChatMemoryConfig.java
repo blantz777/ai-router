@@ -15,6 +15,27 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+/**
+ * Spring configuration that creates one {@link ChatMemoryProvider} bean per agent.
+ *
+ * <p>Each provider is a lambda that, given a session ID, constructs a per-session
+ * chat memory window backed by the shared {@link SessionMemoryStore}. The agents use
+ * the bean by name (e.g. {@code "plannerMemoryProvider"}) via their
+ * {@code @AiService(chatMemoryProvider = ...)} annotation.</p>
+ *
+ * <p>Memory strategy by agent:</p>
+ * <ul>
+ *   <li><strong>Planner, Coder</strong> — {@code TokenWindowChatMemory} at 6 144 tokens
+ *       (configurable via {@code memory.token-limit.planner} / {@code .coder})</li>
+ *   <li><strong>Critic1, Critic2, RAG</strong> — {@code TokenWindowChatMemory} at 4 096 tokens
+ *       (configurable via {@code memory.token-limit.default})</li>
+ *   <li><strong>Fast</strong> — {@code MessageWindowChatMemory} at 6 messages; responses are
+ *       short so a token window is unnecessary overhead</li>
+ * </ul>
+ *
+ * <p>Token estimation is handled by a local {@code SimpleTokenizer} (1 token ≈ 4 characters)
+ * because no client-side BPE tokenizer is available for the Ollama models used here.</p>
+ */
 @Configuration
 public class ChatMemoryConfig {
 
@@ -28,9 +49,15 @@ public class ChatMemoryConfig {
     private int defaultTokenLimit;
 
     /**
-     * Per-session memory provider for the Planner agent (TokenWindow, 6144 tokens).
-     * Bean name must match the @AiService memoryProviderName if specified; here we
-     * rely on Spring's qualifier injection in ClusterAiServiceConfig.
+     * Per-session memory provider for {@link com.lantz.airouter.agents.PlannerAgent}.
+     *
+     * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.planner}
+     * (default: 6 144 tokens). The bean name {@code "plannerMemoryProvider"} is referenced
+     * by the {@code @AiService(chatMemoryProvider = "plannerMemoryProvider")} annotation
+     * on {@code PlannerAgent}.</p>
+     *
+     * @param store the shared backing store for all session memories
+     * @return a provider that constructs a new memory window per session ID
      */
     @Bean
     public ChatMemoryProvider plannerMemoryProvider(SessionMemoryStore store) {
@@ -41,6 +68,15 @@ public class ChatMemoryConfig {
                 .build();
     }
 
+    /**
+     * Per-session memory provider for {@link com.lantz.airouter.agents.CoderAgent}.
+     *
+     * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.coder}
+     * (default: 6 144 tokens).</p>
+     *
+     * @param store the shared backing store for all session memories
+     * @return a provider that constructs a new memory window per session ID
+     */
     @Bean
     public ChatMemoryProvider coderMemoryProvider(SessionMemoryStore store) {
         return sessionId -> TokenWindowChatMemory.builder()
@@ -50,6 +86,15 @@ public class ChatMemoryConfig {
                 .build();
     }
 
+    /**
+     * Per-session memory provider for {@link com.lantz.airouter.agents.Critic1Agent}.
+     *
+     * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.default}
+     * (default: 4 096 tokens).</p>
+     *
+     * @param store the shared backing store for all session memories
+     * @return a provider that constructs a new memory window per session ID
+     */
     @Bean
     public ChatMemoryProvider critic1MemoryProvider(SessionMemoryStore store) {
         return sessionId -> TokenWindowChatMemory.builder()
@@ -59,6 +104,15 @@ public class ChatMemoryConfig {
                 .build();
     }
 
+    /**
+     * Per-session memory provider for {@link com.lantz.airouter.agents.Critic2Agent}.
+     *
+     * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.default}
+     * (default: 4 096 tokens).</p>
+     *
+     * @param store the shared backing store for all session memories
+     * @return a provider that constructs a new memory window per session ID
+     */
     @Bean
     public ChatMemoryProvider critic2MemoryProvider(SessionMemoryStore store) {
         return sessionId -> TokenWindowChatMemory.builder()
@@ -68,6 +122,15 @@ public class ChatMemoryConfig {
                 .build();
     }
 
+    /**
+     * Per-session memory provider for {@link com.lantz.airouter.agents.RagAgent}.
+     *
+     * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.default}
+     * (default: 4 096 tokens).</p>
+     *
+     * @param store the shared backing store for all session memories
+     * @return a provider that constructs a new memory window per session ID
+     */
     @Bean
     public ChatMemoryProvider ragMemoryProvider(SessionMemoryStore store) {
         return sessionId -> TokenWindowChatMemory.builder()
@@ -77,7 +140,16 @@ public class ChatMemoryConfig {
                 .build();
     }
 
-    /** Fast agent uses a simple 6-message window — responses are short, no long context needed. */
+    /**
+     * Per-session memory provider for {@link com.lantz.airouter.agents.FastAgent}.
+     *
+     * <p>Uses a {@code MessageWindowChatMemory} capped at 6 messages. Fast-agent responses
+     * are typically short and conversational, so a message window is sufficient and avoids
+     * the overhead of token counting.</p>
+     *
+     * @param store the shared backing store for all session memories
+     * @return a provider that constructs a new message window per session ID
+     */
     @Bean
     public ChatMemoryProvider fastMemoryProvider(SessionMemoryStore store) {
         return sessionId -> MessageWindowChatMemory.builder()

@@ -252,7 +252,7 @@ Claude Code stores MCP server configuration in **`~/.claude.json`** (not
     "private-cluster": {
       "type": "http",
       "url": "http://10.0.1.251:8080/mcp",
-      "timeout": 300000
+      "timeout": 600000
     }
   }
 }

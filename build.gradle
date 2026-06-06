@@ -2,11 +2,16 @@ plugins {
     id 'org.springframework.boot' version '3.5.3'     // was 3.3.6 — upgrades Tomcat 10.1.33 → 10.1.42 (fixes Java 22+ native-access warning)
     id 'io.spring.dependency-management' version '1.1.7'
     id 'java'
+    id 'jacoco'
 }
 
 group = 'com.lantz'
 version = '0.0.1-SNAPSHOT'
-java.sourceCompatibility = JavaVersion.VERSION_21
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    withJavadocJar()
+}
 
 
 repositories {
@@ -47,9 +52,10 @@ dependencies {
     implementation 'dev.langchain4j:langchain4j-embeddings-all-minilm-l6-v2'
     implementation 'dev.langchain4j:langchain4j-qdrant'
     implementation 'com.fasterxml.jackson.core:jackson-databind'
-    implementation 'com.lantz:mcpserver:1.3.0'
+    implementation 'com.lantz:mcpserver:1.4.0'
     implementation 'dev.langchain4j:langchain4j-mcp'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation 'com.github.tomakehurst:wiremock-standalone:3.0.1'
 }
 
 // JVM flags required by embedded native libraries on Java 21+.
@@ -82,4 +88,39 @@ tasks.named('bootRun') {
 tasks.named('test') {
     useJUnitPlatform()
     jvmArgs jvmFlags
+    jvmArgs '-Dnet.bytebuddy.experimental=true'
+    finalizedBy jacocoTestReport
 }
+
+jacocoTestReport {
+    dependsOn test
+    reports {
+        xml.required = true
+        html.required = true
+    }
+    // Only analyze project classes — exclude Spring Boot fat-jar nested jars
+    // that cause "Can't add different class with same name" errors in JaCoCo.
+    classDirectories.setFrom(files(
+            fileTree(dir: "${buildDir}/classes/java/main",
+                     excludes: ['**/AiRouterApplication.class'])
+    ))
+}
+
+// ── Javadoc expansion ─────────────────────────────────────────────────────────
+// After the javadoc JAR is built, expand it into javadoc/ at the project root so
+// the rendered HTML is browsable without extracting the JAR manually.
+def javadocDir = file("${projectDir}/javadoc")
+
+tasks.register('cleanJavadocDir', Delete) {
+    delete javadocDir
+}
+
+tasks.register('expandJavadoc', Copy) {
+    dependsOn tasks.named('javadocJar'), tasks.named('cleanJavadocDir')
+    from { zipTree(tasks.named('javadocJar').get().archiveFile) }
+    into javadocDir
+}
+
+tasks.named('javadocJar') { finalizedBy expandJavadoc }
+
+clean.dependsOn tasks.named('cleanJavadocDir')

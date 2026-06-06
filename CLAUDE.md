@@ -73,17 +73,17 @@ Exo passes raw Llama tool-call tokens through as text; native Ollama converts th
 
 `DispatchService.dispatch()` uses a two-step strategy:
 
-**Step 1 — Explicit model alias (registry lookup)**
+**Step 1 — Model name lookup**
 If the request includes a model name that maps to a *specialist* category (`plan`, `code`,
-`review`, `rag`) in the alias registry, the request routes directly to that agent.
+`review`, `rag`), the request routes directly to that agent.
 
 **Step 2 — FastAgent (default for everything else)**
 All other requests go to `FastAgent` (qwen2.5:7b). FastAgent handles general chat; tool
 invocations come through the MCP path or the `AnthropicController` tool_use detection.
 
-### Model alias registry
+### Model routing table
 
-| Alias / model name                                          | Routes to | Notes |
+| Model name                                                  | Routes to | Notes |
 |-------------------------------------------------------------|-----------|-------|
 | `claude-opus-4-5/4-6`, `claude-sonnet-4-5/4-6`, `claude-haiku-4-5` | fast | Claude Code self-identification |
 | `llama3:70b` / `planner`                                   | plan      | Explicit specialist |
@@ -109,7 +109,7 @@ single SSE payload with correct stop events — client format is valid even with
 streaming.
 
 **MCP tool_use:** When `AnthropicController` detects an MCP tool request (via
-`McpTools.findMcpTool()`), it emits a proper Anthropic `tool_use` SSE sequence
+`ClusterMcpTools.findMcpTool()`), it emits a proper Anthropic `tool_use` SSE sequence
 (`stop_reason: "tool_use"`). Claude Code then calls `POST /mcp tools/call` directly.
 The tool result comes back as a `tool_result` follow-up `/v1/messages` request.
 
@@ -123,12 +123,12 @@ prompt bloat.
 ### MCP tools (via `com.lantz:mcpserver`)
 
 The MCP server is provided by the **`com.lantz:mcpserver`** library (see `../mcpserver`).
-`McpController` handles the JSON-RPC 2.0 protocol; `McpTools` implements `McpToolProvider`
+`McpController` handles the JSON-RPC 2.0 protocol; `ClusterMcpTools` implements `McpToolProvider`
 with a `List<ToolDefinition>` defining the four cluster tools.
-`McpTools` overrides `mcpServerName()` → `"private-cluster"` so the MCP `initialize`
+`ClusterMcpTools` overrides `mcpServerName()` → `"private-cluster"` so the MCP `initialize`
 handshake advertises a meaningful identity to Claude Code and other MCP clients.
 
-Tool definitions live in `McpTools` constructor, each created via `ToolDefinition.of()`:
+Tool definitions live in `ClusterMcpTools` constructor, each created via `ToolDefinition.of()`:
 
 | Tool | Input | Pipeline |
 |------|-------|----------|
@@ -141,8 +141,8 @@ Tool definitions live in `McpTools` constructor, each created via `ToolDefinitio
 
 Before sending to the image model, `ClusterTools.generateImage()` calls qwen2.5:7b with a
 Subject-Context-Style (SCS) system prompt to enrich the bare user description into a detailed
-single-paragraph prompt covering subject, context, and style. Adds 1–3 s; negligible against
-Flux’s 60–90 s generation time.
+single-paragraph prompt covering subject, context, and style. Adds 1–3 s; negligible against
+Flux's 60–90 s generation time.
 
 Controlled by `application.properties`:
 ```properties
@@ -173,18 +173,20 @@ GET http://10.0.1.251:8080/images/{uuid}.png
 
 ### Claude Code MCP configuration
 
-Add to `~/.claude/settings.json`:
+MCP server config lives in **`~/.claude.json`** (not `~/.claude/settings.json`):
 ```json
 {
   "mcpServers": {
     "private-cluster": {
+      "type": "http",
       "url": "http://10.0.1.251:8080/mcp",
-      "timeout": 300000
+      "timeout": 600000
     }
   }
 }
 ```
-`timeout` is in milliseconds — image generation takes up to 90 s; set to 300 000 (5 min).
+`timeout` is in milliseconds — image generation takes up to 90 s; `review_directory` on a
+large project can take several minutes. Set to 600 000 (10 min).
 
 ### How MCP tool invocation works
 
@@ -198,8 +200,8 @@ Claude Code's MCP tool calls require a two-layer protocol:
 This only works when Claude Code is connected to the **real Anthropic API**. When connected
 to the router (qwen2.5:7b), step 2 fails because qwen2.5:7b cannot return Anthropic-format
 `tool_use` blocks. `AnthropicController` compensates by detecting tool requests via keyword
-matching (`McpTools.is*Request()`) and emitting synthetic `tool_use` SSE blocks so Claude
-Code still calls `/mcp` correctly.
+matching (`ClusterMcpTools.is*Request()`) and emitting synthetic `tool_use` SSE blocks so
+Claude Code still calls `/mcp` correctly.
 
 ## RAG pipeline
 
@@ -257,35 +259,77 @@ src/main/java/
 │   │   ├── RagAgent.java           @AiService — qwen2.5:7b, ragRetriever
 │   │   └── FastAgent.java          @AiService — qwen2.5:7b, general chat
 │   ├── config/
-│   │   └── ClusterConfig.java      OllamaChatModel beans, model alias registry,
-│   │                               QdrantClient, plannerRetriever/coderRetriever/ragRetriever
+│   │   └── ClusterConfig.java      OllamaChatModel beans, QdrantClient,
+│   │                               plannerRetriever/coderRetriever/ragRetriever
 │   ├── controller/
-│   │   ├── AnthropicController.java  POST /v1/messages, Anthropic SSE, tool_use blocks
-│   │   ├── OpenAiController.java     POST /v1/chat/completions, GET /v1/models, OpenAI SSE
-│   │   ├── OllamaController.java     POST /ollama/api/chat, GET /ollama/api/tags
-│   │   ├── ImageController.java      GET /images/{filename}
-│   │   └── DashboardStatusController.java  GET /api/status
+│   │   ├── DashboardStatusController.java  GET /api/status health proxy
+│   │   └── ImageController.java            GET /images/{filename}
+│   ├── mcp/
+│   │   ├── ExternalMcpRegistry.java  scans classpath:/mcp/*.jar, launches subprocesses
+│   │   └── McpClientSupport.java     connects to one MCP server, executes tool calls
 │   ├── memory/
 │   │   ├── ChatMemoryConfig.java     ChatMemoryProvider beans per agent
-│   │   ├── SessionMemoryStore.java   ConcurrentHashMap with 30-min idle eviction
-│   │   └── SessionIdExtractor.java   Per-client session ID strategy
+│   │   └── SessionMemoryStore.java   ConcurrentHashMap with 30-min idle eviction
+│   ├── service/
+│   │   └── ClusterService.java       implements DispatchService; routes to agents
 │   ├── tools/
-│   │   ├── ClusterTools.java         Tool implementations: generateImage, deepCodeReview,
-│   │   │                             generateWithPlan, reviewDirectory (plain methods)
-│   │   ├── McpTools.java             Implements McpToolProvider via List<ToolDefinition>
-│   │   ├── DispatchService.java      Routing logic, ollamaStream(), stripSystemReminders()
-│   │   └── FormatAdapter.java        OpenAI ↔ Anthropic ↔ Ollama request/response translation
+│   │   ├── ClusterMcpTools.java      implements McpToolProvider; internal + external tools
+│   │   └── ClusterTools.java         tool implementations: generateImage, deepCodeReview,
+│   │                                 generateWithPlan, reviewDirectory
 │   └── warmup/
-│       └── ModelWarmupService.java   Pre-loads all models at startup, sets keep_alive=-1
-└── com/lantz/mcp/                  ← from com.lantz:mcpserver dependency (../mcpserver)
-    ├── McpController.java            JSON-RPC 2.0 protocol handler, POST/GET /mcp
-    ├── McpToolProvider.java          SAM interface: toolDefinitions() + default methods
-    └── ToolDefinition.java           Per-tool: name, description, params, hasTool, executeTool
+│       └── ModelWarmupService.java   pre-loads all models at startup, sets keep_alive=-1
+│
+└── com/lantz/protocol/              ← generic protocol layer (target: com.lantz:mcpserver)
+    ├── interfaces/
+    │   ├── DispatchService.java      interface: route prompt → response
+    │   └── LocalConfig.java          interface: deployment-specific config
+    ├── utils/
+    │   ├── FormatAdapter.java        Anthropic ↔ OpenAI ↔ Ollama wire-format translation
+    │   ├── ProtocolUtils.java        Ollama streaming + MCP tool arg/result helpers
+    │   └── SessionIdExtractor.java   per-client session ID strategy
+    ├── anthropic/
+    │   ├── AnthropicController.java  POST /v1/messages
+    │   ├── AnthropicService.java     Anthropic SSE logic, tool_use detection/dedup
+    │   └── AnthropicUtils.java       prompt sanitisation, slash-command parsing
+    ├── ollama/
+    │   ├── OllamaController.java     POST /ollama/api/chat, GET /ollama/api/tags
+    │   └── OllamaService.java        Ollama NDJSON logic, MCP tool detection
+    └── openai/
+        ├── OpenAiController.java     POST /v1/chat/completions, GET /v1/models
+        └── OpenAiService.java        OpenAI SSE logic
 
 src/main/resources/
 ├── application.properties            All cluster config
+├── mcp/
+│   └── mcpsample-1.0.0.jar          bundled weather MCP subprocess
 └── static/index.html                 Cluster dashboard
 ```
+
+## Protocol package design
+
+The `com.lantz.protocol` package contains generic wire-format protocol code with no
+dependency on the private cluster. Classes are annotated with `@ConditionalOnMissingClass`
+for themselves — this is a no-op today but prepares for moving the package to the
+`com.lantz:mcpserver` library, where consuming applications can override any class by
+providing their own implementation on the classpath.
+
+See `CONTROLLER_REFACTOR_PLAN.md` for the full migration plan.
+
+## Wiring mode
+
+All `@AiService` interfaces use `wiringMode = AiServiceWiringMode.EXPLICIT` because there are
+five `OllamaChatModel` beans. Without EXPLICIT, LangChain4j throws an ambiguity error at startup.
+
+| Interface    | chatModel     | chatMemoryProvider    | contentRetriever  | Notes |
+|--------------|---------------|-----------------------|-------------------|-------|
+| PlannerAgent | plannerModel  | plannerMemoryProvider | plannerRetriever  | minScore=0.72, maxResults=5 |
+| CoderAgent   | coderModel    | coderMemoryProvider   | coderRetriever    | minScore=0.75, maxResults=5 |
+| Critic1Agent | critic1Model  | critic1MemoryProvider | —                 | mistral:7b |
+| Critic2Agent | critic2Model  | critic2MemoryProvider | —                 | deepseek-coder:6.7b |
+| RagAgent     | fastModel     | ragMemoryProvider     | ragRetriever      | minScore=0.65, maxResults=8 |
+| FastAgent    | fastModel     | fastMemoryProvider    | —                 | qwen2.5:7b |
+
+No `@Tool` annotations or `tools = {…}` wiring — tool invocations go through the MCP path.
 
 ## Client connection settings
 
@@ -330,7 +374,7 @@ const client = new OpenAI({
 ## Key dependency notes
 
 - **LangChain4j BOM `1.0.0-beta1`** — use this exact version string.
-- **`com.lantz:mcpserver:1.0.0`** — the MCP server library (see `../mcpserver`). Published to
+- **`com.lantz:mcpserver:1.2.0`** — the MCP server library (see `../mcpserver`). Published to
   `~/.m2`. Rebuild and republish with `cd ../mcpserver && ./gradlew publishToMavenLocal` if
   `McpController`, `McpToolProvider`, or `ToolDefinition` change.
 - **`langchain4j-embeddings-all-minilm-l6-v2`** — bundles an ONNX model (~80 MB). Expected.
@@ -339,19 +383,3 @@ const client = new OpenAI({
   HTTP/2 implementation silently drops large image responses).
 - **Qdrant gRPC port is 6334**, not 6333 (REST). Connecting to 6333 returns HTTP/1.1 text
   and gRPC throws "First received frame was not SETTINGS" (hex `485454502f` = `HTTP/`).
-
-## Wiring mode
-
-All `@AiService` interfaces use `wiringMode = AiServiceWiringMode.EXPLICIT` because there are
-five `OllamaChatModel` beans. Without EXPLICIT, LangChain4j throws an ambiguity error at startup.
-
-| Interface    | chatModel     | chatMemoryProvider    | contentRetriever  | Notes |
-|--------------|---------------|-----------------------|-------------------|-------|
-| PlannerAgent | plannerModel  | plannerMemoryProvider | plannerRetriever  | minScore=0.72, maxResults=5 |
-| CoderAgent   | coderModel    | coderMemoryProvider   | coderRetriever    | minScore=0.75, maxResults=5 |
-| Critic1Agent | critic1Model  | critic1MemoryProvider | —                 | mistral:7b |
-| Critic2Agent | critic2Model  | critic2MemoryProvider | —                 | deepseek-coder:6.7b |
-| RagAgent     | fastModel     | ragMemoryProvider     | ragRetriever      | minScore=0.65, maxResults=8 |
-| FastAgent    | fastModel     | fastMemoryProvider    | —                 | qwen2.5:7b |
-
-No `@Tool` annotations or `tools = {…}` wiring — tool invocations go through the MCP path.

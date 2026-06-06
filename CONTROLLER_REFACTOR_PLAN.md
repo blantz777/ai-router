@@ -21,21 +21,39 @@ get them for free from the library, the same way `McpController` is provided tod
 
 | Class | Current location | Target | Status |
 |---|---|---|---|
-| `AnthropicController` | `ai-router/controller` | `mcpserver` | ⬜ Pending |
-| `OpenAiController` | `ai-router/controller` | `mcpserver` | ⬜ Pending |
-| `OllamaController` | `ai-router/controller` | `mcpserver` | ⬜ Pending |
-| `AnthropicService` | `ai-router/service` | `mcpserver` | ⬜ Pending |
-| `OpenAiService` | `ai-router/service` | `mcpserver` | ⬜ Pending |
-| `OllamaService` | `ai-router/service` | `mcpserver` | ⬜ Pending |
-| `FormatAdapter` | `ai-router/tools` → abstract class | `mcpserver` | ✅ Abstract, ready to move |
-| `RouterFormatAdapter` | `ai-router/tools` → concrete `@Component` | stays in `ai-router` | ✅ Done |
-| `SessionIdExtractor` | `ai-router/memory` → concrete class | `mcpserver` → interface; ai-router keeps impl | ⬜ Pending |
-| `DispatchService` | `ai-router/service` → concrete `@Service` | `mcpserver` → interface; ai-router keeps impl | 🔲 Design TBD |
-| Static prompt-parsing utilities | `ai-router/service/DispatchService` | `mcpserver` → `McpMessageUtils` | ⬜ Pending |
+| `AnthropicController` | `com.lantz.protocol.anthropic` | `mcpserver` | ⬜ Pending |
+| `OpenAiController` | `com.lantz.protocol.openai` | `mcpserver` | ⬜ Pending |
+| `OllamaController` | `com.lantz.protocol.ollama` | `mcpserver` | ⬜ Pending |
+| `AnthropicService` | `com.lantz.protocol.anthropic` | `mcpserver` | ⬜ Pending |
+| `OpenAiService` | `com.lantz.protocol.openai` | `mcpserver` | ⬜ Pending |
+| `OllamaService` | `com.lantz.protocol.ollama` | `mcpserver` | ⬜ Pending |
+| `FormatAdapter` | `com.lantz.protocol.utils` | `mcpserver` | ✅ In protocol layer, ready to move |
+| `SessionIdExtractor` | `com.lantz.protocol.utils` | `mcpserver` → interface; ai-router keeps impl | ⬜ Pending |
+| `DispatchService` | `com.lantz.protocol.interfaces` | `mcpserver` → interface already; ai-router provides impl | ✅ Interface done |
+| `LocalConfig` | `com.lantz.protocol.interfaces` | `mcpserver` → interface already | ✅ Interface done |
+| `ProtocolUtils` | `com.lantz.protocol.utils` | `mcpserver` | ⬜ Pending |
+| Static prompt-parsing utilities | `com.lantz.protocol.anthropic.AnthropicUtils` | `mcpserver` → `McpMessageUtils` | ⬜ Pending |
 
 ---
 
 ## What Has Been Done
+
+### `com.lantz.protocol` package created in ai-router
+All generic protocol code has been moved from `com.lantz.airouter.{service,tools,controller,memory}`
+into a new top-level `com.lantz.protocol` package with the following subpackages:
+
+- `com.lantz.protocol.anthropic` — `AnthropicController`, `AnthropicService`, `AnthropicUtils`
+- `com.lantz.protocol.ollama` — `OllamaController`, `OllamaService`
+- `com.lantz.protocol.openai` — `OpenAiController`, `OpenAiService`
+- `com.lantz.protocol.interfaces` — `DispatchService` (interface), `LocalConfig` (interface)
+- `com.lantz.protocol.utils` — `FormatAdapter`, `ProtocolUtils`, `SessionIdExtractor`
+
+### `@ConditionalOnMissingClass` annotations added
+Every class and interface in `com.lantz.protocol.*` has been annotated with
+`@ConditionalOnMissingClass` referencing its own fully-qualified name. This is a no-op
+today — the class is always on the classpath — but prepares for the library move: once
+the class is inside `com.lantz:mcpserver`, consuming applications can override any individual
+class by providing their own implementation, and the library version will back off.
 
 ### Controllers slimmed to thin delegates
 `AnthropicController`, `OpenAiController`, and `OllamaController` each contain only
@@ -43,23 +61,23 @@ the Spring `@*Mapping` annotations and a single `return service.handle*(body, re
 call. All logic has moved to the corresponding service.
 
 ### Services extracted
-`AnthropicService`, `OpenAiService`, and `OllamaService` in `ai-router/service`
+`AnthropicService`, `OpenAiService`, and `OllamaService` in `com.lantz.protocol.*`
 hold all business logic, streaming, and formatting. They depend on `FormatAdapter`,
 `SessionIdExtractor`, and `DispatchService`.
 
-### `FormatAdapter` made abstract
-`FormatAdapter` is now an abstract class with:
-- All wire-format translation logic (format-generic, no cluster specifics)
-- `protected abstract String[][] getModelsList()` — extension point for the model catalogue
-- `buildModelsList()` delegates to `getModelsList()`
-- `protected String serverName` — injected from `mcp.server.name`
+### `DispatchService` and `LocalConfig` converted to interfaces
+`DispatchService` and `LocalConfig` are now interfaces in `com.lantz.protocol.interfaces`.
+`ClusterService` in `com.lantz.airouter.service` implements `DispatchService`;
+`ClusterConfig` implements `LocalConfig`.
 
-`@Component` has been removed; the abstract class is ready to move to `mcpserver`.
+### `ProtocolUtils` created (formerly `OllamaUtils`)
+`OllamaUtils` was renamed `ProtocolUtils` and moved to `com.lantz.protocol.utils`. It
+received `buildToolArguments` and `extractTextFromToolResult` from `AnthropicUtils` —
+both methods are used by Ollama and OpenAI services so belong in the shared utility layer.
 
-### `RouterFormatAdapter` created
-`RouterFormatAdapter extends FormatAdapter` is the `@Component` that stays in
-`ai-router`. It implements `getModelsList()` with the cluster-specific model entries.
-Services inject `FormatAdapter` by type; Spring provides `RouterFormatAdapter`.
+### `McpTools` renamed `ClusterMcpTools`
+`McpTools` in `com.lantz.airouter.tools` is now `ClusterMcpTools`. All internal
+references (class name, constructor, logger, method references) have been updated.
 
 ---
 
@@ -198,7 +216,6 @@ provide a `RouterDispatch` bean the controller/service pair is silently skipped.
 `DispatchService` is the largest dependency. It currently holds:
 - Agent routing (PlannerAgent, CoderAgent, Critic1Agent, Critic2Agent, RagAgent, FastAgent)
 - Direct Ollama streaming (`ollamaStream`)
-- Model alias registry
 - Reference to `McpToolProvider` (`.mcpTools`)
 - SSE timeout configuration
 - All static prompt-parsing utilities (to move to `McpMessageUtils`)
@@ -238,6 +255,6 @@ the implementation detail either way.
 - [ ] `SessionIdExtractor` implements `SessionResolver`
 - [ ] Delete three controllers (replaced by library)
 - [ ] Delete three services (replaced by library)
-- [ ] Override `buildToolArguments` in `McpTools` or `AnthropicService` subclass
+- [ ] Override `buildToolArguments` in `ClusterMcpTools` or `AnthropicService` subclass
 - [ ] Update `build.gradle` → `mcpserver:1.4.0`
 - [ ] Regression test all three wire formats end-to-end

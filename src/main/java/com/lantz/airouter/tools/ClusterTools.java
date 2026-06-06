@@ -63,8 +63,8 @@ import java.util.stream.Collectors;
  * Tools
  * ─────
  *   generateImage      — text-to-image via Ollama on M4 Mini; saves PNG to /tmp/
- *   deepCodeReview     — Coder suggestions + parallel Critic 1 & 2
- *   generateWithPlan   — Planner → Coder → parallel Critic 1 & 2
+ *   deepCodeReview     — Coder suggestions + parallel Critic 1 &amp; 2
+ *   generateWithPlan   — Planner &rarr; Coder &rarr; parallel Critic 1 &amp; 2
  *   reviewDirectory    — server-side walk, chunked by package, full pipeline per chunk
  */
 @Component("clusterTools")

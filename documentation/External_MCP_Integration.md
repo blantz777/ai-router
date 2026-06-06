@@ -32,6 +32,10 @@ add new ones.
                  └──────────────────────────────────────────────┘
 ```
 
+**`ClusterMcpTools`** (formerly `McpTools`) implements `McpToolProvider` and combines both
+layers into the single `List<ToolDefinition>` that `McpController` serves to MCP clients.
+```
+
 **Internal tools** are implemented in `ClusterTools` and call the cluster's own Ollama models,
 generate images, and walk directories.
 
@@ -46,7 +50,7 @@ launches them, discovers their tools automatically, and delegates calls to them.
 |---|---|
 | `McpClientSupport` | Framework class — connects to one MCP server (stdio or HTTP), fetches its tool list, executes calls |
 | `ExternalMcpRegistry` | Spring `@Component` — scans `classpath:/mcp/*.jar` at startup, creates one `McpClientSupport` per JAR, aggregates tools |
-| `McpTools` | Spring `@Component` — combines internal `ToolDefinition` list with `ExternalMcpRegistry.allToolDefinitions()` |
+| `ClusterMcpTools` | Spring `@Component` — combines internal `ToolDefinition` list with `ExternalMcpRegistry.allToolDefinitions()` |
 
 ---
 
@@ -68,7 +72,7 @@ Spring startup
   │          f. ToolDefinitions added to the registry's aggregated list
   │     3. Logs total tools registered
   │
-  ├── McpTools(ClusterTools, ExternalMcpRegistry) constructor
+  ├── ClusterMcpTools(ClusterTools, ExternalMcpRegistry) constructor
   │     • Internal ToolDefinition list built from ClusterTools
   │     • externalMcpRegistry.allToolDefinitions() appended
   │     • Combined list stored as immutable List<ToolDefinition>
@@ -137,7 +141,7 @@ ExternalMcpRegistry: found 2 MCP JAR(s) to connect
 McpClientSupport[my-service]: connected via stdio, tools=[my_tool_one, my_tool_two]
 ExternalMcpRegistry: [my-service] registered 2 tool(s): [my_tool_one, my_tool_two]
 ExternalMcpRegistry: 3 external tool(s) registered across 2 server(s)
-McpTools: 4 internal tool(s), 3 external tool(s) from ExternalMcpRegistry
+ClusterMcpTools: 4 internal tool(s), 3 external tool(s) from ExternalMcpRegistry
 ```
 
 ### Optional: tune the timeout
@@ -217,10 +221,12 @@ identically for HTTP and stdio — only the transport changes.
 src/main/resources/mcp/
 └── mcpsample-1.0.0.jar              ← bundled weather service subprocess
 
-src/main/java/com/lantz/airouter/tools/
+src/main/java/com/lantz/airouter/mcp/
 ├── McpClientSupport.java             ← framework: connects, discovers, executes
-├── ExternalMcpRegistry.java          ← Spring bean: scans JARs, aggregates tools
-└── McpTools.java                     ← combines internal + external ToolDefinitions
+└── ExternalMcpRegistry.java          ← Spring bean: scans JARs, aggregates tools
+
+src/main/java/com/lantz/airouter/tools/
+└── ClusterMcpTools.java              ← combines internal + external ToolDefinitions
 ```
 
 ---
