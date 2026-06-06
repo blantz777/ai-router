@@ -4,8 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.config.LocalConfig;
-import com.lantz.airouter.utils.FormatAdapter;
-import com.lantz.airouter.utils.OllamaUtils;
+import com.lantz.airouter.tools.FormatAdapter;
+import com.lantz.airouter.tools.OllamaUtils;
 import com.lantz.airouter.memory.SessionIdExtractor;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.MediaType;
@@ -28,14 +28,14 @@ import java.util.concurrent.CompletableFuture;
 @Service
 public class OpenAiService {
 
-    private final DispatchService    dispatch;
+    private final ClusterService    dispatch;
     private final FormatAdapter      adapter;
     private final SessionIdExtractor sessionIdExtractor;
     private final OllamaUtils         ollamaUtils;
     private final LocalConfig          localConfig;
     private final ObjectMapper       mapper = new ObjectMapper();
 
-    public OpenAiService(DispatchService dispatch, OllamaUtils ollamaUtils, LocalConfig localConfig,
+    public OpenAiService(ClusterService dispatch, OllamaUtils ollamaUtils, LocalConfig localConfig,
                           FormatAdapter adapter,
                           SessionIdExtractor sessionIdExtractor) {
         this.dispatch           = dispatch;
@@ -55,7 +55,14 @@ public class OpenAiService {
         String sessionId = sessionIdExtractor.extract(req, convId, apiKey);
         boolean stream   = body.path("stream").asBoolean(false);
 
+        String category = dispatch.resolveSpecialistCategory(model);
+
         if (stream) {
+            if (category != null) {
+                String sid      = sid(sessionId);
+                String response = dispatch.routeByCategory(category, sid, prompt);
+                return sseEmitter(emitter -> writeOpenAiSse(response, model, emitter));
+            }
             return sseEmitter(emitter -> streamOllamaToOpenAiSse(prompt, model, emitter));
         }
 

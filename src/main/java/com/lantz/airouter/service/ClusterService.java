@@ -1,30 +1,41 @@
 package com.lantz.airouter.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.agents.*;
 import com.lantz.airouter.config.LocalConfig;
-import com.lantz.mcp.tools.McpToolProvider;
+import com.lantz.mcp.McpToolProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Private-cluster implementation of {@link DispatchService}.
  *
- * All prompts route to FastAgent. Specialist agents (Planner, Coder, Critics, RAG)
- * are invoked directly via MCP tools ({@code generate_with_plan}, {@code deep_code_review},
- * {@code review_directory}) rather than through a model-alias registry.
+ * Routes prompts to the appropriate LangChain4j agent via the model-alias
+ * registry, and exposes specialist routing, parallel critic review, and
+ * MCP tool accessors to the protocol services.
  */
 @Service
-public class ClusterService extends DispatchService {
+public class ClusterService implements DispatchService {
 
     private static final Logger log = LoggerFactory.getLogger(ClusterService.class);
 
+    // ── Registry ──────────────────────────────────────────────────────────────
+    @Autowired
+    private Map<String, String> modelAliasRegistry;
+
+    @Value("${registry.enabled:true}")
+    private boolean registryEnabled;
+
+    @Value("${registry.log-misses:true}")
+    private boolean registryLogMisses;
+
+    // ── Agents ────────────────────────────────────────────────────────────────
     private final PlannerAgent    plannerAgent;
     private final CoderAgent      coderAgent;
     private final Critic1Agent    critic1Agent;
@@ -52,77 +63,83 @@ public class ClusterService extends DispatchService {
 
     @Override
     public String dispatch(String prompt, String modelHint, String sessionId) {
-        String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
+        final String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
+
+        if (registryEnabled && modelHint != null) {
+            String category = modelAliasRegistry.get(modelHint.toLowerCase());
+            if (category != null && !category.equals("fast")) {
+                log.info("Routing: model='{}' → category='{}' session={}", modelHint, category, sid);
+                return routeByCategory(category, sid, prompt);
+            }
+            if (category == null && registryLogMisses) {
+                log.info("Registry miss for model='{}' — routing to FastAgent session={}", modelHint, sid);
+            }
+        }
+
         log.info("Routing: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
         return fastAgent.chat(sid, prompt);
     }
 
-    // ── Accessors ─────────────────────────────────────────────────────────────
-
-    @Override
-    public String findMcpTool(String prompt)    { return mcpTools.findMcpTool(prompt); }
-
-    @Override
-    public McpToolProvider getMcpTools()        { return mcpTools; }
+    // ── Cluster-specific routing ──────────────────────────────────────────────
 
     /**
-     * Builds the tool input JSON for the given tool name by extracting the relevant
-     * content from the natural-language prompt.  Used by both the Anthropic and
-     * Ollama service paths.
+     * Returns the specialist category for a model hint if the registry maps it to
+     * plan/code/review/rag, or {@code null} if the request should go to FastAgent.
      */
-    @Override
-    public ObjectNode buildToolArguments(ObjectMapper mapper, McpToolProvider provider,
-                                         String toolName, String prompt) {
-        ObjectNode args = mapper.createObjectNode();
-        switch (toolName) {
-            case "generate_image"     -> args.put("prompt",      prompt);
-            case "deep_code_review"   -> args.put("code",        extractCodeBlock(prompt));
-            case "review_directory"   -> args.put("path",        extractPath(prompt));
-            case "generate_with_plan" -> args.put("description", prompt);
-            default -> {
-                String paramName = provider.toolDefinitions().stream()
-                        .filter(t -> t.name().equalsIgnoreCase(toolName))
-                        .findFirst()
-                        .flatMap(td -> td.parameters().isEmpty()
-                                ? java.util.Optional.empty()
-                                : java.util.Optional.of(td.parameters().get(0).name()))
-                        .orElse("input");
-                args.put(paramName, extractParamValue(paramName, prompt));
-            }
-        }
-        return args;
+    public String resolveSpecialistCategory(String modelHint) {
+        if (!registryEnabled || modelHint == null) return null;
+        String category = modelAliasRegistry.get(modelHint.toLowerCase());
+        return (category != null && !category.equals("fast")) ? category : null;
     }
 
-    private String extractParamValue(String paramName, String prompt) {
-        if ("location".equalsIgnoreCase(paramName)) return extractLocation(prompt);
-        return prompt;
+    public String routeByCategory(String category, String sid, String prompt) {
+        log.info("Dispatch: category='{}' → {} session={}", category, agentLabel(category), sid);
+        long t = System.currentTimeMillis();
+        String result = switch (category) {
+            case "code"   -> coderAgent.code(sid, prompt);
+            case "plan"   -> plannerAgent.plan(sid, prompt);
+            case "review" -> parallelCriticReview(sid, prompt);
+            case "rag"    -> ragAgent.answer(sid, prompt);
+            default       -> fastAgent.chat(sid, prompt);
+        };
+        log.info("Dispatch: category='{}' completed in {}ms session={}",
+                category, System.currentTimeMillis() - t, sid);
+        return result;
     }
 
-    private String extractLocation(String prompt) {
-        String clean = prompt.replaceAll("[?!.,]+$", "").strip();
-        clean = clean.replaceAll("(?i)^Use [\\w_]+:\\s*", "");
-        int nl = clean.indexOf('\n');
-        if (nl >= 0) { String f = clean.substring(0, nl).strip(); if (!f.isEmpty()) clean = f; }
-        Matcher m = Pattern.compile(
-                        "(?i)\\b(?:in|for)\\s+([A-Z][\\w \\t,'-]+?)(?:\\s+(?:today|tonight|this\\s+\\w+|tomorrow|next\\s+\\w+))?$")
-                .matcher(clean);
-        if (m.find()) return m.group(1).replaceAll(",+$", "").strip();
-        String stripped = clean
-                .replaceAll("(?i)^(what(?:'s| is) the |how is the |is it going to |will it )", "")
-                .replaceAll("(?i)^(weather|forecast|temperature|rain|snow|climate)\\s+(today\\s+|tonight\\s+)?", "")
-                .replaceAll("(?i)^(in|for)\\s+", "")
-                .strip();
-        return stripped.isEmpty() ? prompt : stripped;
+    private String agentLabel(String category) {
+        return switch (category) {
+            case "plan"   -> "PlannerAgent (llama3:70b @ 10.0.1.250:11434)";
+            case "code"   -> "CoderAgent (qwen2.5-coder:32b @ 10.0.1.248:11434)";
+            case "review" -> "Critic1+2 (mistral:7b @ .252 | deepseek-coder:6.7b @ .253)";
+            case "rag"    -> "RagAgent (qwen2.5:7b + Qdrant @ 10.0.0.254:6334)";
+            default       -> "FastAgent (qwen2.5:7b @ 10.0.1.251:11434)";
+        };
     }
 
-    private String extractCodeBlock(String prompt) {
-        Matcher m = Pattern.compile("```(?:\\w+)?\\n?(.*?)```", Pattern.DOTALL).matcher(prompt);
-        return m.find() ? m.group(1).strip() : prompt;
+    public String parallelCriticReview(String sessionId, String code) {
+        CompletableFuture<String> c1 = CompletableFuture.supplyAsync(
+                () -> critic1Agent.review(sessionId, code));
+        CompletableFuture<String> c2 = CompletableFuture.supplyAsync(
+                () -> critic2Agent.review(sessionId, code));
+        return """
+                ## Critic 1 — Correctness & Bug Review
+
+                %s
+
+                ---
+
+                ## Critic 2 — Design Quality & Security Review
+
+                %s
+                """.formatted(c1.join(), c2.join());
     }
 
-    private String extractPath(String prompt) {
-        Matcher m = Pattern.compile("([/~][\\w./~-]{4,})").matcher(prompt);
-        return m.find() ? m.group(1) : prompt;
-    }
+    // ── Accessors ─────────────────────────────────────────────────────────────
 
+    public Map<String, String> getModelAliasRegistry() { return modelAliasRegistry; }
+
+    public String findMcpTool(String prompt)    { return mcpTools.findMcpTool(prompt); }
+    public String getMcpServerName()            { return mcpTools.mcpServerName(); }
+    public McpToolProvider getMcpTools()        { return mcpTools; }
 }

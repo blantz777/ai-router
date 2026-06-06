@@ -3,10 +3,10 @@ package com.lantz.airouter.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.lantz.airouter.utils.AnthropicUtils;
-import com.lantz.airouter.utils.FormatAdapter;
+import com.lantz.airouter.tools.AnthropicUtils;
+import com.lantz.airouter.tools.FormatAdapter;
 import com.lantz.airouter.config.LocalConfig;
-import com.lantz.airouter.utils.OllamaUtils;
+import com.lantz.airouter.tools.OllamaUtils;
 import com.lantz.airouter.memory.SessionIdExtractor;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -33,7 +33,7 @@ public class AnthropicService {
 
     private static final Logger log = LoggerFactory.getLogger(AnthropicService.class);
 
-    private final DispatchService     dispatch;
+    private final ClusterService     dispatch;
     private final FormatAdapter       adapter;
     private final SessionIdExtractor  sessionIdExtractor;
     private final AnthropicUtils      utils;
@@ -60,7 +60,7 @@ public class AnthropicService {
             new java.util.concurrent.ConcurrentHashMap<>();
     private static final long TOOL_USE_DEDUP_WINDOW_MS = 30_000;
 
-    public AnthropicService(DispatchService dispatch, OllamaUtils ollamaUtils, LocalConfig localConfig,
+    public AnthropicService(ClusterService dispatch, OllamaUtils ollamaUtils, LocalConfig localConfig,
                              FormatAdapter adapter,
                              SessionIdExtractor sessionIdExtractor,
                              AnthropicUtils utils) {
@@ -117,11 +117,17 @@ public class AnthropicService {
             if (slashArgs == null)
                 slashArgs = utils.extractInlineSlashCommandArgs(rawPrompt);
         }
-        String prompt = (slashArgs != null)
+        String prompt    = (slashArgs != null)
                 ? slashArgs
                 : utils.stripSystemReminders(rawPrompt);
+        String category  = dispatch.resolveSpecialistCategory(model);
 
         if (stream) {
+            if (category != null) {
+                String sid      = sid(sessionId);
+                String response = dispatch.routeByCategory(category, sid, prompt);
+                return sseEmitter(out -> writeAnthropicSse(response, model, out));
+            }
             String sid = sid(sessionId);
             return sseEmitter(out -> streamOllamaToAnthropicSse(prompt, slashTool, model, sid, out));
         }
@@ -242,11 +248,11 @@ public class AnthropicService {
 
     private void emitToolUse(String toolId, String toolName, String prompt,
                               SseEmitter emitter) throws IOException {
-        ObjectNode toolArgs = dispatch.buildToolArguments(mapper, dispatch.getMcpTools(), toolName, prompt);
+        ObjectNode toolArgs = utils.buildToolArguments(mapper, dispatch.getMcpTools(), toolName, prompt);
         String argsJson;
         try { argsJson = mapper.writeValueAsString(toolArgs); } catch (Exception e) { argsJson = "{}"; }
 
-        String qualifiedName = "mcp__" + localConfig.getServerName() + "__" + toolName;
+        String qualifiedName = "mcp__" + dispatch.getMcpServerName() + "__" + toolName;
 
         ObjectNode blockStart = mapper.createObjectNode()
                 .put("type", "content_block_start").put("index", 0);

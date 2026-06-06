@@ -13,7 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lantz.airouter.mcp.ExternalMcpRegistry;
-import com.lantz.mcp.tools.ToolDefinition;
+import com.lantz.mcp.ToolDefinition;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -25,7 +25,7 @@ import java.util.List;
 import java.util.Map;
 
 @Configuration
-public class ClusterConfig extends LocalConfig {
+public class ClusterConfig implements LocalConfig {
 
     private static final Logger log = LoggerFactory.getLogger(ClusterConfig.class);
 
@@ -128,7 +128,6 @@ public class ClusterConfig extends LocalConfig {
         return externalMcpRegistry.buildPromptMessage(tool, args);
     }
 
-    @Override public String getServerName()          { return serverName; }
     @Override public String getDefaultModelUrl()     { return fastUrl; }
     @Override public String getDefaultModelName()    { return fastModel; }
     @Override public String getDefaultModelTimeout() { return fastTimeout; }
@@ -209,6 +208,55 @@ public class ClusterConfig extends LocalConfig {
                 .build();
     }
 
+    /**
+     * Model alias registry — maps incoming model name strings to routing categories.
+     *
+     * Covers two namespaces:
+     *   Anthropic names  — what Claude Code sends in the model field (claude-sonnet-4-6, etc.)
+     *   Ollama names     — what OpenWebUI / Continue.dev / ollama CLI send
+     *   Shortcut aliases — convenience names for direct routing without a full model name
+     *
+     * All lookups are lowercased before matching (see RouterController.dispatch).
+     * Map.ofEntries() is required because Map.of() caps at 10 entries.
+     *
+     * Implementation note: maps to category strings ("plan", "code", "review", "rag", "fast")
+     * rather than raw ChatLanguageModel beans. This means dispatch still flows through the
+     * @AiService agents, preserving system prompts and session memory for all paths.
+     */
+    @Bean
+    public Map<String, String> modelAliasRegistry() {
+        return Map.ofEntries(
+                // ── Anthropic model names (sent by Claude Code) ───────────────────────
+                Map.entry("claude-opus-4-5",    "plan"),
+                Map.entry("claude-opus-4-6",    "plan"),
+                Map.entry("claude-sonnet-4-5",  "code"),
+                Map.entry("claude-sonnet-4-6",  "code"),
+                Map.entry("claude-haiku-4-5",   "fast"),
+                // ── Ollama model names ────────────────────────────────────────────────
+                Map.entry("llama3:70b",              "plan"),
+                Map.entry("llama3:70b-q4_k_m",       "plan"),
+                Map.entry("qwen2.5-coder:32b",       "code"),
+                Map.entry("qwen2.5-coder:32b-q4",    "code"),
+                Map.entry("mistral:7b",              "review"),
+                Map.entry("deepseek-coder:6.7b",     "review"),
+                Map.entry("llama3.2:8b",             "fast"),
+                Map.entry("llama3.1:8b",             "fast"),
+                Map.entry("qwen2.5:7b",              "fast"),
+                // ── Shortcut aliases ──────────────────────────────────────────────────
+                Map.entry("planner",   "plan"),
+                Map.entry("coder",     "code"),
+                Map.entry("critic",    "review"),
+                Map.entry("review",    "review"),
+                Map.entry("rag",       "rag"),
+                Map.entry("documents", "rag"),
+                Map.entry("fast",      "fast"),
+                Map.entry("image",     "fast"),
+                // "auto" is the recommended OpenWebUI default: routes to FastAgent so
+                // @Tool fires for image generation, directory review, etc. Use the
+                // explicit model names above when you specifically want a specialist.
+                Map.entry("auto",      "fast")
+        );
+    }
 
     /**
      * Single shared Qdrant gRPC client.  One connection shared across all three

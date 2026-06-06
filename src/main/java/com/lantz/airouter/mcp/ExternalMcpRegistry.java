@@ -1,6 +1,6 @@
 package com.lantz.airouter.mcp;
 
-import com.lantz.mcp.tools.ToolDefinition;
+import com.lantz.mcp.ToolDefinition;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -18,7 +18,7 @@ import java.util.List;
 
 /**
  * Spring-managed registry that auto-discovers external MCP servers and aggregates
- * their tools as {@link ToolDefinition} instances for use by {@link com.lantz.airouter.utils.McpTools}.
+ * their tools as {@link ToolDefinition} instances for use by {@link McpTools}.
  *
  * <h2>Stdio auto-discovery</h2>
  * On startup the registry scans the classpath for {@code /mcp/*.jar} resources.
@@ -97,13 +97,13 @@ public class ExternalMcpRegistry {
      * <p>Returns a tool-specific natural-language string that both triggers the
      * router's keyword-detection predicate and reads well as a narration question.
      * Returns {@code null} for tools with no custom template; callers should fall
-     * back to {@link com.lantz.mcp.tools.McpToolProvider#buildPromptMessage} in that case.</p>
+     * back to {@link com.lantz.mcp.McpToolProvider#buildPromptMessage} in that case.</p>
      *
      * @param tool the external tool definition
      * @param args the argument values supplied by the user at the slash command
      * @return a prompt message string, or {@code null} to use the generic default
      */
-    public String buildPromptMessage(com.lantz.mcp.tools.ToolDefinition tool,
+    public String buildPromptMessage(com.lantz.mcp.ToolDefinition tool,
                                       com.fasterxml.jackson.databind.JsonNode args) {
         return switch (tool.name()) {
             case "get_weather_forecast" ->

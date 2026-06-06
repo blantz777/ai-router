@@ -1,4 +1,4 @@
-package com.lantz.airouter.utils;
+package com.lantz.airouter.tools;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
 
 /**
  * LangChain4j @Tool methods wired into FastAgent and RagAgent (the only agents
