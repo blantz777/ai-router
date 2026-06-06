@@ -10,7 +10,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * including agent beans, memory providers, MCP tool registry, and all protocol
  * controllers (Anthropic, OpenAI, Ollama, Gemini).</p>
  */
-@SpringBootApplication
+@SpringBootApplication(scanBasePackages = {"com.lantz.airouter", "com.lantz.protocol"})
 public class AiRouterApplication {
     public static void main(String[] args) {
         SpringApplication.run(AiRouterApplication.class, args);
