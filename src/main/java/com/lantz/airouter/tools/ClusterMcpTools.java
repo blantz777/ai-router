@@ -94,8 +94,10 @@ public class ClusterMcpTools implements McpToolProvider {
                 "Coder improvement pass + dual-Critic review pipeline on it. " +
                 "For reviewing an entire project directory use review_directory instead.",
                 List.of(new ToolParameter("path",
-                        "Absolute filesystem path to the file to review. " +
-                        "Must be a path that exists on the router machine.")),
+                        "Path to the file to review. Must start with one of: / (absolute), " +
+                        "./ (relative to working directory), or ~/ (home directory). " +
+                        "Examples: /home/user/project/Foo.java, ./src/main/java/Foo.java, ~/project/Foo.java. " +
+                        "Pass the path exactly as given by the user without any modification.")),
                 ClusterMcpTools::isReviewFileRequest,
                 (args, key) -> textContent(clusterTools.reviewFile(arg(args, "path")))),
 
@@ -107,8 +109,11 @@ public class ClusterMcpTools implements McpToolProvider {
                 "and runs the full Coder + dual-Critic review pipeline on each package. " +
                 "Returns one report section per package. Expect several minutes for a typical project.",
                 List.of(new ToolParameter("path",
-                        "Absolute filesystem path to the directory to review. " +
-                        "Must be a path that exists on the router machine.")),
+                        "Path to the directory to review. Must start with one of: / (absolute), " +
+                        "./ (relative to working directory), ~/ (home directory), or pass . alone " +
+                        "to review the current working directory. " +
+                        "Examples: /home/user/project, ./src/main/java, ~/project, . " +
+                        "Pass the path exactly as given by the user without any modification.")),
                 ClusterMcpTools::isReviewDirectoryRequest,
                 (args, key) -> textContent(clusterTools.reviewDirectory(arg(args, "path")))),
 
@@ -294,7 +299,8 @@ public class ClusterMcpTools implements McpToolProvider {
                 || lower.contains("review the directory") || lower.contains("review the project")
                 || lower.contains("review_directory")     || lower.contains("audit")
                 || lower.contains("analyse")              || lower.contains("analyze");
-        boolean hasPath = prompt.matches("(?s).*[/~][\\w.~-]+(?:/[\\w.~-]+)+.*");
+        boolean hasPath = prompt.matches("(?s).*(?:~/|\\./|/)[\\w.~-]+(?:/[\\w.~-]+)*.*")
+                       || prompt.matches("(?s).*(\\s|:)\\.(\\s|$).*");
         return hasVerb && hasPath;
     }
 
@@ -310,7 +316,7 @@ public class ClusterMcpTools implements McpToolProvider {
         boolean hasVerb = lower.contains("review file") || lower.contains("review_file")
                 || lower.contains("review this file") || lower.contains("check file")
                 || lower.contains("analyse file") || lower.contains("analyze file");
-        boolean hasPath = prompt.matches("(?s).*[/~][\\w.~-]+(?:/[\\w.~-]+)+.*");
+        boolean hasPath = prompt.matches("(?s).*(?:~/|\\./|/)[\\w.~-]+(?:/[\\w.~-]+)*.*");
         return hasVerb && hasPath;
     }
 
