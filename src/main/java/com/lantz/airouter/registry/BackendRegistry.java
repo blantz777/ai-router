@@ -195,6 +195,15 @@ public class BackendRegistry {
                 })
                 .map(backendById::get)
                 .filter(Objects::nonNull)
+                // The backend whose default-model matches is the designated primary for this
+                // model — it has the model warm in memory.  All others are fallback, keeping
+                // their original configured priority order among themselves.
+                .sorted((a, b) -> {
+                    boolean aIsPrimary = modelName.equals(a.defaultModel());
+                    boolean bIsPrimary = modelName.equals(b.defaultModel());
+                    if (aIsPrimary == bIsPrimary) return 0;
+                    return aIsPrimary ? -1 : 1;
+                })
                 .toList();
     }
 

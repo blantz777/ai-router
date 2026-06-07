@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.lantz.protocol.interfaces.LocalConfig;
+import com.lantz.protocol.interfaces.ProgressContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -138,6 +139,20 @@ public class ClusterMcpTools implements McpToolProvider {
     @Override
     public List<ToolDefinition> toolDefinitions() {
         return tools;
+    }
+
+    /**
+     * Wires the SSE progress sink into {@link ProgressContext} so that tool
+     * implementations (e.g. {@code ClusterTools.reviewDirectory}) emit
+     * {@code notifications/progress} SSE events back to Claude Code while running.
+     * Called with {@code null} to clear the sink after the tool call completes.
+     *
+     * @param sink the progress consumer supplied by the SSE transport, or {@code null}
+     */
+    @Override
+    public void onToolCallProgress(java.util.function.Consumer<String> sink) {
+        if (sink != null) ProgressContext.set(sink);
+        else              ProgressContext.clear();
     }
 
     /**
