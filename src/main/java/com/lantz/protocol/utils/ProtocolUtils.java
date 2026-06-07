@@ -141,6 +141,7 @@ public class ProtocolUtils {
         switch (toolName) {
             case "generate_image"     -> args.put("prompt",      prompt);
             case "deep_code_review"   -> args.put("code",        extractCodeBlock(prompt));
+            case "review_file"        -> args.put("path",        extractPath(prompt));
             case "review_directory"   -> args.put("path",        extractPath(prompt));
             case "generate_with_plan" -> args.put("description", prompt);
             default -> {
@@ -206,7 +207,7 @@ public class ProtocolUtils {
 
         // Explicit keyword pattern: "review directory: <path>" / "review_directory <path>"
         Matcher keyword = Pattern.compile(
-                "(?i)review[_ ]directory[:\\s]+([^\\s]+)").matcher(clean);
+                "(?i)review[_ ](?:directory|file)[:\\s]+([^\\s]+)").matcher(clean);
         if (keyword.find()) return keyword.group(1);
 
         // Absolute / home-relative path with at least two segments (/a/b or ~/a/b).

@@ -101,6 +101,15 @@ class ProtocolUtilsTest {
         }
 
         @Test
+        @DisplayName("review_file extracts file path from prompt")
+        void reviewFile() {
+            String prompt = "review file /home/user/projects/myapp/Foo.java";
+            ObjectNode args = protocolUtils.buildToolArguments(mapper, mcpToolProvider,
+                    "review_file", prompt);
+            assertEquals("/home/user/projects/myapp/Foo.java", args.path("path").asText());
+        }
+
+        @Test
         @DisplayName("review_directory returns empty string when no path found")
         void reviewDirectoryNoPath() {
             String prompt = "review the code";

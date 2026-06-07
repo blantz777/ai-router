@@ -487,15 +487,59 @@ public class ClusterTools {
 
         for (int i = 0; i < chunks.size(); i++) {
             ReviewChunk chunk = chunks.get(i);
-            String progressMsg = "⏳ Processing chunk " + (i + 1) + " of " + chunks.size()
-                    + ": " + chunk.heading() + "…";
             log.info("ClusterTools.reviewDirectory: chunk {}/{} — {}", i + 1, chunks.size(), chunk.heading());
-            progress.accept(progressMsg);
+            progress.accept("⏳ " + chunk.heading() + "…");
             String chunkMemoryKey = baseMemoryKey + ":chunk:" + (i + 1);
             String review = runAnalysisPipeline(chunk.code(), chunkMemoryKey);
             report.append("---\n\n");
             report.append("## ").append(chunk.heading()).append("\n\n");
             report.append(review).append("\n\n");
+        }
+
+        return report.toString();
+    }
+
+    // =========================================================================
+    // Pipeline: review_file  (MCP only — NOT a @Tool)
+    // =========================================================================
+
+    /**
+     * Reads a single source file on the router's local filesystem, splits it into
+     * chunks if needed, and runs the full Coder + dual-Critic review pipeline on each.
+     *
+     * @param path Absolute path to the file to review.
+     * @return Structured review report with coder suggestions and critic findings.
+     */
+    public String reviewFile(String path) {
+        if (path == null || path.isBlank()) throw new IllegalArgumentException("'path' is required.");
+
+        Path file = Path.of(path);
+        if (!Files.isRegularFile(file)) throw new IllegalArgumentException("Not a file: " + path);
+
+        Consumer<String> progress = ProgressContext.get();
+        progress.accept("⏳ Reading " + file.getFileName() + "…");
+
+        String content;
+        try { content = Files.readString(file); }
+        catch (IOException e) { throw new RuntimeException("Cannot read file: " + e.getMessage(), e); }
+
+        List<String> chunks = buildChunks(List.of(file), file.getParent() != null ? file.getParent() : file);
+
+        StringBuilder report = new StringBuilder();
+        report.append("# File Review\n\n");
+        report.append("**File:** `").append(path).append("`  \n");
+        report.append("**Size:** ").append(content.length()).append(" chars");
+        report.append("  |  **Chunks:** ").append(chunks.size()).append("\n\n");
+
+        String baseMemoryKey = "tool:file:" + UUID.randomUUID();
+        for (int i = 0; i < chunks.size(); i++) {
+            String heading = chunks.size() > 1
+                    ? "`" + file.getFileName() + "` — part " + (i + 1) + " of " + chunks.size()
+                    : "`" + file.getFileName() + "`";
+            log.info("ClusterTools.reviewFile: chunk {}/{} — {}", i + 1, chunks.size(), path);
+            progress.accept("⏳ " + heading + "…");
+            String review = runReviewPipeline(chunks.get(i), baseMemoryKey + ":chunk:" + (i + 1));
+            report.append("---\n\n## ").append(heading).append("\n\n").append(review).append("\n\n");
         }
 
         return report.toString();

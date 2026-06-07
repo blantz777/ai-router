@@ -37,10 +37,10 @@ class ClusterMcpToolsTest {
     }
 
     @Test
-    @DisplayName("toolDefinitions returns 4 internal tools when no external tools")
+    @DisplayName("toolDefinitions returns 5 internal tools when no external tools")
     void toolDefinitions() {
         List<ToolDefinition> tools = mcpTools.toolDefinitions();
-        assertEquals(4, tools.size());
+        assertEquals(5, tools.size());
     }
 
     @Test
@@ -108,6 +108,16 @@ class ClusterMcpToolsTest {
                 .filter(t -> t.name().equals("review_directory")).findFirst().orElseThrow();
         String result = mcpTools.buildPromptMessage(tool, args);
         assertTrue(result.contains("/tmp/project"));
+    }
+
+    @Test
+    @DisplayName("buildPromptMessage for review_file includes path")
+    void buildPromptMessageReviewFile() {
+        ObjectNode args = new ObjectMapper().createObjectNode().put("path", "/tmp/Foo.java");
+        ToolDefinition tool = mcpTools.toolDefinitions().stream()
+                .filter(t -> t.name().equals("review_file")).findFirst().orElseThrow();
+        String result = mcpTools.buildPromptMessage(tool, args);
+        assertTrue(result.contains("/tmp/Foo.java"));
     }
 
     @Test
@@ -258,5 +268,19 @@ class ClusterMcpToolsTest {
         @Test void reviewDirectorySymbolTrue()  { assertTrue(ClusterMcpTools.isReviewDirectoryRequest("review_directory /tmp/project")); }
         @Test void reviewWithoutPathFalse()     { assertFalse(ClusterMcpTools.isReviewDirectoryRequest("review my code please")); }
         @Test void auditWithoutPathFalse()      { assertFalse(ClusterMcpTools.isReviewDirectoryRequest("audit the security")); }
+    }
+
+    @Nested
+    @DisplayName("isReviewFileRequest")
+    class IsReviewFileRequest {
+        @Test void nullReturnsFalse()           { assertFalse(ClusterMcpTools.isReviewFileRequest(null)); }
+        @Test void blankReturnsFalse()          { assertFalse(ClusterMcpTools.isReviewFileRequest("   ")); }
+        @Test void reviewFileTrue()             { assertTrue(ClusterMcpTools.isReviewFileRequest("review file /home/user/Foo.java")); }
+        @Test void reviewFileSymbolTrue()       { assertTrue(ClusterMcpTools.isReviewFileRequest("review_file ~/git/Ai-router/src/Foo.java")); }
+        @Test void reviewThisFileTrue()         { assertTrue(ClusterMcpTools.isReviewFileRequest("review this file /tmp/Bar.java")); }
+        @Test void analyzeFileTrue()            { assertTrue(ClusterMcpTools.isReviewFileRequest("analyze file /src/main/Baz.java")); }
+        @Test void checkFileTrue()              { assertTrue(ClusterMcpTools.isReviewFileRequest("check file /usr/src/app/Main.java")); }
+        @Test void reviewWithoutPathFalse()     { assertFalse(ClusterMcpTools.isReviewFileRequest("review this file please")); }
+        @Test void reviewDirectoryNotFile()     { assertFalse(ClusterMcpTools.isReviewFileRequest("review directory /home/user/project")); }
     }
 }

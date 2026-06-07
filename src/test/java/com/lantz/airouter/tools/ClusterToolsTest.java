@@ -212,6 +212,72 @@ class ClusterToolsTest {
         }
     }
 
+    // ── reviewFile ────────────────────────────────────────────────────────────
+
+    @Nested
+    @DisplayName("reviewFile")
+    class ReviewFile {
+
+        @TempDir Path tempDir;
+
+        @Test
+        @DisplayName("reads file and runs full review pipeline")
+        void reviewsFile() throws Exception {
+            Path file = tempDir.resolve("Foo.java");
+            Files.writeString(file, "public class Foo { void bar() {} }");
+            when(coderAgent.code(anyString(), anyString())).thenReturn("Use a better name");
+            when(critic1Agent.review(anyString(), anyString())).thenReturn("Looks correct");
+            when(critic2Agent.review(anyString(), anyString())).thenReturn("Good design");
+
+            String result = clusterTools.reviewFile(file.toString());
+
+            assertNotNull(result);
+            assertTrue(result.contains("Foo.java"));
+            verify(coderAgent, atLeastOnce()).code(anyString(), anyString());
+        }
+
+        @Test
+        @DisplayName("throws when path is not a regular file")
+        void throwsForDirectory() {
+            assertThrows(IllegalArgumentException.class,
+                    () -> clusterTools.reviewFile(tempDir.toString()));
+        }
+
+        @Test
+        @DisplayName("throws when path does not exist")
+        void throwsForMissingPath() {
+            assertThrows(IllegalArgumentException.class,
+                    () -> clusterTools.reviewFile("/nonexistent/Foo.java"));
+        }
+
+        @Test
+        @DisplayName("throws on null path")
+        void throwsOnNull() {
+            assertThrows(IllegalArgumentException.class, () -> clusterTools.reviewFile(null));
+        }
+
+        @Test
+        @DisplayName("throws on blank path")
+        void throwsOnBlank() {
+            assertThrows(IllegalArgumentException.class, () -> clusterTools.reviewFile(" "));
+        }
+
+        @Test
+        @DisplayName("report includes file path and coder output")
+        void reportContentsIncludePathAndOutput() throws Exception {
+            Path file = tempDir.resolve("Service.java");
+            Files.writeString(file, "public class Service { void run() {} }");
+            when(coderAgent.code(anyString(), anyString())).thenReturn("rename run() to execute()");
+            when(critic1Agent.review(anyString(), anyString())).thenReturn("ok");
+            when(critic2Agent.review(anyString(), anyString())).thenReturn("ok");
+
+            String result = clusterTools.reviewFile(file.toString());
+
+            assertTrue(result.contains("Service.java"));
+            assertTrue(result.contains("rename run() to execute()"));
+        }
+    }
+
     // ── generateImage ─────────────────────────────────────────────────────────
 
     @Nested

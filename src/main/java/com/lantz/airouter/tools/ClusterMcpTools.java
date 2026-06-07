@@ -87,6 +87,19 @@ public class ClusterMcpTools implements McpToolProvider {
                 (args, key) -> textContent(clusterTools.deepCodeReview(arg(args, "code")))),
 
             ToolDefinition.of(
+                "review_file",
+                "Use this tool whenever the user asks you to review, analyse, or check a " +
+                "single source file. " +
+                "Reads the file from the router machine's filesystem and runs the full " +
+                "Coder improvement pass + dual-Critic review pipeline on it. " +
+                "For reviewing an entire project directory use review_directory instead.",
+                List.of(new ToolParameter("path",
+                        "Absolute filesystem path to the file to review. " +
+                        "Must be a path that exists on the router machine.")),
+                ClusterMcpTools::isReviewFileRequest,
+                (args, key) -> textContent(clusterTools.reviewFile(arg(args, "path")))),
+
+            ToolDefinition.of(
                 "review_directory",
                 "Use this tool whenever the user asks you to review, audit, or analyse all " +
                 "the source code in a project directory. " +
@@ -185,6 +198,8 @@ public class ClusterMcpTools implements McpToolProvider {
                     "Please review this code:\n```\n" + args.path("code").asText() + "\n```";
             case "generate_with_plan" ->
                     "Please generate with a plan: " + args.path("description").asText();
+            case "review_file" ->
+                    "Please review file: " + args.path("path").asText();
             case "review_directory" ->
                     "Please review directory: " + args.path("path").asText();
             // External tools — delegate to LocalConfig which owns the
@@ -279,6 +294,22 @@ public class ClusterMcpTools implements McpToolProvider {
                 || lower.contains("review the directory") || lower.contains("review the project")
                 || lower.contains("review_directory")     || lower.contains("audit")
                 || lower.contains("analyse")              || lower.contains("analyze");
+        boolean hasPath = prompt.matches("(?s).*[/~][\\w.~-]+(?:/[\\w.~-]+)+.*");
+        return hasVerb && hasPath;
+    }
+
+    /**
+     * Returns {@code true} if the prompt requests a single-file code review.
+     *
+     * @param prompt the user prompt to test
+     * @return {@code true} if this looks like a review-file request
+     */
+    public static boolean isReviewFileRequest(String prompt) {
+        if (prompt == null || prompt.isBlank()) return false;
+        String lower = prompt.toLowerCase();
+        boolean hasVerb = lower.contains("review file") || lower.contains("review_file")
+                || lower.contains("review this file") || lower.contains("check file")
+                || lower.contains("analyse file") || lower.contains("analyze file");
         boolean hasPath = prompt.matches("(?s).*[/~][\\w.~-]+(?:/[\\w.~-]+)+.*");
         return hasVerb && hasPath;
     }
