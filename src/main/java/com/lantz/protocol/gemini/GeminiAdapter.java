@@ -3,6 +3,7 @@ package com.lantz.protocol.gemini;
 import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -10,6 +11,11 @@ import java.util.stream.Collectors;
  */
 @Component
 public class GeminiAdapter {
+
+    // Strips <session_context>...</session_context> blocks injected by the Gemini CLI.
+    // These contain workspace metadata (file trees, OS info) that bloat the prompt.
+    private static final Pattern SESSION_CONTEXT =
+            Pattern.compile("<session_context>.*?</session_context>\\s*", Pattern.DOTALL);
 
     /**
      * Flattens all {@link com.lantz.protocol.gemini.GeminiRequest.GeminiContent} parts from
@@ -32,6 +38,8 @@ public class GeminiAdapter {
             .flatMap(c -> c.parts().stream())
             .map(GeminiRequest.GeminiContent.Part::text)
             .filter(t -> t != null && !t.isBlank())
+            .map(t -> SESSION_CONTEXT.matcher(t).replaceAll(""))
+            .filter(t -> !t.isBlank())
             .forEach(parts::add);
 
         return String.join("\n", parts);

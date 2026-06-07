@@ -70,6 +70,18 @@ class GeminiAdapterTest {
     }
 
     @Test
+    @DisplayName("toPrompt strips <session_context> blocks injected by Gemini CLI")
+    void toPromptStripsSessionContext() {
+        String raw = "<session_context>\nfile tree...\n</session_context>\nhello";
+        GeminiRequest req = new GeminiRequest(List.of(
+                new GeminiRequest.GeminiContent("user", List.of(
+                        new GeminiRequest.GeminiContent.Part(raw)
+                ))
+        ), null, null);
+        assertEquals("hello", adapter.toPrompt(req));
+    }
+
+    @Test
     @DisplayName("toPrompt prepends systemInstruction text before contents")
     void toPromptWithSystemInstruction() {
         GeminiRequest.GeminiContent sysInstr = new GeminiRequest.GeminiContent("user",
