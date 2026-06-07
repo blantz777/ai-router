@@ -22,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.filter.CommonsRequestLoggingFilter;
 
 import java.time.Duration;
 import java.util.Collections;
@@ -156,6 +157,25 @@ public class ClusterConfig implements LocalConfig {
                 - Do not describe what you are about to do; just do it.
                 - Do not mention that you are an AI or a language model unless directly asked.
                 """;
+    }
+
+    // ── Request logging ───────────────────────────────────────────────────────
+
+    /**
+     * Logs every inbound HTTP request (method, URI, first 4 KB of body).
+     * Activate by setting:
+     *   logging.level.org.springframework.web.filter.CommonsRequestLoggingFilter=DEBUG
+     * in application.properties (or pass it on the command line at startup).
+     */
+    @Bean
+    public CommonsRequestLoggingFilter requestLoggingFilter() {
+        CommonsRequestLoggingFilter f = new CommonsRequestLoggingFilter();
+        f.setIncludeQueryString(true);
+        f.setIncludeHeaders(false);     // flip to true if you need to see headers
+        f.setIncludePayload(true);
+        f.setMaxPayloadLength(4096);
+        f.setAfterMessagePrefix("REQUEST: ");
+        return f;
     }
 
     // ── OllamaChatModel beans ─────────────────────────────────────────────────
