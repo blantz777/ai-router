@@ -22,7 +22,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.web.filter.CommonsRequestLoggingFilter;
 
 import java.time.Duration;
 import java.util.Collections;
@@ -161,21 +160,16 @@ public class ClusterConfig implements LocalConfig {
 
     // ── Request logging ───────────────────────────────────────────────────────
 
+    @Value("${logging.requests.enabled:true}")
+    private boolean logRequestsEnabled;
+
     /**
-     * Logs every inbound HTTP request (method, URI, first 4 KB of body).
-     * Activate by setting:
-     *   logging.level.org.springframework.web.filter.CommonsRequestLoggingFilter=DEBUG
-     * in application.properties (or pass it on the command line at startup).
+     * Logs every inbound HTTP request at INFO level: method, URI, first 4 KB of body.
+     * Set {@code logging.requests.enabled=false} in application.properties to silence.
      */
     @Bean
-    public CommonsRequestLoggingFilter requestLoggingFilter() {
-        CommonsRequestLoggingFilter f = new CommonsRequestLoggingFilter();
-        f.setIncludeQueryString(true);
-        f.setIncludeHeaders(false);     // flip to true if you need to see headers
-        f.setIncludePayload(true);
-        f.setMaxPayloadLength(4096);
-        f.setAfterMessagePrefix("REQUEST: ");
-        return f;
+    public RequestLoggingFilter requestLoggingFilter() {
+        return new RequestLoggingFilter(logRequestsEnabled);
     }
 
     // ── OllamaChatModel beans ─────────────────────────────────────────────────
