@@ -210,10 +210,15 @@ public class ProtocolUtils {
                 "(?i)review[_ ](?:directory|file)[:\\s]+([^\\s]+)").matcher(clean);
         if (keyword.find()) return keyword.group(1);
 
-        // Absolute / home-relative path with at least two segments (/a/b or ~/a/b).
+        // Relative path starting with ./ or ../ — must be matched before the absolute
+        // pattern so the leading dot is not consumed by the /… branch.
+        Matcher rel = Pattern.compile("(\\.{1,2}/[\\w.~-]+(?:/[\\w.~-]+)*)").matcher(clean);
+        if (rel.find()) return rel.group(1);
+
+        // Absolute or home-relative path with at least two segments (/a/b or ~/a/b).
         // Single-word pseudo-paths like /local-command-caveat are excluded by requiring
         // at least one additional segment after the first component.
-        Matcher abs = Pattern.compile("([/~][\\w.~-]+(?:/[\\w.~-]+)+)").matcher(clean);
+        Matcher abs = Pattern.compile("(~/[\\w.~-]+(?:/[\\w.~-]+)*|/[\\w.~-]+(?:/[\\w.~-]+)+)").matcher(clean);
         if (abs.find()) return abs.group(1);
 
         // Nothing recognisable found — return empty string so the tool reports a clean
