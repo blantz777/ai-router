@@ -190,16 +190,18 @@ public class AnthropicService {
             ObjectNode model = mapper.createObjectNode();
             model.put("type",         "model");
             model.put("id",           "claude-" + entry[0]);
-            // display_name = the human-readable name shown in the model picker left column.
-            // Keep it as the model name so Claude Code can strip the "claude-" prefix and
-            // route correctly; the description column (right) is populated separately.
-            model.put("display_name", entry[0]);
-            // description = text shown in the right column of the Claude Code model picker.
-            // Without it Claude Code shows "From gateway" as a fallback.
-            if (entry.length > 1 && entry[1] != null && !entry[1].isBlank()
-                    && !entry[1].equals(entry[0])) {
-                model.put("description", entry[1]);
-            }
+            // display_name = left column in the Claude Code model picker.
+            // The right column ("From gateway") is hardcoded by Claude Code for all
+            // non-Anthropic gateway models — no API field can override it.
+            // display_name = left column in the Claude Code model picker.
+            // Use the human-readable description (entry[1]) when available; fall back to
+            // the model name. The right column ("From gateway") is hardcoded by Claude Code
+            // for all non-Anthropic gateway models — no API field can override it.
+            String displayName = (entry.length > 1 && entry[1] != null && !entry[1].isBlank()
+                    && !entry[1].equals(entry[0]))
+                    ? entry[1]
+                    : entry[0];
+            model.put("display_name", displayName);
             model.put("created_at",   created);
             data.add(model);
         }
