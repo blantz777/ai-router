@@ -51,7 +51,9 @@ public class GeminiService {
      * @return the agent's reply wrapped in a {@link GeminiResponse}
      */
     public GeminiResponse generate(String model, GeminiRequest body, HttpServletRequest httpReq) {
-        String sessionId = sessionIds.extractGemini(httpReq);
+        // Use a distinct session suffix so the complexity-scorer memory never leaks into
+        // the user's conversation session (which uses the bare extractGemini() key).
+        String sessionId = sessionIds.extractGemini(httpReq) + ":scorer";
         String prompt    = adapter.toPrompt(body);
         log.info("GeminiService: model={} sessionId={} prompt={} chars", model, sessionId, prompt.length());
         String reply = dispatch.dispatch(prompt, model, sessionId);
