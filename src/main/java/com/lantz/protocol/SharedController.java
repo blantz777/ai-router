@@ -5,7 +5,6 @@ import com.lantz.protocol.openai.OpenAiService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,14 +22,15 @@ import org.springframework.web.bind.annotation.RestController;
  * Both service dependencies are optional ({@code required = false}) so the controller
  * boots cleanly in any single-protocol configuration.</p>
  *
- * <p>Annotated with {@link ConditionalOnMissingClass} for future extraction into the
- * {@code com.lantz:protocol} library — a consuming application can override this class
- * by providing its own implementation on the classpath.</p>
+ * <p>Note: do NOT add {@code @ConditionalOnMissingClass} referencing this class itself —
+ * the class is always on the classpath, so that annotation would permanently suppress
+ * registration.  Override support will be handled via {@code @ConditionalOnMissingBean}
+ * when this class is extracted into the {@code com.lantz:protocol} library.</p>
  */
+// TODO fix with the note above later
 @RestController
 @ConditionalOnExpression(
         "${wire.enable.anthropic.controller:false} || ${wire.enable.openai.controller:false}")
-@ConditionalOnMissingClass("com.lantz.protocol.SharedController")
 public class SharedController {
 
     /** Present when {@code wire.enable.anthropic.controller=true}. */
