@@ -91,7 +91,9 @@ public class ClusterService implements DispatchService {
         // ── MCP tool detection ────────────────────────────────────────────────
         // Checked before model routing so all protocols (Anthropic narration path,
         // Ollama, Gemini, OpenAI) get tool handling for free via a single call site.
-        String toolName = mcpTools.findMcpTool(prompt);
+        // Skipped for internal/scorer sessions (e.g. Gemini CLI complexity scorer)
+        // whose prompts contain rubric text and file paths that trigger false positives.
+        String toolName = sid.endsWith(":scorer") ? null : mcpTools.findMcpTool(prompt);
         if (toolName != null) {
             log.info("Dispatch: MCP tool='{}' session={}", toolName, sid);
             try {
