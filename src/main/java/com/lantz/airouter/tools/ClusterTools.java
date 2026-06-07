@@ -663,8 +663,8 @@ public class ClusterTools {
 
     /**
      * Splits a list of source files into content strings that each stay within
-     * MAX_CHUNK_CHARS. Files are prefixed with a path comment. A file larger than
-     * MAX_CHUNK_CHARS is sent as its own chunk rather than being skipped.
+     * MAX_CHUNK_CHARS. Files are prefixed with a path comment. Files larger than
+     * MAX_CHUNK_CHARS are split at line boundaries into multiple chunks.
      */
     private List<String> buildChunks(List<Path> files, Path root) {
         List<String> chunks = new ArrayList<>();
@@ -685,13 +685,37 @@ public class ClusterTools {
                 chunks.add(current.toString());
                 current = new StringBuilder();
             }
-            current.append(block);
+
+            if (block.length() > MAX_CHUNK_CHARS) {
+                // File exceeds limit — flush current accumulator then split at line boundaries
+                if (!current.isEmpty()) {
+                    chunks.add(current.toString());
+                    current = new StringBuilder();
+                }
+                splitAtLines(block, MAX_CHUNK_CHARS, chunks);
+            } else {
+                current.append(block);
+            }
         }
 
         if (!current.isEmpty()) {
             chunks.add(current.toString());
         }
         return chunks;
+    }
+
+    private static void splitAtLines(String text, int maxChars, List<String> out) {
+        int start = 0;
+        while (start < text.length()) {
+            if (start + maxChars >= text.length()) {
+                out.add(text.substring(start));
+                break;
+            }
+            int end = text.lastIndexOf('\n', start + maxChars);
+            if (end <= start) end = start + maxChars; // no newline in range, hard split
+            out.add(text.substring(start, end + 1));
+            start = end + 1;
+        }
     }
 
     // LangChain4j's template engine matches \{\{(.+?)\}\} (double-brace) as variable
