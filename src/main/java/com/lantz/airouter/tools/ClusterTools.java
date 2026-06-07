@@ -559,7 +559,7 @@ public class ClusterTools {
 
         progress.accept("⏳ Coder reviewing code…");
         String improved = coderAgent.code(memoryKey,
-                "Review the following code and suggest concrete improvements:\n\n" + code);
+                "Review the following code and suggest concrete improvements:\n\n" + escapeBraces(code));
 
         progress.accept("⏳ Critics reviewing in parallel…");
         String criticReport = parallelCriticReview(memoryKey, improved);
@@ -584,7 +584,7 @@ public class ClusterTools {
         ProgressContext.get().accept("⏳ Coder analysing code…");
         String analysis = coderAgent.code(memoryKey,
                 "List the key bugs, code quality issues, and improvement opportunities in the "
-                + "following code. Be concise — use short bullet points, no code rewrites:\n\n" + code);
+                + "following code. Be concise — use short bullet points, no code rewrites:\n\n" + escapeBraces(code));
         return "### Coder — Issue Analysis\n\n" + analysis;
     }
 
@@ -593,10 +593,11 @@ public class ClusterTools {
      * Total latency is bounded by the slower critic, not their sum.
      */
     private String parallelCriticReview(String memoryKey, String code) {
+        String safe = escapeBraces(code);
         CompletableFuture<String> c1 = CompletableFuture.supplyAsync(
-                () -> critic1Agent.review(memoryKey, code));
+                () -> critic1Agent.review(memoryKey, safe));
         CompletableFuture<String> c2 = CompletableFuture.supplyAsync(
-                () -> critic2Agent.review(memoryKey, code));
+                () -> critic2Agent.review(memoryKey, safe));
 
         return """
                 ## Critic 1 — Correctness & Bug Review
@@ -642,5 +643,13 @@ public class ClusterTools {
             chunks.add(current.toString());
         }
         return chunks;
+    }
+
+    // LangChain4j's template engine treats {word} as a variable placeholder.
+    // Doubling the braces ({{ / }}) produces a literal { / } in the rendered output,
+    // preventing "Value for the variable 'X' is missing" errors when code content
+    // is embedded in agent prompts.
+    private static String escapeBraces(String s) {
+        return s.replace("{", "{{").replace("}", "}}");
     }
 }
