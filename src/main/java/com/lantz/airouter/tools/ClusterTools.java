@@ -581,25 +581,11 @@ public class ClusterTools {
      * the model's timeout even on slow hardware.
      */
     private String runAnalysisPipeline(String code, String memoryKey) {
-        Consumer<String> progress = ProgressContext.get();
-
-        progress.accept("⏳ Coder analysing code…");
+        ProgressContext.get().accept("⏳ Coder analysing code…");
         String analysis = coderAgent.code(memoryKey,
                 "List the key bugs, code quality issues, and improvement opportunities in the "
                 + "following code. Be concise — use short bullet points, no code rewrites:\n\n" + code);
-
-        progress.accept("⏳ Critics reviewing in parallel…");
-        String criticReport = parallelCriticReview(memoryKey, analysis);
-
-        return """
-                ### Coder — Issue Analysis
-
-                %s
-
-                ---
-
-                %s
-                """.formatted(analysis, criticReport);
+        return "### Coder — Issue Analysis\n\n" + analysis;
     }
 
     /**

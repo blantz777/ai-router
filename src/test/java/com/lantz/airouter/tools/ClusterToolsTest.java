@@ -158,8 +158,6 @@ class ClusterToolsTest {
             Files.writeString(tempDir.resolve("README.txt"), "not java");
 
             when(coderAgent.code(anyString(), anyString())).thenReturn("Looks good");
-            when(critic1Agent.review(anyString(), anyString())).thenReturn("Critic1 OK");
-            when(critic2Agent.review(anyString(), anyString())).thenReturn("Critic2 OK");
 
             String result = clusterTools.reviewDirectory(tempDir.toString());
 
@@ -204,8 +202,6 @@ class ClusterToolsTest {
             }
 
             when(coderAgent.code(anyString(), anyString())).thenReturn("ok");
-            when(critic1Agent.review(anyString(), anyString())).thenReturn("ok1");
-            when(critic2Agent.review(anyString(), anyString())).thenReturn("ok2");
 
             String result = clusterTools.reviewDirectory(tempDir.toString());
             assertNotNull(result);
