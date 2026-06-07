@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.protocol.interfaces.LocalConfig;
+import com.lantz.protocol.interfaces.ProgressContext;
 import com.lantz.protocol.utils.FormatAdapter;
 import com.lantz.protocol.utils.ProtocolUtils;
 import com.lantz.protocol.interfaces.DispatchService;
@@ -100,37 +101,41 @@ public class OllamaService {
                 try {
                     ObjectNode args = protocolUtils.buildToolArguments(mapper, mcpTools, toolName, prompt);
 
-                    // Run the tool in a background thread so the streaming thread can
-                    // send keepalive pings every 10 s while waiting.  This prevents the
-                    // Ollama CLI from closing the connection during long operations
-                    // (e.g. image generation which can take 60–90 s).
-                    java.util.concurrent.CompletableFuture<com.fasterxml.jackson.databind.node.ArrayNode>
-                            future = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
-                        try { return mcpTools.dispatchToolCall(toolName, args, sessionId); }
-                        catch (Exception e) { throw new RuntimeException(e); }
+                    // Bind a progress sink before invoking the tool so that long-running
+                    // implementations (e.g. review_directory) can emit per-chunk status
+                    // messages back to the client while waiting.
+                    //
+                    // The tool MUST run on this thread (not in supplyAsync) so the
+                    // ThreadLocal is visible inside dispatchToolCall().  StreamingResponseBody
+                    // already runs on a dedicated async thread, so blocking here is safe.
+                    ProgressContext.set(progressMsg -> {
+                        try {
+                            ObjectNode msg   = mapper.createObjectNode()
+                                    .put("role", "assistant").put("content", progressMsg);
+                            ObjectNode chunk = mapper.createObjectNode()
+                                    .put("model",      model)
+                                    .put("created_at", Instant.now().toString())
+                                    .put("done",       false);
+                            chunk.set("message", msg);
+                            out.write((mapper.writeValueAsString(chunk) + "\n")
+                                    .getBytes(StandardCharsets.UTF_8));
+                            out.flush();
+                        } catch (Exception ignored) { /* best-effort */ }
                     });
 
-                    // Keepalive pings disabled — re-enable if the CLI drops the connection
-                    // during long tool calls (e.g. image generation) by uncommenting below.
-                    //
-                    // while (!future.isDone()) {
-                    //     try { Thread.sleep(10_000); }
-                    //     catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
-                    //     if (!future.isDone()) {
-                    //         ObjectNode ping = mapper.createObjectNode()
-                    //                 .put("model", model).put("created_at", Instant.now().toString())
-                    //                 .put("done", false);
-                    //         ping.set("message", mapper.createObjectNode()
-                    //                 .put("role", "assistant").put("content", ""));
-                    //         out.write((mapper.writeValueAsString(ping) + "\n")
-                    //                 .getBytes(StandardCharsets.UTF_8));
-                    //         out.flush();
-                    //     }
-                    // }
+                    // Run the tool synchronously on this StreamingResponseBody thread so the
+                    // ProgressContext ThreadLocal is visible inside dispatchToolCall().
+                    // Checked exceptions are wrapped as RuntimeException for the outer catch.
+                    ArrayNode resultArray;
+                    try {
+                        resultArray = mcpTools.dispatchToolCall(toolName, args, sessionId);
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    } finally {
+                        ProgressContext.clear();
+                    }
 
-                    future.join(); // wait for tool completion without pings
-
-                    String toolText = protocolUtils.extractTextFromToolResult(future.get());
+                    String toolText = protocolUtils.extractTextFromToolResult(resultArray);
 
                     if (toolText.contains("Image generated successfully")) {
                         // Extract and display the URL directly — do not narrate, since

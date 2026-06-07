@@ -2,6 +2,8 @@ package com.lantz.airouter.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lantz.airouter.agents.*;
+import com.lantz.airouter.provider.ProxyService;
+import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.protocol.utils.ProtocolUtils;
@@ -12,9 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 
-import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -24,38 +24,26 @@ import static org.mockito.Mockito.*;
 @DisplayName("ClusterService")
 class ClusterServiceTest {
 
-    @Mock private PlannerAgent plannerAgent;
-    @Mock private CoderAgent coderAgent;
-    @Mock private Critic1Agent critic1Agent;
-    @Mock private Critic2Agent critic2Agent;
-    @Mock private RagAgent ragAgent;
-    @Mock private FastAgent fastAgent;
+    @Mock private PlannerAgent    plannerAgent;
+    @Mock private CoderAgent      coderAgent;
+    @Mock private Critic1Agent    critic1Agent;
+    @Mock private Critic2Agent    critic2Agent;
+    @Mock private RagAgent        ragAgent;
+    @Mock private FastAgent       fastAgent;
     @Mock private McpToolProvider mcpTools;
-    @Mock private LocalConfig localConfig;
-    @Mock private ProtocolUtils protocolUtils;
+    @Mock private LocalConfig     localConfig;
+    @Mock private ProtocolUtils   protocolUtils;
+    @Mock private BackendRegistry backendRegistry;
+    @Mock private ProxyService    proxyService;
 
     private ClusterService service;
 
-    private static final Map<String, String> ALIAS_REGISTRY = new HashMap<>(Map.of(
-            "planner",             "plan",
-            "llama3:70b",          "plan",
-            "coder",               "code",
-            "qwen2.5-coder:32b",   "code",
-            "review",              "review",
-            "critic",              "review",
-            "rag",                 "rag",
-            "documents",           "rag",
-            "fast",                "fast",
-            "auto",                "fast"
-    ));
-
     @BeforeEach
     void setUp() {
-        service = new ClusterService(plannerAgent, coderAgent, critic1Agent, critic2Agent,
-                ragAgent, fastAgent, mcpTools, localConfig, protocolUtils, new ObjectMapper());
-        ReflectionTestUtils.setField(service, "modelAliasRegistry", ALIAS_REGISTRY);
-        ReflectionTestUtils.setField(service, "registryEnabled", true);
-        ReflectionTestUtils.setField(service, "registryLogMisses", true);
+        service = new ClusterService(
+                plannerAgent, coderAgent, critic1Agent, critic2Agent,
+                ragAgent, fastAgent, mcpTools, localConfig, protocolUtils,
+                new ObjectMapper(), backendRegistry, proxyService);
     }
 
     // ── dispatch ──────────────────────────────────────────────────────────────
@@ -117,16 +105,6 @@ class ClusterServiceTest {
         }
 
         @Test
-        @DisplayName("registry miss with registryLogMisses=false: no log, still routes to FastAgent")
-        void routesUnknownWithLogMissDisabled() {
-            ReflectionTestUtils.setField(service, "registryLogMisses", false);
-            when(localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
-            when(fastAgent.chat(anyString(), anyString())).thenReturn("fast no-log");
-            String result = service.dispatch("hello", "unknown-xyz2", "sess5b");
-            assertEquals("fast no-log", result);
-        }
-
-        @Test
         @DisplayName("routes null model hint to FastAgent")
         void routesNullModelHint() {
             when(localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
@@ -141,7 +119,6 @@ class ClusterServiceTest {
             when(localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
             when(fastAgent.chat(anyString(), anyString())).thenReturn("ok");
             service.dispatch("hello", null, null);
-            // Just verify fastAgent was called with some non-null session id
             verify(fastAgent).chat(argThat(id -> id != null && !id.isEmpty()), eq("hello"));
         }
 
@@ -156,15 +133,14 @@ class ClusterServiceTest {
         }
 
         @Test
-        @DisplayName("registry disabled routes everything to FastAgent")
-        void registryDisabledRoutesToFast() {
-            ReflectionTestUtils.setField(service, "registryEnabled", false);
+        @DisplayName("Claude model name routes to FastAgent (no alias entry)")
+        void claudeModelRoutesToFastAgent() {
             when(localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
-            when(fastAgent.chat(anyString(), anyString())).thenReturn("fast");
-            String result = service.dispatch("hello", "planner", "sess8");
-            assertEquals("fast", result);
+            when(fastAgent.chat(anyString(), anyString())).thenReturn("fast response");
+            String result = service.dispatch("hello", "claude-sonnet-4-6", "sess8");
+            assertEquals("fast response", result);
             verify(fastAgent).chat("sess8", "hello");
-            verifyNoInteractions(plannerAgent);
+            verifyNoInteractions(plannerAgent, coderAgent);
         }
     }
 
@@ -187,6 +163,12 @@ class ClusterServiceTest {
         }
 
         @Test
+        @DisplayName("returns null for auto alias")
+        void autoAlias() {
+            assertNull(service.resolveSpecialistCategory("auto"));
+        }
+
+        @Test
         @DisplayName("returns null for unknown alias")
         void unknownAlias() {
             assertNull(service.resolveSpecialistCategory("unknown-xyz"));
@@ -199,10 +181,22 @@ class ClusterServiceTest {
         }
 
         @Test
-        @DisplayName("returns null when registry disabled")
-        void registryDisabled() {
-            ReflectionTestUtils.setField(service, "registryEnabled", false);
-            assertNull(service.resolveSpecialistCategory("planner"));
+        @DisplayName("returns null for Claude model name")
+        void claudeModelName() {
+            assertNull(service.resolveSpecialistCategory("claude-opus-4-6"));
+        }
+
+        @Test
+        @DisplayName("all specialist aliases resolve correctly")
+        void allSpecialistAliases() {
+            assertAll(
+                    () -> assertEquals("plan",   service.resolveSpecialistCategory("planner")),
+                    () -> assertEquals("code",   service.resolveSpecialistCategory("coder")),
+                    () -> assertEquals("review", service.resolveSpecialistCategory("review")),
+                    () -> assertEquals("review", service.resolveSpecialistCategory("critic")),
+                    () -> assertEquals("rag",    service.resolveSpecialistCategory("rag")),
+                    () -> assertEquals("rag",    service.resolveSpecialistCategory("documents"))
+            );
         }
     }
 
@@ -281,10 +275,19 @@ class ClusterServiceTest {
     class Accessors {
 
         @Test
-        @DisplayName("getModelAliasRegistry returns the registry map")
-        void getModelAliasRegistry() {
-            Map<String, String> reg = service.getModelAliasRegistry();
-            assertEquals("plan", reg.get("planner"));
+        @DisplayName("getShortAliases returns the static alias map")
+        void getShortAliases() {
+            Map<String, String> aliases = service.getShortAliases();
+            assertAll(
+                    () -> assertEquals("plan",   aliases.get("planner")),
+                    () -> assertEquals("code",   aliases.get("coder")),
+                    () -> assertEquals("review", aliases.get("critic")),
+                    () -> assertEquals("review", aliases.get("review")),
+                    () -> assertEquals("rag",    aliases.get("rag")),
+                    () -> assertEquals("rag",    aliases.get("documents")),
+                    () -> assertEquals("fast",   aliases.get("fast")),
+                    () -> assertEquals("fast",   aliases.get("auto"))
+            );
         }
 
         @Test

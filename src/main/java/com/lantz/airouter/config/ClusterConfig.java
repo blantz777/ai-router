@@ -12,6 +12,9 @@ import io.qdrant.client.QdrantGrpcClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.lantz.airouter.registry.BackendProperties;
+import com.lantz.airouter.registry.BackendRegistry;
+import com.lantz.airouter.registry.BackendsConfiguration;
 import com.lantz.mcpclient.ExternalMcpRegistry;
 import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.mcpserver.pojo.ToolDefinition;
@@ -23,72 +26,38 @@ import org.springframework.context.annotation.Configuration;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Spring configuration for the private AI cluster.
  *
- * <p>Provides all infrastructure beans required by the five LangChain4j agents:</p>
+ * <p>Provides all infrastructure beans required by the five LangChain4j agents.
+ * All backend coordinates (URL, model name, timeout) are read from the
+ * {@code backends[*].*} property block via {@link BackendsConfiguration} —
+ * no per-node {@code @Value} fields remain.</p>
+ *
  * <ul>
- *   <li>{@code OllamaChatModel} beans — one per agent, each pointing to a distinct
- *       Ollama node on the LAN (Mac Pro, Mac Mini #1/#2/#3, M4 Mini)</li>
- *   <li>{@code ContentRetriever} beans — Qdrant-backed embedding retrievers with
- *       per-agent threshold and result-count tuning</li>
- *   <li>{@code QdrantClient} — single shared gRPC connection to the Qdrant server</li>
- *   <li>{@code Map<String,String> modelAliasRegistry} — maps incoming model-name strings
- *       to routing categories ({@code plan / code / review / rag / fast})</li>
+ *   <li>{@code OllamaChatModel} beans — one per agent, each derived from the
+ *       matching backend entry in {@link BackendsConfiguration}.</li>
+ *   <li>{@code ContentRetriever} beans — Qdrant-backed embedding retrievers.</li>
+ *   <li>{@code QdrantClient} — single shared gRPC connection.</li>
  * </ul>
  *
- * <p>Also implements {@link LocalConfig} to supply the model catalogue, system message,
- * default model coordinates, and external MCP tool definitions to the protocol layer.</p>
+ * <p>Also implements {@link LocalConfig} to supply the model catalogue, system
+ * message, and default model coordinates to the protocol layer.
+ * {@link #getModelsList()} delegates to {@link BackendRegistry#allModels()} so
+ * the catalogue reflects the live set of discovered models.</p>
  */
 @Configuration
 public class ClusterConfig implements LocalConfig {
 
     private static final Logger log = LoggerFactory.getLogger(ClusterConfig.class);
 
-    @Value("${cluster.macpro.url}")
-    private String macProUrl;
-    @Value("${cluster.macpro.model}")
-    private String macProModel;
-    @Value("${cluster.macpro.timeout}")
-    private String macProTimeout;
-
-    @Value("${cluster.mini1.url}")
-    private String mini1Url;
-    @Value("${cluster.mini1.model}")
-    private String mini1Model;
-    @Value("${cluster.mini1.timeout}")
-    private String mini1Timeout;
-
-    @Value("${cluster.mini2.url}")
-    private String mini2Url;
-    @Value("${cluster.mini2.model}")
-    private String mini2Model;
-    @Value("${cluster.mini2.timeout}")
-    private String mini2Timeout;
-
-    @Value("${cluster.mini3.url}")
-    private String mini3Url;
-    @Value("${cluster.mini3.model}")
-    private String mini3Model;
-    @Value("${cluster.mini3.timeout}")
-    private String mini3Timeout;
-
-    // Fast / RAG agent — reads from the same properties the auto-configuration uses,
-    // so the explicit fastModel bean and the auto-configured bean point to the same endpoint.
-    @Value("${langchain4j.ollama.chat-model.base-url}")
-    private String fastUrl;
-    @Value("${langchain4j.ollama.chat-model.model-name}")
-    private String fastModel;
-    @Value("${langchain4j.ollama.chat-model.timeout}")
-    private String fastTimeout;
+    @Autowired private BackendsConfiguration backendsConfig;
+    @Autowired private BackendRegistry       backendRegistry;
+    @Autowired private ExternalMcpRegistry   externalMcpRegistry;
 
     @Value("${mcp.server.name:private-cluster}")
     private String serverName;
-
-    @Autowired
-    private ExternalMcpRegistry externalMcpRegistry;
 
     @Value("${qdrant.host}")
     private String qdrantHost;
@@ -99,7 +68,6 @@ public class ClusterConfig implements LocalConfig {
     @Value("${qdrant.collection}")
     private String qdrantCollection;
 
-    // Per-agent retriever tuning (retriever.* properties)
     @Value("${retriever.planner.max-results:5}")
     private int plannerMaxResults;
     @Value("${retriever.planner.min-score:0.72}")
@@ -118,50 +86,63 @@ public class ClusterConfig implements LocalConfig {
     // ── LocalConfig ───────────────────────────────────────────────────────────
 
     /**
-     * Cluster model catalogue for {@code GET /v1/models}.
-     * Uses the injected model-name properties so the list stays in sync with
-     * the actual agents rather than duplicating strings.
+     * Returns the live model catalogue from the {@link BackendRegistry}.
+     * The list grows automatically as models are added to any backend node.
+     *
+     * <p>Short role aliases (planner, coder, etc.) are appended so clients
+     * always see them regardless of what Ollama reports.</p>
      */
     @Override
     public String[][] getModelsList() {
-        return new String[][]{
-            {macProModel,  "Mac Pro — Planner agent"},
-            {mini3Model,   "2018 Mac Mini — Coder agent"},
-            {mini1Model,   "Intel Mini #1 — Critic 1 agent"},
-            {mini2Model,   "Intel Mini #2 — Critic 2 agent"},
-            {fastModel,    "M4 Mini — RAG + Fast agent"},
-            {serverName,   "Auto-routing across all agents"},
-        };
+        // Live models from registry
+        List<String[]> models = new java.util.ArrayList<>(backendRegistry.allModels());
+
+        // Static role shortcuts — always advertise these (must mirror SHORT_ALIASES in ClusterService)
+        models.add(new String[]{"planner",   "Shortcut → Planner agent (plan role)"});
+        models.add(new String[]{"coder",     "Shortcut → Coder agent (code role)"});
+        models.add(new String[]{"critic",    "Shortcut → parallel Critics (review role)"});
+        models.add(new String[]{"review",    "Shortcut → parallel Critics (review role)"});
+        models.add(new String[]{"rag",       "Shortcut → RAG agent (rag role)"});
+        models.add(new String[]{"documents", "Shortcut → RAG agent (rag role)"});
+        models.add(new String[]{"fast",      "Shortcut → FastAgent"});
+        models.add(new String[]{"auto",      "Default — routes to FastAgent"});
+
+        return models.toArray(new String[0][]);
     }
 
-    /** Delegates to {@link ExternalMcpRegistry} for all discovered external tool definitions. */
+    /** {@inheritDoc} */
     @Override
     public List<ToolDefinition> allToolDefinitions() {
         return externalMcpRegistry.allToolDefinitions();
     }
 
-    /** Delegates to {@link ExternalMcpRegistry} for tool-specific prompt templates. */
+    /** {@inheritDoc} */
     @Override
     public String buildPromptMessage(ToolDefinition tool, JsonNode args) {
         return externalMcpRegistry.buildPromptMessage(tool, args);
     }
 
-    /** {@inheritDoc} Returns the base URL of the fast (M4 Mini) Ollama node. */
-    @Override public String getDefaultModelUrl()     { return fastUrl; }
+    /** Returns the base URL of the fast (M4 Mini) backend. */
+    @Override
+    public String getDefaultModelUrl() {
+        return fastBackend().getUrl();
+    }
 
-    /** {@inheritDoc} Returns the model name configured for the fast agent. */
-    @Override public String getDefaultModelName()    { return fastModel; }
+    /** Returns the model name configured for the fast agent. */
+    @Override
+    public String getDefaultModelName() {
+        return fastBackend().getDefaultModel();
+    }
 
-    /** {@inheritDoc} Returns the request timeout string (e.g. {@code "180s"}) for the fast model. */
-    @Override public String getDefaultModelTimeout() { return fastTimeout; }
+    /** Returns the request timeout string for the fast model (e.g. {@code "180s"}). */
+    @Override
+    public String getDefaultModelTimeout() {
+        return fastBackend().getTimeout();
+    }
 
     /**
-     * {@inheritDoc}
-     *
-     * <p>The system message is kept in sync with the {@code @SystemMessage} annotation on
-     * {@link com.lantz.airouter.agents.FastAgent} so that both the LangChain4j agent path
-     * and the direct Ollama streaming path ({@link com.lantz.protocol.utils.ProtocolUtils#ollamaStream})
-     * use identical instructions.</p>
+     * System prompt for FastAgent and the direct Ollama streaming path.
+     * Keep in sync with the {@code @SystemMessage} on {@link com.lantz.airouter.agents.FastAgent}.
      */
     @Override
     public String getSystemMessage() {
@@ -177,125 +158,109 @@ public class ClusterConfig implements LocalConfig {
                 """;
     }
 
-    /** Planner: llama3:70b on Mac Pro (10.0.1.250:11434) */
+    // ── OllamaChatModel beans ─────────────────────────────────────────────────
+
+    /**
+     * Planner: derived from the backend with {@code role=plan}.
+     * Mac Pro (10.0.1.250:11434) — default model: llama3.2
+     */
     @Bean
     public OllamaChatModel plannerModel() {
+        BackendProperties b = backendsConfig.findByRole("plan")
+                .orElseThrow(() -> new IllegalStateException(
+                        "No backend with role='plan' configured in backends[*].*"));
+        log.info("ClusterConfig: plannerModel → {} @ {}", b.getDefaultModel(), b.getUrl());
         return OllamaChatModel.builder()
-                .baseUrl(macProUrl)
-                .modelName(macProModel)
-                .timeout(parseDuration(macProTimeout))
+                .baseUrl(b.getUrl())
+                .modelName(b.getDefaultModel())
+                .timeout(parseDuration(b.getTimeout()))
                 .build();
     }
 
-    /** Coder: qwen2.5-coder:32b on 2018 Mac Mini (10.0.1.248:11434) */
+    /**
+     * Coder: derived from the backend with {@code role=code}.
+     * 2018 Mac Mini (10.0.1.248:11434) — default model: qwen2.5-coder:32b
+     */
     @Bean
     public OllamaChatModel coderModel() {
+        BackendProperties b = backendsConfig.findByRole("code")
+                .orElseThrow(() -> new IllegalStateException(
+                        "No backend with role='code' configured in backends[*].*"));
+        log.info("ClusterConfig: coderModel → {} @ {}", b.getDefaultModel(), b.getUrl());
         return OllamaChatModel.builder()
-                .baseUrl(mini3Url)
-                .modelName(mini3Model)
-                .timeout(parseDuration(mini3Timeout))
-                .logRequests(true)
-                .build();
-    }
-
-    /** Critic 1: mistral:7b on Intel Mini #1 (10.0.1.252:11434) — correctness, bugs, edge cases */
-    @Bean
-    public OllamaChatModel critic1Model() {
-        return OllamaChatModel.builder()
-                .baseUrl(mini1Url)
-                .modelName(mini1Model)
-                .timeout(parseDuration(mini1Timeout))
-                .logRequests(true)
-                .build();
-    }
-
-    /** Critic 2: deepseek-coder:6.7b on Intel Mini #2 (10.0.1.253:11434) — quality, patterns, security */
-    @Bean
-    public OllamaChatModel critic2Model() {
-        return OllamaChatModel.builder()
-                .baseUrl(mini2Url)
-                .modelName(mini2Model)
-                .timeout(parseDuration(mini2Timeout))
+                .baseUrl(b.getUrl())
+                .modelName(b.getDefaultModel())
+                .timeout(parseDuration(b.getTimeout()))
                 .logRequests(true)
                 .build();
     }
 
     /**
-     * Fast / RAG: qwen2.5:7b on M4 Mini native Ollama (:11434).
-     * numCtx=8192 overrides Ollama's default of 4096, giving the model room for
-     * the system prompt + RAG chunks + user turn + response without truncation.
-     * qwen2.5:7b supports up to 32K; 8192 is a practical balance between context
-     * headroom and memory/latency cost on the M4 Mini.
+     * Critic 1: derived from the first backend with {@code role=review}.
+     * Intel Mini #1 (10.0.1.252:11434) — default model: mistral:7b
+     */
+    @Bean
+    public OllamaChatModel critic1Model() {
+        BackendProperties b = backendsConfig.findByRole("review")
+                .orElseThrow(() -> new IllegalStateException(
+                        "No backend with role='review' configured in backends[*].*"));
+        log.info("ClusterConfig: critic1Model → {} @ {}", b.getDefaultModel(), b.getUrl());
+        return OllamaChatModel.builder()
+                .baseUrl(b.getUrl())
+                .modelName(b.getDefaultModel())
+                .timeout(parseDuration(b.getTimeout()))
+                .logRequests(true)
+                .build();
+    }
+
+    /**
+     * Critic 2: derived from the second backend with {@code role=review}.
+     * Intel Mini #2 (10.0.1.253:11434) — default model: deepseek-coder:6.7b
+     */
+    @Bean
+    public OllamaChatModel critic2Model() {
+        List<BackendProperties> reviewBackends = backendsConfig.findByType("ollama").stream()
+                .filter(b -> "review".equals(b.getRole()))
+                .toList();
+        if (reviewBackends.size() < 2) {
+            throw new IllegalStateException(
+                    "critic2Model requires at least two backends with role='review' in backends[*].*");
+        }
+        BackendProperties b = reviewBackends.get(1);
+        log.info("ClusterConfig: critic2Model → {} @ {}", b.getDefaultModel(), b.getUrl());
+        return OllamaChatModel.builder()
+                .baseUrl(b.getUrl())
+                .modelName(b.getDefaultModel())
+                .timeout(parseDuration(b.getTimeout()))
+                .logRequests(true)
+                .build();
+    }
+
+    /**
+     * Fast / RAG: derived from the backend with {@code role=fast}.
+     * M4 Mini native Ollama (10.0.1.251:11434) — default model: qwen2.5:7b
+     *
+     * numCtx=8192 gives room for the system prompt + RAG chunks + user turn + response.
      */
     @Bean
     public OllamaChatModel fastModel() {
+        BackendProperties b = fastBackend();
+        log.info("ClusterConfig: fastModel → {} @ {}", b.getDefaultModel(), b.getUrl());
         return OllamaChatModel.builder()
-                .baseUrl(fastUrl)
-                .modelName(fastModel)
-                .timeout(parseDuration(fastTimeout))
+                .baseUrl(b.getUrl())
+                .modelName(b.getDefaultModel())
+                .timeout(parseDuration(b.getTimeout()))
                 .numCtx(8192)
                 .numPredict(2048)
                 .logRequests(true)
                 .build();
     }
 
-    /**
-     * Model alias registry — maps incoming model name strings to routing categories.
-     *
-     * Covers two namespaces:
-     *   Anthropic names  — what Claude Code sends in the model field (claude-sonnet-4-6, etc.)
-     *   Ollama names     — what OpenWebUI / Continue.dev / ollama CLI send
-     *   Shortcut aliases — convenience names for direct routing without a full model name
-     *
-     * All lookups are lowercased before matching (see RouterController.dispatch).
-     * Map.ofEntries() is required because Map.of() caps at 10 entries.
-     *
-     * Implementation note: maps to category strings ("plan", "code", "review", "rag", "fast")
-     * rather than raw ChatLanguageModel beans. This means dispatch still flows through the
-     * {@code @AiService} agents, preserving system prompts and session memory for all paths.
-     */
-    @Bean
-    public Map<String, String> modelAliasRegistry() {
-        return Map.ofEntries(
-                // ── Anthropic model names (sent by Claude Code) ───────────────────────
-                Map.entry("claude-opus-4-5",    "plan"),
-                Map.entry("claude-opus-4-6",    "plan"),
-                Map.entry("claude-sonnet-4-5",  "code"),
-                Map.entry("claude-sonnet-4-6",  "code"),
-                Map.entry("claude-haiku-4-5",   "fast"),
-                // ── Ollama model names ────────────────────────────────────────────────
-                Map.entry("llama3:70b",              "plan"),
-                Map.entry("llama3:70b-q4_k_m",       "plan"),
-                Map.entry("qwen2.5-coder:32b",       "code"),
-                Map.entry("qwen2.5-coder:32b-q4",    "code"),
-                Map.entry("mistral:7b",              "review"),
-                Map.entry("deepseek-coder:6.7b",     "review"),
-                Map.entry("llama3.2:8b",             "fast"),
-                Map.entry("llama3.1:8b",             "fast"),
-                Map.entry("qwen2.5:7b",              "fast"),
-                // ── Shortcut aliases ──────────────────────────────────────────────────
-                Map.entry("planner",   "plan"),
-                Map.entry("coder",     "code"),
-                Map.entry("critic",    "review"),
-                Map.entry("review",    "review"),
-                Map.entry("rag",       "rag"),
-                Map.entry("documents", "rag"),
-                Map.entry("fast",      "fast"),
-                Map.entry("image",     "fast"),
-                // "auto" is the recommended OpenWebUI default: routes to FastAgent so
-                // @Tool fires for image generation, directory review, etc. Use the
-                // explicit model names above when you specifically want a specialist.
-                Map.entry("auto",      "fast")
-        );
-    }
+    // ── Qdrant ────────────────────────────────────────────────────────────────
 
     /**
-     * Single shared Qdrant gRPC client.  One connection shared across all three
-     * retriever beans — avoids opening multiple gRPC channels to the same host.
-     *
-     * checkCompatibility=false: suppresses the startup WARN that QdrantGrpcClient
-     * logs when it cannot reach the server during Spring context initialisation
-     * (e.g. CI, cold boot, or Qdrant not yet running).
+     * Single shared Qdrant gRPC client.
+     * checkCompatibility=false suppresses the startup WARN when Qdrant is not yet running.
      */
     @Bean
     public QdrantClient qdrantClient() {
@@ -307,43 +272,37 @@ public class ClusterConfig implements LocalConfig {
         return new QdrantClient(builder.build());
     }
 
-    /**
-     * Planner retriever — minScore=0.72, maxResults=5.
-     * Moderate threshold: planning benefits from broader project context,
-     * but irrelevant chunks can derail the decomposition step.
-     */
+    /** Planner retriever — minScore=0.72, maxResults=5. */
     @Bean
     public ContentRetriever plannerRetriever(QdrantClient qdrantClient) {
         return buildRetriever(qdrantClient, plannerMaxResults, plannerMinScore);
     }
 
-    /**
-     * Coder retriever — minScore=0.75, maxResults=5.
-     * Highest threshold: code snippets injected as context must be precise.
-     * A near-miss chunk with subtly different semantics produces wrong code.
-     */
+    /** Coder retriever — minScore=0.75, maxResults=5. */
     @Bean
     public ContentRetriever coderRetriever(QdrantClient qdrantClient) {
         return buildRetriever(qdrantClient, coderMaxResults, coderMinScore);
     }
 
-    /**
-     * RAG retriever — minScore=0.65, maxResults=8.
-     * Lowest threshold + most results: the dedicated Q&amp;A agent wants broad
-     * coverage so it can synthesise an answer from multiple document chunks.
-     */
+    /** RAG retriever — minScore=0.65, maxResults=8. */
     @Bean
     public ContentRetriever ragRetriever(QdrantClient qdrantClient) {
         return buildRetriever(qdrantClient, ragMaxResults, ragMinScore);
     }
 
+    // ── Private helpers ───────────────────────────────────────────────────────
+
+    /** Returns the first backend configured with {@code role=fast}. */
+    private BackendProperties fastBackend() {
+        return backendsConfig.findByRole("fast")
+                .orElseThrow(() -> new IllegalStateException(
+                        "No backend with role='fast' configured in backends[*].*"));
+    }
+
     /**
-     * Shared factory — builds an EmbeddingStoreContentRetriever wrapped in a
-     * FallbackContentRetriever.  The wrapper catches any runtime exception from
-     * Qdrant (NOT_FOUND, UNAUTHENTICATED, network error, etc.) and returns an
-     * empty result list rather than propagating the error to the agent.  This
-     * means the agent answers from its training knowledge when Qdrant is
-     * unavailable, instead of throwing an exception mid-inference.
+     * Shared factory — builds an {@link EmbeddingStoreContentRetriever} wrapped in
+     * a {@link FallbackContentRetriever} that returns an empty list rather than
+     * propagating Qdrant errors to the agent.
      */
     private ContentRetriever buildRetriever(QdrantClient qdrantClient,
                                              int maxResults, double minScore) {
@@ -363,12 +322,8 @@ public class ClusterConfig implements LocalConfig {
     }
 
     /**
-     * Wraps a ContentRetriever so that any exception during retrieval is caught,
+     * Wraps a {@link ContentRetriever} so that any exception during retrieval is caught,
      * logged at WARN level, and treated as "no relevant documents found".
-     * The agent call continues normally — it just has no injected context.
-     *
-     * Handles: Qdrant NOT_FOUND (collection missing), UNAUTHENTICATED (bad key),
-     * network timeouts, and any other gRPC StatusRuntimeException.
      */
     private static class FallbackContentRetriever implements ContentRetriever {
         private final ContentRetriever delegate;
@@ -392,16 +347,14 @@ public class ClusterConfig implements LocalConfig {
     }
 
     /**
-     * Parses a duration string in the form {@code "Ns"} (e.g. {@code "60s"}, {@code "180s"})
-     * into a {@link Duration}. Falls back to 60 seconds if the format is not recognised.
-     *
-     * @param value a duration property value ending with {@code "s"}
-     * @return the parsed {@link Duration}
+     * Parses a duration string in the form {@code "Ns"} (e.g. {@code "60s"})
+     * into a {@link Duration}. Falls back to 60 seconds on parse failure.
      */
     private Duration parseDuration(String value) {
-        // Handles "60s", "120s", "180s" format from properties
-        if (value.endsWith("s")) {
-            return Duration.ofSeconds(Long.parseLong(value.substring(0, value.length() - 1)));
+        if (value != null && value.endsWith("s")) {
+            try {
+                return Duration.ofSeconds(Long.parseLong(value.substring(0, value.length() - 1)));
+            } catch (NumberFormatException ignored) {}
         }
         return Duration.ofSeconds(60);
     }

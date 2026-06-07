@@ -7,6 +7,7 @@ import com.lantz.airouter.agents.CoderAgent;
 import com.lantz.airouter.agents.Critic1Agent;
 import com.lantz.airouter.agents.Critic2Agent;
 import com.lantz.airouter.agents.PlannerAgent;
+import com.lantz.protocol.interfaces.ProgressContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -320,6 +322,7 @@ public class ClusterTools {
         }
         String memoryKey = "tool:review:" + UUID.randomUUID();
         log.info("ClusterTools.deepCodeReview: memoryKey={} codeLen={}", memoryKey, code.length());
+        ProgressContext.get().accept("⏳ Starting deep code review…");
         return runReviewPipeline(code, memoryKey);
     }
 
@@ -343,14 +346,18 @@ public class ClusterTools {
         }
         String memoryKey = "tool:plan:" + UUID.randomUUID();
         log.info("ClusterTools.generateWithPlan: memoryKey={}", memoryKey);
+        Consumer<String> progress = ProgressContext.get();
 
+        progress.accept("⏳ Planning implementation…");
         String plan = plannerAgent.plan(memoryKey,
                 "Break down this feature into a clear, numbered implementation plan:\n\n" + description);
 
+        progress.accept("⏳ Generating code from plan…");
         String code = coderAgent.code(memoryKey,
                 "Implement the following plan step by step:\n\n" + plan
                 + "\n\nOriginal requirement: " + description);
 
+        progress.accept("⏳ Critics reviewing in parallel…");
         String criticReport = parallelCriticReview(memoryKey, code);
 
         return """
@@ -449,6 +456,10 @@ public class ClusterTools {
         log.info("ClusterTools.reviewDirectory: {} files, {} packages, {} chunks — path={}",
                 allFiles.size(), byPackage.size(), chunks.size(), path);
 
+        // Streaming progress sink — non-null only on the Ollama streaming path where a
+        // client is actively waiting.  Falls back to a no-op on the MCP HTTP path.
+        Consumer<String> progress = ProgressContext.get();
+
         StringBuilder report = new StringBuilder();
         report.append("# Project Directory Review\n\n");
         report.append("**Path:** `").append(path).append("`  \n");
@@ -463,7 +474,10 @@ public class ClusterTools {
 
         for (int i = 0; i < chunks.size(); i++) {
             ReviewChunk chunk = chunks.get(i);
+            String progressMsg = "⏳ Processing chunk " + (i + 1) + " of " + chunks.size()
+                    + ": " + chunk.heading() + "…";
             log.info("ClusterTools.reviewDirectory: chunk {}/{} — {}", i + 1, chunks.size(), chunk.heading());
+            progress.accept(progressMsg);
             String chunkMemoryKey = baseMemoryKey + ":chunk:" + (i + 1);
             String review = runReviewPipeline(chunk.code(), chunkMemoryKey);
             report.append("---\n\n");
@@ -533,9 +547,13 @@ public class ClusterTools {
      * Used by deepCodeReview (single snippet) and reviewDirectory (one call per chunk).
      */
     private String runReviewPipeline(String code, String memoryKey) {
+        Consumer<String> progress = ProgressContext.get();
+
+        progress.accept("⏳ Coder reviewing code…");
         String improved = coderAgent.code(memoryKey,
                 "Review the following code and suggest concrete improvements:\n\n" + code);
 
+        progress.accept("⏳ Critics reviewing in parallel…");
         String criticReport = parallelCriticReview(memoryKey,
                 "Original code:\n\n" + code + "\n\nImproved version:\n\n" + improved);
 

@@ -2,6 +2,7 @@ package com.lantz.protocol.anthropic;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import com.lantz.protocol.utils.FormatAdapter;
@@ -15,6 +16,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+
+import java.time.Instant;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
@@ -102,7 +105,7 @@ public class AnthropicService {
      * @return a {@link ResponseEntity} for non-streaming, or an {@link SseEmitter} for streaming
      */
     public Object handleMessages(JsonNode body, HttpServletRequest req) {
-        String model     = adapter.extractModel(body);
+        String model     = stripClaudePrefix(adapter.extractModel(body));
         String apiKey    = req.getHeader("x-api-key");
         String sessionId = sessionIdExtractor.extract(req, null, apiKey);
         boolean stream   = body.path("stream").asBoolean(false);
@@ -161,6 +164,75 @@ public class AnthropicService {
 
         return ResponseEntity.ok(adapter.wrapAnthropic(
                 dispatch.dispatch(prompt, model, sessionId), model));
+    }
+
+    // ── Model catalogue ───────────────────────────────────────────────────────
+
+    /**
+     * Handles {@code GET /v1/models} for Anthropic clients (called via
+     * {@link com.lantz.protocol.SharedController}).
+     *
+     * <p>Returns the cluster model catalogue in Anthropic wire format.  Every model ID
+     * is prefixed with {@code "claude-"} so Claude Code's model picker accepts and
+     * displays them (the picker silently ignores IDs that don't start with {@code claude}
+     * or {@code anthropic}).</p>
+     *
+     * <p>When a subsequent {@code POST /v1/messages} arrives carrying one of these
+     * prefixed IDs, {@link #stripClaudePrefix(String)} removes the prefix before routing
+     * so the rest of the dispatch pipeline is unaffected.</p>
+     */
+    public ResponseEntity<ObjectNode> handleListModels() {
+        String[][] entries = localConfig.getModelsList();
+        String created = Instant.now().toString();
+
+        ArrayNode data = mapper.createArrayNode();
+        for (String[] entry : entries) {
+            ObjectNode model = mapper.createObjectNode();
+            model.put("type",         "model");
+            model.put("id",           "claude-" + entry[0]);
+            model.put("display_name", entry.length > 1 ? entry[1] : entry[0]);
+            model.put("created_at",   created);
+            data.add(model);
+        }
+
+        ObjectNode response = mapper.createObjectNode();
+        response.set("data",     data);
+        response.put("has_more", false);
+        if (!data.isEmpty()) {
+            response.put("first_id", data.get(0).path("id").asText());
+            response.put("last_id",  data.get(data.size() - 1).path("id").asText());
+        } else {
+            response.putNull("first_id");
+            response.putNull("last_id");
+        }
+
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Strips the {@code "claude-"} prefix that {@link #handleListModels()} adds for
+     * Claude Code picker compatibility, unless the remaining stem identifies a real
+     * Anthropic model family (sonnet / opus / haiku).
+     *
+     * <p>Examples:</p>
+     * <ul>
+     *   <li>{@code "claude-planner"}           → {@code "planner"} (route to PlannerAgent)</li>
+     *   <li>{@code "claude-qwen2.5:7b"}        → {@code "qwen2.5:7b"} (route via registry)</li>
+     *   <li>{@code "claude-sonnet-4-6"}        → {@code "claude-sonnet-4-6"} (real Anthropic)</li>
+     *   <li>{@code "claude-3-5-sonnet-..."}    → {@code "claude-3-5-sonnet-..."} (real Anthropic)</li>
+     *   <li>{@code "auto"}                     → {@code "auto"} (no prefix, unchanged)</li>
+     * </ul>
+     *
+     * <p>Real Anthropic names that are not in the registry fall through to FastAgent,
+     * preserving today's behaviour and enabling future Anthropic cloud backends.</p>
+     */
+    static String stripClaudePrefix(String model) {
+        if (model == null || !model.startsWith("claude-")) return model;
+        String stem = model.substring("claude-".length());
+        boolean isRealClaude = stem.contains("sonnet")
+                            || stem.contains("opus")
+                            || stem.contains("haiku");
+        return isRealClaude ? model : stem;
     }
 
     // ── Streaming — from Ollama ───────────────────────────────────────────────

@@ -1,11 +1,9 @@
 package com.lantz.protocol.openai;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -14,7 +12,9 @@ import org.springframework.web.bind.annotation.*;
  * Endpoints
  * ─────────
  *   POST /v1/chat/completions — used by Continue.dev, React apps, and generic OpenAI clients
- *   GET  /v1/models           — returns all registry keys as model entries
+ *
+ * Note: GET /v1/models is handled by {@link com.lantz.protocol.SharedController} so it
+ * remains reachable even when only the Anthropic controller is enabled.
  */
 @RestController
 @ConditionalOnBooleanProperty(name = "wire.enable.openai.controller")
@@ -29,10 +29,5 @@ public class OpenAiController {
     @PostMapping(value = "/v1/chat/completions", consumes = MediaType.APPLICATION_JSON_VALUE)
     public Object chatCompletions(@RequestBody JsonNode body, HttpServletRequest req) {
         return service.handleChatCompletions(body, req);
-    }
-
-    @GetMapping(value = "/v1/models", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<ObjectNode> listModels() {
-        return service.handleListModels();
     }
 }
