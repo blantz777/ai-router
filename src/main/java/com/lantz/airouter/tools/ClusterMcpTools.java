@@ -279,7 +279,7 @@ public class ClusterMcpTools implements McpToolProvider {
                 || lower.contains("review the directory") || lower.contains("review the project")
                 || lower.contains("review_directory")     || lower.contains("audit")
                 || lower.contains("analyse")              || lower.contains("analyze");
-        boolean hasPath = prompt.matches("(?s).*[/~][\\w./~-]{4,}.*");
+        boolean hasPath = prompt.matches("(?s).*[/~][\\w.~-]+(?:/[\\w.~-]+)+.*");
         return hasVerb && hasPath;
     }
 

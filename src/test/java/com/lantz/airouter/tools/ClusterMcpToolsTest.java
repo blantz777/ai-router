@@ -252,7 +252,7 @@ class ClusterMcpToolsTest {
         @Test void nullReturnsFalse()           { assertFalse(ClusterMcpTools.isReviewDirectoryRequest(null)); }
         @Test void blankReturnsFalse()          { assertFalse(ClusterMcpTools.isReviewDirectoryRequest("   ")); }
         @Test void reviewDirectoryTrue()        { assertTrue(ClusterMcpTools.isReviewDirectoryRequest("review directory /home/user/project")); }
-        @Test void reviewFolderTrue()           { assertTrue(ClusterMcpTools.isReviewDirectoryRequest("review folder ~/code")); }
+        @Test void reviewFolderTrue()           { assertTrue(ClusterMcpTools.isReviewDirectoryRequest("review folder ~/git/code")); }
         @Test void auditWithPathTrue()          { assertTrue(ClusterMcpTools.isReviewDirectoryRequest("audit ~/git/myapp")); }
         @Test void analyzeWithPathTrue()        { assertTrue(ClusterMcpTools.isReviewDirectoryRequest("analyze /usr/src/app")); }
         @Test void reviewDirectorySymbolTrue()  { assertTrue(ClusterMcpTools.isReviewDirectoryRequest("review_directory /tmp/project")); }

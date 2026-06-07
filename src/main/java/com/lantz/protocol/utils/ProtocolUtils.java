@@ -200,7 +200,10 @@ public class ProtocolUtils {
     }
 
     private String extractPath(String prompt) {
-        Matcher m = Pattern.compile("([/~][\\w./~-]{4,})").matcher(prompt);
+        // Require at least two path segments (e.g. /Users/brian or ~/git/project) so that
+        // single-word pseudo-paths like /local-command-caveat (which appear in injected
+        // CLAUDE.md / system-reminder content) are not mistakenly treated as directories.
+        Matcher m = Pattern.compile("([/~][\\w.~-]+(?:/[\\w.~-]+)+)").matcher(prompt);
         return m.find() ? m.group(1) : prompt;
     }
 
