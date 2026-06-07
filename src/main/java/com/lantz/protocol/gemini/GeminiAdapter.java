@@ -34,13 +34,18 @@ public class GeminiAdapter {
                 .forEach(parts::add);
         }
 
+        // The Gemini protocol is stateless — the CLI sends the full conversation history on
+        // every request. LangChain4j manages memory internally, so we only use the last
+        // user-role turn to avoid re-injecting history that is already in the agent's memory.
         req.contents().stream()
-            .flatMap(c -> c.parts().stream())
-            .map(GeminiRequest.GeminiContent.Part::text)
-            .filter(t -> t != null && !t.isBlank())
-            .map(t -> SESSION_CONTEXT.matcher(t).replaceAll(""))
-            .filter(t -> !t.isBlank())
-            .forEach(parts::add);
+            .filter(c -> "user".equals(c.role()))
+            .reduce((first, second) -> second)  // last user turn
+            .ifPresent(last -> last.parts().stream()
+                .map(GeminiRequest.GeminiContent.Part::text)
+                .filter(t -> t != null && !t.isBlank())
+                .map(t -> SESSION_CONTEXT.matcher(t).replaceAll(""))
+                .filter(t -> !t.isBlank())
+                .forEach(parts::add));
 
         return String.join("\n", parts);
     }

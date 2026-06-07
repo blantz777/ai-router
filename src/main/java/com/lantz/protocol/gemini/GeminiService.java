@@ -53,7 +53,7 @@ public class GeminiService {
     public GeminiResponse generate(String model, GeminiRequest body, HttpServletRequest httpReq) {
         String sessionId = sessionIds.extractGemini(httpReq);
         String prompt    = adapter.toPrompt(body);
-        log.info("GeminiService: model={} sessionId={}", model, sessionId);
+        log.info("GeminiService: model={} sessionId={} prompt={} chars", model, sessionId, prompt.length());
         String reply = dispatch.dispatch(prompt, model, sessionId);
         return adapter.toResponse(reply);
     }
@@ -74,10 +74,13 @@ public class GeminiService {
         String prompt    = adapter.toPrompt(body);
         log.info("GeminiService SSE: model={} sessionId={}", model, sessionId);
 
+        log.info("GeminiService SSE prompt: {} chars", prompt.length());
+
         SseEmitter emitter = new SseEmitter(300_000L);
         CompletableFuture.runAsync(() -> {
             try {
                 String reply = dispatch.dispatch(prompt, model, sessionId);
+                log.info("GeminiService SSE dispatch complete: {} chars reply", reply.length());
                 GeminiResponse response = adapter.toResponse(reply);
                 String json = objectMapper.writeValueAsString(response);
                 emitter.send(SseEmitter.event().data(json));

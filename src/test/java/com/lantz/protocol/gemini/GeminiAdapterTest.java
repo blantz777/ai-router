@@ -31,17 +31,20 @@ class GeminiAdapterTest {
     }
 
     @Test
-    @DisplayName("toPrompt joins parts across multiple contents")
+    @DisplayName("toPrompt uses only the last user turn (skips history)")
     void toPromptMultipleContents() {
         GeminiRequest req = new GeminiRequest(List.of(
                 new GeminiRequest.GeminiContent("user", List.of(
-                        new GeminiRequest.GeminiContent.Part("first")
+                        new GeminiRequest.GeminiContent.Part("earlier turn")
                 )),
                 new GeminiRequest.GeminiContent("model", List.of(
-                        new GeminiRequest.GeminiContent.Part("second")
+                        new GeminiRequest.GeminiContent.Part("model reply")
+                )),
+                new GeminiRequest.GeminiContent("user", List.of(
+                        new GeminiRequest.GeminiContent.Part("current message")
                 ))
         ), null, null);
-        assertEquals("first\nsecond", adapter.toPrompt(req));
+        assertEquals("current message", adapter.toPrompt(req));
     }
 
     @Test
