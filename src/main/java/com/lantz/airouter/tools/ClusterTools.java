@@ -488,9 +488,8 @@ public class ClusterTools {
         for (int i = 0; i < chunks.size(); i++) {
             ReviewChunk chunk = chunks.get(i);
             log.info("ClusterTools.reviewDirectory: chunk {}/{} — {}", i + 1, chunks.size(), chunk.heading());
-            progress.accept("⏳ " + chunk.heading() + "…");
             String chunkMemoryKey = baseMemoryKey + ":chunk:" + (i + 1);
-            String review = runAnalysisPipeline(chunk.code(), chunkMemoryKey);
+            String review = runAnalysisPipeline(chunk.code(), chunkMemoryKey, chunk.heading());
             report.append("---\n\n");
             report.append("## ").append(chunk.heading()).append("\n\n");
             report.append(review).append("\n\n");
@@ -537,8 +536,7 @@ public class ClusterTools {
                     ? "`" + file.getFileName() + "` — part " + (i + 1) + " of " + chunks.size()
                     : "`" + file.getFileName() + "`";
             log.info("ClusterTools.reviewFile: chunk {}/{} — {}", i + 1, chunks.size(), path);
-            progress.accept("⏳ " + heading + "…");
-            String review = runAnalysisPipeline(chunks.get(i), baseMemoryKey + ":chunk:" + (i + 1));
+            String review = runAnalysisPipeline(chunks.get(i), baseMemoryKey + ":chunk:" + (i + 1), heading);
             report.append("---\n\n## ").append(heading).append("\n\n").append(review).append("\n\n");
         }
 
@@ -630,7 +628,12 @@ public class ClusterTools {
      * the model's timeout even on slow hardware.
      */
     private String runAnalysisPipeline(String code, String memoryKey) {
-        ProgressContext.get().accept("⏳ Analysing code…");
+        return runAnalysisPipeline(code, memoryKey, null);
+    }
+
+    private String runAnalysisPipeline(String code, String memoryKey, String label) {
+        String msg = label != null ? "⏳ Analysing " + label + "…" : "⏳ Analysing code…";
+        ProgressContext.get().accept(msg);
         String analysis = fastAgent.chat(memoryKey,
                 "List the key bugs, code quality issues, and improvement opportunities in the "
                 + "following code. Be concise — use short bullet points, no code rewrites:\n\n" + escapeBraces(code));
