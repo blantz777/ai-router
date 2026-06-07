@@ -645,11 +645,10 @@ public class ClusterTools {
         return chunks;
     }
 
-    // LangChain4j's template engine treats {word} as a variable placeholder.
-    // Doubling the braces ({{ / }}) produces a literal { / } in the rendered output,
-    // preventing "Value for the variable 'X' is missing" errors when code content
-    // is embedded in agent prompts.
+    // LangChain4j's template engine matches \{\{(.+?)\}\} (double-brace) as variable
+    // placeholders. Inserting a space inside any {{ or }} breaks the two-char sequence
+    // without altering how the model reads the code.
     private static String escapeBraces(String s) {
-        return s.replace("{", "{{").replace("}", "}}");
+        return s.replace("{{", "{ {").replace("}}", "} }");
     }
 }
