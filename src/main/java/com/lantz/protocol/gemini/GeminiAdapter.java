@@ -27,19 +27,15 @@ public class GeminiAdapter {
     public String toPrompt(GeminiRequest req) {
         List<String> parts = new ArrayList<>();
 
-        if (req.systemInstruction() != null && req.systemInstruction().parts() != null) {
-            req.systemInstruction().parts().stream()
-                .map(GeminiRequest.GeminiContent.Part::text)
-                .filter(t -> t != null && !t.isBlank())
-                .forEach(parts::add);
-        }
+        // systemInstruction is ignored — it is the Gemini CLI's own agent system prompt,
+        // not the user's message. FastAgent uses its own LangChain4j system prompt.
 
         // The Gemini protocol is stateless — the CLI sends the full conversation history on
         // every request. LangChain4j manages memory internally, so we only use the last
         // user-role turn to avoid re-injecting history that is already in the agent's memory.
         req.contents().stream()
             .filter(c -> "user".equals(c.role()))
-            .reduce((first, second) -> second)  // last user turn
+            .reduce((first, second) -> second)  // last user turn only
             .ifPresent(last -> last.parts().stream()
                 .map(GeminiRequest.GeminiContent.Part::text)
                 .filter(t -> t != null && !t.isBlank())
