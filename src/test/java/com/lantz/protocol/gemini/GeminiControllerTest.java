@@ -1,13 +1,13 @@
 package com.lantz.protocol.gemini;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 
@@ -20,6 +20,7 @@ class GeminiControllerTest {
 
     @Mock private GeminiService service;
     @Mock private HttpServletRequest request;
+    @Mock private HttpServletResponse response;
     private GeminiController controller;
 
     @BeforeEach
@@ -49,15 +50,12 @@ class GeminiControllerTest {
     }
 
     @Test
-    @DisplayName("POST streamGenerateContent delegates to generateSse and returns SseEmitter")
-    void streamDelegate() {
+    @DisplayName("POST streamGenerateContent delegates to generateSse with HttpServletResponse")
+    void streamDelegate() throws Exception {
         GeminiRequest body = buildRequest();
-        SseEmitter expected = new SseEmitter();
-        when(service.generateSse("gemini-pro", body, request)).thenReturn(expected);
 
-        SseEmitter result = controller.stream("gemini-pro", body, request);
+        controller.stream("gemini-pro", body, request, response);
 
-        assertSame(expected, result);
-        verify(service).generateSse("gemini-pro", body, request);
+        verify(service).generateSse("gemini-pro", body, request, response);
     }
 }

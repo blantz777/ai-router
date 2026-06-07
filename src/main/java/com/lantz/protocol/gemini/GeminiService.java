@@ -68,11 +68,10 @@ public class GeminiService {
         log.info("GeminiService SSE: model={} sessionId={} prompt={} chars", model, sessionId, prompt.length());
 
         String reply = dispatch.dispatch(prompt, model, sessionId);
-        log.info("GeminiService SSE dispatch complete: {} chars", reply.length());
+        log.debug("GeminiService SSE dispatch complete: {} chars", reply.length());
 
         GeminiResponse response = adapter.toResponse(reply);
         String json = objectMapper.writeValueAsString(response);
-        log.info("GeminiService SSE sending: {}", json.substring(0, Math.min(200, json.length())));
 
         httpResp.setContentType("text/event-stream");
         httpResp.setCharacterEncoding("UTF-8");
@@ -82,6 +81,5 @@ public class GeminiService {
         var writer = httpResp.getWriter();
         writer.write("data: " + json + "\n\n");
         writer.flush();
-        log.info("GeminiService SSE written and flushed");
     }
 }
