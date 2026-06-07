@@ -239,11 +239,19 @@ public class BackendRegistry {
         Map<String, List<String>> idx = modelIndex;
         return idx.entrySet().stream()
                 .map(e -> {
-                    // Use the first (highest-priority) backend as the label source.
-                    String primaryId = e.getValue().get(0);
-                    BackendConfig b  = backendById.get(primaryId);
-                    String label     = (b != null) ? b.label() : primaryId;
-                    return new String[]{e.getKey(), label};
+                    String modelName = e.getKey();
+                    // Prefer the backend that designates this model as its default
+                    // (same logic as resolve()); fall back to the first listed backend.
+                    String primaryId = e.getValue().stream()
+                            .filter(id -> {
+                                BackendConfig b = backendById.get(id);
+                                return b != null && modelName.equals(b.defaultModel());
+                            })
+                            .findFirst()
+                            .orElse(e.getValue().get(0));
+                    BackendConfig b = backendById.get(primaryId);
+                    String label    = (b != null) ? b.label() : primaryId;
+                    return new String[]{modelName, label};
                 })
                 .toList();
     }
