@@ -487,7 +487,7 @@ public class ClusterTools {
             log.info("ClusterTools.reviewDirectory: chunk {}/{} — {}", i + 1, chunks.size(), chunk.heading());
             progress.accept(progressMsg);
             String chunkMemoryKey = baseMemoryKey + ":chunk:" + (i + 1);
-            String review = runReviewPipeline(chunk.code(), chunkMemoryKey);
+            String review = runAnalysisPipeline(chunk.code(), chunkMemoryKey);
             report.append("---\n\n");
             report.append("## ").append(chunk.heading()).append("\n\n");
             report.append(review).append("\n\n");
@@ -573,6 +573,33 @@ public class ClusterTools {
 
                 %s
                 """.formatted(improved, criticReport);
+    }
+
+    /**
+     * Fast analysis pipeline for review_directory — asks the coder for a brief bullet-point
+     * issue list rather than a full rewrite, keeping output short enough to finish within
+     * the model's timeout even on slow hardware.
+     */
+    private String runAnalysisPipeline(String code, String memoryKey) {
+        Consumer<String> progress = ProgressContext.get();
+
+        progress.accept("⏳ Coder analysing code…");
+        String analysis = coderAgent.code(memoryKey,
+                "List the key bugs, code quality issues, and improvement opportunities in the "
+                + "following code. Be concise — use short bullet points, no code rewrites:\n\n" + code);
+
+        progress.accept("⏳ Critics reviewing in parallel…");
+        String criticReport = parallelCriticReview(memoryKey, analysis);
+
+        return """
+                ### Coder — Issue Analysis
+
+                %s
+
+                ---
+
+                %s
+                """.formatted(analysis, criticReport);
     }
 
     /**
