@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.agents.CoderAgent;
 import com.lantz.airouter.agents.Critic1Agent;
 import com.lantz.airouter.agents.Critic2Agent;
+import com.lantz.airouter.agents.FastAgent;
 import com.lantz.airouter.agents.PlannerAgent;
 import com.lantz.protocol.interfaces.ProgressContext;
 import org.slf4j.Logger;
@@ -94,7 +95,7 @@ public class ClusterTools {
      * windows of mistral:7b and deepseek-coder:6.7b with room for the
      * system prompt and the response.
      */
-    private static final int MAX_CHUNK_CHARS = 12_000;
+    private static final int MAX_CHUNK_CHARS = 4_000;
 
     // ── Image generation config ───────────────────────────────────────────────
     @Value("${cluster.image.url}")
@@ -147,6 +148,7 @@ public class ClusterTools {
     private final CoderAgent   coderAgent;
     private final Critic1Agent critic1Agent;
     private final Critic2Agent critic2Agent;
+    private final FastAgent    fastAgent;
 
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -154,18 +156,21 @@ public class ClusterTools {
      * Creates a {@code ClusterTools} with the agents required for the review and generation pipelines.
      *
      * @param plannerAgent  used for plan-guided code generation
-     * @param coderAgent    used for code generation
+     * @param coderAgent    used for code generation and deep review
      * @param critic1Agent  correctness reviewer
      * @param critic2Agent  design/security reviewer
+     * @param fastAgent     fast 7b model used for lightweight directory analysis
      */
     public ClusterTools(PlannerAgent plannerAgent,
                         CoderAgent   coderAgent,
                         Critic1Agent critic1Agent,
-                        Critic2Agent critic2Agent) {
+                        Critic2Agent critic2Agent,
+                        FastAgent    fastAgent) {
         this.plannerAgent = plannerAgent;
         this.coderAgent   = coderAgent;
         this.critic1Agent = critic1Agent;
         this.critic2Agent = critic2Agent;
+        this.fastAgent    = fastAgent;
     }
 
     // =========================================================================
@@ -581,11 +586,11 @@ public class ClusterTools {
      * the model's timeout even on slow hardware.
      */
     private String runAnalysisPipeline(String code, String memoryKey) {
-        ProgressContext.get().accept("⏳ Coder analysing code…");
-        String analysis = coderAgent.code(memoryKey,
+        ProgressContext.get().accept("⏳ Analysing code…");
+        String analysis = fastAgent.chat(memoryKey,
                 "List the key bugs, code quality issues, and improvement opportunities in the "
                 + "following code. Be concise — use short bullet points, no code rewrites:\n\n" + escapeBraces(code));
-        return "### Coder — Issue Analysis\n\n" + analysis;
+        return "### Analysis\n\n" + analysis;
     }
 
     /**

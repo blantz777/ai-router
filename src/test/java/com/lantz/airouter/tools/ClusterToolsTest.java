@@ -7,6 +7,7 @@ import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.lantz.airouter.agents.CoderAgent;
 import com.lantz.airouter.agents.Critic1Agent;
 import com.lantz.airouter.agents.Critic2Agent;
+import com.lantz.airouter.agents.FastAgent;
 import com.lantz.airouter.agents.PlannerAgent;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -36,6 +37,7 @@ class ClusterToolsTest {
     @Mock private CoderAgent   coderAgent;
     @Mock private Critic1Agent critic1Agent;
     @Mock private Critic2Agent critic2Agent;
+    @Mock private FastAgent    fastAgent;
 
     private ClusterTools clusterTools;
 
@@ -56,7 +58,7 @@ class ClusterToolsTest {
     @BeforeEach
     void setUp() {
         wireMock.resetAll();
-        clusterTools = new ClusterTools(plannerAgent, coderAgent, critic1Agent, critic2Agent);
+        clusterTools = new ClusterTools(plannerAgent, coderAgent, critic1Agent, critic2Agent, fastAgent);
         String baseUrl = "http://localhost:" + wireMock.port();
         ReflectionTestUtils.setField(clusterTools, "imageUrl", baseUrl);
         ReflectionTestUtils.setField(clusterTools, "imageModel", "x/flux2-klein:4b");
@@ -157,13 +159,13 @@ class ClusterToolsTest {
             Files.writeString(src, "public class Foo {}");
             Files.writeString(tempDir.resolve("README.txt"), "not java");
 
-            when(coderAgent.code(anyString(), anyString())).thenReturn("Looks good");
+            when(fastAgent.chat(anyString(), anyString())).thenReturn("Looks good");
 
             String result = clusterTools.reviewDirectory(tempDir.toString());
 
             assertNotNull(result);
             assertTrue(result.contains("Foo.java"));
-            verify(coderAgent, atLeastOnce()).code(anyString(), anyString());
+            verify(fastAgent, atLeastOnce()).chat(anyString(), anyString());
         }
 
         @Test
@@ -201,12 +203,12 @@ class ClusterToolsTest {
                 Files.writeString(tempDir.resolve("File" + i + ".java"), largeContent);
             }
 
-            when(coderAgent.code(anyString(), anyString())).thenReturn("ok");
+            when(fastAgent.chat(anyString(), anyString())).thenReturn("ok");
 
             String result = clusterTools.reviewDirectory(tempDir.toString());
             assertNotNull(result);
-            // Multiple chunks means coderAgent called more than once
-            verify(coderAgent, atLeast(2)).code(anyString(), anyString());
+            // Multiple chunks means fastAgent called more than once
+            verify(fastAgent, atLeast(2)).chat(anyString(), anyString());
         }
     }
 
