@@ -12,7 +12,8 @@ import java.util.List;
  */
 public record GeminiRequest(
     List<GeminiContent> contents,
-    @JsonProperty("generationConfig") GenerationConfig generationConfig
+    @JsonProperty("generationConfig") GenerationConfig generationConfig,
+    @JsonProperty("systemInstruction") GeminiContent systemInstruction
 ) {
     public record GeminiContent(String role, List<Part> parts) {
         public record Part(String text) {}

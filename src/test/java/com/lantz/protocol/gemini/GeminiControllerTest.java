@@ -31,7 +31,7 @@ class GeminiControllerTest {
                 new GeminiRequest.GeminiContent("user", List.of(
                         new GeminiRequest.GeminiContent.Part("hello")
                 ))
-        ), null);
+        ), null, null);
     }
 
     @Test

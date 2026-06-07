@@ -1,6 +1,8 @@
 package com.lantz.protocol.gemini;
 
 import org.springframework.stereotype.Component;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.stream.Collectors;
 
 /**
@@ -17,10 +19,22 @@ public class GeminiAdapter {
      * @return a plain-text prompt suitable for passing to {@link com.lantz.protocol.interfaces.DispatchService}
      */
     public String toPrompt(GeminiRequest req) {
-        return req.contents().stream()
+        List<String> parts = new ArrayList<>();
+
+        if (req.systemInstruction() != null && req.systemInstruction().parts() != null) {
+            req.systemInstruction().parts().stream()
+                .map(GeminiRequest.GeminiContent.Part::text)
+                .filter(t -> t != null && !t.isBlank())
+                .forEach(parts::add);
+        }
+
+        req.contents().stream()
             .flatMap(c -> c.parts().stream())
             .map(GeminiRequest.GeminiContent.Part::text)
-            .collect(Collectors.joining("\n"));
+            .filter(t -> t != null && !t.isBlank())
+            .forEach(parts::add);
+
+        return String.join("\n", parts);
     }
 
     /**

@@ -38,7 +38,7 @@ class GeminiServiceTest {
                 new GeminiRequest.GeminiContent("user", List.of(
                         new GeminiRequest.GeminiContent.Part("write a poem")
                 ))
-        ), null);
+        ), null, null);
         GeminiResponse expected = GeminiResponse.of("a lovely poem");
 
         when(sessionIds.extractGemini(httpRequest)).thenReturn("gemini:10.0.0.1");

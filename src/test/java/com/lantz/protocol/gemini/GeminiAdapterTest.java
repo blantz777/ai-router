@@ -26,7 +26,7 @@ class GeminiAdapterTest {
                         new GeminiRequest.GeminiContent.Part("hello"),
                         new GeminiRequest.GeminiContent.Part("world")
                 ))
-        ), null);
+        ), null, null);
         assertEquals("hello\nworld", adapter.toPrompt(req));
     }
 
@@ -40,7 +40,7 @@ class GeminiAdapterTest {
                 new GeminiRequest.GeminiContent("model", List.of(
                         new GeminiRequest.GeminiContent.Part("second")
                 ))
-        ), null);
+        ), null, null);
         assertEquals("first\nsecond", adapter.toPrompt(req));
     }
 
@@ -51,7 +51,7 @@ class GeminiAdapterTest {
                 new GeminiRequest.GeminiContent("user", List.of(
                         new GeminiRequest.GeminiContent.Part("only part")
                 ))
-        ), null);
+        ), null, null);
         assertEquals("only part", adapter.toPrompt(req));
     }
 
@@ -63,10 +63,34 @@ class GeminiAdapterTest {
                 new GeminiRequest.GeminiContent("user", List.of(
                         new GeminiRequest.GeminiContent.Part("hello")
                 ))
-        ), config);
+        ), config, null);
         assertEquals("hello", adapter.toPrompt(req));
         assertEquals(0.7, config.temperature());
         assertEquals(512, config.maxOutputTokens());
+    }
+
+    @Test
+    @DisplayName("toPrompt prepends systemInstruction text before contents")
+    void toPromptWithSystemInstruction() {
+        GeminiRequest.GeminiContent sysInstr = new GeminiRequest.GeminiContent("user",
+                List.of(new GeminiRequest.GeminiContent.Part("You are a helpful assistant.")));
+        GeminiRequest req = new GeminiRequest(List.of(
+                new GeminiRequest.GeminiContent("user", List.of(
+                        new GeminiRequest.GeminiContent.Part("hello")
+                ))
+        ), null, sysInstr);
+        assertEquals("You are a helpful assistant.\nhello", adapter.toPrompt(req));
+    }
+
+    @Test
+    @DisplayName("toPrompt handles null systemInstruction gracefully")
+    void toPromptNullSystemInstruction() {
+        GeminiRequest req = new GeminiRequest(List.of(
+                new GeminiRequest.GeminiContent("user", List.of(
+                        new GeminiRequest.GeminiContent.Part("hello")
+                ))
+        ), null, null);
+        assertEquals("hello", adapter.toPrompt(req));
     }
 
     @Test
