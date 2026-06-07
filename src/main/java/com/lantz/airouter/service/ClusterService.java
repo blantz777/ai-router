@@ -1,9 +1,12 @@
 package com.lantz.airouter.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.agents.*;
-import com.lantz.protocol.interfaces.LocalConfig;
-import com.lantz.protocol.interfaces.DispatchService;
 import com.lantz.mcpserver.config.McpToolProvider;
+import com.lantz.protocol.interfaces.DispatchService;
+import com.lantz.protocol.interfaces.LocalConfig;
+import com.lantz.protocol.utils.ProtocolUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,19 +48,24 @@ public class ClusterService implements DispatchService {
     private final FastAgent       fastAgent;
     private final McpToolProvider mcpTools;
     private final LocalConfig     localConfig;
+    private final ProtocolUtils   protocolUtils;
+    private final ObjectMapper    objectMapper;
 
     public ClusterService(PlannerAgent plannerAgent, CoderAgent coderAgent,
                           Critic1Agent critic1Agent, Critic2Agent critic2Agent,
                           RagAgent ragAgent, FastAgent fastAgent,
-                          McpToolProvider mcpTools, LocalConfig localConfig) {
-        this.plannerAgent = plannerAgent;
-        this.coderAgent   = coderAgent;
-        this.critic1Agent = critic1Agent;
-        this.critic2Agent = critic2Agent;
-        this.ragAgent     = ragAgent;
-        this.fastAgent    = fastAgent;
-        this.mcpTools     = mcpTools;
-        this.localConfig  = localConfig;
+                          McpToolProvider mcpTools, LocalConfig localConfig,
+                          ProtocolUtils protocolUtils, ObjectMapper objectMapper) {
+        this.plannerAgent  = plannerAgent;
+        this.coderAgent    = coderAgent;
+        this.critic1Agent  = critic1Agent;
+        this.critic2Agent  = critic2Agent;
+        this.ragAgent      = ragAgent;
+        this.fastAgent     = fastAgent;
+        this.mcpTools      = mcpTools;
+        this.localConfig   = localConfig;
+        this.protocolUtils = protocolUtils;
+        this.objectMapper  = objectMapper;
     }
 
     // ── DispatchService ───────────────────────────────────────────────────────
@@ -79,6 +87,33 @@ public class ClusterService implements DispatchService {
     @Override
     public String dispatch(String prompt, String modelHint, String sessionId) {
         final String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
+
+        // ── MCP tool detection ────────────────────────────────────────────────
+        // Checked before model routing so all protocols (Anthropic narration path,
+        // Ollama, Gemini, OpenAI) get tool handling for free via a single call site.
+        String toolName = mcpTools.findMcpTool(prompt);
+        if (toolName != null) {
+            log.info("Dispatch: MCP tool='{}' session={}", toolName, sid);
+            try {
+                ObjectNode args     = protocolUtils.buildToolArguments(objectMapper, mcpTools, toolName, prompt);
+                var        result   = mcpTools.dispatchToolCall(toolName, args, sid);
+                String     toolText = protocolUtils.extractTextFromToolResult(result);
+                if (toolText.contains("Image generated successfully")) {
+                    // Return URL directly — FastAgent cannot see the image and would hallucinate a description.
+                    String url = "";
+                    for (String line : toolText.split("\n"))
+                        if (line.startsWith("URL:")) { url = line.substring(4).strip(); break; }
+                    return url.isBlank() ? toolText : "Image generated successfully.\nView it at: " + url;
+                }
+                String narration = "The following information was retrieved:\n\n"
+                        + toolText
+                        + "\n\nPlease provide a concise, conversational response based on this data.";
+                return fastAgent.chat(sid, narration);
+            } catch (Exception e) {
+                log.error("Dispatch: MCP tool='{}' failed: {}", toolName, e.getMessage(), e);
+                // fall through to normal agent routing
+            }
+        }
 
         if (registryEnabled && modelHint != null) {
             String category = modelAliasRegistry.get(modelHint.toLowerCase());

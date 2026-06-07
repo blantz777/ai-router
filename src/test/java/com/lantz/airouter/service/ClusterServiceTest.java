@@ -1,8 +1,10 @@
 package com.lantz.airouter.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lantz.airouter.agents.*;
 import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.protocol.interfaces.LocalConfig;
+import com.lantz.protocol.utils.ProtocolUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -30,6 +32,7 @@ class ClusterServiceTest {
     @Mock private FastAgent fastAgent;
     @Mock private McpToolProvider mcpTools;
     @Mock private LocalConfig localConfig;
+    @Mock private ProtocolUtils protocolUtils;
 
     private ClusterService service;
 
@@ -49,7 +52,7 @@ class ClusterServiceTest {
     @BeforeEach
     void setUp() {
         service = new ClusterService(plannerAgent, coderAgent, critic1Agent, critic2Agent,
-                ragAgent, fastAgent, mcpTools, localConfig);
+                ragAgent, fastAgent, mcpTools, localConfig, protocolUtils, new ObjectMapper());
         ReflectionTestUtils.setField(service, "modelAliasRegistry", ALIAS_REGISTRY);
         ReflectionTestUtils.setField(service, "registryEnabled", true);
         ReflectionTestUtils.setField(service, "registryLogMisses", true);
@@ -60,6 +63,11 @@ class ClusterServiceTest {
     @Nested
     @DisplayName("dispatch")
     class Dispatch {
+
+        @BeforeEach
+        void noToolMatch() {
+            when(mcpTools.findMcpTool(anyString())).thenReturn(null);
+        }
 
         @Test
         @DisplayName("routes planner alias to PlannerAgent")

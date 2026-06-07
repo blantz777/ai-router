@@ -11,23 +11,16 @@ import org.springframework.stereotype.Service;
 
 /**
  * Business logic for the Google Gemini API wire format.
- *
- * <p>Extracts the prompt from a {@link GeminiRequest}, derives a session ID using the
- * Gemini-specific strategy in {@link com.lantz.protocol.utils.SessionIdExtractor#extractGemini},
- * dispatches to the appropriate cluster agent via {@link com.lantz.protocol.interfaces.DispatchService},
- * and wraps the plain-text response in a {@link GeminiResponse}.</p>
- *
- * <p>{@link GeminiController} is a thin HTTP delegate; all logic lives here.</p>
  */
 @Service
 public class GeminiService {
 
     private static final Logger log = LoggerFactory.getLogger(GeminiService.class);
 
-    private final DispatchService dispatch;
-    private final GeminiAdapter adapter;
+    private final DispatchService    dispatch;
+    private final GeminiAdapter      adapter;
     private final SessionIdExtractor sessionIds;
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper       objectMapper;
 
     public GeminiService(DispatchService dispatch,
                          GeminiAdapter adapter,
@@ -40,16 +33,11 @@ public class GeminiService {
     }
 
     /**
-     * Processes a Gemini generation request.
-     *
-     * @param model   the model name extracted from the request path (used as the routing hint)
-     * @param body    the parsed Gemini request body
-     * @param httpReq the incoming HTTP request (used for session ID extraction)
-     * @return the agent's reply wrapped in a {@link GeminiResponse}
+     * Synchronous generation — used by the Gemini CLI's internal complexity scorer.
+     * Routes to a scorer-specific session to prevent scorer exchanges from polluting
+     * the user's conversation memory.
      */
     public GeminiResponse generate(String model, GeminiRequest body, HttpServletRequest httpReq) {
-        // Use a distinct session suffix so the complexity-scorer memory never leaks into
-        // the user's conversation session (which uses the bare extractGemini() key).
         String sessionId = sessionIds.extractGemini(httpReq) + ":scorer";
         String prompt    = adapter.toPrompt(body);
         log.info("GeminiService: model={} sessionId={} prompt={} chars", model, sessionId, prompt.length());
@@ -58,8 +46,9 @@ public class GeminiService {
     }
 
     /**
-     * Streaming variant — writes directly to {@link HttpServletResponse} so the Gemini CLI SDK
-     * sees a clean {@code text/event-stream} body with no async emitter or header-commit races.
+     * Streaming variant — checks MCP tool predicates first (same as Ollama/Anthropic paths),
+     * then falls back to FastAgent. Writes directly to {@link HttpServletResponse} to avoid
+     * any async emitter buffering issues that cause the Gemini CLI SDK to reject the response.
      */
     public void generateSse(String model, GeminiRequest body,
                              HttpServletRequest httpReq, HttpServletResponse httpResp) throws Exception {
@@ -68,6 +57,7 @@ public class GeminiService {
         log.info("GeminiService SSE: model={} sessionId={} prompt={} chars", model, sessionId, prompt.length());
 
         String reply = dispatch.dispatch(prompt, model, sessionId);
+
         log.debug("GeminiService SSE dispatch complete: {} chars", reply.length());
 
         GeminiResponse response = adapter.toResponse(reply);
