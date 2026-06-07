@@ -1,5 +1,6 @@
 package com.lantz.protocol.gemini;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -7,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.ResponseEntity;
 
 import java.util.List;
 
@@ -23,7 +25,7 @@ class GeminiControllerTest {
 
     @BeforeEach
     void setUp() {
-        controller = new GeminiController(service);
+        controller = new GeminiController(service, new ObjectMapper());
     }
 
     private GeminiRequest buildRequest() {
@@ -48,15 +50,20 @@ class GeminiControllerTest {
     }
 
     @Test
-    @DisplayName("POST streamGenerateContent delegates to GeminiService")
-    void streamDelegate() {
+    @DisplayName("POST streamGenerateContent returns SSE-wrapped JSON")
+    void streamDelegate() throws Exception {
         GeminiRequest body = buildRequest();
         GeminiResponse expected = GeminiResponse.of("streamed");
         when(service.generate("gemini-pro", body, request)).thenReturn(expected);
 
-        GeminiResponse result = controller.stream("gemini-pro", body, request);
+        ResponseEntity<String> result = controller.stream("gemini-pro", body, request);
 
-        assertSame(expected, result);
         verify(service).generate("gemini-pro", body, request);
+        assertAll(
+            () -> assertEquals(200, result.getStatusCode().value()),
+            () -> assertTrue(result.getBody().startsWith("data: ")),
+            () -> assertTrue(result.getBody().endsWith("\n\n")),
+            () -> assertTrue(result.getBody().contains("streamed"))
+        );
     }
 }

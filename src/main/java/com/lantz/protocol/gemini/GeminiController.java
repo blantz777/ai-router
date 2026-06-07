@@ -1,7 +1,10 @@
 package com.lantz.protocol.gemini;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -21,9 +24,11 @@ import org.springframework.web.bind.annotation.*;
 public class GeminiController {
 
     private final GeminiService geminiService;
+    private final ObjectMapper objectMapper;
 
-    public GeminiController(GeminiService geminiService) {
+    public GeminiController(GeminiService geminiService, ObjectMapper objectMapper) {
         this.geminiService = geminiService;
+        this.objectMapper  = objectMapper;
     }
 
     /**
@@ -45,20 +50,23 @@ public class GeminiController {
     /**
      * Handles {@code POST /v1beta/models/{model}:streamGenerateContent}.
      *
-     * <p>Currently delegates to the same synchronous path as
-     * {@link #generate} — true token streaming is not implemented.</p>
+     * <p>Returns the response as a single SSE event ({@code data: {json}\n\n}) so that
+     * clients requesting {@code ?alt=sse} receive a valid {@code text/event-stream} body.
+     * True token-level streaming is not implemented; the full reply is buffered first.</p>
      *
      * @param model   the Gemini model name from the path
      * @param body    the parsed Gemini request body
      * @param httpReq the incoming HTTP request
-     * @return the agent's reply wrapped in a {@link GeminiResponse}
+     * @return SSE-wrapped reply as {@code text/event-stream}
      */
     @PostMapping(value = "/v1beta/models/{model}:streamGenerateContent",
-                 produces = "application/json")
-    public GeminiResponse stream(
+                 produces = "text/event-stream")
+    public ResponseEntity<String> stream(
             @PathVariable String model,
             @RequestBody  GeminiRequest body,
-            HttpServletRequest httpReq) {
-        return geminiService.generate(model, body, httpReq);
+            HttpServletRequest httpReq) throws JsonProcessingException {
+        GeminiResponse response = geminiService.generate(model, body, httpReq);
+        String json = objectMapper.writeValueAsString(response);
+        return ResponseEntity.ok("data: " + json + "\n\n");
     }
 }

@@ -449,7 +449,7 @@ Key differences from OpenAI/Anthropic:
 ```bash
 npm install -g @google/gemini-cli     # install once
 
-export GEMINI_API_BASE_URL=http://10.0.1.251:8080
+export GOOGLE_GEMINI_BASE_URL=http://10.0.1.251:8080
 export GEMINI_API_KEY=local           # router ignores key validation on the LAN
 gemini                                # interactive REPL — defaults to gemini-2.0-flash → FastAgent
 gemini -m coder                       # route to CoderAgent
@@ -460,7 +460,7 @@ echo "What is 2+2?" | gemini         # single-shot pipe
 **Antigravity CLI** (Gemini CLI successor for free-tier Google accounts; same wire format):
 
 ```bash
-export GEMINI_API_BASE_URL=http://10.0.1.251:8080
+export GOOGLE_GEMINI_BASE_URL=http://10.0.1.251:8080
 export GEMINI_API_KEY=local
 antigravity                           # GeminiController handles it identically
 ```
