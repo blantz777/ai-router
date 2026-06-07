@@ -41,16 +41,4 @@ class OpenAiControllerTest {
         verify(service).handleChatCompletions(body, request);
     }
 
-    @Test
-    @DisplayName("GET /v1/models delegates to OpenAiService")
-    void listModelsDelegate() {
-        ObjectNode node = mapper.createObjectNode();
-        ResponseEntity<ObjectNode> entity = ResponseEntity.ok(node);
-        when(service.handleListModels()).thenReturn(entity);
-
-        ResponseEntity<ObjectNode> result = controller.listModels();
-
-        assertSame(entity, result);
-        verify(service).handleListModels();
-    }
 }

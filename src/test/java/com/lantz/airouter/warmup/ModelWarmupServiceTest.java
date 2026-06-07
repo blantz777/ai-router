@@ -2,17 +2,29 @@ package com.lantz.airouter.warmup;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.registry.BackendConfig;
+import com.lantz.airouter.registry.BackendRegistry;
+import com.lantz.airouter.registry.BackendType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.List;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.mockito.Mockito.when;
 
+@ExtendWith(MockitoExtension.class)
 @DisplayName("ModelWarmupService")
 class ModelWarmupServiceTest {
+
+    @Mock private BackendRegistry backendRegistry;
 
     private WireMockServer wireMock;
     private String baseUrl;
@@ -30,23 +42,19 @@ class ModelWarmupServiceTest {
     }
 
     private ModelWarmupService buildService(boolean chatOk, boolean generateOk) {
-        ModelWarmupService svc = new ModelWarmupService();
+        List<BackendConfig> backends = List.of(
+                new BackendConfig("fast",   baseUrl, BackendType.OLLAMA, "fast",   "", "Fast",    "fast-model",   "60s"),
+                new BackendConfig("macpro", baseUrl, BackendType.OLLAMA, "plan",   "", "Mac Pro",  "macpro-model", "180s"),
+                new BackendConfig("mini1",  baseUrl, BackendType.OLLAMA, "code",   "", "Mini 1",   "mini1-model",  "180s"),
+                new BackendConfig("mini2",  baseUrl, BackendType.OLLAMA, "review", "", "Mini 2",   "mini2-model",  "60s"),
+                new BackendConfig("mini3",  baseUrl, BackendType.OLLAMA, "review", "", "Mini 3",   "mini3-model",  "60s")
+        );
+        when(backendRegistry.ollamaBackends()).thenReturn(backends);
 
-        // Inject all @Value fields
-        ReflectionTestUtils.setField(svc, "fastUrl",    baseUrl);
-        ReflectionTestUtils.setField(svc, "fastModel",  "fast-model");
-        ReflectionTestUtils.setField(svc, "macProUrl",  baseUrl);
-        ReflectionTestUtils.setField(svc, "macProModel","macpro-model");
-        ReflectionTestUtils.setField(svc, "mini1Url",   baseUrl);
-        ReflectionTestUtils.setField(svc, "mini1Model", "mini1-model");
-        ReflectionTestUtils.setField(svc, "mini2Url",   baseUrl);
-        ReflectionTestUtils.setField(svc, "mini2Model", "mini2-model");
-        ReflectionTestUtils.setField(svc, "mini3Url",   baseUrl);
-        ReflectionTestUtils.setField(svc, "mini3Model", "mini3-model");
+        ModelWarmupService svc = new ModelWarmupService(backendRegistry);
         ReflectionTestUtils.setField(svc, "imageUrl",   baseUrl);
         ReflectionTestUtils.setField(svc, "imageModel", "image-model");
 
-        // Stub /api/chat
         if (chatOk) {
             wireMock.stubFor(post(urlEqualTo("/api/chat"))
                     .willReturn(aResponse().withStatus(200).withBody("{\"message\":{\"content\":\"hi\"}}")));
@@ -55,7 +63,6 @@ class ModelWarmupServiceTest {
                     .willReturn(aResponse().withStatus(500).withBody("internal error")));
         }
 
-        // Stub /api/generate
         if (generateOk) {
             wireMock.stubFor(post(urlEqualTo("/api/generate"))
                     .willReturn(aResponse().withStatus(200).withBody("{\"response\":\"ok\"}")));
@@ -73,7 +80,6 @@ class ModelWarmupServiceTest {
         ModelWarmupService svc = buildService(true, true);
         assertDoesNotThrow(() -> {
             svc.warmUp();
-            // Give async tasks a moment to complete
             Thread.sleep(2000);
         });
     }
@@ -101,19 +107,12 @@ class ModelWarmupServiceTest {
     @Test
     @DisplayName("warmUp handles connection refused gracefully (exception path)")
     void warmUpConnectionRefused() {
-        // Use a port that is not listening so HTTP client throws an exception
-        ModelWarmupService svc = new ModelWarmupService();
-        String deadUrl = "http://localhost:1"; // port 1 always refused
-        ReflectionTestUtils.setField(svc, "fastUrl",    deadUrl);
-        ReflectionTestUtils.setField(svc, "fastModel",  "fast-model");
-        ReflectionTestUtils.setField(svc, "macProUrl",  deadUrl);
-        ReflectionTestUtils.setField(svc, "macProModel","macpro-model");
-        ReflectionTestUtils.setField(svc, "mini1Url",   deadUrl);
-        ReflectionTestUtils.setField(svc, "mini1Model", "mini1-model");
-        ReflectionTestUtils.setField(svc, "mini2Url",   deadUrl);
-        ReflectionTestUtils.setField(svc, "mini2Model", "mini2-model");
-        ReflectionTestUtils.setField(svc, "mini3Url",   deadUrl);
-        ReflectionTestUtils.setField(svc, "mini3Model", "mini3-model");
+        String deadUrl = "http://localhost:1";
+        when(backendRegistry.ollamaBackends()).thenReturn(List.of(
+                new BackendConfig("dead", deadUrl, BackendType.OLLAMA, "fast", "", "Dead", "dead-model", "5s")
+        ));
+
+        ModelWarmupService svc = new ModelWarmupService(backendRegistry);
         ReflectionTestUtils.setField(svc, "imageUrl",   deadUrl);
         ReflectionTestUtils.setField(svc, "imageModel", "image-model");
 

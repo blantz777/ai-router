@@ -17,7 +17,6 @@ package com.lantz.airouter.registry;
  * backends[0].default-model=llama3.2
  * backends[0].timeout=180s
  * </pre>
- * </p>
  */
 public class BackendProperties {
 
