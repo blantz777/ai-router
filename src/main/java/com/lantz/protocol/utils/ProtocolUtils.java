@@ -200,11 +200,24 @@ public class ProtocolUtils {
     }
 
     private String extractPath(String prompt) {
-        // Require at least two path segments (e.g. /Users/brian or ~/git/project) so that
-        // single-word pseudo-paths like /local-command-caveat (which appear in injected
-        // CLAUDE.md / system-reminder content) are not mistakenly treated as directories.
-        Matcher m = Pattern.compile("([/~][\\w.~-]+(?:/[\\w.~-]+)+)").matcher(prompt);
-        return m.find() ? m.group(1) : prompt;
+        // Strip XML-tagged injections (e.g. <local-command-caveat>…</local-command-caveat>)
+        // that Claude Code injects around shell-command output before any path matching.
+        String clean = prompt.replaceAll("(?s)<[\\w-]+>.*?</[\\w-]+>", " ").strip();
+
+        // Explicit keyword pattern: "review directory: <path>" / "review_directory <path>"
+        Matcher keyword = Pattern.compile(
+                "(?i)review[_ ]directory[:\\s]+([^\\s]+)").matcher(clean);
+        if (keyword.find()) return keyword.group(1);
+
+        // Absolute / home-relative path with at least two segments (/a/b or ~/a/b).
+        // Single-word pseudo-paths like /local-command-caveat are excluded by requiring
+        // at least one additional segment after the first component.
+        Matcher abs = Pattern.compile("([/~][\\w.~-]+(?:/[\\w.~-]+)+)").matcher(clean);
+        if (abs.find()) return abs.group(1);
+
+        // Nothing recognisable found — return empty string so the tool reports a clean
+        // "path is required" error rather than passing a multi-KB blob as the path.
+        return "";
     }
 
     private static long parseTimeoutSecs(String value, long fallback) {

@@ -101,12 +101,22 @@ class ProtocolUtilsTest {
         }
 
         @Test
-        @DisplayName("review_directory uses full prompt when no path found")
+        @DisplayName("review_directory returns empty string when no path found")
         void reviewDirectoryNoPath() {
             String prompt = "review the code";
             ObjectNode args = protocolUtils.buildToolArguments(mapper, mcpToolProvider,
                     "review_directory", prompt);
-            assertEquals("review the code", args.path("path").asText());
+            assertEquals("", args.path("path").asText());
+        }
+
+        @Test
+        @DisplayName("review_directory strips injected XML tags before extracting path")
+        void reviewDirectoryStripsInjectedTags() {
+            String prompt = "<local-command-caveat>Caveat text here.</local-command-caveat>\n\n"
+                    + "Please review directory: /Users/brian/git/Ai-router/src";
+            ObjectNode args = protocolUtils.buildToolArguments(mapper, mcpToolProvider,
+                    "review_directory", prompt);
+            assertEquals("/Users/brian/git/Ai-router/src", args.path("path").asText());
         }
 
         @Test
