@@ -71,5 +71,6 @@ public class GeminiService {
         var writer = httpResp.getWriter();
         writer.write("data: " + json + "\n\n");
         writer.flush();
+        httpResp.flushBuffer();
     }
 }
