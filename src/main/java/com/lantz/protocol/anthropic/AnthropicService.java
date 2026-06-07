@@ -190,7 +190,14 @@ public class AnthropicService {
             ObjectNode model = mapper.createObjectNode();
             model.put("type",         "model");
             model.put("id",           "claude-" + entry[0]);
-            model.put("display_name", entry[0]);
+            // display_name is what Claude Code shows in the model picker description column.
+            // Use entry[1] (the human-readable label/description) when it differs from the
+            // raw model ID; fall back to entry[0] only if no label was provided.
+            String displayName = (entry.length > 1 && entry[1] != null && !entry[1].isBlank()
+                    && !entry[1].equals(entry[0]))
+                    ? entry[1]
+                    : entry[0];
+            model.put("display_name", displayName);
             model.put("created_at",   created);
             data.add(model);
         }
