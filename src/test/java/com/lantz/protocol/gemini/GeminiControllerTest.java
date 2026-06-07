@@ -1,6 +1,5 @@
 package com.lantz.protocol.gemini;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -8,7 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.http.ResponseEntity;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 
@@ -25,7 +24,7 @@ class GeminiControllerTest {
 
     @BeforeEach
     void setUp() {
-        controller = new GeminiController(service, new ObjectMapper());
+        controller = new GeminiController(service);
     }
 
     private GeminiRequest buildRequest() {
@@ -50,20 +49,15 @@ class GeminiControllerTest {
     }
 
     @Test
-    @DisplayName("POST streamGenerateContent returns SSE-wrapped JSON")
-    void streamDelegate() throws Exception {
+    @DisplayName("POST streamGenerateContent delegates to generateSse and returns SseEmitter")
+    void streamDelegate() {
         GeminiRequest body = buildRequest();
-        GeminiResponse expected = GeminiResponse.of("streamed");
-        when(service.generate("gemini-pro", body, request)).thenReturn(expected);
+        SseEmitter expected = new SseEmitter();
+        when(service.generateSse("gemini-pro", body, request)).thenReturn(expected);
 
-        ResponseEntity<String> result = controller.stream("gemini-pro", body, request);
+        SseEmitter result = controller.stream("gemini-pro", body, request);
 
-        verify(service).generate("gemini-pro", body, request);
-        assertAll(
-            () -> assertEquals(200, result.getStatusCode().value()),
-            () -> assertTrue(result.getBody().startsWith("data: ")),
-            () -> assertTrue(result.getBody().endsWith("\n\n")),
-            () -> assertTrue(result.getBody().contains("streamed"))
-        );
+        assertSame(expected, result);
+        verify(service).generateSse("gemini-pro", body, request);
     }
 }

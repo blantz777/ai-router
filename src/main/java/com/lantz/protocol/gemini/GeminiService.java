@@ -1,11 +1,16 @@
 package com.lantz.protocol.gemini;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lantz.protocol.interfaces.DispatchService;
 import com.lantz.protocol.utils.SessionIdExtractor;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Business logic for the Google Gemini API wire format.
@@ -25,13 +30,16 @@ public class GeminiService {
     private final DispatchService dispatch;
     private final GeminiAdapter adapter;
     private final SessionIdExtractor sessionIds;
+    private final ObjectMapper objectMapper;
 
     public GeminiService(DispatchService dispatch,
                          GeminiAdapter adapter,
-                         SessionIdExtractor sessionIds) {
-        this.dispatch   = dispatch;
-        this.adapter    = adapter;
-        this.sessionIds = sessionIds;
+                         SessionIdExtractor sessionIds,
+                         ObjectMapper objectMapper) {
+        this.dispatch     = dispatch;
+        this.adapter      = adapter;
+        this.sessionIds   = sessionIds;
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -48,5 +56,39 @@ public class GeminiService {
         log.info("GeminiService: model={} sessionId={}", model, sessionId);
         String reply = dispatch.dispatch(prompt, model, sessionId);
         return adapter.toResponse(reply);
+    }
+
+    /**
+     * Streaming variant — returns an {@link SseEmitter} immediately (sending SSE headers
+     * before inference starts) and completes it asynchronously when FastAgent finishes.
+     * This prevents the Gemini CLI from timing out waiting for the first {@code data:} event.
+     *
+     * @param model   the model name from the request path
+     * @param body    the parsed Gemini request body
+     * @param httpReq the incoming HTTP request (session ID extracted synchronously)
+     * @return an {@link SseEmitter} that emits one event containing the full response
+     */
+    public SseEmitter generateSse(String model, GeminiRequest body, HttpServletRequest httpReq) {
+        // Extract session ID and prompt on the servlet thread before async hand-off
+        String sessionId = sessionIds.extractGemini(httpReq);
+        String prompt    = adapter.toPrompt(body);
+        log.info("GeminiService SSE: model={} sessionId={}", model, sessionId);
+
+        SseEmitter emitter = new SseEmitter(300_000L);
+        CompletableFuture.runAsync(() -> {
+            try {
+                String reply = dispatch.dispatch(prompt, model, sessionId);
+                GeminiResponse response = adapter.toResponse(reply);
+                String json = objectMapper.writeValueAsString(response);
+                emitter.send(SseEmitter.event().data(json));
+                emitter.complete();
+            } catch (JsonProcessingException e) {
+                emitter.completeWithError(e);
+            } catch (Exception e) {
+                emitter.completeWithError(e);
+            }
+        });
+
+        return emitter;
     }
 }

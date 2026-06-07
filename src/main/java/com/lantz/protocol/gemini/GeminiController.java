@@ -1,11 +1,9 @@
 package com.lantz.protocol.gemini;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
  * Google Gemini API endpoints — delegates all logic to {@link GeminiService}.
@@ -24,11 +22,9 @@ import org.springframework.web.bind.annotation.*;
 public class GeminiController {
 
     private final GeminiService geminiService;
-    private final ObjectMapper objectMapper;
 
-    public GeminiController(GeminiService geminiService, ObjectMapper objectMapper) {
+    public GeminiController(GeminiService geminiService) {
         this.geminiService = geminiService;
-        this.objectMapper  = objectMapper;
     }
 
     /**
@@ -61,12 +57,10 @@ public class GeminiController {
      */
     @PostMapping(value = "/v1beta/models/{model}:streamGenerateContent",
                  produces = "text/event-stream")
-    public ResponseEntity<String> stream(
+    public SseEmitter stream(
             @PathVariable String model,
             @RequestBody  GeminiRequest body,
-            HttpServletRequest httpReq) throws JsonProcessingException {
-        GeminiResponse response = geminiService.generate(model, body, httpReq);
-        String json = objectMapper.writeValueAsString(response);
-        return ResponseEntity.ok("data: " + json + "\n\n");
+            HttpServletRequest httpReq) {
+        return geminiService.generateSse(model, body, httpReq);
     }
 }
