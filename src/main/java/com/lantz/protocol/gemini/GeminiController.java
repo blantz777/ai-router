@@ -1,9 +1,9 @@
 package com.lantz.protocol.gemini;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
  * Google Gemini API endpoints — delegates all logic to {@link GeminiService}.
@@ -46,21 +46,18 @@ public class GeminiController {
     /**
      * Handles {@code POST /v1beta/models/{model}:streamGenerateContent}.
      *
-     * <p>Returns the response as a single SSE event ({@code data: {json}\n\n}) so that
-     * clients requesting {@code ?alt=sse} receive a valid {@code text/event-stream} body.
-     * True token-level streaming is not implemented; the full reply is buffered first.</p>
-     *
-     * @param model   the Gemini model name from the path
-     * @param body    the parsed Gemini request body
-     * @param httpReq the incoming HTTP request
-     * @return SSE-wrapped reply as {@code text/event-stream}
+     * <p>Writes the response synchronously as a single SSE event directly to the
+     * {@link HttpServletResponse} output stream. Using the raw response avoids any
+     * async-emitter buffering or header-commit ordering issues that can cause the
+     * Gemini CLI SDK to treat a valid response as a failure and retry.</p>
      */
     @PostMapping(value = "/v1beta/models/{model}:streamGenerateContent",
                  produces = "text/event-stream")
-    public SseEmitter stream(
+    public void stream(
             @PathVariable String model,
             @RequestBody  GeminiRequest body,
-            HttpServletRequest httpReq) {
-        return geminiService.generateSse(model, body, httpReq);
+            HttpServletRequest httpReq,
+            HttpServletResponse httpResp) throws Exception {
+        geminiService.generateSse(model, body, httpReq, httpResp);
     }
 }
