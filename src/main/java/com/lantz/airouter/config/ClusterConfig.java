@@ -100,8 +100,8 @@ public class ClusterConfig implements LocalConfig {
         // Static role shortcuts — always advertise these (must mirror SHORT_ALIASES in ClusterService)
         models.add(new String[]{"planner",   "Shortcut → Planner agent (plan role)"});
         models.add(new String[]{"coder",     "Shortcut → Coder agent (code role)"});
-        models.add(new String[]{"critic",    "Shortcut → parallel Critics (review role)"});
-        models.add(new String[]{"review",    "Shortcut → parallel Critics (review role)"});
+        models.add(new String[]{"critic",    "Shortcut → parallel Critic (review role)"});
+        models.add(new String[]{"review",    "Shortcut → parallel Critic (review role)"});
         models.add(new String[]{"rag",       "Shortcut → RAG agent (rag role)"});
         models.add(new String[]{"documents", "Shortcut → RAG agent (rag role)"});
         models.add(new String[]{"fast",      "Shortcut → FastAgent"});

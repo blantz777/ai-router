@@ -190,7 +190,7 @@ public class AnthropicService {
             ObjectNode model = mapper.createObjectNode();
             model.put("type",         "model");
             model.put("id",           "claude-" + entry[0]);
-            model.put("display_name", entry.length > 1 ? entry[1] : entry[0]);
+            model.put("display_name", entry[0]);
             model.put("created_at",   created);
             data.add(model);
         }

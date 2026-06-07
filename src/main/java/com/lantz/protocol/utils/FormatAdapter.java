@@ -153,7 +153,7 @@ public class FormatAdapter {
             model.put("object",      "model");
             model.put("created",     0);
             model.put("owned_by",    serverName);
-            model.put("description", entry[1]);
+            model.put("description", entry[0]);
             data.add(model);
         }
         root.set("data", data);
