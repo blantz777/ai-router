@@ -166,25 +166,41 @@ public class ClusterService implements DispatchService {
         // ── Step 2: Dynamic backend registry ─────────────────────────────────
         if (modelHint != null) {
             List<BackendConfig> candidates = backendRegistry.resolve(modelHint);
+            String imageOnlyNote = null;
             for (BackendConfig backend : candidates) {
                 try {
                     log.info("Dispatch: model='{}' → backend='{}' (role={}) session={}",
                             modelHint, backend.id(), backend.role(), sid);
                     return dispatchToBackend(backend, prompt, sid, modelHint);
                 } catch (Exception e) {
+                    if (isImageOnlyError(e)) {
+                        // The model exists but doesn't support chat (e.g. x/flux2-klein:4b).
+                        // This is a user error, not a backend failure — don't mark unhealthy
+                        // and don't bother trying other backends that will return the same 400.
+                        log.warn("Dispatch: model='{}' does not support chat — falling back to FastAgent with note",
+                                modelHint);
+                        imageOnlyNote = "\n\n---\n_Note: `" + modelHint + "` is an image-generation model"
+                                + " and does not support chat. Please select a text model for conversation._";
+                        break;
+                    }
                     log.warn("Dispatch: backend='{}' failed for model='{}', trying next: {}",
                             backend.id(), modelHint, e.getMessage());
                     backendRegistry.markUnhealthy(backend.id());
                 }
             }
-            if (!candidates.isEmpty()) {
+            if (imageOnlyNote == null && !candidates.isEmpty()) {
                 log.warn("Dispatch: all backends for model='{}' failed — falling back to FastAgent", modelHint);
-            } else {
+            } else if (imageOnlyNote == null) {
                 log.debug("Dispatch: model='{}' not in registry — routing to FastAgent session={}", modelHint, sid);
             }
+
+            // ── Step 3: Default ───────────────────────────────────────────────
+            log.info("Dispatch: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
+            String response = fastAgent.chat(sid, prompt);
+            return imageOnlyNote != null ? response + imageOnlyNote : response;
         }
 
-        // ── Step 3: Default ───────────────────────────────────────────────────
+        // ── Step 3: Default (no model hint) ──────────────────────────────────
         log.info("Dispatch: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
         return fastAgent.chat(sid, prompt);
     }
@@ -335,6 +351,11 @@ public class ClusterService implements DispatchService {
     public McpToolProvider getMcpTools()             { return mcpTools; }
 
     // ── Private helpers ───────────────────────────────────────────────────────
+
+    private static boolean isImageOnlyError(Exception e) {
+        String msg = e.getMessage();
+        return msg != null && msg.contains("does not support chat");
+    }
 
     private String agentLabel(String category) {
         return switch (category) {

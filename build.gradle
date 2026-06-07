@@ -24,8 +24,15 @@ repositories {
 // sun.misc.Unsafe::objectFieldOffset — a terminally deprecated API in Java 25.
 // gRPC 1.73.0 bundles Netty 4.1.119+ which uses VarHandles instead.
 // gRPC maintains binary compatibility within the 1.x series, so forcing this is safe.
+//
+// Force guava to the JRE variant.
+// Transitive dependencies (gRPC, Qdrant client) pull in guava:*-android, which only
+// has UnsafeAtomicHelper in AbstractFuture. The -jre variant also ships
+// VarHandleAtomicHelper, which Java 9+ prefers over Unsafe and silences the
+// "sun.misc.Unsafe::objectFieldOffset will be removed" warning.
 configurations.all {
     resolutionStrategy.force 'io.grpc:grpc-netty-shaded:1.73.0'
+    resolutionStrategy.force 'com.google.guava:guava:33.3.1-jre'
 }
 
 dependencyManagement {
@@ -52,7 +59,7 @@ dependencies {
     implementation 'dev.langchain4j:langchain4j-embeddings-all-minilm-l6-v2'
     implementation 'dev.langchain4j:langchain4j-qdrant'
     implementation 'com.fasterxml.jackson.core:jackson-databind'
-    implementation 'com.lantz:mcpserver:1.4.0'
+    implementation 'com.lantz:mcpserver:1.5.0'
     implementation 'dev.langchain4j:langchain4j-mcp'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'com.github.tomakehurst:wiremock-standalone:3.0.1'

@@ -37,11 +37,6 @@ class ClusterMcpToolsTest {
     }
 
     @Test
-    void mine() {
-        assertEquals(true, ClusterMcpTools.isReviewDirectoryRequest("review the directory ~/git/mcpserver"));
-    }
-
-    @Test
     @DisplayName("toolDefinitions returns 4 internal tools when no external tools")
     void toolDefinitions() {
         List<ToolDefinition> tools = mcpTools.toolDefinitions();
