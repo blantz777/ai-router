@@ -83,11 +83,13 @@ public class GeminiService {
                 log.info("GeminiService SSE dispatch complete: {} chars reply", reply.length());
                 GeminiResponse response = adapter.toResponse(reply);
                 String json = objectMapper.writeValueAsString(response);
+                log.info("GeminiService SSE sending: {}", json.substring(0, Math.min(200, json.length())));
                 emitter.send(SseEmitter.event().data(json));
+                log.info("GeminiService SSE send() OK — completing emitter");
                 emitter.complete();
-            } catch (JsonProcessingException e) {
-                emitter.completeWithError(e);
+                log.info("GeminiService SSE emitter complete() done");
             } catch (Exception e) {
+                log.error("GeminiService SSE async error: {}", e.getMessage(), e);
                 emitter.completeWithError(e);
             }
         });
