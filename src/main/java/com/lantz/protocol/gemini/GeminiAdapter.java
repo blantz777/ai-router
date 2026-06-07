@@ -25,10 +25,26 @@ public class GeminiAdapter {
      * @return a plain-text prompt suitable for passing to {@link com.lantz.protocol.interfaces.DispatchService}
      */
     public String toPrompt(GeminiRequest req) {
+        return toPrompt(req, true);
+    }
+
+    /**
+     * @param includeSystemInstruction when {@code true}, prepends the {@code systemInstruction}
+     *        field (needed for the complexity-scorer on {@code generateContent}); when
+     *        {@code false}, skips it (the Gemini CLI's 30 KB agent prompt on
+     *        {@code streamGenerateContent} must be excluded or FastAgent stalls).
+     */
+    public String toPrompt(GeminiRequest req, boolean includeSystemInstruction) {
         List<String> parts = new ArrayList<>();
 
-        // systemInstruction is ignored — it is the Gemini CLI's own agent system prompt,
-        // not the user's message. FastAgent uses its own LangChain4j system prompt.
+        if (includeSystemInstruction
+                && req.systemInstruction() != null
+                && req.systemInstruction().parts() != null) {
+            req.systemInstruction().parts().stream()
+                .map(GeminiRequest.GeminiContent.Part::text)
+                .filter(t -> t != null && !t.isBlank())
+                .forEach(parts::add);
+        }
 
         // The Gemini protocol is stateless — the CLI sends the full conversation history on
         // every request. LangChain4j manages memory internally, so we only use the last

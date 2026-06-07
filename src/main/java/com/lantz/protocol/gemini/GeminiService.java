@@ -71,7 +71,7 @@ public class GeminiService {
     public SseEmitter generateSse(String model, GeminiRequest body, HttpServletRequest httpReq) {
         // Extract session ID and prompt on the servlet thread before async hand-off
         String sessionId = sessionIds.extractGemini(httpReq);
-        String prompt    = adapter.toPrompt(body);
+        String prompt    = adapter.toPrompt(body, false);  // skip 30KB Gemini agent system prompt
         log.info("GeminiService SSE: model={} sessionId={}", model, sessionId);
 
         log.info("GeminiService SSE prompt: {} chars", prompt.length());
