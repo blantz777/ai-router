@@ -562,8 +562,7 @@ public class ClusterTools {
                 "Review the following code and suggest concrete improvements:\n\n" + code);
 
         progress.accept("⏳ Critics reviewing in parallel…");
-        String criticReport = parallelCriticReview(memoryKey,
-                "Original code:\n\n" + code + "\n\nImproved version:\n\n" + improved);
+        String criticReport = parallelCriticReview(memoryKey, improved);
 
         return """
                 ### Coder — Improvement Suggestions
