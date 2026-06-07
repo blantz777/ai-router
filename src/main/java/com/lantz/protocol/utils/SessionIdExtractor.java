@@ -29,6 +29,9 @@ import java.util.HexFormat;
 @ConditionalOnMissingClass("com.lantz.protocol.SessionIdExtractor")
 public class SessionIdExtractor {
 
+    /** Creates a {@code SessionIdExtractor}. */
+    public SessionIdExtractor() {}
+
     /**
      * Derives a stable session ID for the given request.
      *

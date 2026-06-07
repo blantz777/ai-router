@@ -55,10 +55,19 @@ public class ModelWarmupService {
     @Value("${cluster.image.url}")   private String imageUrl;
     @Value("${cluster.image.model}") private String imageModel;
 
+    /**
+     * Creates a {@code ModelWarmupService}.
+     *
+     * @param backendRegistry the registry used to enumerate Ollama backends at startup
+     */
     public ModelWarmupService(BackendRegistry backendRegistry) {
         this.backendRegistry = backendRegistry;
     }
 
+    /**
+     * Fires after the Spring context starts and pre-loads all configured Ollama models
+     * plus the ONNX embedding model in parallel.
+     */
     @EventListener(ApplicationReadyEvent.class)
     public void warmUp() {
         log.info("ModelWarmup: starting parallel warmup of all cluster nodes");

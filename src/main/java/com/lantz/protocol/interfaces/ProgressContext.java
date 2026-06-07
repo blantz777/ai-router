@@ -58,6 +58,8 @@ public final class ProgressContext {
     /**
      * Returns the progress consumer bound to the current thread, or a no-op if none
      * has been set (e.g. on the MCP HTTP path where no streaming client is present).
+     *
+     * @return the thread-local progress consumer, or a no-op consumer if none is set
      */
     public static Consumer<String> get() {
         Consumer<String> s = SINK.get();

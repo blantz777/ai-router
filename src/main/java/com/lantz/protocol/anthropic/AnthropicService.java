@@ -65,6 +65,16 @@ public class AnthropicService {
             new java.util.concurrent.ConcurrentHashMap<>();
     private static final long TOOL_USE_DEDUP_WINDOW_MS = 30_000;
 
+    /**
+     * Creates an {@code AnthropicService} with all required collaborators injected by Spring.
+     *
+     * @param dispatch           the cluster router
+     * @param protocolUtils      SSE/streaming helpers
+     * @param localConfig        deployment-specific configuration
+     * @param adapter            wire-format translation utility
+     * @param sessionIdExtractor per-client session ID strategy
+     * @param utils              Anthropic-specific prompt parsing helpers
+     */
     public AnthropicService(ClusterService dispatch, ProtocolUtils protocolUtils, LocalConfig localConfig,
                              FormatAdapter adapter,
                              SessionIdExtractor sessionIdExtractor,
@@ -180,6 +190,8 @@ public class AnthropicService {
      * <p>When a subsequent {@code POST /v1/messages} arrives carrying one of these
      * prefixed IDs, {@link #stripClaudePrefix(String)} removes the prefix before routing
      * so the rest of the dispatch pipeline is unaffected.</p>
+     *
+     * @return a {@code 200 OK} response containing the Anthropic-format model list
      */
     public ResponseEntity<ObjectNode> handleListModels() {
         String[][] entries = localConfig.getModelsList();

@@ -150,6 +150,14 @@ public class ClusterTools {
 
     private final ObjectMapper mapper = new ObjectMapper();
 
+    /**
+     * Creates a {@code ClusterTools} with the agents required for the review and generation pipelines.
+     *
+     * @param plannerAgent  used for plan-guided code generation
+     * @param coderAgent    used for code generation
+     * @param critic1Agent  correctness reviewer
+     * @param critic2Agent  design/security reviewer
+     */
     public ClusterTools(PlannerAgent plannerAgent,
                         CoderAgent   coderAgent,
                         Critic1Agent critic1Agent,

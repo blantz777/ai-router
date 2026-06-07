@@ -48,6 +48,16 @@ public class OllamaService {
     private final McpToolProvider    mcpTools;
     private final ObjectMapper       mapper = new ObjectMapper();
 
+    /**
+     * Creates an {@code OllamaService} with all required collaborators.
+     *
+     * @param dispatch           the cluster router
+     * @param adapter            wire-format translation utility
+     * @param sessionIdExtractor per-client session ID strategy
+     * @param localConfig        deployment-specific configuration
+     * @param protocolUtils      shared streaming and MCP tool helpers
+     * @param mcpTools           MCP tool provider for tool detection and dispatch
+     */
     public OllamaService(DispatchService dispatch,
                           FormatAdapter adapter,
                           SessionIdExtractor sessionIdExtractor,
@@ -238,7 +248,10 @@ public class OllamaService {
         };
     }
 
-    /** Returns an empty user object for {@code POST /api/me} (auth endpoint used by interactive mode). */
+    /**
+     * Returns an empty user object for {@code POST /api/me} (auth endpoint used by interactive mode).
+     * @return an empty JSON object
+     */
     public ResponseEntity<ObjectNode> handleMe() {
         return ResponseEntity.ok(mapper.createObjectNode());
     }
@@ -248,6 +261,10 @@ public class OllamaService {
      * the CLI chat mode.  Returns NDJSON (one JSON object per line) when streaming.
      * Each chunk is {@code {"model":"...","created_at":"...","response":"...","done":false}},
      * with a final line where {@code "done": true}.
+     *
+     * @param body the request body containing {@code model}, {@code prompt}, and {@code stream}
+     * @param res  the HTTP response used to set {@code Content-Type} for NDJSON streams
+     * @return a streaming {@code StreamingResponseBody} or a single-shot {@code ResponseEntity}
      */
     public Object handleGenerate(JsonNode body, jakarta.servlet.http.HttpServletResponse res) {
         String  model  = body.path("model").asText("");
@@ -309,7 +326,10 @@ public class OllamaService {
         return ResponseEntity.ok(mapper.createObjectNode().put("version", "0.0.1"));
     }
 
-    /** Returns an empty running-model list for {@code GET /api/ps}. */
+    /**
+     * Returns an empty running-model list for {@code GET /api/ps}.
+     * @return {@code {"models":[]}}
+     */
     public ResponseEntity<ObjectNode> handlePs() {
         ObjectNode root = mapper.createObjectNode();
         root.putArray("models");
@@ -320,6 +340,9 @@ public class OllamaService {
      * Returns minimal model metadata for {@code POST /api/show}.
      * The Ollama CLI calls this for each model during {@code ollama list}
      * to populate size, digest, and details fields.
+     *
+     * @param body the request body containing the model name
+     * @return a minimal model metadata response
      */
     public ResponseEntity<ObjectNode> handleShow(JsonNode body) {
         ObjectNode details = mapper.createObjectNode()

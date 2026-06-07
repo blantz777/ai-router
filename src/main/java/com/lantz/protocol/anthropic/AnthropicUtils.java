@@ -20,6 +20,9 @@ import java.util.regex.Pattern;
 @Component
 public class AnthropicUtils {
 
+    /** Creates an {@code AnthropicUtils}. */
+    public AnthropicUtils() {}
+
     // ── Prompt sanitisation ───────────────────────────────────────────────────
 
     /**
@@ -36,6 +39,9 @@ public class AnthropicUtils {
      *   <li>{@code <local-command-stdout>} / {@code <local-command-stderr>} — removed entirely</li>
      *   <li>{@code <session>} — tags stripped, content kept (same as command-args)</li>
      * </ul>
+     *
+     * @param prompt the raw user prompt (may be {@code null})
+     * @return the sanitised prompt with all meta-injection blocks removed; never {@code null}
      */
     public String stripSystemReminders(String prompt) {
         if (prompt == null) return "";
@@ -63,6 +69,9 @@ public class AnthropicUtils {
      * If the last user message in {@code body} is a {@code tool_result} block,
      * extracts and returns its text content; returns {@code null} for a normal
      * user prompt.
+     *
+     * @param body the parsed Anthropic request body
+     * @return the tool result text, or {@code null} if the last message is not a tool result
      */
     public String extractToolResultText(JsonNode body) {
         JsonNode messages = body.path("messages");

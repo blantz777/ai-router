@@ -88,6 +88,11 @@ public class BackendRegistry {
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
+    /**
+     * Creates a {@code BackendRegistry} from the given configuration, pre-populating the health map.
+     *
+     * @param config the bound {@code @ConfigurationProperties} containing all backend definitions
+     */
     public BackendRegistry(BackendsConfiguration config) {
         this.backends = config.getBackends().stream()
                 .map(BackendProperties::toConfig)
@@ -218,6 +223,8 @@ public class BackendRegistry {
      * suitable for the {@code GET /v1/models} response.
      *
      * <p>Uses a single volatile read so the returned list is consistent.</p>
+     *
+     * @return list of {@code [id, label]} pairs for all known models
      */
     public List<String[]> allModels() {
         Map<String, List<String>> idx = modelIndex;
@@ -236,6 +243,8 @@ public class BackendRegistry {
      * Returns all configured backends of type {@code OLLAMA}, in declaration order.
      * Used by {@link com.lantz.airouter.warmup.ModelWarmupService} to build the
      * warmup task list.
+     *
+     * @return ordered list of Ollama backends
      */
     public List<BackendConfig> ollamaBackends() {
         return backends.stream()
@@ -245,6 +254,8 @@ public class BackendRegistry {
 
     /**
      * Returns an unmodifiable view of all configured backends, in declaration order.
+     *
+     * @return all configured backends
      */
     public List<BackendConfig> allBackends() {
         return backends;

@@ -30,6 +30,11 @@ public class AdminController {
 
     private final BackendRegistry backendRegistry;
 
+    /**
+     * Creates an {@code AdminController} backed by the given registry.
+     *
+     * @param backendRegistry the registry used for refresh and health queries
+     */
     public AdminController(BackendRegistry backendRegistry) {
         this.backendRegistry = backendRegistry;
     }
@@ -45,6 +50,9 @@ public class AdminController {
      * <pre>
      *   curl -X POST http://10.0.1.251:8080/api/admin/refresh
      * </pre>
+     *
+     * @return a JSON summary with {@code refreshed}, {@code timestamp}, {@code durationMs},
+     *         {@code health}, and {@code modelCount} fields
      */
     @PostMapping("/refresh")
     public ResponseEntity<Map<String, Object>> refresh() {
@@ -71,6 +79,8 @@ public class AdminController {
      * <pre>
      *   curl http://10.0.1.251:8080/api/admin/health
      * </pre>
+     *
+     * @return a JSON summary with {@code timestamp}, {@code health}, and {@code modelCount} fields
      */
     @GetMapping("/health")
     public ResponseEntity<Map<String, Object>> health() {

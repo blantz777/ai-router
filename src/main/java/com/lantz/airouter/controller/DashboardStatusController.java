@@ -52,6 +52,11 @@ public class DashboardStatusController {
     private final HttpClient         http;
     private final ExternalMcpRegistry mcpRegistry;
 
+    /**
+     * Creates a {@code DashboardStatusController} with the given MCP registry.
+     *
+     * @param mcpRegistry the registry used to enumerate and probe connected MCP servers
+     */
     public DashboardStatusController(ExternalMcpRegistry mcpRegistry) {
         this.mcpRegistry = mcpRegistry;
         this.http = HttpClient.newBuilder()
@@ -59,6 +64,11 @@ public class DashboardStatusController {
                 .build();
     }
 
+    /**
+     * Probes all cluster nodes and connected MCP servers and returns their health status.
+     *
+     * @return map of node/server name → status string (e.g. {@code "ok"} or an error message)
+     */
     @GetMapping(value = "/api/status", produces = MediaType.APPLICATION_JSON_VALUE)
     public Map<String, String> status() {
         Map<String, CompletableFuture<String>> futures = new LinkedHashMap<>();

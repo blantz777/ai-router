@@ -25,6 +25,8 @@ public interface LocalConfig {
      * <p>Each element is a two-element {@code String[]} of {@code {id, description}}.
      * The {@code id} becomes the OpenAI model identifier; {@code description} is
      * included as a non-standard field for human readability.</p>
+     *
+     * @return array of {@code [id, description]} pairs
      */
     String[][] getModelsList();
 
@@ -34,6 +36,8 @@ public interface LocalConfig {
      *
      * <p>These are merged with the internal cluster tools in {@code McpTools} to
      * form the complete tool catalogue served to MCP clients.</p>
+     *
+     * @return list of all external tool definitions
      */
     List<ToolDefinition> allToolDefinitions();
 
@@ -55,21 +59,37 @@ public interface LocalConfig {
     /**
      * System prompt injected into every direct Ollama streaming call.
      * Keep in sync with the {@code @SystemMessage} on {@code FastAgent}.
+     *
+     * @return the system prompt string
      */
     String getSystemMessage();
 
-    /** Base URL of the default (fast) Ollama node, e.g. {@code "http://10.0.1.251:11434"}. */
+    /**
+     * Base URL of the default (fast) Ollama node, e.g. {@code "http://10.0.1.251:11434"}.
+     *
+     * @return the base URL string
+     */
     String getDefaultModelUrl();
 
-    /** Model name of the default (fast) Ollama model, e.g. {@code "qwen2.5:7b"}. */
+    /**
+     * Model name of the default (fast) Ollama model, e.g. {@code "qwen2.5:7b"}.
+     *
+     * @return the model name string
+     */
     String getDefaultModelName();
 
-    /** Request timeout for the default model, e.g. {@code "180s"}. */
+    /**
+     * Request timeout for the default model, e.g. {@code "180s"}.
+     *
+     * @return the timeout string
+     */
     String getDefaultModelTimeout();
 
     /**
      * Returns {@link #getDefaultModelTimeout()} converted to milliseconds,
      * for use as an SSE emitter timeout.  Falls back to 180 000 ms on parse failure.
+     *
+     * @return timeout in milliseconds
      */
     default long getDefaultModelTimeoutMs() {
         String t = getDefaultModelTimeout();

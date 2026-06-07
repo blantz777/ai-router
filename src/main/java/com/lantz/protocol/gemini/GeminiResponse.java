@@ -13,18 +13,46 @@ import java.util.List;
  * the client treats every SSE event as partial and retries indefinitely.</p>
  *
  * <p>Use the factory method {@link #of(String)} to build a response from a plain text string.</p>
+ *
+ * @param candidates    list of response candidates (always one in this router's output)
+ * @param usageMetadata token-count summary required by the Gemini CLI SDK
  */
 public record GeminiResponse(
         List<Candidate> candidates,
         @JsonProperty("usageMetadata") UsageMetadata usageMetadata
 ) {
 
+    /**
+     * A single response candidate.
+     *
+     * @param content      the generated content
+     * @param finishReason the reason generation stopped (e.g. {@code "STOP"})
+     * @param index        zero-based candidate index
+     */
     public record Candidate(Content content, String finishReason, int index) {
+        /**
+         * The content of a candidate response.
+         *
+         * @param role  the model role (always {@code "model"})
+         * @param parts the text parts of the response
+         */
         public record Content(String role, List<Part> parts) {
+            /**
+             * A text fragment within a {@link Content}.
+             *
+             * @param text the text content
+             */
             public record Part(String text) {}
         }
     }
 
+    /**
+     * Token usage summary for the Gemini CLI SDK.
+     *
+     * @param promptTokenCount     approximate number of tokens in the prompt
+     * @param candidatesTokenCount approximate number of tokens in the response
+     * @param totalTokenCount      sum of prompt and candidates token counts
+     */
     public record UsageMetadata(
             @JsonProperty("promptTokenCount")     int promptTokenCount,
             @JsonProperty("candidatesTokenCount") int candidatesTokenCount,

@@ -41,6 +41,12 @@ public class ImageController {
 
     private final long evictionMinutes;
 
+    /**
+     * Creates an {@code ImageController} and schedules the eviction background task.
+     *
+     * @param evictionMinutes number of minutes after which generated images are deleted
+     *                        (default: 60, configurable via {@code image.eviction-minutes})
+     */
     public ImageController(
             @Value("${image.eviction-minutes:60}") long evictionMinutes) {
         this.evictionMinutes = evictionMinutes;
@@ -53,6 +59,13 @@ public class ImageController {
         scheduler.scheduleAtFixedRate(this::evictOldImages, 10, 10, TimeUnit.MINUTES);
     }
 
+    /**
+     * Serves a generated image by filename.
+     *
+     * @param filename the image filename (path traversal attempts are rejected with 400)
+     * @return the PNG image bytes, or a 404/400 response if the file is missing or invalid
+     * @throws IOException if reading the image file fails
+     */
     @GetMapping("/images/{filename}")
     public ResponseEntity<byte[]> serveImage(@PathVariable String filename) throws IOException {
         // Basic path traversal guard — reject anything with separators or parent refs

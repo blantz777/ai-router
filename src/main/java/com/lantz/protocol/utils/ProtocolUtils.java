@@ -38,6 +38,11 @@ public class ProtocolUtils {
     private final LocalConfig  localConfig;
     private final ObjectMapper mapper = new ObjectMapper();
 
+    /**
+     * Creates a {@code ProtocolUtils} bound to the given deployment configuration.
+     *
+     * @param localConfig deployment-specific configuration used for model URL, name, and timeout
+     */
     public ProtocolUtils(LocalConfig localConfig) {
         this.localConfig = localConfig;
     }
@@ -47,12 +52,23 @@ public class ProtocolUtils {
     /** Token-stream callback passed to {@link #ollamaStream}. */
     @FunctionalInterface
     public interface ChunkHandler {
+        /**
+         * Receives one token chunk from the stream.
+         * @param text the token text (may be empty on the final done=true call)
+         * @param done {@code true} on the final chunk
+         * @throws IOException if writing to the response stream fails
+         */
         void handle(String text, boolean done) throws IOException;
     }
 
     /**
      * Opens a streaming {@code /api/chat} call to Ollama, invokes {@code handler}
      * for each token, and returns the total token count.
+     *
+     * @param prompt  the user prompt to send
+     * @param handler callback invoked for each token and the final done marker
+     * @return the number of non-empty token chunks received
+     * @throws Exception if the HTTP call fails or the stream cannot be read
      */
     public int ollamaStream(String prompt, ChunkHandler handler) throws Exception {
         String url     = localConfig.getDefaultModelUrl();
@@ -112,6 +128,12 @@ public class ProtocolUtils {
     /**
      * Builds the tool input JSON for the given tool name by extracting the relevant
      * content from the natural-language prompt.
+     *
+     * @param om       the Jackson mapper used to build the result node
+     * @param provider the MCP tool provider used to look up parameter names for unknown tools
+     * @param toolName the MCP tool name (e.g. {@code "generate_image"})
+     * @param prompt   the user prompt from which argument values are extracted
+     * @return a JSON object containing the tool arguments keyed by parameter name
      */
     public ObjectNode buildToolArguments(ObjectMapper om, McpToolProvider provider,
                                          String toolName, String prompt) {
@@ -135,7 +157,11 @@ public class ProtocolUtils {
         return args;
     }
 
-    /** Extracts plain text from an MCP tool result content array. */
+    /**
+     * Extracts plain text from an MCP tool result content array.
+     * @param result the {@code content} array from the MCP tool result
+     * @return concatenated text content from all {@code type:"text"} items
+     */
     public String extractTextFromToolResult(ArrayNode result) {
         StringBuilder sb = new StringBuilder();
         for (JsonNode item : result)

@@ -19,8 +19,12 @@ package com.lantz.airouter.registry;
  * </ul>
  */
 public enum BackendType {
+    /** Ollama server; discovery via {@code GET /api/tags}; routed through LangChain4j agents. */
     OLLAMA,
+    /** OpenAI-compatible API (Groq, DeepSeek, vLLM…); discovery via {@code GET /v1/models}. */
     OPENAI,
+    /** Anthropic API; discovery via {@code GET /v1/models}; forwarded with {@code x-api-key}. */
     ANTHROPIC,
+    /** Google Gemini API; discovery via {@code GET /v1beta/models}; Gemini wire format. */
     GEMINI
 }

@@ -22,10 +22,21 @@ public class OpenAiController {
 
     private final OpenAiService service;
 
+    /**
+     * Creates an {@code OpenAiController} backed by the given service.
+     *
+     * @param service the service that handles all OpenAI protocol logic
+     */
     public OpenAiController(OpenAiService service) {
         this.service = service;
     }
 
+    /**
+     * Handles {@code POST /v1/chat/completions}.
+     * @param body the request body
+     * @param req  the HTTP request
+     * @return streaming SSE or single-shot JSON response
+     */
     @PostMapping(value = "/v1/chat/completions", consumes = MediaType.APPLICATION_JSON_VALUE)
     public Object chatCompletions(@RequestBody JsonNode body, HttpServletRequest req) {
         return service.handleChatCompletions(body, req);

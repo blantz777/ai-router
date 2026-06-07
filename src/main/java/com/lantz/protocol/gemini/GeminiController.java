@@ -23,6 +23,11 @@ public class GeminiController {
 
     private final GeminiService geminiService;
 
+    /**
+     * Creates a {@code GeminiController} backed by the given service.
+     *
+     * @param geminiService the service that handles all Gemini protocol logic
+     */
     public GeminiController(GeminiService geminiService) {
         this.geminiService = geminiService;
     }
@@ -50,6 +55,12 @@ public class GeminiController {
      * {@link HttpServletResponse} output stream. Using the raw response avoids any
      * async-emitter buffering or header-commit ordering issues that can cause the
      * Gemini CLI SDK to treat a valid response as a failure and retry.</p>
+     *
+     * @param model    the Gemini model name from the path
+     * @param body     the parsed Gemini request body
+     * @param httpReq  the incoming HTTP request
+     * @param httpResp the response used for direct SSE output
+     * @throws Exception if writing to the response stream fails
      */
     @PostMapping(value = "/v1beta/models/{model}:streamGenerateContent",
                  produces = "text/event-stream")

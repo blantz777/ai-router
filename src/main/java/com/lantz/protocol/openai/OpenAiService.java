@@ -42,6 +42,15 @@ public class OpenAiService {
     private final LocalConfig          localConfig;
     private final ObjectMapper       mapper = new ObjectMapper();
 
+    /**
+     * Creates an {@code OpenAiService} with all required collaborators.
+     *
+     * @param dispatch           the cluster router
+     * @param protocolUtils      shared streaming and MCP tool helpers
+     * @param localConfig        deployment-specific configuration
+     * @param adapter            wire-format translation utility
+     * @param sessionIdExtractor per-client session ID strategy
+     */
     public OpenAiService(ClusterService dispatch, ProtocolUtils protocolUtils, LocalConfig localConfig,
                           FormatAdapter adapter,
                           SessionIdExtractor sessionIdExtractor) {

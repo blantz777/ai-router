@@ -60,6 +60,9 @@ public interface FastAgent {
      * instruction is baked in. The parameter uses @V (not @UserMessage) to
      * bind the prompt into the {{prompt}} placeholder without conflicting with
      * the method-level annotation.
+     *
+     * @param prompt the user prompt to classify
+     * @return one of {@code code}, {@code plan}, {@code review}, {@code rag}, or {@code fast}
      */
     @UserMessage("""
             Classify the following prompt into exactly one category. Reply with only the category word.

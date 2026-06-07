@@ -50,6 +50,9 @@ import java.util.List;
 @Configuration
 public class ClusterConfig implements LocalConfig {
 
+    /** Creates a {@code ClusterConfig}; all fields are injected by Spring. */
+    public ClusterConfig() {}
+
     private static final Logger log = LoggerFactory.getLogger(ClusterConfig.class);
 
     @Autowired private BackendsConfiguration backendsConfig;
@@ -166,6 +169,8 @@ public class ClusterConfig implements LocalConfig {
     /**
      * Logs every inbound HTTP request at INFO level: method, URI, first 4 KB of body.
      * Set {@code logging.requests.enabled=false} in application.properties to silence.
+     *
+     * @return the configured {@link RequestLoggingFilter} bean
      */
     @Bean
     public RequestLoggingFilter requestLoggingFilter() {
@@ -177,6 +182,8 @@ public class ClusterConfig implements LocalConfig {
     /**
      * Planner: derived from the backend with {@code role=plan}.
      * Mac Pro (10.0.1.250:11434) — default model: llama3.2
+     *
+     * @return the planner {@link OllamaChatModel} bean
      */
     @Bean
     public OllamaChatModel plannerModel() {
@@ -194,6 +201,8 @@ public class ClusterConfig implements LocalConfig {
     /**
      * Coder: derived from the backend with {@code role=code}.
      * 2018 Mac Mini (10.0.1.248:11434) — default model: qwen2.5-coder:32b
+     *
+     * @return the coder {@link OllamaChatModel} bean
      */
     @Bean
     public OllamaChatModel coderModel() {
@@ -212,6 +221,8 @@ public class ClusterConfig implements LocalConfig {
     /**
      * Critic 1: derived from the first backend with {@code role=review}.
      * Intel Mini #1 (10.0.1.252:11434) — default model: mistral:7b
+     *
+     * @return the critic-1 {@link OllamaChatModel} bean
      */
     @Bean
     public OllamaChatModel critic1Model() {
@@ -230,6 +241,8 @@ public class ClusterConfig implements LocalConfig {
     /**
      * Critic 2: derived from the second backend with {@code role=review}.
      * Intel Mini #2 (10.0.1.253:11434) — default model: deepseek-coder:6.7b
+     *
+     * @return the critic-2 {@link OllamaChatModel} bean
      */
     @Bean
     public OllamaChatModel critic2Model() {
@@ -254,7 +267,9 @@ public class ClusterConfig implements LocalConfig {
      * Fast / RAG: derived from the backend with {@code role=fast}.
      * M4 Mini native Ollama (10.0.1.251:11434) — default model: qwen2.5:7b
      *
-     * numCtx=8192 gives room for the system prompt + RAG chunks + user turn + response.
+     * <p>numCtx=8192 gives room for the system prompt + RAG chunks + user turn + response.</p>
+     *
+     * @return the fast {@link OllamaChatModel} bean (shared by FastAgent and RagAgent)
      */
     @Bean
     public OllamaChatModel fastModel() {
@@ -275,6 +290,8 @@ public class ClusterConfig implements LocalConfig {
     /**
      * Single shared Qdrant gRPC client.
      * checkCompatibility=false suppresses the startup WARN when Qdrant is not yet running.
+     *
+     * @return the shared {@link QdrantClient} bean
      */
     @Bean
     public QdrantClient qdrantClient() {
@@ -286,19 +303,34 @@ public class ClusterConfig implements LocalConfig {
         return new QdrantClient(builder.build());
     }
 
-    /** Planner retriever — minScore=0.72, maxResults=5. */
+    /**
+     * Planner retriever — minScore=0.72, maxResults=5.
+     *
+     * @param qdrantClient the shared Qdrant client
+     * @return the planner {@link ContentRetriever} bean
+     */
     @Bean
     public ContentRetriever plannerRetriever(QdrantClient qdrantClient) {
         return buildRetriever(qdrantClient, plannerMaxResults, plannerMinScore);
     }
 
-    /** Coder retriever — minScore=0.75, maxResults=5. */
+    /**
+     * Coder retriever — minScore=0.75, maxResults=5.
+     *
+     * @param qdrantClient the shared Qdrant client
+     * @return the coder {@link ContentRetriever} bean
+     */
     @Bean
     public ContentRetriever coderRetriever(QdrantClient qdrantClient) {
         return buildRetriever(qdrantClient, coderMaxResults, coderMinScore);
     }
 
-    /** RAG retriever — minScore=0.65, maxResults=8. */
+    /**
+     * RAG retriever — minScore=0.65, maxResults=8.
+     *
+     * @param qdrantClient the shared Qdrant client
+     * @return the RAG {@link ContentRetriever} bean
+     */
     @Bean
     public ContentRetriever ragRetriever(QdrantClient qdrantClient) {
         return buildRetriever(qdrantClient, ragMaxResults, ragMinScore);

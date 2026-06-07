@@ -22,6 +22,14 @@ public class GeminiService {
     private final SessionIdExtractor sessionIds;
     private final ObjectMapper       objectMapper;
 
+    /**
+     * Creates a {@code GeminiService} with all required collaborators injected by Spring.
+     *
+     * @param dispatch     the cluster router
+     * @param adapter      Gemini wire-format translation utility
+     * @param sessionIds   per-client session ID strategy
+     * @param objectMapper shared Jackson mapper
+     */
     public GeminiService(DispatchService dispatch,
                          GeminiAdapter adapter,
                          SessionIdExtractor sessionIds,
@@ -36,6 +44,11 @@ public class GeminiService {
      * Synchronous generation — used by the Gemini CLI's internal complexity scorer.
      * Routes to a scorer-specific session to prevent scorer exchanges from polluting
      * the user's conversation memory.
+     *
+     * @param model   Gemini model name from the path
+     * @param body    the parsed Gemini request body
+     * @param httpReq the incoming HTTP request (used for session ID extraction)
+     * @return the agent's reply wrapped in a {@link GeminiResponse}
      */
     public GeminiResponse generate(String model, GeminiRequest body, HttpServletRequest httpReq) {
         String sessionId = sessionIds.extractGemini(httpReq) + ":scorer";
@@ -49,6 +62,12 @@ public class GeminiService {
      * Streaming variant — checks MCP tool predicates first (same as Ollama/Anthropic paths),
      * then falls back to FastAgent. Writes directly to {@link HttpServletResponse} to avoid
      * any async emitter buffering issues that cause the Gemini CLI SDK to reject the response.
+     *
+     * @param model    the Gemini model name from the path
+     * @param body     the parsed Gemini request body
+     * @param httpReq  the incoming HTTP request (used for session ID extraction)
+     * @param httpResp the response used for direct SSE output
+     * @throws Exception if writing to the response stream fails
      */
     public void generateSse(String model, GeminiRequest body,
                              HttpServletRequest httpReq, HttpServletResponse httpResp) throws Exception {

@@ -12,6 +12,9 @@ import java.util.stream.Collectors;
 @Component
 public class GeminiAdapter {
 
+    /** Creates a {@code GeminiAdapter}. */
+    public GeminiAdapter() {}
+
     // Strips <session_context>...</session_context> blocks injected by the Gemini CLI.
     // These contain workspace metadata (file trees, OS info) that bloat the prompt.
     private static final Pattern SESSION_CONTEXT =
@@ -29,10 +32,14 @@ public class GeminiAdapter {
     }
 
     /**
+     * Flattens the request into a plain-text prompt, optionally including the system instruction.
+     *
+     * @param req                      the parsed Gemini request
      * @param includeSystemInstruction when {@code true}, prepends the {@code systemInstruction}
      *        field (needed for the complexity-scorer on {@code generateContent}); when
      *        {@code false}, skips it (the Gemini CLI's 30 KB agent prompt on
-     *        {@code streamGenerateContent} must be excluded or FastAgent stalls).
+     *        {@code streamGenerateContent} must be excluded or FastAgent stalls)
+     * @return a plain-text prompt suitable for passing to the dispatch service
      */
     public String toPrompt(GeminiRequest req, boolean includeSystemInstruction) {
         List<String> parts = new ArrayList<>();

@@ -18,15 +18,16 @@ import java.util.Map;
 /**
  * Forwards a prompt to a non-Ollama backend and returns the response text.
  *
- * <p>Handles {@link BackendType#OPENAI} and {@link BackendType#ANTHROPIC} backends.
- * Both use synchronous (non-streaming) HTTP calls; the full response is buffered
- * before returning.  Streaming passthrough is a future enhancement.</p>
+ * <p>Handles {@link BackendType#OPENAI}, {@link BackendType#ANTHROPIC}, and
+ * {@link BackendType#OLLAMA} backends using synchronous (non-streaming) HTTP calls;
+ * the full response is buffered before returning.  Streaming passthrough is a future
+ * enhancement.</p>
  *
- * <p>{@link BackendType#GEMINI} forwarding is not yet implemented — requests to
- * Gemini backends fall back to FastAgent with a warning.</p>
+ * <p>{@link BackendType#GEMINI} forwarding is not yet implemented.</p>
  *
  * <p>Called by {@code ClusterService.dispatchToBackend()} when the resolved backend
- * is not of type {@code OLLAMA}.</p>
+ * model is not the backend's primary model (i.e. direct forwarding is required
+ * rather than routing through a LangChain4j specialist agent).</p>
  */
 @Service
 public class ProxyService {
@@ -36,6 +37,7 @@ public class ProxyService {
     private final HttpClient   http;
     private final ObjectMapper mapper = new ObjectMapper();
 
+    /** Creates a {@code ProxyService} and initialises the shared HTTP client. */
     public ProxyService() {
         this.http = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
@@ -66,8 +68,7 @@ public class ProxyService {
             case GEMINI    -> throw new UnsupportedOperationException(
                     "Gemini backend proxy is not yet implemented; use type=openai with Google's " +
                     "OpenAI-compatible shim at generativelanguage.googleapis.com/v1beta/openai/");
-            case OLLAMA    -> throw new IllegalArgumentException(
-                    "ProxyService is not used for Ollama backends; route via LangChain4j agents instead");
+            case OLLAMA    -> forwardOllama(prompt, backend, modelName);
         };
 
         log.info("ProxyService: backend='{}' responded in {}ms", backend.id(), System.currentTimeMillis() - t);
@@ -144,6 +145,40 @@ public class ProxyService {
             throw e;
         } catch (Exception e) {
             throw new RuntimeException("Anthropic proxy to '" + backend.id() + "' failed: " + e.getMessage(), e);
+        }
+    }
+
+    // ── Ollama ────────────────────────────────────────────────────────────────
+
+    private String forwardOllama(String prompt, BackendConfig backend, String modelName) {
+        try {
+            String body = mapper.writeValueAsString(Map.of(
+                    "model",    modelName,
+                    "messages", List.of(Map.of("role", "user", "content", prompt)),
+                    "stream",   false
+            ));
+
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(backend.url() + "/api/chat"))
+                    .header("Content-Type", "application/json")
+                    .timeout(parseDuration(backend.timeout()))
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+
+            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200) {
+                throw new RuntimeException("HTTP " + resp.statusCode() + ": " +
+                        resp.body().substring(0, Math.min(300, resp.body().length())));
+            }
+
+            return mapper.readTree(resp.body())
+                    .path("message").path("content")
+                    .asText();
+
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException("Ollama proxy to '" + backend.id() + "' failed: " + e.getMessage(), e);
         }
     }
 

@@ -22,11 +22,22 @@ import java.util.Optional;
 @ConfigurationProperties
 public class BackendsConfiguration {
 
+    /** Creates a {@code BackendsConfiguration} with an empty backend list. */
+    public BackendsConfiguration() {}
+
     private List<BackendProperties> backends = new ArrayList<>();
 
     // ── Getter / setter for @ConfigurationProperties binding ─────────────────
 
+    /**
+     * Returns the mutable list of configured backends.
+     * @return the backend list
+     */
     public List<BackendProperties> getBackends() { return backends; }
+    /**
+     * Sets the backend list (called by Spring's {@code @ConfigurationProperties} binder).
+     * @param backends the new backend list
+     */
     public void setBackends(List<BackendProperties> backends) { this.backends = backends; }
 
     // ── Convenience finders ───────────────────────────────────────────────────
@@ -35,6 +46,7 @@ public class BackendsConfiguration {
      * Returns the first backend with the given {@code id}, if present.
      *
      * @param id backend identifier (e.g. {@code "macpro"}, {@code "groq"})
+     * @return the matching backend, or empty if none found
      */
     public Optional<BackendProperties> findById(String id) {
         return backends.stream()
@@ -48,6 +60,7 @@ public class BackendsConfiguration {
      *
      * @param role one of {@code "plan"}, {@code "code"}, {@code "review"},
      *             {@code "rag"}, {@code "fast"}
+     * @return the first backend with that role, or empty if none found
      */
     public Optional<BackendProperties> findByRole(String role) {
         return backends.stream()
@@ -60,6 +73,7 @@ public class BackendsConfiguration {
      * in declaration order.
      *
      * @param type backend type string (e.g. {@code "ollama"})
+     * @return all matching backends, in declaration order
      */
     public List<BackendProperties> findByType(String type) {
         return backends.stream()

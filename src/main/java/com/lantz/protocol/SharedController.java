@@ -33,6 +33,9 @@ import org.springframework.web.bind.annotation.RestController;
         "${wire.enable.anthropic.controller:false} || ${wire.enable.openai.controller:false}")
 public class SharedController {
 
+    /** Creates a {@code SharedController}; service dependencies are injected by Spring. */
+    public SharedController() {}
+
     /** Present when {@code wire.enable.anthropic.controller=true}. */
     @Autowired(required = false)
     private AnthropicService anthropicService;
@@ -52,6 +55,9 @@ public class SharedController {
      * </ul>
      *
      * <p>Falls back to whichever service is available when the other is disabled.</p>
+     *
+     * @param req the incoming HTTP request (inspected for {@code x-api-key} header)
+     * @return a {@code 200 OK} response containing the model catalogue in the appropriate format
      */
     @GetMapping(value = "/v1/models", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<?> listModels(HttpServletRequest req) {

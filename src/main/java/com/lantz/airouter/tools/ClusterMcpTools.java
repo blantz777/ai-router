@@ -197,6 +197,13 @@ public class ClusterMcpTools implements McpToolProvider {
     // Passed as method references to ToolDefinition.of() above.
     // Routing/detection concern — kept here rather than in ClusterTools.
 
+    /**
+     * Returns {@code true} if the prompt appears to be an image-generation request
+     * (requires both an action verb and an image-type noun).
+     *
+     * @param prompt the user prompt to test
+     * @return {@code true} if this looks like an image request
+     */
     public static boolean isImageRequest(String prompt) {
         if (prompt == null || prompt.isBlank()) return false;
         String lower = prompt.toLowerCase();
@@ -212,6 +219,12 @@ public class ClusterMcpTools implements McpToolProvider {
         return hasVerb && hasNoun;
     }
 
+    /**
+     * Returns {@code true} if the prompt contains a code block and a review-intent keyword.
+     *
+     * @param prompt the user prompt to test
+     * @return {@code true} if this looks like a deep code review request
+     */
     public static boolean isCodeReviewRequest(String prompt) {
         if (prompt == null || prompt.isBlank()) return false;
         String lower = prompt.toLowerCase();
@@ -221,6 +234,12 @@ public class ClusterMcpTools implements McpToolProvider {
         return hasReviewIntent && hasCode;
     }
 
+    /**
+     * Returns {@code true} if the prompt requests planner-guided code generation.
+     *
+     * @param prompt the user prompt to test
+     * @return {@code true} if this looks like a generate-with-plan request
+     */
     public static boolean isGenerateWithPlanRequest(String prompt) {
         if (prompt == null || prompt.isBlank()) return false;
         String lower = prompt.toLowerCase();
@@ -231,6 +250,13 @@ public class ClusterMcpTools implements McpToolProvider {
                 || lower.contains("create with a plan");
     }
 
+    /**
+     * Returns {@code true} if the prompt requests a directory-wide code review
+     * (requires an audit/review verb and a filesystem path).
+     *
+     * @param prompt the user prompt to test
+     * @return {@code true} if this looks like a review-directory request
+     */
     public static boolean isReviewDirectoryRequest(String prompt) {
         if (prompt == null || prompt.isBlank()) return false;
         String lower = prompt.toLowerCase();

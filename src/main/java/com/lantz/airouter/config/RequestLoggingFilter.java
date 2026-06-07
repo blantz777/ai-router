@@ -27,6 +27,11 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
 
     private final boolean enabled;
 
+    /**
+     * Creates a {@code RequestLoggingFilter}.
+     *
+     * @param enabled {@code true} to log requests; {@code false} to pass through silently
+     */
     public RequestLoggingFilter(boolean enabled) {
         this.enabled = enabled;
     }

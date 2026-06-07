@@ -76,6 +76,22 @@ public class ClusterService implements DispatchService {
     private final BackendRegistry backendRegistry;
     private final ProxyService    proxyService;
 
+    /**
+     * Creates a {@code ClusterService} with all required agents and services injected by Spring.
+     *
+     * @param plannerAgent    planner LangChain4j agent
+     * @param coderAgent      coder LangChain4j agent
+     * @param critic1Agent    first critic agent (correctness)
+     * @param critic2Agent    second critic agent (design/security)
+     * @param ragAgent        retrieval-augmented generation agent
+     * @param fastAgent       general-purpose fast agent
+     * @param mcpTools        MCP tool provider
+     * @param localConfig     deployment-specific configuration
+     * @param protocolUtils   SSE/streaming helpers
+     * @param objectMapper    shared Jackson mapper
+     * @param backendRegistry backend health and model index
+     * @param proxyService    forward-proxy for non-Ollama backends
+     */
     public ClusterService(PlannerAgent plannerAgent, CoderAgent coderAgent,
                           Critic1Agent critic1Agent, Critic2Agent critic2Agent,
                           RagAgent ragAgent, FastAgent fastAgent,
@@ -183,6 +199,11 @@ public class ClusterService implements DispatchService {
      * {@code "review"} → parallel {@link Critic1Agent} + {@link Critic2Agent},
      * {@code "rag"} → {@link RagAgent},
      * any other value → {@link FastAgent}.</p>
+     *
+     * @param category routing category string
+     * @param sid      session ID for agent memory
+     * @param prompt   the user prompt
+     * @return the agent's response text
      */
     public String routeByCategory(String category, String sid, String prompt) {
         log.info("Dispatch: category='{}' → {} session={}", category, agentLabel(category), sid);
@@ -202,13 +223,25 @@ public class ClusterService implements DispatchService {
     /**
      * Routes a request to an Ollama backend via its agent role, or to a cloud
      * backend via {@link ProxyService}.
+     *
+     * <p>For Ollama backends, the LangChain4j agent is only used when the client
+     * requested the backend's primary model (i.e. the model the agent is wired to).
+     * Any other model on that backend is forwarded directly via HTTP so that secondary
+     * models (e.g. an image model that lives on the same machine) are not incorrectly
+     * routed through an unrelated specialist agent.</p>
      */
     private String dispatchToBackend(BackendConfig backend, String prompt,
                                      String sid, String modelHint) {
-        return switch (backend.type()) {
-            case OLLAMA                   -> routeByCategory(backend.role(), sid, prompt);
-            case OPENAI, ANTHROPIC, GEMINI -> proxyService.forward(prompt, backend, modelHint, sid);
-        };
+        if (backend.type() != com.lantz.airouter.registry.BackendType.OLLAMA) {
+            return proxyService.forward(prompt, backend, modelHint, sid);
+        }
+        // Only engage the LangChain4j agent when the requested model IS the one the agent is wired to.
+        // For any other model on this backend, forward directly to Ollama.
+        boolean isPrimaryModel = modelHint != null && modelHint.equals(backend.defaultModel());
+        if (isPrimaryModel) {
+            return routeByCategory(backend.role(), sid, prompt);
+        }
+        return proxyService.forward(prompt, backend, modelHint, sid);
     }
 
     /**
@@ -216,6 +249,10 @@ public class ClusterService implements DispatchService {
      * concurrently and merges their reports into a single Markdown string.
      *
      * <p>Total latency is bounded by the slower critic, not their sum.</p>
+     *
+     * @param sessionId the session ID used for agent memory
+     * @param code      the code to review
+     * @return a Markdown string with both critics' reports separated by a horizontal rule
      */
     public String parallelCriticReview(String sessionId, String code) {
         CompletableFuture<String> c1 = CompletableFuture.supplyAsync(
@@ -259,19 +296,42 @@ public class ClusterService implements DispatchService {
         return (role != null && !role.equals("fast")) ? role : null;
     }
 
-    /** Returns the short role-alias map (static constant, read-only). */
+    /**
+     * Returns the short role-alias map (static constant, read-only).
+     *
+     * @return map of model-name alias → routing role
+     */
     public Map<String, String> getShortAliases()     { return SHORT_ALIASES; }
 
-    /** Returns the {@link BackendRegistry} for inspection or admin use. */
+    /**
+     * Returns the {@link BackendRegistry} for inspection or admin use.
+     *
+     * @return the backend registry
+     */
     public BackendRegistry getBackendRegistry()      { return backendRegistry; }
 
-    /** @see McpToolProvider#findMcpTool(String) */
+    /**
+     * Delegates to {@link McpToolProvider#findMcpTool(String)}.
+     *
+     * @param prompt the user prompt to match against tool predicates
+     * @return the matching tool name, or {@code null} if no tool matches
+     * @see McpToolProvider#findMcpTool(String)
+     */
     public String findMcpTool(String prompt)         { return mcpTools.findMcpTool(prompt); }
 
-    /** @see McpToolProvider#mcpServerName() */
+    /**
+     * Delegates to {@link McpToolProvider#mcpServerName()}.
+     *
+     * @return the MCP server name advertised in the {@code initialize} handshake
+     * @see McpToolProvider#mcpServerName()
+     */
     public String getMcpServerName()                 { return mcpTools.mcpServerName(); }
 
-    /** Returns the {@link McpToolProvider} backing the MCP tool catalogue. */
+    /**
+     * Returns the {@link McpToolProvider} backing the MCP tool catalogue.
+     *
+     * @return the MCP tool provider
+     */
     public McpToolProvider getMcpTools()             { return mcpTools; }
 
     // ── Private helpers ───────────────────────────────────────────────────────
