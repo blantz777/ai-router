@@ -516,12 +516,15 @@ public class ClusterTools {
     }
     report.append("\n");
 
+    Consumer<String> progress = ProgressContext.get();
     for (int i = 0; i < chunks.size(); i++) {
       ReviewChunk chunk = chunks.get(i);
       log.info(
           "ClusterTools.reviewDirectory: chunk {}/{} — {}", i + 1, chunks.size(), chunk.heading());
+      progress.accept(
+          "⏳ Reviewing chunk " + (i + 1) + " of " + chunks.size() + ": " + chunk.heading() + "…");
       String chunkMemoryKey = baseMemoryKey + ":chunk:" + (i + 1);
-      String review = runAnalysisPipeline(chunk.code(), chunkMemoryKey, chunk.heading());
+      String review = runReviewPipeline(chunk.code(), chunkMemoryKey);
       report.append("---\n\n");
       report.append("## ").append(chunk.heading()).append("\n\n");
       report.append(review).append("\n\n");
@@ -573,6 +576,9 @@ public class ClusterTools {
               ? "`" + file.getFileName() + "` — part " + (i + 1) + " of " + chunks.size()
               : "`" + file.getFileName() + "`";
       log.info("ClusterTools.reviewFile: chunk {}/{} — {}", i + 1, chunks.size(), path);
+      if (chunks.size() > 1) {
+        progress.accept("⏳ Reviewing part " + (i + 1) + " of " + chunks.size() + "…");
+      }
       String review = runReviewPipeline(chunks.get(i), baseMemoryKey + ":chunk:" + (i + 1));
       report.append("---\n\n## ").append(heading).append("\n\n").append(review).append("\n\n");
     }
