@@ -1,13 +1,14 @@
 package com.lantz.airouter.registry;
 
 /**
- * Mutable POJO that Spring's {@code @ConfigurationProperties} binds a single
- * {@code backends[N].*} block into.
+ * Mutable POJO that Spring's {@code @ConfigurationProperties} binds a single {@code backends[N].*}
+ * block into.
  *
- * <p>After binding, call {@link #toConfig()} to get an immutable {@link BackendConfig}
- * for use at runtime.</p>
+ * <p>After binding, call {@link #toConfig()} to get an immutable {@link BackendConfig} for use at
+ * runtime.
  *
  * <p>Property block example (in {@code application.properties}):
+ *
  * <pre>
  * backends[0].id=macpro
  * backends[0].url=http://10.0.1.250:11434
@@ -20,127 +21,194 @@ package com.lantz.airouter.registry;
  */
 public class BackendProperties {
 
-    /** Creates a {@code BackendProperties} with default values. */
-    public BackendProperties() {}
+  /** Creates a {@code BackendProperties} with default values. */
+  public BackendProperties() {}
 
-    private String id;
-    private String url;
-    private String type          = "ollama";
-    private String role          = "fast";
-    private String apiKey        = "";
-    private String label;
-    private String defaultModel  = "";
-    private String timeout       = "120s";
+  private String id;
+  private String url;
+  private String type = "ollama";
+  private String role = "fast";
+  private String apiKey = "";
+  private String label;
+  private String defaultModel = "";
+  private String timeout = "120s";
 
-    // ── Getters ──────────────────────────────────────────────────────────────
+  // ── Getters ──────────────────────────────────────────────────────────────
 
-    /**
-     * Returns the unique backend identifier.
-     * @return the backend ID
-     */
-    public String getId()           { return id; }
-    /**
-     * Returns the base URL of the backend.
-     * @return the base URL
-     */
-    public String getUrl()          { return url; }
-    /**
-     * Returns the protocol type string (e.g. {@code "ollama"}).
-     * @return the type string
-     */
-    public String getType()         { return type; }
-    /**
-     * Returns the routing role (e.g. {@code "plan"}, {@code "fast"}).
-     * @return the role string
-     */
-    public String getRole()         { return role; }
-    /**
-     * Returns the API key, or blank for local backends.
-     * @return the API key
-     */
-    public String getApiKey()       { return apiKey; }
-    /**
-     * Returns the display label; falls back to {@link #getId()} when not set.
-     * @return the label
-     */
-    public String getLabel()        { return label != null ? label : id; }
-    /**
-     * Returns the default model name for warmup and agent wiring.
-     * @return the model name
-     */
-    public String getDefaultModel() { return defaultModel; }
-    /**
-     * Returns the request timeout string (e.g. {@code "120s"}).
-     * @return the timeout string
-     */
-    public String getTimeout()      { return timeout; }
+  /**
+   * Returns the unique backend identifier.
+   *
+   * @return the backend ID
+   */
+  public String getId() {
+    return id;
+  }
 
-    // ── Setters (required for @ConfigurationProperties binding) ──────────────
+  /**
+   * Returns the base URL of the backend.
+   *
+   * @return the base URL
+   */
+  public String getUrl() {
+    return url;
+  }
 
-    /**
-     * Sets the unique backend identifier.
-     * @param id the backend ID
-     */
-    public void setId(String id)                   { this.id = id; }
-    /**
-     * Sets the base URL of the backend.
-     * @param url the base URL
-     */
-    public void setUrl(String url)                 { this.url = url; }
-    /**
-     * Sets the protocol type string.
-     * @param type the type string
-     */
-    public void setType(String type)               { this.type = type; }
-    /**
-     * Sets the routing role.
-     * @param role the role string
-     */
-    public void setRole(String role)               { this.role = role; }
-    /**
-     * Sets the API key (blank for local backends).
-     * @param apiKey the API key
-     */
-    public void setApiKey(String apiKey)           { this.apiKey = apiKey; }
-    /**
-     * Sets the human-readable display label.
-     * @param label the label string
-     */
-    public void setLabel(String label)             { this.label = label; }
-    /**
-     * Sets the default model name.
-     * @param m the model name
-     */
-    public void setDefaultModel(String m)          { this.defaultModel = m; }
-    /**
-     * Sets the request timeout string (e.g. {@code "120s"}).
-     * @param timeout the timeout string
-     */
-    public void setTimeout(String timeout)         { this.timeout = timeout; }
+  /**
+   * Returns the protocol type string (e.g. {@code "ollama"}).
+   *
+   * @return the type string
+   */
+  public String getType() {
+    return type;
+  }
 
-    /**
-     * Converts this mutable binding object to an immutable {@link BackendConfig}
-     * for use at runtime.
-     *
-     * @return an immutable {@link BackendConfig} snapshot of this binding object
-     * @throws IllegalArgumentException if {@code type} does not match a {@link BackendType} name
-     */
-    public BackendConfig toConfig() {
-        return new BackendConfig(
-                id,
-                url,
-                BackendType.valueOf(type.toUpperCase()),
-                role   != null ? role   : "fast",
-                apiKey != null ? apiKey : "",
-                getLabel(),
-                defaultModel != null ? defaultModel : "",
-                timeout != null ? timeout : "120s"
-        );
-    }
+  /**
+   * Returns the routing role (e.g. {@code "plan"}, {@code "fast"}).
+   *
+   * @return the role string
+   */
+  public String getRole() {
+    return role;
+  }
 
-    @Override
-    public String toString() {
-        return "BackendProperties{id='" + id + "', url='" + url
-                + "', type='" + type + "', role='" + role + "'}";
-    }
+  /**
+   * Returns the API key, or blank for local backends.
+   *
+   * @return the API key
+   */
+  public String getApiKey() {
+    return apiKey;
+  }
+
+  /**
+   * Returns the display label; falls back to {@link #getId()} when not set.
+   *
+   * @return the label
+   */
+  public String getLabel() {
+    return label != null ? label : id;
+  }
+
+  /**
+   * Returns the default model name for warmup and agent wiring.
+   *
+   * @return the model name
+   */
+  public String getDefaultModel() {
+    return defaultModel;
+  }
+
+  /**
+   * Returns the request timeout string (e.g. {@code "120s"}).
+   *
+   * @return the timeout string
+   */
+  public String getTimeout() {
+    return timeout;
+  }
+
+  // ── Setters (required for @ConfigurationProperties binding) ──────────────
+
+  /**
+   * Sets the unique backend identifier.
+   *
+   * @param id the backend ID
+   */
+  public void setId(final String id) {
+    this.id = id;
+  }
+
+  /**
+   * Sets the base URL of the backend.
+   *
+   * @param url the base URL
+   */
+  public void setUrl(final String url) {
+    this.url = url;
+  }
+
+  /**
+   * Sets the protocol type string.
+   *
+   * @param type the type string
+   */
+  public void setType(final String type) {
+    this.type = type;
+  }
+
+  /**
+   * Sets the routing role.
+   *
+   * @param role the role string
+   */
+  public void setRole(final String role) {
+    this.role = role;
+  }
+
+  /**
+   * Sets the API key (blank for local backends).
+   *
+   * @param apiKey the API key
+   */
+  public void setApiKey(final String apiKey) {
+    this.apiKey = apiKey;
+  }
+
+  /**
+   * Sets the human-readable display label.
+   *
+   * @param label the label string
+   */
+  public void setLabel(final String label) {
+    this.label = label;
+  }
+
+  /**
+   * Sets the default model name.
+   *
+   * @param m the model name
+   */
+  public void setDefaultModel(final String m) {
+    this.defaultModel = m;
+  }
+
+  /**
+   * Sets the request timeout string (e.g. {@code "120s"}).
+   *
+   * @param timeout the timeout string
+   */
+  public void setTimeout(final String timeout) {
+    this.timeout = timeout;
+  }
+
+  /**
+   * Converts this mutable binding object to an immutable {@link BackendConfig} for use at runtime.
+   *
+   * @return an immutable {@link BackendConfig} snapshot of this binding object
+   * @throws IllegalArgumentException if {@code type} does not match a {@link BackendType} name
+   */
+  public BackendConfig toConfig() {
+    return new BackendConfig(
+        id,
+        url,
+        BackendType.valueOf(type.toUpperCase()),
+        role != null ? role : "fast",
+        apiKey != null ? apiKey : "",
+        getLabel(),
+        defaultModel != null ? defaultModel : "",
+        timeout != null ? timeout : "120s");
+  }
+
+  @Override
+  public String toString() {
+    return "BackendProperties{id='"
+        + id
+        + "', url='"
+        + url
+        + "', type='"
+        + type
+        + "', role='"
+        + role
+        + "'}";
+  }
 }

@@ -10,272 +10,297 @@ import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.protocol.interfaces.DispatchService;
 import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.protocol.utils.ProtocolUtils;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
-
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
 
 /**
  * Private-cluster implementation of {@link DispatchService}.
  *
  * <h2>Dispatch pipeline (three steps)</h2>
+ *
  * <ol>
- *   <li><b>MCP tool detection</b> — checked first across all protocols so tool
- *       invocations are handled before any model routing.</li>
- *   <li><b>Short role aliases</b> — seven static entries ({@code planner},
- *       {@code coder}, {@code critic}, {@code review}, {@code rag}, {@code fast},
- *       {@code auto}) that map directly to a specialist agent.  Claude Code model
- *       names ({@code claude-sonnet-4-6}, etc.) are intentionally absent — they
- *       fall through to FastAgent, which is correct.</li>
- *   <li><b>Dynamic backend registry</b> — {@link BackendRegistry} holds the live
- *       set of models discovered from all configured backends.  If the requested
- *       model is found, the call is routed to that backend's agent (Ollama) or
- *       forwarded via {@link ProxyService} (cloud).  Failover iterates the
- *       ordered candidate list; backends that fail are marked unhealthy.</li>
- *   <li><b>FastAgent default</b> — any unmatched model hint routes here.</li>
+ *   <li><b>MCP tool detection</b> — checked first across all protocols so tool invocations are
+ *       handled before any model routing.
+ *   <li><b>Short role aliases</b> — seven static entries ({@code planner}, {@code coder}, {@code
+ *       critic}, {@code review}, {@code rag}, {@code fast}, {@code auto}) that map directly to a
+ *       specialist agent. Claude Code model names ({@code claude-sonnet-4-6}, etc.) are
+ *       intentionally absent — they fall through to FastAgent, which is correct.
+ *   <li><b>Dynamic backend registry</b> — {@link BackendRegistry} holds the live set of models
+ *       discovered from all configured backends. If the requested model is found, the call is
+ *       routed to that backend's agent (Ollama) or forwarded via {@link ProxyService} (cloud).
+ *       Failover iterates the ordered candidate list; backends that fail are marked unhealthy.
+ *   <li><b>FastAgent default</b> — any unmatched model hint routes here.
  * </ol>
  */
 @Service
 public class ClusterService implements DispatchService {
 
-    private static final Logger log = LoggerFactory.getLogger(ClusterService.class);
+  private static final Logger log = LoggerFactory.getLogger(ClusterService.class);
 
-    /**
-     * Static role-alias map.  These seven entries are the only hard-coded model
-     * name mappings in the system.  Every other model name is resolved dynamically
-     * by {@link BackendRegistry}.
-     */
-    private static final Map<String, String> SHORT_ALIASES = Map.of(
-            "planner",   "plan",
-            "coder",     "code",
-            "critic",    "review",
-            "review",    "review",
-            "rag",       "rag",
-            "documents", "rag",
-            "fast",      "fast",
-            "auto",      "fast"
-    );
+  /**
+   * Static role-alias map. These seven entries are the only hard-coded model name mappings in the
+   * system. Every other model name is resolved dynamically by {@link BackendRegistry}.
+   */
+  private static final Map<String, String> SHORT_ALIASES =
+      Map.of(
+          "planner", "plan",
+          "coder", "code",
+          "critic", "review",
+          "review", "review",
+          "rag", "rag",
+          "documents", "rag",
+          "fast", "fast",
+          "auto", "fast");
 
-    // ── Agents ────────────────────────────────────────────────────────────────
-    private final PlannerAgent    plannerAgent;
-    private final CoderAgent      coderAgent;
-    private final Critic1Agent    critic1Agent;
-    private final Critic2Agent    critic2Agent;
-    private final RagAgent        ragAgent;
-    private final FastAgent       fastAgent;
+  // ── Agents ────────────────────────────────────────────────────────────────
+  private final PlannerAgent plannerAgent;
+  private final CoderAgent coderAgent;
+  private final Critic1Agent critic1Agent;
+  private final Critic2Agent critic2Agent;
+  private final RagAgent ragAgent;
+  private final FastAgent fastAgent;
 
-    // ── Infrastructure ────────────────────────────────────────────────────────
-    private final McpToolProvider mcpTools;
-    private final LocalConfig     localConfig;
-    private final ProtocolUtils   protocolUtils;
-    private final ObjectMapper    objectMapper;
-    private final BackendRegistry backendRegistry;
-    private final ProxyService    proxyService;
+  // ── Infrastructure ────────────────────────────────────────────────────────
+  private final McpToolProvider mcpTools;
+  private final LocalConfig localConfig;
+  private final ProtocolUtils protocolUtils;
+  private final ObjectMapper objectMapper;
+  private final BackendRegistry backendRegistry;
+  private final ProxyService proxyService;
 
-    /**
-     * Creates a {@code ClusterService} with all required agents and services injected by Spring.
-     *
-     * @param plannerAgent    planner LangChain4j agent
-     * @param coderAgent      coder LangChain4j agent
-     * @param critic1Agent    first critic agent (correctness)
-     * @param critic2Agent    second critic agent (design/security)
-     * @param ragAgent        retrieval-augmented generation agent
-     * @param fastAgent       general-purpose fast agent
-     * @param mcpTools        MCP tool provider
-     * @param localConfig     deployment-specific configuration
-     * @param protocolUtils   SSE/streaming helpers
-     * @param objectMapper    shared Jackson mapper
-     * @param backendRegistry backend health and model index
-     * @param proxyService    forward-proxy for non-Ollama backends
-     */
-    public ClusterService(PlannerAgent plannerAgent, CoderAgent coderAgent,
-                          Critic1Agent critic1Agent, Critic2Agent critic2Agent,
-                          RagAgent ragAgent, FastAgent fastAgent,
-                          McpToolProvider mcpTools, LocalConfig localConfig,
-                          ProtocolUtils protocolUtils, ObjectMapper objectMapper,
-                          BackendRegistry backendRegistry, ProxyService proxyService) {
-        this.plannerAgent    = plannerAgent;
-        this.coderAgent      = coderAgent;
-        this.critic1Agent    = critic1Agent;
-        this.critic2Agent    = critic2Agent;
-        this.ragAgent        = ragAgent;
-        this.fastAgent       = fastAgent;
-        this.mcpTools        = mcpTools;
-        this.localConfig     = localConfig;
-        this.protocolUtils   = protocolUtils;
-        this.objectMapper    = objectMapper;
-        this.backendRegistry = backendRegistry;
-        this.proxyService    = proxyService;
+  /**
+   * Creates a {@code ClusterService} with all required agents and services injected by Spring.
+   *
+   * @param plannerAgent planner LangChain4j agent
+   * @param coderAgent coder LangChain4j agent
+   * @param critic1Agent first critic agent (correctness)
+   * @param critic2Agent second critic agent (design/security)
+   * @param ragAgent retrieval-augmented generation agent
+   * @param fastAgent general-purpose fast agent
+   * @param mcpTools MCP tool provider
+   * @param localConfig deployment-specific configuration
+   * @param protocolUtils SSE/streaming helpers
+   * @param objectMapper shared Jackson mapper
+   * @param backendRegistry backend health and model index
+   * @param proxyService forward-proxy for non-Ollama backends
+   */
+  public ClusterService(
+      final PlannerAgent plannerAgent,
+      final CoderAgent coderAgent,
+      final Critic1Agent critic1Agent,
+      final Critic2Agent critic2Agent,
+      final RagAgent ragAgent,
+      final FastAgent fastAgent,
+      final McpToolProvider mcpTools,
+      final LocalConfig localConfig,
+      final ProtocolUtils protocolUtils,
+      final ObjectMapper objectMapper,
+      final BackendRegistry backendRegistry,
+      final ProxyService proxyService) {
+    this.plannerAgent = plannerAgent;
+    this.coderAgent = coderAgent;
+    this.critic1Agent = critic1Agent;
+    this.critic2Agent = critic2Agent;
+    this.ragAgent = ragAgent;
+    this.fastAgent = fastAgent;
+    this.mcpTools = mcpTools;
+    this.localConfig = localConfig;
+    this.protocolUtils = protocolUtils;
+    this.objectMapper = objectMapper;
+    this.backendRegistry = backendRegistry;
+    this.proxyService = proxyService;
+  }
+
+  // ── DispatchService ───────────────────────────────────────────────────────
+
+  /**
+   * Routes a prompt to the appropriate agent or backend.
+   *
+   * @param prompt the user prompt (already stripped of system-reminder noise)
+   * @param modelHint optional model name from the request (may be {@code null})
+   * @param sessionId optional session ID for memory continuity; a random UUID is used when {@code
+   *     null}
+   * @return the agent's or backend's text response
+   */
+  @Override
+  public String dispatch(final String prompt, final String modelHint, final String sessionId) {
+    final String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
+
+    // ── Step 0: MCP tool detection ────────────────────────────────────────
+    // Checked before model routing so all protocols benefit from tool handling.
+    // Scorer sessions (Gemini complexity rubric) are excluded to avoid false positives.
+    final String toolName = sid.endsWith(":scorer") ? null : mcpTools.findMcpTool(prompt);
+    if (toolName != null) {
+      log.info("Dispatch: MCP tool='{}' session={}", toolName, sid);
+      try {
+        final ObjectNode args =
+            protocolUtils.buildToolArguments(objectMapper, mcpTools, toolName, prompt);
+        final var result = mcpTools.dispatchToolCall(toolName, args, sid);
+        final String toolText = protocolUtils.extractTextFromToolResult(result);
+        if (toolText.contains("Image generated successfully")) {
+          String url = "";
+          for (final String line : toolText.split("\n"))
+            if (line.startsWith("URL:")) {
+              url = line.substring(4).strip();
+              break;
+            }
+          return url.isBlank() ? toolText : "Image generated successfully.\nView it at: " + url;
+        }
+        final String narration =
+            "The following information was retrieved:\n\n"
+                + toolText
+                + "\n\nPlease provide a concise, conversational response based on this data.";
+        return fastAgent.chat(sid, narration);
+      } catch (Exception e) {
+        log.error("Dispatch: MCP tool='{}' failed: {}", toolName, e.getMessage(), e);
+        // fall through to normal routing
+      }
     }
 
-    // ── DispatchService ───────────────────────────────────────────────────────
-
-    /**
-     * Routes a prompt to the appropriate agent or backend.
-     *
-     * @param prompt    the user prompt (already stripped of system-reminder noise)
-     * @param modelHint optional model name from the request (may be {@code null})
-     * @param sessionId optional session ID for memory continuity; a random UUID is
-     *                  used when {@code null}
-     * @return the agent's or backend's text response
-     */
-    @Override
-    public String dispatch(String prompt, String modelHint, String sessionId) {
-        final String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
-
-        // ── Step 0: MCP tool detection ────────────────────────────────────────
-        // Checked before model routing so all protocols benefit from tool handling.
-        // Scorer sessions (Gemini complexity rubric) are excluded to avoid false positives.
-        String toolName = sid.endsWith(":scorer") ? null : mcpTools.findMcpTool(prompt);
-        if (toolName != null) {
-            log.info("Dispatch: MCP tool='{}' session={}", toolName, sid);
-            try {
-                ObjectNode args     = protocolUtils.buildToolArguments(objectMapper, mcpTools, toolName, prompt);
-                var        result   = mcpTools.dispatchToolCall(toolName, args, sid);
-                String     toolText = protocolUtils.extractTextFromToolResult(result);
-                if (toolText.contains("Image generated successfully")) {
-                    String url = "";
-                    for (String line : toolText.split("\n"))
-                        if (line.startsWith("URL:")) { url = line.substring(4).strip(); break; }
-                    return url.isBlank() ? toolText : "Image generated successfully.\nView it at: " + url;
-                }
-                String narration = "The following information was retrieved:\n\n"
-                        + toolText
-                        + "\n\nPlease provide a concise, conversational response based on this data.";
-                return fastAgent.chat(sid, narration);
-            } catch (Exception e) {
-                log.error("Dispatch: MCP tool='{}' failed: {}", toolName, e.getMessage(), e);
-                // fall through to normal routing
-            }
-        }
-
-        // ── Step 1: Short role aliases ────────────────────────────────────────
-        if (modelHint != null) {
-            String role = SHORT_ALIASES.get(modelHint.toLowerCase());
-            if (role != null && !role.equals("fast")) {
-                log.info("Dispatch: alias '{}' → category='{}' session={}", modelHint, role, sid);
-                return routeByCategory(role, sid, prompt);
-            }
-            // "auto" / "fast" alias → fall through; registry won't find them anyway
-        }
-
-        // ── Step 2: Dynamic backend registry ─────────────────────────────────
-        if (modelHint != null) {
-            List<BackendConfig> candidates = backendRegistry.resolve(modelHint);
-            String imageOnlyNote = null;
-            for (BackendConfig backend : candidates) {
-                try {
-                    log.info("Dispatch: model='{}' → backend='{}' (role={}) session={}",
-                            modelHint, backend.id(), backend.role(), sid);
-                    return dispatchToBackend(backend, prompt, sid, modelHint);
-                } catch (Exception e) {
-                    if (isImageOnlyError(e)) {
-                        // The model exists but doesn't support chat (e.g. x/flux2-klein:4b).
-                        // This is a user error, not a backend failure — don't mark unhealthy
-                        // and don't bother trying other backends that will return the same 400.
-                        log.warn("Dispatch: model='{}' does not support chat — falling back to FastAgent with note",
-                                modelHint);
-                        imageOnlyNote = "\n\n---\n_Note: `" + modelHint + "` is an image-generation model"
-                                + " and does not support chat. Please select a text model for conversation._";
-                        break;
-                    }
-                    log.warn("Dispatch: backend='{}' failed for model='{}', trying next: {}",
-                            backend.id(), modelHint, e.getMessage());
-                    backendRegistry.markUnhealthy(backend.id());
-                }
-            }
-            if (imageOnlyNote == null && !candidates.isEmpty()) {
-                log.warn("Dispatch: all backends for model='{}' failed — falling back to FastAgent", modelHint);
-            } else if (imageOnlyNote == null) {
-                log.debug("Dispatch: model='{}' not in registry — routing to FastAgent session={}", modelHint, sid);
-            }
-
-            // ── Step 3: Default ───────────────────────────────────────────────
-            log.info("Dispatch: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
-            String response = fastAgent.chat(sid, prompt);
-            return imageOnlyNote != null ? response + imageOnlyNote : response;
-        }
-
-        // ── Step 3: Default (no model hint) ──────────────────────────────────
-        log.info("Dispatch: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
-        return fastAgent.chat(sid, prompt);
+    // ── Step 1: Short role aliases ────────────────────────────────────────
+    if (modelHint != null) {
+      final String role = SHORT_ALIASES.get(modelHint.toLowerCase());
+      if (role != null && !"fast".equals(role)) {
+        log.info("Dispatch: alias '{}' → category='{}' session={}", modelHint, role, sid);
+        return routeByCategory(role, sid, prompt);
+      }
+      // "auto" / "fast" alias → fall through; registry won't find them anyway
     }
 
-    // ── Cluster-specific routing ──────────────────────────────────────────────
+    // ── Step 2: Dynamic backend registry ─────────────────────────────────
+    if (modelHint != null) {
+      final List<BackendConfig> candidates = backendRegistry.resolve(modelHint);
+      String imageOnlyNote = null;
+      for (final BackendConfig backend : candidates) {
+        try {
+          log.info(
+              "Dispatch: model='{}' → backend='{}' (role={}) session={}",
+              modelHint,
+              backend.id(),
+              backend.role(),
+              sid);
+          return dispatchToBackend(backend, prompt, sid, modelHint);
+        } catch (Exception e) {
+          if (isImageOnlyError(e)) {
+            // The model exists but doesn't support chat (e.g. x/flux2-klein:4b).
+            // This is a user error, not a backend failure — don't mark unhealthy
+            // and don't bother trying other backends that will return the same 400.
+            log.warn(
+                "Dispatch: model='{}' does not support chat — falling back to FastAgent with note",
+                modelHint);
+            imageOnlyNote =
+                "\n\n---\n_Note: `"
+                    + modelHint
+                    + "` is an image-generation model"
+                    + " and does not support chat. Please select a text model for conversation._";
+            break;
+          }
+          log.warn(
+              "Dispatch: backend='{}' failed for model='{}', trying next: {}",
+              backend.id(),
+              modelHint,
+              e.getMessage());
+          backendRegistry.markUnhealthy(backend.id());
+        }
+      }
+      if (imageOnlyNote == null && !candidates.isEmpty()) {
+        log.warn(
+            "Dispatch: all backends for model='{}' failed — falling back to FastAgent", modelHint);
+      } else if (imageOnlyNote == null) {
+        log.debug(
+            "Dispatch: model='{}' not in registry — routing to FastAgent session={}",
+            modelHint,
+            sid);
+      }
 
-    /**
-     * Dispatches a prompt to the agent corresponding to a routing category.
-     *
-     * <p>Valid categories: {@code "plan"} → {@link PlannerAgent},
-     * {@code "code"} → {@link CoderAgent},
-     * {@code "review"} → parallel {@link Critic1Agent} + {@link Critic2Agent},
-     * {@code "rag"} → {@link RagAgent},
-     * any other value → {@link FastAgent}.</p>
-     *
-     * @param category routing category string
-     * @param sid      session ID for agent memory
-     * @param prompt   the user prompt
-     * @return the agent's response text
-     */
-    public String routeByCategory(String category, String sid, String prompt) {
-        log.info("Dispatch: category='{}' → {} session={}", category, agentLabel(category), sid);
-        long t = System.currentTimeMillis();
-        String result = switch (category) {
-            case "code"   -> coderAgent.code(sid, prompt);
-            case "plan"   -> plannerAgent.plan(sid, prompt);
-            case "review" -> parallelCriticReview(sid, prompt);
-            case "rag"    -> ragAgent.answer(sid, prompt);
-            default       -> fastAgent.chat(sid, prompt);
+      // ── Step 3: Default ───────────────────────────────────────────────
+      log.info("Dispatch: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
+      final String response = fastAgent.chat(sid, prompt);
+      return imageOnlyNote != null ? response + imageOnlyNote : response;
+    }
+
+    // ── Step 3: Default (no model hint) ──────────────────────────────────
+    log.info("Dispatch: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
+    return fastAgent.chat(sid, prompt);
+  }
+
+  // ── Cluster-specific routing ──────────────────────────────────────────────
+
+  /**
+   * Dispatches a prompt to the agent corresponding to a routing category.
+   *
+   * <p>Valid categories: {@code "plan"} → {@link PlannerAgent}, {@code "code"} → {@link
+   * CoderAgent}, {@code "review"} → parallel {@link Critic1Agent} + {@link Critic2Agent}, {@code
+   * "rag"} → {@link RagAgent}, any other value → {@link FastAgent}.
+   *
+   * @param category routing category string
+   * @param sid session ID for agent memory
+   * @param prompt the user prompt
+   * @return the agent's response text
+   */
+  public String routeByCategory(final String category, final String sid, final String prompt) {
+    log.info("Dispatch: category='{}' → {} session={}", category, agentLabel(category), sid);
+    final long t = System.currentTimeMillis();
+    final String result =
+        switch (category) {
+          case "code" -> coderAgent.code(sid, prompt);
+          case "plan" -> plannerAgent.plan(sid, prompt);
+          case "review" -> parallelCriticReview(sid, prompt);
+          case "rag" -> ragAgent.answer(sid, prompt);
+          default -> fastAgent.chat(sid, prompt);
         };
-        log.info("Dispatch: category='{}' completed in {}ms session={}",
-                category, System.currentTimeMillis() - t, sid);
-        return result;
-    }
+    log.info(
+        "Dispatch: category='{}' completed in {}ms session={}",
+        category,
+        System.currentTimeMillis() - t,
+        sid);
+    return result;
+  }
 
-    /**
-     * Routes a request to an Ollama backend via its agent role, or to a cloud
-     * backend via {@link ProxyService}.
-     *
-     * <p>For Ollama backends, the LangChain4j agent is only used when the client
-     * requested the backend's primary model (i.e. the model the agent is wired to).
-     * Any other model on that backend is forwarded directly via HTTP so that secondary
-     * models (e.g. an image model that lives on the same machine) are not incorrectly
-     * routed through an unrelated specialist agent.</p>
-     */
-    private String dispatchToBackend(BackendConfig backend, String prompt,
-                                     String sid, String modelHint) {
-        if (backend.type() != com.lantz.airouter.registry.BackendType.OLLAMA) {
-            return proxyService.forward(prompt, backend, modelHint, sid);
-        }
-        // Only engage the LangChain4j agent when the requested model IS the one the agent is wired to.
-        // For any other model on this backend, forward directly to Ollama.
-        boolean isPrimaryModel = modelHint != null && modelHint.equals(backend.defaultModel());
-        if (isPrimaryModel) {
-            return routeByCategory(backend.role(), sid, prompt);
-        }
-        return proxyService.forward(prompt, backend, modelHint, sid);
+  /**
+   * Routes a request to an Ollama backend via its agent role, or to a cloud backend via {@link
+   * ProxyService}.
+   *
+   * <p>For Ollama backends, the LangChain4j agent is only used when the client requested the
+   * backend's primary model (i.e. the model the agent is wired to). Any other model on that backend
+   * is forwarded directly via HTTP so that secondary models (e.g. an image model that lives on the
+   * same machine) are not incorrectly routed through an unrelated specialist agent.
+   */
+  private String dispatchToBackend(
+      final BackendConfig backend, final String prompt, final String sid, final String modelHint) {
+    if (backend.type() != com.lantz.airouter.registry.BackendType.OLLAMA) {
+      return proxyService.forward(prompt, backend, modelHint, sid);
     }
+    // Only engage the LangChain4j agent when the requested model IS the one the agent is wired to.
+    // For any other model on this backend, forward directly to Ollama.
+    final boolean isPrimaryModel = modelHint != null && modelHint.equals(backend.defaultModel());
+    if (isPrimaryModel) {
+      return routeByCategory(backend.role(), sid, prompt);
+    }
+    return proxyService.forward(prompt, backend, modelHint, sid);
+  }
 
-    /**
-     * Runs {@link Critic1Agent} (correctness) and {@link Critic2Agent} (design/security)
-     * concurrently and merges their reports into a single Markdown string.
-     *
-     * <p>Total latency is bounded by the slower critic, not their sum.</p>
-     *
-     * @param sessionId the session ID used for agent memory
-     * @param code      the code to review
-     * @return a Markdown string with both critics' reports separated by a horizontal rule
-     */
-    public String parallelCriticReview(String sessionId, String code) {
-        CompletableFuture<String> c1 = CompletableFuture.supplyAsync(
-                () -> critic1Agent.review(sessionId, code));
-        CompletableFuture<String> c2 = CompletableFuture.supplyAsync(
-                () -> critic2Agent.review(sessionId, code));
-        return """
+  /**
+   * Runs {@link Critic1Agent} (correctness) and {@link Critic2Agent} (design/security) concurrently
+   * and merges their reports into a single Markdown string.
+   *
+   * <p>Total latency is bounded by the slower critic, not their sum.
+   *
+   * @param sessionId the session ID used for agent memory
+   * @param code the code to review
+   * @return a Markdown string with both critics' reports separated by a horizontal rule
+   */
+  public String parallelCriticReview(final String sessionId, final String code) {
+    final CompletableFuture<String> c1 =
+        CompletableFuture.supplyAsync(() -> critic1Agent.review(sessionId, code));
+    final CompletableFuture<String> c2 =
+        CompletableFuture.supplyAsync(() -> critic2Agent.review(sessionId, code));
+    return """
                 ## Critic 1 — Correctness & Bug Review
 
                 %s
@@ -285,85 +310,96 @@ public class ClusterService implements DispatchService {
                 ## Critic 2 — Design Quality & Security Review
 
                 %s
-                """.formatted(c1.join(), c2.join());
-    }
+                """
+        .formatted(c1.join(), c2.join());
+  }
 
-    // ── Accessors ─────────────────────────────────────────────────────────────
+  // ── Accessors ─────────────────────────────────────────────────────────────
 
-    /**
-     * Returns the specialist routing category for a model hint, or {@code null} if the
-     * hint should fall through to FastAgent.
-     *
-     * <p>Checks the static {@link #SHORT_ALIASES} map. {@code "auto"}, {@code "fast"},
-     * and any unrecognised model name — including Claude model names used by Claude Code
-     * for self-identification — return {@code null}, routing to FastAgent.</p>
-     *
-     * <p>Used by {@link com.lantz.protocol.anthropic.AnthropicService} and
-     * {@link com.lantz.protocol.openai.OpenAiService} to decide whether to dispatch a
-     * streaming request synchronously (specialist) or via a live Ollama stream (fast).</p>
-     *
-     * @param modelHint the model name from the request (may be {@code null})
-     * @return a specialist category ({@code "plan"}, {@code "code"}, {@code "review"},
-     *         {@code "rag"}), or {@code null} for the fast path
-     */
-    public String resolveSpecialistCategory(String modelHint) {
-        if (modelHint == null) return null;
-        String role = SHORT_ALIASES.get(modelHint.toLowerCase());
-        return (role != null && !role.equals("fast")) ? role : null;
-    }
+  /**
+   * Returns the specialist routing category for a model hint, or {@code null} if the hint should
+   * fall through to FastAgent.
+   *
+   * <p>Checks the static {@link #SHORT_ALIASES} map. {@code "auto"}, {@code "fast"}, and any
+   * unrecognised model name — including Claude model names used by Claude Code for
+   * self-identification — return {@code null}, routing to FastAgent.
+   *
+   * <p>Used by {@link com.lantz.protocol.anthropic.AnthropicService} and {@link
+   * com.lantz.protocol.openai.OpenAiService} to decide whether to dispatch a streaming request
+   * synchronously (specialist) or via a live Ollama stream (fast).
+   *
+   * @param modelHint the model name from the request (may be {@code null})
+   * @return a specialist category ({@code "plan"}, {@code "code"}, {@code "review"}, {@code
+   *     "rag"}), or {@code null} for the fast path
+   */
+  public String resolveSpecialistCategory(final String modelHint) {
+    if (modelHint == null) return null;
+    final String role = SHORT_ALIASES.get(modelHint.toLowerCase());
+    return (role != null && !"fast".equals(role)) ? role : null;
+  }
 
-    /**
-     * Returns the short role-alias map (static constant, read-only).
-     *
-     * @return map of model-name alias → routing role
-     */
-    public Map<String, String> getShortAliases()     { return SHORT_ALIASES; }
+  /**
+   * Returns the short role-alias map (static constant, read-only).
+   *
+   * @return map of model-name alias → routing role
+   */
+  public Map<String, String> getShortAliases() {
+    return SHORT_ALIASES;
+  }
 
-    /**
-     * Returns the {@link BackendRegistry} for inspection or admin use.
-     *
-     * @return the backend registry
-     */
-    public BackendRegistry getBackendRegistry()      { return backendRegistry; }
+  /**
+   * Returns the {@link BackendRegistry} for inspection or admin use.
+   *
+   * @return the backend registry
+   */
+  public BackendRegistry getBackendRegistry() {
+    return backendRegistry;
+  }
 
-    /**
-     * Delegates to {@link McpToolProvider#findMcpTool(String)}.
-     *
-     * @param prompt the user prompt to match against tool predicates
-     * @return the matching tool name, or {@code null} if no tool matches
-     * @see McpToolProvider#findMcpTool(String)
-     */
-    public String findMcpTool(String prompt)         { return mcpTools.findMcpTool(prompt); }
+  /**
+   * Delegates to {@link McpToolProvider#findMcpTool(String)}.
+   *
+   * @param prompt the user prompt to match against tool predicates
+   * @return the matching tool name, or {@code null} if no tool matches
+   * @see McpToolProvider#findMcpTool(String)
+   */
+  public String findMcpTool(final String prompt) {
+    return mcpTools.findMcpTool(prompt);
+  }
 
-    /**
-     * Delegates to {@link McpToolProvider#mcpServerName()}.
-     *
-     * @return the MCP server name advertised in the {@code initialize} handshake
-     * @see McpToolProvider#mcpServerName()
-     */
-    public String getMcpServerName()                 { return mcpTools.mcpServerName(); }
+  /**
+   * Delegates to {@link McpToolProvider#mcpServerName()}.
+   *
+   * @return the MCP server name advertised in the {@code initialize} handshake
+   * @see McpToolProvider#mcpServerName()
+   */
+  public String getMcpServerName() {
+    return mcpTools.mcpServerName();
+  }
 
-    /**
-     * Returns the {@link McpToolProvider} backing the MCP tool catalogue.
-     *
-     * @return the MCP tool provider
-     */
-    public McpToolProvider getMcpTools()             { return mcpTools; }
+  /**
+   * Returns the {@link McpToolProvider} backing the MCP tool catalogue.
+   *
+   * @return the MCP tool provider
+   */
+  public McpToolProvider getMcpTools() {
+    return mcpTools;
+  }
 
-    // ── Private helpers ───────────────────────────────────────────────────────
+  // ── Private helpers ───────────────────────────────────────────────────────
 
-    private static boolean isImageOnlyError(Exception e) {
-        String msg = e.getMessage();
-        return msg != null && msg.contains("does not support chat");
-    }
+  private static boolean isImageOnlyError(final Exception e) {
+    final String msg = e.getMessage();
+    return msg != null && msg.contains("does not support chat");
+  }
 
-    private String agentLabel(String category) {
-        return switch (category) {
-            case "plan"   -> "PlannerAgent";
-            case "code"   -> "CoderAgent";
-            case "review" -> "Critic1+2 (parallel)";
-            case "rag"    -> "RagAgent";
-            default       -> "FastAgent";
-        };
-    }
+  private String agentLabel(final String category) {
+    return switch (category) {
+      case "plan" -> "PlannerAgent";
+      case "code" -> "CoderAgent";
+      case "review" -> "Critic1+2 (parallel)";
+      case "rag" -> "RagAgent";
+      default -> "FastAgent";
+    };
+  }
 }

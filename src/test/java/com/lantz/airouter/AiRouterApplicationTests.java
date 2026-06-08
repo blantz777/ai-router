@@ -8,8 +8,8 @@ import org.springframework.test.context.ActiveProfiles;
 @ActiveProfiles("test")
 class AiRouterApplicationTests {
 
-    @Test
-    void contextLoads() {
-        // Verifies Spring context wires all beans without errors
-    }
+  @Test
+  void contextLoads() {
+    // Verifies Spring context wires all beans without errors
+  }
 }

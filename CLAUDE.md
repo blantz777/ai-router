@@ -272,7 +272,7 @@ src/main/java/
 │   │   └── SessionMemoryStore.java   ConcurrentHashMap with 30-min idle eviction
 │   ├── service/
 │   │   └── ClusterService.java       implements DispatchService; routes to agents
-│   ├── tools/
+│   ├── utils/
 │   │   ├── ClusterMcpTools.java      implements McpToolProvider; internal + external tools
 │   │   └── ClusterTools.java         tool implementations: generateImage, deepCodeReview,
 │   │                                 generateWithPlan, reviewDirectory

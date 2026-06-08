@@ -7,13 +7,6 @@ import com.lantz.airouter.registry.BackendConfig;
 import com.lantz.airouter.registry.BackendRegistry;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
-import org.springframework.stereotype.Component;
-
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -24,187 +17,212 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Component;
 
 /**
- * Fires once after the Spring context is fully started and warms up every
- * configured Ollama model in the cluster, plus the ONNX embedding model.
+ * Fires once after the Spring context is fully started and warms up every configured Ollama model
+ * in the cluster, plus the ONNX embedding model.
  *
- * <p>Reads the list of Ollama backends from {@link BackendRegistry#ollamaBackends()}
- * rather than from hard-coded {@code @Value} properties, so adding or removing
- * backends in {@code application.properties} is automatically reflected here.</p>
+ * <p>Reads the list of Ollama backends from {@link BackendRegistry#ollamaBackends()} rather than
+ * from hard-coded {@code @Value} properties, so adding or removing backends in {@code
+ * application.properties} is automatically reflected here.
  *
  * <h2>Why warmup matters</h2>
- * <p>Ollama loads a model from disk into GPU/CPU memory on the first inference
- * call.  For 7B models this takes 5–15 s; for 32B+ it can be 30–60 s.
- * Each warmup request is sent with {@code "keep_alive": -1}, which instructs
- * Ollama to keep the model in memory indefinitely, preventing the default
- * 5-minute idle eviction.</p>
  *
- * <p>All warmup calls run in parallel so total overhead is bounded by the
- * slowest single node, not their sum.</p>
+ * <p>Ollama loads a model from disk into GPU/CPU memory on the first inference call. For 7B models
+ * this takes 5–15 s; for 32B+ it can be 30–60 s. Each warmup request is sent with {@code
+ * "keep_alive": -1}, which instructs Ollama to keep the model in memory indefinitely, preventing
+ * the default 5-minute idle eviction.
+ *
+ * <p>All warmup calls run in parallel so total overhead is bounded by the slowest single node, not
+ * their sum.
  */
 @Component
 public class ModelWarmupService {
 
-    private static final Logger log = LoggerFactory.getLogger(ModelWarmupService.class);
-    private static final String WARMUP_PROMPT = "Hello";
+  private static final Logger log = LoggerFactory.getLogger(ModelWarmupService.class);
+  private static final String WARMUP_PROMPT = "Hello";
 
-    private final BackendRegistry backendRegistry;
-    private final ObjectMapper    mapper = new ObjectMapper();
+  private final BackendRegistry backendRegistry;
+  private final ObjectMapper mapper = new ObjectMapper();
 
-    @Value("${cluster.image.url}")   private String imageUrl;
-    @Value("${cluster.image.model}") private String imageModel;
+  @Value("${cluster.image.url}")
+  private String imageUrl;
 
-    /**
-     * Creates a {@code ModelWarmupService}.
-     *
-     * @param backendRegistry the registry used to enumerate Ollama backends at startup
-     */
-    public ModelWarmupService(BackendRegistry backendRegistry) {
-        this.backendRegistry = backendRegistry;
-    }
+  @Value("${cluster.image.model}")
+  private String imageModel;
 
-    /**
-     * Fires after the Spring context starts and pre-loads all configured Ollama models
-     * plus the ONNX embedding model in parallel.
-     */
-    @EventListener(ApplicationReadyEvent.class)
-    public void warmUp() {
-        log.info("ModelWarmup: starting parallel warmup of all cluster nodes");
-        long start = System.currentTimeMillis();
+  /**
+   * Creates a {@code ModelWarmupService}.
+   *
+   * @param backendRegistry the registry used to enumerate Ollama backends at startup
+   */
+  public ModelWarmupService(BackendRegistry backendRegistry) {
+    this.backendRegistry = backendRegistry;
+  }
 
-        List<BackendConfig> ollama = backendRegistry.ollamaBackends();
-        // +2 for ONNX thread and image model thread
-        ExecutorService executor = Executors.newFixedThreadPool(ollama.size() + 2);
+  /**
+   * Fires after the Spring context starts and pre-loads all configured Ollama models plus the ONNX
+   * embedding model in parallel.
+   */
+  @EventListener(ApplicationReadyEvent.class)
+  public void warmUp() {
+    log.info("ModelWarmup: starting parallel warmup of all cluster nodes");
+    long start = System.currentTimeMillis();
 
-        HttpClient http = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .executor(executor)
-                .build();
+    List<BackendConfig> ollama = backendRegistry.ollamaBackends();
+    // +2 for ONNX thread and image model thread
+    ExecutorService executor = Executors.newFixedThreadPool(ollama.size() + 2);
 
-        // Warm up ONNX embedding model
-        CompletableFuture<Void> onnxFuture = CompletableFuture.runAsync(() -> {
-            log.info("ModelWarmup: pre-initialising ONNX embedding model (AllMiniLmL6V2)");
-            try {
+    HttpClient http =
+        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).executor(executor).build();
+
+    // Warm up ONNX embedding model
+    CompletableFuture<Void> onnxFuture =
+        CompletableFuture.runAsync(
+            () -> {
+              log.info("ModelWarmup: pre-initialising ONNX embedding model (AllMiniLmL6V2)");
+              try {
                 long t = System.currentTimeMillis();
                 AllMiniLmL6V2EmbeddingModel model = new AllMiniLmL6V2EmbeddingModel();
                 model.embed(TextSegment.from("warmup"));
                 log.info("ModelWarmup: ONNX ready in {}ms", System.currentTimeMillis() - t);
-            } catch (Exception e) {
+              } catch (Exception e) {
                 log.warn("ModelWarmup: ONNX warmup failed — {}", e.getMessage());
-            }
-        }, executor);
+              }
+            },
+            executor);
 
-        // Warm up each Ollama backend's default model in parallel
-        List<CompletableFuture<Void>> modelFutures = new ArrayList<>();
-        for (BackendConfig backend : ollama) {
-            if (backend.defaultModel().isBlank()) {
-                log.debug("ModelWarmup: skipping backend '{}' — no default-model configured", backend.id());
-                continue;
-            }
-            String label = backend.label() + " (" + backend.defaultModel() + ")";
-            modelFutures.add(CompletableFuture.runAsync(
-                    () -> warmUpModel(http, label, backend.url(), backend.defaultModel()), executor));
-        }
-
-        // Warm up the image model via /api/generate
-        CompletableFuture<Void> imageFuture = CompletableFuture.runAsync(
-                () -> warmUpImageModel(http), executor);
-
-        // Collect all futures
-        List<CompletableFuture<Void>> all = new ArrayList<>();
-        all.add(onnxFuture);
-        all.add(imageFuture);
-        all.addAll(modelFutures);
-
-        CompletableFuture.allOf(all.toArray(new CompletableFuture[0]))
-                .whenComplete((v, ex) -> {
-                    log.info("ModelWarmup: all nodes ready in {}ms",
-                            System.currentTimeMillis() - start);
-                    executor.shutdown();
-                });
+    // Warm up each Ollama backend's default model in parallel
+    List<CompletableFuture<Void>> modelFutures = new ArrayList<>();
+    for (BackendConfig backend : ollama) {
+      if (backend.defaultModel().isBlank()) {
+        log.debug("ModelWarmup: skipping backend '{}' — no default-model configured", backend.id());
+        continue;
+      }
+      String label = backend.label() + " (" + backend.defaultModel() + ")";
+      modelFutures.add(
+          CompletableFuture.runAsync(
+              () -> warmUpModel(http, label, backend.url(), backend.defaultModel()), executor));
     }
 
-    /**
-     * Sends a minimal {@code /api/chat} request with {@code keep_alive=-1} to the
-     * given Ollama endpoint.  The {@code -1} value keeps the model in GPU memory
-     * indefinitely, preventing Ollama's 5-minute idle eviction.
-     */
-    private void warmUpModel(HttpClient http, String label, String baseUrl, String modelName) {
-        long t = System.currentTimeMillis();
-        try {
-            ObjectNode message = mapper.createObjectNode();
-            message.put("role", "user");
-            message.put("content", WARMUP_PROMPT);
+    // Warm up the image model via /api/generate
+    CompletableFuture<Void> imageFuture =
+        CompletableFuture.runAsync(() -> warmUpImageModel(http), executor);
 
-            ArrayNode messages = mapper.createArrayNode();
-            messages.add(message);
+    // Collect all futures
+    List<CompletableFuture<Void>> all = new ArrayList<>();
+    all.add(onnxFuture);
+    all.add(imageFuture);
+    all.addAll(modelFutures);
 
-            ObjectNode body = mapper.createObjectNode();
-            body.put("model",      modelName);
-            body.set("messages",   messages);
-            body.put("stream",     false);
-            body.put("keep_alive", -1);
+    CompletableFuture.allOf(all.toArray(new CompletableFuture[0]))
+        .whenComplete(
+            (v, ex) -> {
+              log.info("ModelWarmup: all nodes ready in {}ms", System.currentTimeMillis() - start);
+              executor.shutdown();
+            });
+  }
 
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(baseUrl + "/api/chat"))
-                    .header("Content-Type", "application/json")
-                    .timeout(Duration.ofMinutes(3))
-                    .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
-                    .build();
+  /**
+   * Sends a minimal {@code /api/chat} request with {@code keep_alive=-1} to the given Ollama
+   * endpoint. The {@code -1} value keeps the model in GPU memory indefinitely, preventing Ollama's
+   * 5-minute idle eviction.
+   */
+  private void warmUpModel(HttpClient http, String label, String baseUrl, String modelName) {
+    long t = System.currentTimeMillis();
+    try {
+      ObjectNode message = mapper.createObjectNode();
+      message.put("role", "user");
+      message.put("content", WARMUP_PROMPT);
 
-            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+      ArrayNode messages = mapper.createArrayNode();
+      messages.add(message);
 
-            if (response.statusCode() == 200) {
-                log.info("ModelWarmup: {} ready in {}ms", label, System.currentTimeMillis() - t);
-            } else {
-                log.warn("ModelWarmup: {} returned HTTP {} in {}ms — {}",
-                        label, response.statusCode(), System.currentTimeMillis() - t,
-                        response.body().substring(0, Math.min(200, response.body().length())));
-            }
-        } catch (Exception e) {
-            log.warn("ModelWarmup: {} failed after {}ms — {}",
-                    label, System.currentTimeMillis() - t, e.getMessage());
-        }
+      ObjectNode body = mapper.createObjectNode();
+      body.put("model", modelName);
+      body.set("messages", messages);
+      body.put("stream", false);
+      body.put("keep_alive", -1);
+
+      HttpRequest request =
+          HttpRequest.newBuilder()
+              .uri(URI.create(baseUrl + "/api/chat"))
+              .header("Content-Type", "application/json")
+              .timeout(Duration.ofMinutes(10))
+              .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
+              .build();
+
+      HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+
+      if (response.statusCode() == 200) {
+        log.info("ModelWarmup: {} ready in {}ms", label, System.currentTimeMillis() - t);
+      } else {
+        log.warn(
+            "ModelWarmup: {} returned HTTP {} in {}ms — {}",
+            label,
+            response.statusCode(),
+            System.currentTimeMillis() - t,
+            response.body().substring(0, Math.min(200, response.body().length())));
+      }
+    } catch (Exception e) {
+      log.warn(
+          "ModelWarmup: {} failed after {}ms — {}",
+          label,
+          System.currentTimeMillis() - t,
+          e.getMessage());
     }
+  }
 
-    /**
-     * Warms up the image generation model via Ollama's {@code /api/generate} endpoint
-     * (image models use generate, not chat).  An empty prompt with {@code keep_alive=-1}
-     * loads the model without generating an actual image.
-     */
-    private void warmUpImageModel(HttpClient http) {
-        long t = System.currentTimeMillis();
-        String label = "ImageModel (" + imageModel + ")";
-        try {
-            ObjectNode body = mapper.createObjectNode();
-            body.put("model",      imageModel);
-            body.put("prompt",     "");
-            body.put("stream",     false);
-            body.put("keep_alive", -1);
+  /**
+   * Warms up the image generation model via Ollama's {@code /api/generate} endpoint (image models
+   * use generate, not chat). An empty prompt with {@code keep_alive=-1} loads the model without
+   * generating an actual image.
+   */
+  private void warmUpImageModel(HttpClient http) {
+    long t = System.currentTimeMillis();
+    String label = "ImageModel (" + imageModel + ")";
+    try {
+      ObjectNode body = mapper.createObjectNode();
+      body.put("model", imageModel);
+      body.put("prompt", "");
+      body.put("stream", false);
+      body.put("keep_alive", -1);
 
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(imageUrl + "/api/generate"))
-                    .header("Content-Type", "application/json; charset=utf-8")
-                    .timeout(Duration.ofMinutes(3))
-                    .version(java.net.http.HttpClient.Version.HTTP_1_1)
-                    .POST(HttpRequest.BodyPublishers.ofString(
-                            mapper.writeValueAsString(body),
-                            java.nio.charset.StandardCharsets.UTF_8))
-                    .build();
+      HttpRequest request =
+          HttpRequest.newBuilder()
+              .uri(URI.create(imageUrl + "/api/generate"))
+              .header("Content-Type", "application/json; charset=utf-8")
+              .timeout(Duration.ofMinutes(10))
+              .version(java.net.http.HttpClient.Version.HTTP_1_1)
+              .POST(
+                  HttpRequest.BodyPublishers.ofString(
+                      mapper.writeValueAsString(body), java.nio.charset.StandardCharsets.UTF_8))
+              .build();
 
-            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+      HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
 
-            if (response.statusCode() == 200) {
-                log.info("ModelWarmup: {} ready in {}ms", label, System.currentTimeMillis() - t);
-            } else {
-                log.warn("ModelWarmup: {} returned HTTP {} in {}ms — {}",
-                        label, response.statusCode(), System.currentTimeMillis() - t,
-                        response.body().substring(0, Math.min(200, response.body().length())));
-            }
-        } catch (Exception e) {
-            log.warn("ModelWarmup: {} failed after {}ms — {}",
-                    label, System.currentTimeMillis() - t, e.getMessage());
-        }
+      if (response.statusCode() == 200) {
+        log.info("ModelWarmup: {} ready in {}ms", label, System.currentTimeMillis() - t);
+      } else {
+        log.warn(
+            "ModelWarmup: {} returned HTTP {} in {}ms — {}",
+            label,
+            response.statusCode(),
+            System.currentTimeMillis() - t,
+            response.body().substring(0, Math.min(200, response.body().length())));
+      }
+    } catch (Exception e) {
+      log.warn(
+          "ModelWarmup: {} failed after {}ms — {}",
+          label,
+          System.currentTimeMillis() - t,
+          e.getMessage());
     }
+  }
 }

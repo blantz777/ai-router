@@ -10,28 +10,27 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for general-purpose chat and prompt classification.
  *
- * <p>Backed by {@code qwen2.5:7b} on the M4 Mini (10.0.1.251:11434). This is the default
- * routing target for all requests that do not map to a specialist agent.</p>
+ * <p>Backed by {@code qwen2.5:7b} on the M4 Mini (10.0.1.251:11434). This is the default routing
+ * target for all requests that do not map to a specialist agent.
  *
  * <p>All {@code @Tool} wiring was removed: small models (llama3.2:3b/8b, qwen2.5:7b) cannot
- * reliably decide when <em>not</em> to call a tool — general questions about weather, seasons,
- * or visual concepts triggered image generation and directory review unexpectedly.
- * Tool calls now go through the MCP path only, where Claude Code supplies all inputs
- * explicitly before dispatch.</p>
+ * reliably decide when <em>not</em> to call a tool — general questions about weather, seasons, or
+ * visual concepts triggered image generation and directory review unexpectedly. Tool calls now go
+ * through the MCP path only, where Claude Code supplies all inputs explicitly before dispatch.
  *
- * <p>Session memory uses a {@code MessageWindowChatMemory} (6 messages) defined in
- * {@link com.lantz.airouter.memory.ChatMemoryConfig#fastMemoryProvider} — short window because
- * responses are typically brief and long context wastes the model's effective window.</p>
+ * <p>Session memory uses a {@code MessageWindowChatMemory} (6 messages) defined in {@link
+ * com.lantz.airouter.memory.ChatMemoryConfig#fastMemoryProvider} — short window because responses
+ * are typically brief and long context wastes the model's effective window.
  */
 @AiService(
-        wiringMode = AiServiceWiringMode.EXPLICIT,
-        chatModel = "fastModel",
-        chatMemoryProvider = "fastMemoryProvider"
-)
+    wiringMode = AiServiceWiringMode.EXPLICIT,
+    chatModel = "fastModel",
+    chatMemoryProvider = "fastMemoryProvider")
 // clusterTools removed: no @Tool methods remain after moving all pipelines to MCP-only.
 // llama3.2:3b/8b cannot reliably decide when NOT to call a tool; weather and general
 // questions triggered generateImage, reviewDirectory, etc. All tools are MCP-only now.
-@SystemMessage("""
+@SystemMessage(
+    """
         You are a helpful general-purpose assistant. Answer the user's question directly and thoroughly.
 
         Rules:
@@ -43,28 +42,28 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
         """)
 public interface FastAgent {
 
-    /**
-     * Sends a general-purpose chat message to the fast model.
-     *
-     * @param sessionId LangChain4j memory key for conversation continuity
-     * @param prompt    user message
-     * @return the model's text response
-     */
-    String chat(@MemoryId String sessionId, @UserMessage String prompt);
+  /**
+   * Sends a general-purpose chat message to the fast model.
+   *
+   * @param sessionId LangChain4j memory key for conversation continuity
+   * @param prompt user message
+   * @return the model's text response
+   */
+  String chat(@MemoryId String sessionId, @UserMessage String prompt);
 
-    /**
-     * Classify the prompt into one of five routing categories.
-     * Returns exactly one word: code | plan | review | rag | fast
-     *
-     * Uses a method-level @UserMessage template so the full classification
-     * instruction is baked in. The parameter uses @V (not @UserMessage) to
-     * bind the prompt into the {{prompt}} placeholder without conflicting with
-     * the method-level annotation.
-     *
-     * @param prompt the user prompt to classify
-     * @return one of {@code code}, {@code plan}, {@code review}, {@code rag}, or {@code fast}
-     */
-    @UserMessage("""
+  /**
+   * Classify the prompt into one of five routing categories. Returns exactly one word: code | plan
+   * | review | rag | fast
+   *
+   * <p>Uses a method-level @UserMessage template so the full classification instruction is baked
+   * in. The parameter uses @V (not @UserMessage) to bind the prompt into the {{prompt}} placeholder
+   * without conflicting with the method-level annotation.
+   *
+   * @param prompt the user prompt to classify
+   * @return one of {@code code}, {@code plan}, {@code review}, {@code rag}, or {@code fast}
+   */
+  @UserMessage(
+      """
             Classify the following prompt into exactly one category. Reply with only the category word.
 
             Categories:
@@ -82,5 +81,5 @@ public interface FastAgent {
 
             Reply with one word only.
             """)
-    String classify(@V("prompt") String prompt);
+  String classify(@V("prompt") String prompt);
 }

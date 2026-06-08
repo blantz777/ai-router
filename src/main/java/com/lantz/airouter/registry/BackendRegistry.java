@@ -3,11 +3,6 @@ package com.lantz.airouter.registry;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
-
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -18,369 +13,377 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
 
 /**
- * Dynamic model registry that discovers available models from all configured
- * backends and provides ordered failover resolution at dispatch time.
+ * Dynamic model registry that discovers available models from all configured backends and provides
+ * ordered failover resolution at dispatch time.
  *
  * <h2>Thread-safety model</h2>
  *
  * <p><b>Model index</b> — {@code volatile Map<String, List<String>>}.<br>
- * Written only by the refresh thread via a full atomic reference swap.
- * Dispatch threads read the reference once per call (one volatile read)
- * and always see a complete, consistent snapshot — never a partial write.</p>
+ * Written only by the refresh thread via a full atomic reference swap. Dispatch threads read the
+ * reference once per call (one volatile read) and always see a complete, consistent snapshot —
+ * never a partial write.
  *
  * <p><b>Health map</b> — {@code final ConcurrentHashMap<String, AtomicBoolean>}.<br>
- * The map structure is fixed at construction: one {@link AtomicBoolean} per
- * backend, never added or removed.  Both the refresh scheduler and dispatch
- * threads update and read the boolean values; all operations are atomic.</p>
+ * The map structure is fixed at construction: one {@link AtomicBoolean} per backend, never added or
+ * removed. Both the refresh scheduler and dispatch threads update and read the boolean values; all
+ * operations are atomic.
  *
  * <p><b>Backend-by-id index</b> — {@code final Map<String, BackendConfig>}.<br>
- * Written once at construction, read-only thereafter; no synchronisation needed.</p>
+ * Written once at construction, read-only thereafter; no synchronisation needed.
  *
  * <h2>Refresh lifecycle</h2>
+ *
  * <ol>
- *   <li>{@link #initialize()} — blocking refresh at startup; all models are
- *       known before the first request is processed.</li>
- *   <li>{@link #refresh()} — periodic refresh (default every 5 minutes);
- *       new models added to any backend appear automatically.</li>
- *   <li>Manual trigger — {@code POST /api/admin/refresh} calls {@link #refresh()}
- *       directly so you don't have to wait for the scheduled cycle.</li>
+ *   <li>{@link #initialize()} — blocking refresh at startup; all models are known before the first
+ *       request is processed.
+ *   <li>{@link #refresh()} — periodic refresh (default every 5 minutes); new models added to any
+ *       backend appear automatically.
+ *   <li>Manual trigger — {@code POST /api/admin/refresh} calls {@link #refresh()} directly so you
+ *       don't have to wait for the scheduled cycle.
  * </ol>
  */
 @Component
 public class BackendRegistry {
 
-    private static final Logger log = LoggerFactory.getLogger(BackendRegistry.class);
+  private static final Logger log = LoggerFactory.getLogger(BackendRegistry.class);
 
-    // ── Immutable configuration ───────────────────────────────────────────────
+  // ── Immutable configuration ───────────────────────────────────────────────
 
-    /** Ordered list of all configured backends (declaration order = failover priority). */
-    private final List<BackendConfig> backends;
+  /** Ordered list of all configured backends (declaration order = failover priority). */
+  private final List<BackendConfig> backends;
 
-    /** Fast lookup by backend ID — written once at construction. */
-    private final Map<String, BackendConfig> backendById;
+  /** Fast lookup by backend ID — written once at construction. */
+  private final Map<String, BackendConfig> backendById;
 
-    // ── Mutable state — see class-level javadoc for thread-safety guarantees ─
+  // ── Mutable state — see class-level javadoc for thread-safety guarantees ─
 
-    /**
-     * Model name → ordered list of backend IDs that have that model.
-     * Declaration-order is preserved, so failover priority matches config.
-     *
-     * <p><b>volatile</b>: the refresh thread replaces the entire reference
-     * atomically; dispatch threads always see a consistent snapshot.</p>
-     */
-    private volatile Map<String, List<String>> modelIndex = Collections.emptyMap();
+  /**
+   * Model name → ordered list of backend IDs that have that model. Declaration-order is preserved,
+   * so failover priority matches config.
+   *
+   * <p><b>volatile</b>: the refresh thread replaces the entire reference atomically; dispatch
+   * threads always see a consistent snapshot.
+   */
+  private volatile Map<String, List<String>> modelIndex = Collections.emptyMap();
 
-    /**
-     * Backend ID → healthy flag.
-     * Structure is fixed at construction; only the boolean values change.
-     *
-     * <p><b>ConcurrentHashMap + AtomicBoolean</b>: safe concurrent reads and
-     * writes from both the scheduler and dispatch threads.</p>
-     */
-    private final ConcurrentHashMap<String, AtomicBoolean> healthMap;
+  /**
+   * Backend ID → healthy flag. Structure is fixed at construction; only the boolean values change.
+   *
+   * <p><b>ConcurrentHashMap + AtomicBoolean</b>: safe concurrent reads and writes from both the
+   * scheduler and dispatch threads.
+   */
+  private final ConcurrentHashMap<String, AtomicBoolean> healthMap;
 
-    // ── Infrastructure ────────────────────────────────────────────────────────
+  // ── Infrastructure ────────────────────────────────────────────────────────
 
-    private final HttpClient   http;
-    private final ObjectMapper mapper = new ObjectMapper();
+  private final HttpClient http;
+  private final ObjectMapper mapper = new ObjectMapper();
 
-    // ── Constructor ───────────────────────────────────────────────────────────
+  // ── Constructor ───────────────────────────────────────────────────────────
 
-    /**
-     * Creates a {@code BackendRegistry} from the given configuration, pre-populating the health map.
-     *
-     * @param config the bound {@code @ConfigurationProperties} containing all backend definitions
-     */
-    public BackendRegistry(BackendsConfiguration config) {
-        this.backends = config.getBackends().stream()
-                .map(BackendProperties::toConfig)
-                .toList();
+  /**
+   * Creates a {@code BackendRegistry} from the given configuration, pre-populating the health map.
+   *
+   * @param config the bound {@code @ConfigurationProperties} containing all backend definitions
+   */
+  public BackendRegistry(BackendsConfiguration config) {
+    this.backends = config.getBackends().stream().map(BackendProperties::toConfig).toList();
 
-        this.backendById = backends.stream()
-                .collect(Collectors.toUnmodifiableMap(BackendConfig::id, Function.identity()));
+    this.backendById =
+        backends.stream()
+            .collect(Collectors.toUnmodifiableMap(BackendConfig::id, Function.identity()));
 
-        // Pre-populate health map: all backends start healthy.
-        // The map structure never changes after this point.
-        this.healthMap = new ConcurrentHashMap<>();
-        backends.forEach(b -> healthMap.put(b.id(), new AtomicBoolean(true)));
+    // Pre-populate health map: all backends start healthy.
+    // The map structure never changes after this point.
+    this.healthMap = new ConcurrentHashMap<>();
+    backends.forEach(b -> healthMap.put(b.id(), new AtomicBoolean(true)));
 
-        this.http = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .build();
+    this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
-        log.info("BackendRegistry: initialised with {} backends", backends.size());
-    }
+    log.info("BackendRegistry: initialised with {} backends", backends.size());
+  }
 
-    // ── Lifecycle ─────────────────────────────────────────────────────────────
+  // ── Lifecycle ─────────────────────────────────────────────────────────────
 
-    /**
-     * Blocking startup refresh — called during Spring context initialisation
-     * so the model index is populated before the first request arrives.
-     */
-    @PostConstruct
-    public void initialize() {
-        log.info("BackendRegistry: running startup model discovery");
-        refresh();
-    }
+  /**
+   * Blocking startup refresh — called during Spring context initialisation so the model index is
+   * populated before the first request arrives.
+   */
+  @PostConstruct
+  public void initialize() {
+    log.info("BackendRegistry: running startup model discovery");
+    refresh();
+  }
 
-    /**
-     * Periodic refresh — rebuilds the model index from all backends.
-     * Rate is controlled by {@code backends.refresh-interval-ms} (default 5 min).
-     *
-     * <p>On failure for an individual backend: that backend is marked unhealthy
-     * and its models are absent from the new index.  Models from healthy backends
-     * are always present.  The volatile swap is atomic — dispatch threads see
-     * either the old complete index or the new complete index, never a mix.</p>
-     */
-    @Scheduled(fixedRateString = "${backends.refresh-interval-ms:300000}")
-    public void refresh() {
-        log.debug("BackendRegistry: refreshing model index");
-        long start = System.currentTimeMillis();
+  /**
+   * Periodic refresh — rebuilds the model index from all backends. Rate is controlled by {@code
+   * backends.refresh-interval-ms} (default 5 min).
+   *
+   * <p>On failure for an individual backend: that backend is marked unhealthy and its models are
+   * absent from the new index. Models from healthy backends are always present. The volatile swap
+   * is atomic — dispatch threads see either the old complete index or the new complete index, never
+   * a mix.
+   */
+  @Scheduled(fixedRateString = "${backends.refresh-interval-ms:300000}")
+  public void refresh() {
+    log.debug("BackendRegistry: refreshing model index");
+    long start = System.currentTimeMillis();
 
-        // Build into a local map first; only swap after all backends are queried.
-        Map<String, List<String>> newIndex = new LinkedHashMap<>();
+    // Build into a local map first; only swap after all backends are queried.
+    Map<String, List<String>> newIndex = new LinkedHashMap<>();
 
-        for (BackendConfig backend : backends) {
-            try {
-                List<String> models = discoverModels(backend);
-                for (String model : models) {
-                    newIndex.computeIfAbsent(model, k -> new ArrayList<>()).add(backend.id());
-                }
-                healthMap.get(backend.id()).set(true);
-                log.info("BackendRegistry: {} ({}) — {} models discovered",
-                        backend.id(), backend.url(), models.size());
-            } catch (Exception e) {
-                healthMap.get(backend.id()).set(false);
-                log.warn("BackendRegistry: {} unreachable during refresh — {}",
-                        backend.id(), e.getMessage());
-                // This backend's models are NOT added to the new index.
-                // They become unavailable until the backend recovers.
-            }
+    for (BackendConfig backend : backends) {
+      try {
+        List<String> models = discoverModels(backend);
+        for (String model : models) {
+          newIndex.computeIfAbsent(model, k -> new ArrayList<>()).add(backend.id());
         }
-
-        // Atomic swap — dispatch threads see the new complete index immediately.
-        this.modelIndex = Collections.unmodifiableMap(newIndex);
-
-        long healthy = healthMap.values().stream().filter(AtomicBoolean::get).count();
-        log.info("BackendRegistry: index updated in {}ms — {} distinct models, {}/{} backends healthy",
-                System.currentTimeMillis() - start,
-                newIndex.size(), healthy, backends.size());
+        healthMap.get(backend.id()).set(true);
+        log.info(
+            "BackendRegistry: {} ({}) — {} models discovered",
+            backend.id(),
+            backend.url(),
+            models.size());
+      } catch (Exception e) {
+        healthMap.get(backend.id()).set(false);
+        log.warn(
+            "BackendRegistry: {} unreachable during refresh — {}", backend.id(), e.getMessage());
+        // This backend's models are NOT added to the new index.
+        // They become unavailable until the backend recovers.
+      }
     }
 
-    // ── Dispatch support ──────────────────────────────────────────────────────
+    // Atomic swap — dispatch threads see the new complete index immediately.
+    this.modelIndex = Collections.unmodifiableMap(newIndex);
 
-    /**
-     * Returns the ordered list of healthy backends that have {@code modelName},
-     * in failover-priority order (declaration order in properties).
-     *
-     * <p>Called once per dispatch.  Uses a single volatile read of {@link #modelIndex}
-     * to get a consistent snapshot, then filters by health.</p>
-     *
-     * @param modelName the exact model name from the inbound request
-     * @return ordered list of healthy backends; empty if model is unknown or all
-     *         backends that have it are currently unhealthy
-     */
-    public List<BackendConfig> resolve(String modelName) {
-        // One volatile read — consistent snapshot for this entire call.
-        Map<String, List<String>> idx = modelIndex;
-        List<String> ids = idx.get(modelName);
-        if (ids == null || ids.isEmpty()) return List.of();
+    long healthy = healthMap.values().stream().filter(AtomicBoolean::get).count();
+    log.info(
+        "BackendRegistry: index updated in {}ms — {} distinct models, {}/{} backends healthy",
+        System.currentTimeMillis() - start,
+        newIndex.size(),
+        healthy,
+        backends.size());
+  }
 
-        return ids.stream()
-                .filter(id -> {
-                    AtomicBoolean h = healthMap.get(id);
-                    return h != null && h.get();
-                })
-                .map(backendById::get)
-                .filter(Objects::nonNull)
-                // The backend whose default-model matches is the designated primary for this
-                // model — it has the model warm in memory.  All others are fallback, keeping
-                // their original configured priority order among themselves.
-                .sorted((a, b) -> {
-                    boolean aIsPrimary = modelName.equals(a.defaultModel());
-                    boolean bIsPrimary = modelName.equals(b.defaultModel());
-                    if (aIsPrimary == bIsPrimary) return 0;
-                    return aIsPrimary ? -1 : 1;
-                })
-                .toList();
+  // ── Dispatch support ──────────────────────────────────────────────────────
+
+  /**
+   * Returns the ordered list of healthy backends that have {@code modelName}, in failover-priority
+   * order (declaration order in properties).
+   *
+   * <p>Called once per dispatch. Uses a single volatile read of {@link #modelIndex} to get a
+   * consistent snapshot, then filters by health.
+   *
+   * @param modelName the exact model name from the inbound request
+   * @return ordered list of healthy backends; empty if model is unknown or all backends that have
+   *     it are currently unhealthy
+   */
+  public List<BackendConfig> resolve(String modelName) {
+    // One volatile read — consistent snapshot for this entire call.
+    Map<String, List<String>> idx = modelIndex;
+    List<String> ids = idx.get(modelName);
+    if (ids == null || ids.isEmpty()) return List.of();
+
+    return ids.stream()
+        .filter(
+            id -> {
+              AtomicBoolean h = healthMap.get(id);
+              return h != null && h.get();
+            })
+        .map(backendById::get)
+        .filter(Objects::nonNull)
+        // The backend whose default-model matches is the designated primary for this
+        // model — it has the model warm in memory.  All others are fallback, keeping
+        // their original configured priority order among themselves.
+        .sorted(
+            (a, b) -> {
+              boolean aIsPrimary = modelName.equals(a.defaultModel());
+              boolean bIsPrimary = modelName.equals(b.defaultModel());
+              if (aIsPrimary == bIsPrimary) return 0;
+              return aIsPrimary ? -1 : 1;
+            })
+        .toList();
+  }
+
+  /**
+   * Immediately marks a backend as unhealthy.
+   *
+   * <p>Called by {@code ClusterService} when a request to a backend fails at dispatch time (i.e.
+   * the backend went down between refresh cycles). The next refresh cycle will either restore the
+   * healthy flag (if the backend recovered) or leave it false (if it's still down).
+   *
+   * @param backendId the ID of the backend that failed
+   */
+  public void markUnhealthy(String backendId) {
+    AtomicBoolean flag = healthMap.get(backendId);
+    if (flag != null) {
+      flag.set(false);
+      log.warn("BackendRegistry: marked '{}' unhealthy (dispatch failure)", backendId);
     }
+  }
 
-    /**
-     * Immediately marks a backend as unhealthy.
-     *
-     * <p>Called by {@code ClusterService} when a request to a backend fails at
-     * dispatch time (i.e. the backend went down between refresh cycles).
-     * The next refresh cycle will either restore the healthy flag (if the backend
-     * recovered) or leave it false (if it's still down).</p>
-     *
-     * @param backendId the ID of the backend that failed
-     */
-    public void markUnhealthy(String backendId) {
-        AtomicBoolean flag = healthMap.get(backendId);
-        if (flag != null) {
-            flag.set(false);
-            log.warn("BackendRegistry: marked '{}' unhealthy (dispatch failure)", backendId);
-        }
+  // ── Informational ─────────────────────────────────────────────────────────
+
+  /**
+   * Returns all models currently in the index as {@code {id, description}} pairs, suitable for the
+   * {@code GET /v1/models} response.
+   *
+   * <p>Uses a single volatile read so the returned list is consistent.
+   *
+   * @return list of {@code [id, label]} pairs for all known models
+   */
+  public List<String[]> allModels() {
+    Map<String, List<String>> idx = modelIndex;
+    return idx.entrySet().stream()
+        .map(
+            e -> {
+              String modelName = e.getKey();
+              // Prefer the backend that designates this model as its default
+              // (same logic as resolve()); fall back to the first listed backend.
+              String primaryId =
+                  e.getValue().stream()
+                      .filter(
+                          id -> {
+                            BackendConfig b = backendById.get(id);
+                            return b != null && modelName.equals(b.defaultModel());
+                          })
+                      .findFirst()
+                      .orElse(e.getValue().get(0));
+              BackendConfig b = backendById.get(primaryId);
+              String label = (b != null) ? b.label() : primaryId;
+              return new String[] {modelName, label};
+            })
+        .toList();
+  }
+
+  /**
+   * Returns all configured backends of type {@code OLLAMA}, in declaration order. Used by {@link
+   * com.lantz.airouter.warmup.ModelWarmupService} to build the warmup task list.
+   *
+   * @return ordered list of Ollama backends
+   */
+  public List<BackendConfig> ollamaBackends() {
+    return backends.stream().filter(b -> b.type() == BackendType.OLLAMA).toList();
+  }
+
+  /**
+   * Returns an unmodifiable view of all configured backends, in declaration order.
+   *
+   * @return all configured backends
+   */
+  public List<BackendConfig> allBackends() {
+    return backends;
+  }
+
+  /**
+   * Returns the current health status of all backends. Useful for the admin refresh endpoint and
+   * health dashboards.
+   *
+   * @return map of backend ID → healthy flag (snapshot at time of call)
+   */
+  public Map<String, Boolean> healthSnapshot() {
+    return healthMap.entrySet().stream()
+        .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, e -> e.getValue().get()));
+  }
+
+  // ── Model discovery ───────────────────────────────────────────────────────
+
+  private List<String> discoverModels(BackendConfig backend) throws Exception {
+    return switch (backend.type()) {
+      case OLLAMA -> discoverOllamaModels(backend);
+      case OPENAI -> discoverOpenAiModels(backend);
+      case ANTHROPIC -> discoverOpenAiModels(backend); // same response shape
+      case GEMINI -> discoverGeminiModels(backend);
+    };
+  }
+
+  /** Ollama: {@code GET /api/tags} → {@code {"models":[{"name":"llama3.2",...}]}} */
+  private List<String> discoverOllamaModels(BackendConfig backend) throws Exception {
+    HttpRequest req =
+        HttpRequest.newBuilder()
+            .uri(URI.create(backend.url() + "/api/tags"))
+            .timeout(Duration.ofSeconds(10))
+            .GET()
+            .build();
+    HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+    if (resp.statusCode() != 200) {
+      throw new RuntimeException("HTTP " + resp.statusCode());
     }
+    JsonNode root = mapper.readTree(resp.body());
+    List<String> names = new ArrayList<>();
+    root.path("models")
+        .forEach(
+            m -> {
+              String name = m.path("name").asText();
+              if (!name.isBlank()) names.add(name);
+            });
+    return names;
+  }
 
-    // ── Informational ─────────────────────────────────────────────────────────
-
-    /**
-     * Returns all models currently in the index as {@code {id, description}} pairs,
-     * suitable for the {@code GET /v1/models} response.
-     *
-     * <p>Uses a single volatile read so the returned list is consistent.</p>
-     *
-     * @return list of {@code [id, label]} pairs for all known models
-     */
-    public List<String[]> allModels() {
-        Map<String, List<String>> idx = modelIndex;
-        return idx.entrySet().stream()
-                .map(e -> {
-                    String modelName = e.getKey();
-                    // Prefer the backend that designates this model as its default
-                    // (same logic as resolve()); fall back to the first listed backend.
-                    String primaryId = e.getValue().stream()
-                            .filter(id -> {
-                                BackendConfig b = backendById.get(id);
-                                return b != null && modelName.equals(b.defaultModel());
-                            })
-                            .findFirst()
-                            .orElse(e.getValue().get(0));
-                    BackendConfig b = backendById.get(primaryId);
-                    String label    = (b != null) ? b.label() : primaryId;
-                    return new String[]{modelName, label};
-                })
-                .toList();
+  /**
+   * OpenAI / Anthropic: {@code GET /v1/models} → {@code {"data":[{"id":"..."}]}} Anthropic uses the
+   * same response shape as OpenAI for model listing.
+   */
+  private List<String> discoverOpenAiModels(BackendConfig backend) throws Exception {
+    HttpRequest.Builder builder =
+        HttpRequest.newBuilder()
+            .uri(URI.create(backend.url() + "/v1/models"))
+            .timeout(Duration.ofSeconds(10))
+            .GET();
+    if (!backend.apiKey().isBlank()) {
+      if (backend.type() == BackendType.ANTHROPIC) {
+        builder.header("x-api-key", backend.apiKey());
+        builder.header("anthropic-version", "2023-06-01");
+      } else {
+        builder.header("Authorization", "Bearer " + backend.apiKey());
+      }
     }
-
-    /**
-     * Returns all configured backends of type {@code OLLAMA}, in declaration order.
-     * Used by {@link com.lantz.airouter.warmup.ModelWarmupService} to build the
-     * warmup task list.
-     *
-     * @return ordered list of Ollama backends
-     */
-    public List<BackendConfig> ollamaBackends() {
-        return backends.stream()
-                .filter(b -> b.type() == BackendType.OLLAMA)
-                .toList();
+    HttpResponse<String> resp = http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    if (resp.statusCode() != 200) {
+      throw new RuntimeException("HTTP " + resp.statusCode());
     }
+    JsonNode root = mapper.readTree(resp.body());
+    List<String> names = new ArrayList<>();
+    root.path("data")
+        .forEach(
+            m -> {
+              String id = m.path("id").asText();
+              if (!id.isBlank()) names.add(id);
+            });
+    return names;
+  }
 
-    /**
-     * Returns an unmodifiable view of all configured backends, in declaration order.
-     *
-     * @return all configured backends
-     */
-    public List<BackendConfig> allBackends() {
-        return backends;
+  /**
+   * Gemini: {@code GET /v1beta/models?key={apiKey}} → {@code
+   * {"models":[{"name":"models/gemini-2.0-flash",...}]}} The {@code models/} prefix is stripped
+   * from each name.
+   */
+  private List<String> discoverGeminiModels(BackendConfig backend) throws Exception {
+    String url = backend.url() + "/v1beta/models";
+    if (!backend.apiKey().isBlank()) {
+      url += "?key=" + backend.apiKey();
     }
-
-    /**
-     * Returns the current health status of all backends.
-     * Useful for the admin refresh endpoint and health dashboards.
-     *
-     * @return map of backend ID → healthy flag (snapshot at time of call)
-     */
-    public Map<String, Boolean> healthSnapshot() {
-        return healthMap.entrySet().stream()
-                .collect(Collectors.toUnmodifiableMap(
-                        Map.Entry::getKey,
-                        e -> e.getValue().get()
-                ));
+    HttpRequest req =
+        HttpRequest.newBuilder().uri(URI.create(url)).timeout(Duration.ofSeconds(10)).GET().build();
+    HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+    if (resp.statusCode() != 200) {
+      throw new RuntimeException("HTTP " + resp.statusCode());
     }
-
-    // ── Model discovery ───────────────────────────────────────────────────────
-
-    private List<String> discoverModels(BackendConfig backend) throws Exception {
-        return switch (backend.type()) {
-            case OLLAMA    -> discoverOllamaModels(backend);
-            case OPENAI    -> discoverOpenAiModels(backend);
-            case ANTHROPIC -> discoverOpenAiModels(backend);   // same response shape
-            case GEMINI    -> discoverGeminiModels(backend);
-        };
-    }
-
-    /**
-     * Ollama: {@code GET /api/tags} → {@code {"models":[{"name":"llama3.2",...}]}}
-     */
-    private List<String> discoverOllamaModels(BackendConfig backend) throws Exception {
-        HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(backend.url() + "/api/tags"))
-                .timeout(Duration.ofSeconds(10))
-                .GET()
-                .build();
-        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-        if (resp.statusCode() != 200) {
-            throw new RuntimeException("HTTP " + resp.statusCode());
-        }
-        JsonNode root = mapper.readTree(resp.body());
-        List<String> names = new ArrayList<>();
-        root.path("models").forEach(m -> {
-            String name = m.path("name").asText();
-            if (!name.isBlank()) names.add(name);
-        });
-        return names;
-    }
-
-    /**
-     * OpenAI / Anthropic: {@code GET /v1/models} → {@code {"data":[{"id":"..."}]}}
-     * Anthropic uses the same response shape as OpenAI for model listing.
-     */
-    private List<String> discoverOpenAiModels(BackendConfig backend) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder()
-                .uri(URI.create(backend.url() + "/v1/models"))
-                .timeout(Duration.ofSeconds(10))
-                .GET();
-        if (!backend.apiKey().isBlank()) {
-            if (backend.type() == BackendType.ANTHROPIC) {
-                builder.header("x-api-key", backend.apiKey());
-                builder.header("anthropic-version", "2023-06-01");
-            } else {
-                builder.header("Authorization", "Bearer " + backend.apiKey());
-            }
-        }
-        HttpResponse<String> resp = http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-        if (resp.statusCode() != 200) {
-            throw new RuntimeException("HTTP " + resp.statusCode());
-        }
-        JsonNode root = mapper.readTree(resp.body());
-        List<String> names = new ArrayList<>();
-        root.path("data").forEach(m -> {
-            String id = m.path("id").asText();
-            if (!id.isBlank()) names.add(id);
-        });
-        return names;
-    }
-
-    /**
-     * Gemini: {@code GET /v1beta/models?key={apiKey}}
-     * → {@code {"models":[{"name":"models/gemini-2.0-flash",...}]}}
-     * The {@code models/} prefix is stripped from each name.
-     */
-    private List<String> discoverGeminiModels(BackendConfig backend) throws Exception {
-        String url = backend.url() + "/v1beta/models";
-        if (!backend.apiKey().isBlank()) {
-            url += "?key=" + backend.apiKey();
-        }
-        HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .timeout(Duration.ofSeconds(10))
-                .GET()
-                .build();
-        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-        if (resp.statusCode() != 200) {
-            throw new RuntimeException("HTTP " + resp.statusCode());
-        }
-        JsonNode root = mapper.readTree(resp.body());
-        List<String> names = new ArrayList<>();
-        root.path("models").forEach(m -> {
-            String name = m.path("name").asText(); // "models/gemini-2.0-flash"
-            if (name.contains("/")) name = name.substring(name.lastIndexOf('/') + 1);
-            if (!name.isBlank()) names.add(name);
-        });
-        return names;
-    }
+    JsonNode root = mapper.readTree(resp.body());
+    List<String> names = new ArrayList<>();
+    root.path("models")
+        .forEach(
+            m -> {
+              String name = m.path("name").asText(); // "models/gemini-2.0-flash"
+              if (name.contains("/")) name = name.substring(name.lastIndexOf('/') + 1);
+              if (!name.isBlank()) names.add(name);
+            });
+    return names;
+  }
 }
