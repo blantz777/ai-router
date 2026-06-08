@@ -573,8 +573,7 @@ public class ClusterTools {
               ? "`" + file.getFileName() + "` — part " + (i + 1) + " of " + chunks.size()
               : "`" + file.getFileName() + "`";
       log.info("ClusterTools.reviewFile: chunk {}/{} — {}", i + 1, chunks.size(), path);
-      String review =
-          runAnalysisPipeline(chunks.get(i), baseMemoryKey + ":chunk:" + (i + 1), heading);
+      String review = runReviewPipeline(chunks.get(i), baseMemoryKey + ":chunk:" + (i + 1));
       report.append("---\n\n## ").append(heading).append("\n\n").append(review).append("\n\n");
     }
 

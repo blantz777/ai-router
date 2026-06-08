@@ -229,14 +229,16 @@ class ClusterToolsTest {
     void reviewsFile() throws Exception {
       Path file = tempDir.resolve("Foo.java");
       Files.writeString(file, "public class Foo { void bar() {} }");
-      when(fastAgent.chat(anyString(), anyString())).thenReturn("Use a better name");
+      when(coderAgent.code(anyString(), anyString())).thenReturn("Use a better name");
+      when(critic1Agent.review(anyString(), anyString())).thenReturn("Looks correct");
+      when(critic2Agent.review(anyString(), anyString())).thenReturn("Good design");
 
       String result = clusterTools.reviewFile(file.toString());
 
       assertAll(
           () -> assertNotNull(result),
           () -> assertTrue(result.contains("Foo.java")),
-          () -> verify(fastAgent, atLeastOnce()).chat(anyString(), anyString()));
+          () -> verify(coderAgent, atLeastOnce()).code(anyString(), anyString()));
     }
 
     @Test
@@ -270,7 +272,9 @@ class ClusterToolsTest {
     void reportContentsIncludePathAndOutput() throws Exception {
       Path file = tempDir.resolve("Service.java");
       Files.writeString(file, "public class Service { void run() {} }");
-      when(fastAgent.chat(anyString(), anyString())).thenReturn("rename run() to execute()");
+      when(coderAgent.code(anyString(), anyString())).thenReturn("rename run() to execute()");
+      when(critic1Agent.review(anyString(), anyString())).thenReturn("OK");
+      when(critic2Agent.review(anyString(), anyString())).thenReturn("OK");
 
       String result = clusterTools.reviewFile(file.toString());
 
