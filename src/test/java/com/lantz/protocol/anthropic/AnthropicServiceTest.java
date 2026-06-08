@@ -8,12 +8,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.service.ClusterService;
+import com.lantz.mcpserver.config.McpToolProvider;
+import com.lantz.mcpserver.pojo.ToolDefinition;
+import com.lantz.mcpserver.pojo.ToolParameter;
 import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.protocol.utils.FormatAdapter;
 import com.lantz.protocol.utils.ProtocolUtils;
 import com.lantz.protocol.utils.SessionIdExtractor;
 import jakarta.servlet.http.HttpServletRequest;
 import java.lang.reflect.Method;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -45,6 +49,35 @@ class AnthropicServiceTest {
     service =
         new AnthropicService(
             dispatch, protocolUtils, localConfig, adapter, sessionIdExtractor, utils);
+  }
+
+  /** Adds an assistant tool_use block for the weather tool so needsNarration() returns true. */
+  private void addWeatherToolUseBlock(ObjectNode body) {
+    ArrayNode messages = (ArrayNode) body.get("messages");
+    if (messages == null) messages = body.putArray("messages");
+    ObjectNode assistantMsg = messages.addObject();
+    assistantMsg.put("role", "assistant");
+    ObjectNode toolUseBlock = assistantMsg.putArray("content").addObject();
+    toolUseBlock.put("type", "tool_use");
+    toolUseBlock.put("id", "toolu_test");
+    toolUseBlock.put("name", "mcp__weather-service__get_weather_forecast");
+    toolUseBlock.putObject("input");
+  }
+
+  /**
+   * Stubs dispatch.getMcpTools() to return a provider with the weather tool (needsNarration=true).
+   */
+  private void stubWeatherMcpTools() {
+    ToolDefinition weatherTool =
+        ToolDefinition.of(
+            "get_weather_forecast",
+            "weather",
+            List.of(new ToolParameter("location", "city")),
+            p -> true,
+            (a, k) -> null,
+            true);
+    McpToolProvider provider = () -> List.of(weatherTool);
+    when(dispatch.getMcpTools()).thenReturn(provider);
   }
 
   // ── handleMessages non-streaming ──────────────────────────────────────────
@@ -126,6 +159,8 @@ class AnthropicServiceTest {
     void toolResultFollowUpNonStreaming() {
       ObjectNode body = mapper.createObjectNode();
       body.put("stream", false);
+      addWeatherToolUseBlock(body);
+      stubWeatherMcpTools();
 
       when(adapter.extractModel(body)).thenReturn("auto");
       when(request.getHeader("x-api-key")).thenReturn(null);
@@ -210,10 +245,11 @@ class AnthropicServiceTest {
     @Test
     @DisplayName("tool_result with toolUseId non-null tracks in recentToolUses")
     void toolResultWithToolUseId() {
-      // Last message must be a user message with tool_result block containing tool_use_id
       ObjectNode body = mapper.createObjectNode();
       body.put("stream", false);
-      ArrayNode messages = body.putArray("messages");
+      addWeatherToolUseBlock(body);
+      stubWeatherMcpTools();
+      ArrayNode messages = (ArrayNode) body.get("messages");
       ObjectNode userMsg = messages.addObject();
       userMsg.put("role", "user");
       ArrayNode content = userMsg.putArray("content");
@@ -272,8 +308,10 @@ class AnthropicServiceTest {
     void toolResultWithOriginalQuestion() {
       ObjectNode body = mapper.createObjectNode();
       body.put("stream", false);
+      addWeatherToolUseBlock(body);
+      stubWeatherMcpTools();
       // Add a user message with a question so extractMostRecentUserQuestion returns it
-      ArrayNode messages = body.putArray("messages");
+      ArrayNode messages = (ArrayNode) body.get("messages");
       ObjectNode userMsg = messages.addObject();
       userMsg.put("role", "user");
       userMsg.put("content", "Use get_weather_forecast: what is the weather?");
@@ -600,6 +638,8 @@ class AnthropicServiceTest {
     void toolResultStreamingLambdaExecutes() throws Exception {
       ObjectNode body = mapper.createObjectNode();
       body.put("stream", true);
+      addWeatherToolUseBlock(body);
+      stubWeatherMcpTools();
 
       when(adapter.extractModel(body)).thenReturn("auto");
       when(request.getHeader("x-api-key")).thenReturn(null);

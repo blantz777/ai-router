@@ -135,17 +135,23 @@ public class AnthropicService {
         recentToolUses.put(resultDedupKey, new PendingToolUse(now, toolUseId));
       }
 
-      String originalQuestion = extractMostRecentUserQuestion(body);
-      if (originalQuestion != null) {
-        String stripped = originalQuestion.replaceFirst("(?i)^Use [\\w_]+:\\s*", "").strip();
-        if (!stripped.isEmpty()) originalQuestion = stripped;
+      if (needsNarration(body)) {
+        String originalQuestion = extractMostRecentUserQuestion(body);
+        if (originalQuestion != null) {
+          String stripped = originalQuestion.replaceFirst("(?i)^Use [\\w_]+:\\s*", "").strip();
+          if (!stripped.isEmpty()) originalQuestion = stripped;
+        }
+        String narrationPrompt = buildNarrationPrompt(originalQuestion, toolResult);
+        log.info("AnthropicService: received tool_result — narrating via ollamaStream");
+        String sid = sid(sessionId);
+        if (stream) return sseEmitter(out -> streamNarration(narrationPrompt, model, out));
+        return ResponseEntity.ok(
+            adapter.wrapAnthropic(dispatch.dispatch(narrationPrompt, model, sid), model));
       }
-      String narrationPrompt = buildNarrationPrompt(originalQuestion, toolResult);
-      log.info("AnthropicService: received tool_result — narrating via ollamaStream");
-      String sid = sid(sessionId);
-      if (stream) return sseEmitter(out -> streamNarration(narrationPrompt, model, out));
-      return ResponseEntity.ok(
-          adapter.wrapAnthropic(dispatch.dispatch(narrationPrompt, model, sid), model));
+      log.info("AnthropicService: received tool_result — passing through verbatim");
+      final String verbatim = toolResult;
+      if (stream) return sseEmitter(out -> writeAnthropicSse(verbatim, model, out));
+      return ResponseEntity.ok(adapter.wrapAnthropic(verbatim, model));
     }
 
     // ── Normal prompt ─────────────────────────────────────────────────────
@@ -496,6 +502,35 @@ public class AnthropicService {
     msgDelta.putObject("usage").put("output_tokens", outputTokens);
     emitSse(emitter, "message_delta", msgDelta);
     emitSse(emitter, "message_stop", mapper.createObjectNode().put("type", "message_stop"));
+  }
+
+  private boolean needsNarration(JsonNode body) {
+    String toolName = extractCalledToolName(body);
+    if (toolName == null) return false;
+    return dispatch.getMcpTools().toolDefinitions().stream()
+        .filter(t -> t.name().equals(toolName))
+        .findFirst()
+        .map(t -> t.needsNarration())
+        .orElse(false);
+  }
+
+  private static String extractCalledToolName(JsonNode body) {
+    JsonNode messages = body.path("messages");
+    if (!messages.isArray()) return null;
+    for (int i = messages.size() - 1; i >= 0; i--) {
+      JsonNode msg = messages.get(i);
+      if (!"assistant".equals(msg.path("role").asText())) continue;
+      JsonNode content = msg.path("content");
+      if (!content.isArray()) continue;
+      for (JsonNode block : content) {
+        if ("tool_use".equals(block.path("type").asText())) {
+          String qualifiedName = block.path("name").asText("");
+          int sep = qualifiedName.lastIndexOf("__");
+          return sep >= 0 ? qualifiedName.substring(sep + 2) : qualifiedName;
+        }
+      }
+    }
+    return null;
   }
 
   private static String buildNarrationPrompt(String originalQuestion, String toolResult) {

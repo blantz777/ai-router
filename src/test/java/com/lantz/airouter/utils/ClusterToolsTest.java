@@ -161,14 +161,16 @@ class ClusterToolsTest {
       Files.writeString(src, "public class Foo {}");
       Files.writeString(tempDir.resolve("README.txt"), "not java");
 
-      when(fastAgent.chat(anyString(), anyString())).thenReturn("Looks good");
+      when(coderAgent.code(anyString(), anyString())).thenReturn("Looks good");
+      when(critic1Agent.review(anyString(), anyString())).thenReturn("OK");
+      when(critic2Agent.review(anyString(), anyString())).thenReturn("OK");
 
       String result = clusterTools.reviewDirectory(tempDir.toString());
 
       assertAll(
           () -> assertNotNull(result),
           () -> assertTrue(result.contains("Foo.java")),
-          () -> verify(fastAgent, atLeastOnce()).chat(anyString(), anyString()));
+          () -> verify(coderAgent, atLeastOnce()).code(anyString(), anyString()));
     }
 
     @Test
@@ -207,12 +209,14 @@ class ClusterToolsTest {
         Files.writeString(tempDir.resolve("File" + i + ".java"), largeContent);
       }
 
-      when(fastAgent.chat(anyString(), anyString())).thenReturn("ok");
+      when(coderAgent.code(anyString(), anyString())).thenReturn("ok");
+      when(critic1Agent.review(anyString(), anyString())).thenReturn("ok");
+      when(critic2Agent.review(anyString(), anyString())).thenReturn("ok");
 
       String result = clusterTools.reviewDirectory(tempDir.toString());
       assertNotNull(result);
-      // Multiple chunks means fastAgent called more than once
-      verify(fastAgent, atLeast(2)).chat(anyString(), anyString());
+      // Multiple chunks means coderAgent called more than once
+      verify(coderAgent, atLeast(2)).code(anyString(), anyString());
     }
   }
 
