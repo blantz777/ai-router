@@ -658,12 +658,13 @@ public class ClusterTools {
     String improved =
         coderAgent.code(
             memoryKey,
-            "Review the following code and suggest concrete improvements:\n\n"
+            "Review the following code. List concrete improvement suggestions as short bullet"
+                + " points — do NOT rewrite the code, only list issues and suggestions:\n\n"
                 + escapeBraces(code));
     log.info("ClusterTools.runReviewPipeline: coder done — outputLen={}", improved.length());
 
     progress.accept("⏳ Critics reviewing in parallel…");
-    String criticReport = parallelCriticReview(memoryKey, improved);
+    String criticReport = parallelCriticReview(memoryKey, code);
 
     return """
                 ### Coder — Improvement Suggestions
