@@ -2,6 +2,7 @@ package com.lantz.airouter.agents;
 
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.SystemMessage;
+import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.spring.AiService;
 import dev.langchain4j.service.spring.AiServiceWiringMode;
@@ -21,7 +22,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  */
 @AiService(
     wiringMode = AiServiceWiringMode.EXPLICIT,
-    chatModel = "coderModel",
+    streamingChatModel = "coderStreamingModel",
     chatMemoryProvider = "coderMemoryProvider",
     contentRetriever = "coderRetriever"
     // qwen2.5-coder:7b does not support the Ollama tools API — no tools here
@@ -43,5 +44,5 @@ public interface CoderAgent {
    * @param specification feature description, implementation plan, or code to refactor
    * @return generated or improved source code
    */
-  String code(@MemoryId String sessionId, @UserMessage String specification);
+  TokenStream code(@MemoryId String sessionId, @UserMessage String specification);
 }

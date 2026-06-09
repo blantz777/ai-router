@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lantz.airouter.TestTokenStream;
 import com.lantz.airouter.agents.*;
 import com.lantz.airouter.provider.ProxyService;
 import com.lantz.airouter.registry.BackendRegistry;
@@ -79,7 +80,7 @@ class ClusterServiceTest {
     @Test
     @DisplayName("routes coder alias to CoderAgent")
     void routesToCoder() {
-      when(coderAgent.code(anyString(), anyString())).thenReturn("code result");
+      when(coderAgent.code(anyString(), anyString())).thenReturn(TestTokenStream.of("code result"));
       String result = service.dispatch("write code", "coder", "sess2");
       assertAll(
           () -> assertEquals("code result", result),
@@ -139,8 +140,10 @@ class ClusterServiceTest {
     @Test
     @DisplayName("routes review alias to parallelCriticReview")
     void routesToReview() {
-      when(critic1Agent.review(anyString(), anyString())).thenReturn("c1 review");
-      when(critic2Agent.review(anyString(), anyString())).thenReturn("c2 review");
+      when(critic1Agent.review(anyString(), anyString()))
+          .thenReturn(TestTokenStream.of("c1 review"));
+      when(critic2Agent.review(anyString(), anyString()))
+          .thenReturn(TestTokenStream.of("c2 review"));
       String result = service.dispatch("review this code", "review", "sess7");
       assertAll(
           () -> assertTrue(result.contains("Critic 1")),
@@ -224,7 +227,7 @@ class ClusterServiceTest {
     @Test
     @DisplayName("code category calls coderAgent")
     void codeCategory() {
-      when(coderAgent.code("sid", "spec")).thenReturn("code out");
+      when(coderAgent.code("sid", "spec")).thenReturn(TestTokenStream.of("code out"));
       assertEquals("code out", service.routeByCategory("code", "sid", "spec"));
     }
 
@@ -245,8 +248,8 @@ class ClusterServiceTest {
     @Test
     @DisplayName("review category calls both critics in parallel")
     void reviewCategory() {
-      when(critic1Agent.review("sid", "code")).thenReturn("c1");
-      when(critic2Agent.review("sid", "code")).thenReturn("c2");
+      when(critic1Agent.review("sid", "code")).thenReturn(TestTokenStream.of("c1"));
+      when(critic2Agent.review("sid", "code")).thenReturn(TestTokenStream.of("c2"));
       String result = service.routeByCategory("review", "sid", "code");
       assertAll(() -> assertTrue(result.contains("c1")), () -> assertTrue(result.contains("c2")));
     }
@@ -268,8 +271,9 @@ class ClusterServiceTest {
     @Test
     @DisplayName("merges critic1 and critic2 outputs into markdown report")
     void mergesOutputs() {
-      when(critic1Agent.review("sid", "code")).thenReturn("correctness feedback");
-      when(critic2Agent.review("sid", "code")).thenReturn("design feedback");
+      when(critic1Agent.review("sid", "code"))
+          .thenReturn(TestTokenStream.of("correctness feedback"));
+      when(critic2Agent.review("sid", "code")).thenReturn(TestTokenStream.of("design feedback"));
       String result = service.parallelCriticReview("sid", "code");
       assertAll(
           () -> assertTrue(result.contains("Critic 1")),

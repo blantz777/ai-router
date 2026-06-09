@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.TestTokenStream;
 import com.lantz.airouter.agents.CoderAgent;
 import com.lantz.airouter.agents.Critic1Agent;
 import com.lantz.airouter.agents.Critic2Agent;
@@ -80,9 +81,12 @@ class ClusterToolsTest {
     @Test
     @DisplayName("runs coder and parallel critics, returns report")
     void reviewsCode() {
-      when(coderAgent.code(anyString(), anyString())).thenReturn("Suggestion: use streams");
-      when(critic1Agent.review(anyString(), anyString())).thenReturn("Looks correct");
-      when(critic2Agent.review(anyString(), anyString())).thenReturn("Good design");
+      when(coderAgent.code(anyString(), anyString()))
+          .thenReturn(TestTokenStream.of("Suggestion: use streams"));
+      when(critic1Agent.review(anyString(), anyString()))
+          .thenReturn(TestTokenStream.of("Looks correct"));
+      when(critic2Agent.review(anyString(), anyString()))
+          .thenReturn(TestTokenStream.of("Good design"));
 
       String result = clusterTools.deepCodeReview("int x = 1;");
 
@@ -118,9 +122,12 @@ class ClusterToolsTest {
     void fullPipeline() {
       when(plannerAgent.plan(anyString(), anyString()))
           .thenReturn("1. Define interface\n2. Implement");
-      when(coderAgent.code(anyString(), anyString())).thenReturn("public class Foo {}");
-      when(critic1Agent.review(anyString(), anyString())).thenReturn("Critic1: OK");
-      when(critic2Agent.review(anyString(), anyString())).thenReturn("Critic2: OK");
+      when(coderAgent.code(anyString(), anyString()))
+          .thenReturn(TestTokenStream.of("public class Foo {}"));
+      when(critic1Agent.review(anyString(), anyString()))
+          .thenReturn(TestTokenStream.of("Critic1: OK"));
+      when(critic2Agent.review(anyString(), anyString()))
+          .thenReturn(TestTokenStream.of("Critic2: OK"));
 
       String result = clusterTools.generateWithPlan("A simple REST API");
 
@@ -161,9 +168,9 @@ class ClusterToolsTest {
       Files.writeString(src, "public class Foo {}");
       Files.writeString(tempDir.resolve("README.txt"), "not java");
 
-      when(coderAgent.code(anyString(), anyString())).thenReturn("Looks good");
-      when(critic1Agent.review(anyString(), anyString())).thenReturn("OK");
-      when(critic2Agent.review(anyString(), anyString())).thenReturn("OK");
+      when(coderAgent.code(anyString(), anyString())).thenReturn(TestTokenStream.of("Looks good"));
+      when(critic1Agent.review(anyString(), anyString())).thenReturn(TestTokenStream.of("OK"));
+      when(critic2Agent.review(anyString(), anyString())).thenReturn(TestTokenStream.of("OK"));
 
       String result = clusterTools.reviewDirectory(tempDir.toString());
 
@@ -209,9 +216,9 @@ class ClusterToolsTest {
         Files.writeString(tempDir.resolve("File" + i + ".java"), largeContent);
       }
 
-      when(coderAgent.code(anyString(), anyString())).thenReturn("ok");
-      when(critic1Agent.review(anyString(), anyString())).thenReturn("ok");
-      when(critic2Agent.review(anyString(), anyString())).thenReturn("ok");
+      when(coderAgent.code(anyString(), anyString())).thenReturn(TestTokenStream.of("ok"));
+      when(critic1Agent.review(anyString(), anyString())).thenReturn(TestTokenStream.of("ok"));
+      when(critic2Agent.review(anyString(), anyString())).thenReturn(TestTokenStream.of("ok"));
 
       String result = clusterTools.reviewDirectory(tempDir.toString());
       assertNotNull(result);
@@ -233,9 +240,12 @@ class ClusterToolsTest {
     void reviewsFile() throws Exception {
       Path file = tempDir.resolve("Foo.java");
       Files.writeString(file, "public class Foo { void bar() {} }");
-      when(coderAgent.code(anyString(), anyString())).thenReturn("Use a better name");
-      when(critic1Agent.review(anyString(), anyString())).thenReturn("Looks correct");
-      when(critic2Agent.review(anyString(), anyString())).thenReturn("Good design");
+      when(coderAgent.code(anyString(), anyString()))
+          .thenReturn(TestTokenStream.of("Use a better name"));
+      when(critic1Agent.review(anyString(), anyString()))
+          .thenReturn(TestTokenStream.of("Looks correct"));
+      when(critic2Agent.review(anyString(), anyString()))
+          .thenReturn(TestTokenStream.of("Good design"));
 
       String result = clusterTools.reviewFile(file.toString());
 
@@ -276,9 +286,10 @@ class ClusterToolsTest {
     void reportContentsIncludePathAndOutput() throws Exception {
       Path file = tempDir.resolve("Service.java");
       Files.writeString(file, "public class Service { void run() {} }");
-      when(coderAgent.code(anyString(), anyString())).thenReturn("rename run() to execute()");
-      when(critic1Agent.review(anyString(), anyString())).thenReturn("OK");
-      when(critic2Agent.review(anyString(), anyString())).thenReturn("OK");
+      when(coderAgent.code(anyString(), anyString()))
+          .thenReturn(TestTokenStream.of("rename run() to execute()"));
+      when(critic1Agent.review(anyString(), anyString())).thenReturn(TestTokenStream.of("OK"));
+      when(critic2Agent.review(anyString(), anyString())).thenReturn(TestTokenStream.of("OK"));
 
       String result = clusterTools.reviewFile(file.toString());
 

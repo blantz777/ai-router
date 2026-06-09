@@ -9,6 +9,8 @@ import com.lantz.airouter.agents.Critic2Agent;
 import com.lantz.airouter.agents.FastAgent;
 import com.lantz.airouter.agents.PlannerAgent;
 import com.lantz.protocol.interfaces.ProgressContext;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.service.TokenStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -24,6 +26,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -390,12 +394,13 @@ public class ClusterTools {
 
     progress.accept("⏳ Generating code from plan…");
     String code =
-        coderAgent.code(
-            memoryKey,
-            "Implement the following plan step by step:\n\n"
-                + plan
-                + "\n\nOriginal requirement: "
-                + description);
+        collectStream(
+            coderAgent.code(
+                memoryKey,
+                "Implement the following plan step by step:\n\n"
+                    + plan
+                    + "\n\nOriginal requirement: "
+                    + description));
 
     progress.accept("⏳ Critics reviewing in parallel…");
     String criticReport = parallelCriticReview(memoryKey, code);
@@ -656,11 +661,12 @@ public class ClusterTools {
         memoryKey,
         code.length());
     String improved =
-        coderAgent.code(
-            memoryKey,
-            "Review the following code. List concrete improvement suggestions as short bullet"
-                + " points — do NOT rewrite the code, only list issues and suggestions:\n\n"
-                + escapeBraces(code));
+        collectStream(
+            coderAgent.code(
+                memoryKey,
+                "Review the following code. List concrete improvement suggestions as short bullet"
+                    + " points — do NOT rewrite the code, only list issues and suggestions:\n\n"
+                    + escapeBraces(code)));
     log.info("ClusterTools.runReviewPipeline: coder done — outputLen={}", improved.length());
 
     progress.accept("⏳ Critics reviewing in parallel…");
@@ -704,7 +710,7 @@ public class ClusterTools {
         CompletableFuture.supplyAsync(
                 () -> {
                   log.info("ClusterTools.parallelCriticReview: Critic 1 → start");
-                  String result = critic1Agent.review(memoryKey, safe);
+                  String result = collectStream(critic1Agent.review(memoryKey, safe));
                   log.info(
                       "ClusterTools.parallelCriticReview: Critic 1 → done ({}c)", result.length());
                   return result;
@@ -719,7 +725,7 @@ public class ClusterTools {
         CompletableFuture.supplyAsync(
                 () -> {
                   log.info("ClusterTools.parallelCriticReview: Critic 2 → start");
-                  String result = critic2Agent.review(memoryKey, safe);
+                  String result = collectStream(critic2Agent.review(memoryKey, safe));
                   log.info(
                       "ClusterTools.parallelCriticReview: Critic 2 → done ({}c)", result.length());
                   return result;
@@ -813,5 +819,41 @@ public class ClusterTools {
   // without altering how the model reads the code.
   private static String escapeBraces(String s) {
     return s.replace("{{", "{ {").replace("}}", "} }");
+  }
+
+  /**
+   * Collects a streaming {@link TokenStream} into a plain {@link String} by blocking the calling
+   * thread until generation completes or fails.
+   *
+   * <p>Using a streaming model prevents HTTP read-timeout failures on slow nodes: tokens flow back
+   * continuously, so the timeout clock never expires mid-generation. Ollama also detects a dropped
+   * connection on the next token write and stops immediately, preventing duplicate inference runs
+   * when the router retries.
+   *
+   * @param stream the token stream returned by a streaming {@code @AiService} method
+   * @return the fully assembled response text
+   * @throws RuntimeException if the stream errors or the waiting thread is interrupted
+   */
+  public static String collectStream(TokenStream stream) {
+    StringBuilder sb = new StringBuilder();
+    CountDownLatch latch = new CountDownLatch(1);
+    AtomicReference<Throwable> err = new AtomicReference<>();
+    stream
+        .onPartialResponse(sb::append)
+        .onCompleteResponse((ChatResponse r) -> latch.countDown())
+        .onError(
+            t -> {
+              err.set(t);
+              latch.countDown();
+            })
+        .start();
+    try {
+      latch.await();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new RuntimeException("Interrupted while collecting token stream", e);
+    }
+    if (err.get() != null) throw new RuntimeException(err.get());
+    return sb.toString();
   }
 }

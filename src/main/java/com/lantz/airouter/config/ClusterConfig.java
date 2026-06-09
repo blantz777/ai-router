@@ -9,6 +9,7 @@ import com.lantz.mcpserver.pojo.ToolDefinition;
 import com.lantz.protocol.interfaces.LocalConfig;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
 import dev.langchain4j.model.ollama.OllamaChatModel;
+import dev.langchain4j.model.ollama.OllamaStreamingChatModel;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.rag.content.retriever.EmbeddingStoreContentRetriever;
@@ -233,6 +234,37 @@ public class ClusterConfig implements LocalConfig {
   }
 
   /**
+   * Streaming variant of {@link #coderModel()} — same node, model, and options but returns a {@link
+   * OllamaStreamingChatModel}. Used by {@link com.lantz.airouter.agents.CoderAgent} so that tokens
+   * flow back to the router as they are generated; this prevents read-timeout failures on long
+   * generations and allows Ollama to detect a dropped connection promptly.
+   *
+   * @return the coder {@link OllamaStreamingChatModel} bean
+   */
+  @Bean
+  public OllamaStreamingChatModel coderStreamingModel() {
+    final BackendProperties backend =
+        backendsConfig
+            .findByRole("code")
+            .orElseThrow(
+                () ->
+                    new IllegalStateException(
+                        "No backend with role='code' configured in backends[*].*"));
+    log.info(
+        "ClusterConfig: coderStreamingModel → {} @ {}",
+        backend.getDefaultModel(),
+        backend.getUrl());
+    return OllamaStreamingChatModel.builder()
+        .baseUrl(backend.getUrl())
+        .modelName(backend.getDefaultModel())
+        .timeout(parseDuration(backend.getTimeout()))
+        .numCtx(4096)
+        .numPredict(768)
+        .logRequests(true)
+        .build();
+  }
+
+  /**
    * Critic 1: derived from the first backend with {@code role=review}. Intel Mini #1
    * (10.0.1.252:11434) — default model: mistral:7b
    *
@@ -249,6 +281,35 @@ public class ClusterConfig implements LocalConfig {
                         "No backend with role='review' configured in backends[*].*"));
     log.info("ClusterConfig: critic1Model → {} @ {}", backend.getDefaultModel(), backend.getUrl());
     return OllamaChatModel.builder()
+        .baseUrl(backend.getUrl())
+        .modelName(backend.getDefaultModel())
+        .timeout(parseDuration(backend.getTimeout()))
+        .numCtx(4096)
+        .numPredict(768)
+        .logRequests(true)
+        .build();
+  }
+
+  /**
+   * Streaming variant of {@link #critic1Model()} — same node and model. Used by {@link
+   * com.lantz.airouter.agents.Critic1Agent} to prevent read-timeout failures on slow hardware.
+   *
+   * @return the critic-1 {@link OllamaStreamingChatModel} bean
+   */
+  @Bean
+  public OllamaStreamingChatModel critic1StreamingModel() {
+    final BackendProperties backend =
+        backendsConfig
+            .findByRole("review")
+            .orElseThrow(
+                () ->
+                    new IllegalStateException(
+                        "No backend with role='review' configured in backends[*].*"));
+    log.info(
+        "ClusterConfig: critic1StreamingModel → {} @ {}",
+        backend.getDefaultModel(),
+        backend.getUrl());
+    return OllamaStreamingChatModel.builder()
         .baseUrl(backend.getUrl())
         .modelName(backend.getDefaultModel())
         .timeout(parseDuration(backend.getTimeout()))
@@ -277,6 +338,37 @@ public class ClusterConfig implements LocalConfig {
     final BackendProperties backend = reviewBackends.get(1);
     log.info("ClusterConfig: critic2Model → {} @ {}", backend.getDefaultModel(), backend.getUrl());
     return OllamaChatModel.builder()
+        .baseUrl(backend.getUrl())
+        .modelName(backend.getDefaultModel())
+        .timeout(parseDuration(backend.getTimeout()))
+        .numCtx(4096)
+        .numPredict(768)
+        .logRequests(true)
+        .build();
+  }
+
+  /**
+   * Streaming variant of {@link #critic2Model()} — same node and model. Used by {@link
+   * com.lantz.airouter.agents.Critic2Agent} to prevent read-timeout failures on slow hardware.
+   *
+   * @return the critic-2 {@link OllamaStreamingChatModel} bean
+   */
+  @Bean
+  public OllamaStreamingChatModel critic2StreamingModel() {
+    final List<BackendProperties> reviewBackends =
+        backendsConfig.findByType("ollama").stream()
+            .filter(backend -> "review".equals(backend.getRole()))
+            .toList();
+    if (reviewBackends.size() < REQUIRED_REVIEW_BACKENDS) {
+      throw new IllegalStateException(
+          "critic2StreamingModel requires at least two backends with role='review' in backends[*].*");
+    }
+    final BackendProperties backend = reviewBackends.get(1);
+    log.info(
+        "ClusterConfig: critic2StreamingModel → {} @ {}",
+        backend.getDefaultModel(),
+        backend.getUrl());
+    return OllamaStreamingChatModel.builder()
         .baseUrl(backend.getUrl())
         .modelName(backend.getDefaultModel())
         .timeout(parseDuration(backend.getTimeout()))

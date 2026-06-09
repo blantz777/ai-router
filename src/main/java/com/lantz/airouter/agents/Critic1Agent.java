@@ -2,6 +2,7 @@ package com.lantz.airouter.agents;
 
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.SystemMessage;
+import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.spring.AiService;
 import dev.langchain4j.service.spring.AiServiceWiringMode;
@@ -20,7 +21,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  */
 @AiService(
     wiringMode = AiServiceWiringMode.EXPLICIT,
-    chatModel = "critic1Model",
+    streamingChatModel = "critic1StreamingModel",
     chatMemoryProvider = "critic1MemoryProvider"
     // mistral:7b does not support the Ollama tools API — no tools here
     )
@@ -41,5 +42,5 @@ public interface Critic1Agent {
    * @param code source code (or original + improved version) to review
    * @return structured review listing bugs and issues with severity and suggested fixes
    */
-  String review(@MemoryId String sessionId, @UserMessage String code);
+  TokenStream review(@MemoryId String sessionId, @UserMessage String code);
 }
