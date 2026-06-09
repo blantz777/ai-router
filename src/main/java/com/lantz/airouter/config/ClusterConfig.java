@@ -226,8 +226,8 @@ public class ClusterConfig implements LocalConfig {
         .baseUrl(backend.getUrl())
         .modelName(backend.getDefaultModel())
         .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(8192)
-        .numPredict(2048)
+        .numCtx(4096)
+        .numPredict(768)
         .logRequests(true)
         .build();
   }
