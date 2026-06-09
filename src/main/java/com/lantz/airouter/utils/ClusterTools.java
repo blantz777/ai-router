@@ -575,7 +575,7 @@ public class ClusterTools {
           chunks.size() > 1
               ? "`" + file.getFileName() + "` — part " + (i + 1) + " of " + chunks.size()
               : "`" + file.getFileName() + "`";
-      log.info("ClusterTools.reviewFile: chunk {}/{} — {}", i + 1, chunks.size(), path);
+      log.info("ClusterTools.reviewFile: chunk {}/{} — {} ({})", i + 1, chunks.size(), path, chunks.get(i).length());
       if (chunks.size() > 1) {
         progress.accept("⏳ Reviewing part " + (i + 1) + " of " + chunks.size() + "…");
       }

@@ -113,6 +113,17 @@ streaming.
 (`stop_reason: "tool_use"`). Claude Code then calls `POST /mcp tools/call` directly.
 The tool result comes back as a `tool_result` follow-up `/v1/messages` request.
 
+**Tool result narration:** `AnthropicService` inspects the `tool_result` follow-up to
+determine how to respond. It walks the message history to find the assistant's `tool_use`
+block, strips the `mcp__server__` prefix from the tool name, and looks up the matching
+`ToolDefinition`. If `ToolDefinition.needsNarration()` is `true`, the result is sent to
+qwen2.5:7b with a narration prompt so the LLM presents it conversationally. If `false`,
+the result text is returned to Claude Code verbatim without any LLM pass.
+
+Currently `needsNarration = true`: `get_weather_forecast` (structured markdown report).
+Currently `needsNarration = false`: all cluster tools (`generate_image`, `deep_code_review`,
+`review_file`, `review_directory`, `generate_with_plan`) and `hello_world`.
+
 **Claude Code `<system-reminder>` stripping:** Claude Code injects its own meta-content
 (`<system-reminder>` blocks, `<session>` wrappers) into every user message. `DispatchService.
 stripSystemReminders()` removes these before the prompt reaches any model to prevent 20 KB+
