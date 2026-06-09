@@ -57,6 +57,14 @@ public final class ProgressContext {
   }
 
   /**
+   * Returns {@code true} if a progress consumer has been explicitly bound to the current thread
+   * (i.e. the Ollama streaming path is active). Returns {@code false} on the MCP HTTP path.
+   */
+  public static boolean isSet() {
+    return SINK.get() != null;
+  }
+
+  /**
    * Returns the progress consumer bound to the current thread, or a no-op if none has been set
    * (e.g. on the MCP HTTP path where no streaming client is present).
    *

@@ -180,6 +180,30 @@ public class ClusterMcpTools implements McpToolProvider {
   }
 
   /**
+   * Overrides the default dispatch to install a log-based progress sink on the MCP HTTP path (where
+   * no SSE streaming consumer is present). This ensures that {@link ProgressContext#get()} in tool
+   * implementations always produces visible output — to the server log at minimum — rather than
+   * silently discarding progress messages.
+   *
+   * <p>If the Ollama streaming path already set a real SSE sink via {@link #onToolCallProgress},
+   * this method leaves it untouched.
+   */
+  @Override
+  public ArrayNode dispatchToolCall(
+      final String toolName, final JsonNode args, final String memoryKey) throws Exception {
+    boolean installedLogSink = false;
+    if (!ProgressContext.isSet()) {
+      ProgressContext.set(msg -> log.info("MCP progress [{}]: {}", toolName, msg));
+      installedLogSink = true;
+    }
+    try {
+      return McpToolProvider.super.dispatchToolCall(toolName, args, memoryKey);
+    } finally {
+      if (installedLogSink) ProgressContext.clear();
+    }
+  }
+
+  /**
    * Produces the user message injected into the conversation when a prompt slash command is invoked
    * (e.g. {@code /mcp__private-cluster__generate_image}).
    *

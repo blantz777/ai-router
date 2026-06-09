@@ -575,7 +575,12 @@ public class ClusterTools {
           chunks.size() > 1
               ? "`" + file.getFileName() + "` — part " + (i + 1) + " of " + chunks.size()
               : "`" + file.getFileName() + "`";
-      log.info("ClusterTools.reviewFile: chunk {}/{} — {} ({})", i + 1, chunks.size(), path, chunks.get(i).length());
+      log.info(
+          "ClusterTools.reviewFile: chunk {}/{} — {} ({})",
+          i + 1,
+          chunks.size(),
+          path,
+          chunks.get(i).length());
       if (chunks.size() > 1) {
         progress.accept("⏳ Reviewing part " + (i + 1) + " of " + chunks.size() + "…");
       }
@@ -646,11 +651,16 @@ public class ClusterTools {
     Consumer<String> progress = ProgressContext.get();
 
     progress.accept("⏳ Coder reviewing code…");
+    log.info(
+        "ClusterTools.runReviewPipeline: coder start — memoryKey={} codeLen={}",
+        memoryKey,
+        code.length());
     String improved =
         coderAgent.code(
             memoryKey,
             "Review the following code and suggest concrete improvements:\n\n"
                 + escapeBraces(code));
+    log.info("ClusterTools.runReviewPipeline: coder done — outputLen={}", improved.length());
 
     progress.accept("⏳ Critics reviewing in parallel…");
     String criticReport = parallelCriticReview(memoryKey, improved);
@@ -685,12 +695,45 @@ public class ClusterTools {
    */
   private String parallelCriticReview(String memoryKey, String code) {
     String safe = escapeBraces(code);
+    log.info(
+        "ClusterTools.parallelCriticReview: starting — memoryKey={} codeLen={}",
+        memoryKey,
+        code.length());
     CompletableFuture<String> c1 =
-        CompletableFuture.supplyAsync(() -> critic1Agent.review(memoryKey, safe))
-            .exceptionally(ex -> "*(Critic 1 unavailable: " + ex.getMessage() + ")*");
+        CompletableFuture.supplyAsync(
+                () -> {
+                  log.info("ClusterTools.parallelCriticReview: Critic 1 → start");
+                  String result = critic1Agent.review(memoryKey, safe);
+                  log.info(
+                      "ClusterTools.parallelCriticReview: Critic 1 → done ({}c)", result.length());
+                  return result;
+                })
+            .exceptionally(
+                ex -> {
+                  log.warn(
+                      "ClusterTools.parallelCriticReview: Critic 1 → failed: {}", ex.getMessage());
+                  return "*(Critic 1 unavailable: " + ex.getMessage() + ")*";
+                });
     CompletableFuture<String> c2 =
-        CompletableFuture.supplyAsync(() -> critic2Agent.review(memoryKey, safe))
-            .exceptionally(ex -> "*(Critic 2 unavailable: " + ex.getMessage() + ")*");
+        CompletableFuture.supplyAsync(
+                () -> {
+                  log.info("ClusterTools.parallelCriticReview: Critic 2 → start");
+                  String result = critic2Agent.review(memoryKey, safe);
+                  log.info(
+                      "ClusterTools.parallelCriticReview: Critic 2 → done ({}c)", result.length());
+                  return result;
+                })
+            .exceptionally(
+                ex -> {
+                  log.warn(
+                      "ClusterTools.parallelCriticReview: Critic 2 → failed: {}", ex.getMessage());
+                  return "*(Critic 2 unavailable: " + ex.getMessage() + ")*";
+                });
+
+    log.info("ClusterTools.parallelCriticReview: waiting for both critics…");
+    String r1 = c1.join();
+    String r2 = c2.join();
+    log.info("ClusterTools.parallelCriticReview: both critics done");
 
     return """
                 ## Critic 1 — Correctness & Bug Review
@@ -703,7 +746,7 @@ public class ClusterTools {
 
                 %s
                 """
-        .formatted(c1.join(), c2.join());
+        .formatted(r1, r2);
   }
 
   /**
