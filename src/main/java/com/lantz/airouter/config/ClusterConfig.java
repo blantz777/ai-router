@@ -208,7 +208,7 @@ public class ClusterConfig implements LocalConfig {
 
   /**
    * Coder: derived from the backend with {@code role=code}. 2018 Mac Mini (10.0.1.248:11434) —
-   * default model: qwen2.5-coder:14b
+   * default model: qwen2.5-coder:7b
    *
    * @return the coder {@link OllamaChatModel} bean
    */

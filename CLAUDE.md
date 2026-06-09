@@ -37,7 +37,7 @@ Override properties at runtime without rebuilding:
 | Agent    | Model                | Node              | IP:port            |
 |----------|----------------------|-------------------|--------------------|
 | Planner  | llama3:70b           | Mac Pro           | 10.0.1.250:11434   |
-| Coder    | qwen2.5-coder:32b    | 2018 Mac Mini     | 10.0.1.248:11434   |
+| Coder    | qwen2.5-coder:7b     | 2018 Mac Mini     | 10.0.1.248:11434   |
 | Critic 1 | mistral:7b           | Intel Mini #1     | 10.0.1.252:11434   |
 | Critic 2 | deepseek-coder:6.7b  | Intel Mini #2     | 10.0.1.253:11434   |
 | RAG/Fast | qwen2.5:7b           | M4 Mini (Ollama)  | 10.0.1.251:11434   |
@@ -87,7 +87,7 @@ invocations come through the MCP path or the `AnthropicController` tool_use dete
 |-------------------------------------------------------------|-----------|-------|
 | `claude-opus-4-5/4-6`, `claude-sonnet-4-5/4-6`, `claude-haiku-4-5` | fast | Claude Code self-identification |
 | `llama3:70b` / `planner`                                   | plan      | Explicit specialist |
-| `qwen2.5-coder:32b` / `coder`                              | code      | Explicit specialist |
+| `qwen2.5-coder:7b` / `coder`                              | code      | Explicit specialist |
 | `mistral:7b` / `deepseek-coder:6.7b` / `review` / `critic` | review   | Explicit specialist |
 | `llama3.2:8b` / `qwen2.5:7b` / `fast` / `auto`            | fast      | FastAgent |
 | `rag` / `documents`                                        | rag       | RAG agent + Qdrant |
@@ -264,7 +264,7 @@ src/main/java/
 │   ├── AiRouterApplication.java
 │   ├── agents/
 │   │   ├── PlannerAgent.java       @AiService — llama3:70b, plannerRetriever
-│   │   ├── CoderAgent.java         @AiService — qwen2.5-coder:32b, coderRetriever
+│   │   ├── CoderAgent.java         @AiService — qwen2.5-coder:7b, coderRetriever
 │   │   ├── Critic1Agent.java       @AiService — mistral:7b
 │   │   ├── Critic2Agent.java       @AiService — deepseek-coder:6.7b
 │   │   ├── RagAgent.java           @AiService — qwen2.5:7b, ragRetriever

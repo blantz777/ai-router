@@ -9,8 +9,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for code generation, refactoring, and implementation tasks.
  *
- * <p>Backed by {@code qwen2.5-coder:14b} on the 2018 Mac Mini (10.0.1.248:11434). The model does
- * not support the Ollama tools API, so no {@code @Tool} wiring is included.
+ * <p>Backed by {@code qwen2.5-coder:7b} on the 2018 Mac Mini (10.0.1.248:11434). The model does not
+ * support the Ollama tools API, so no {@code @Tool} wiring is included.
  *
  * <p>The {@code coderRetriever} uses the highest precision threshold ({@code minScore=0.75}, {@code
  * maxResults=5}) because near-miss RAG chunks with subtly different semantics produce incorrect
@@ -24,7 +24,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
     chatModel = "coderModel",
     chatMemoryProvider = "coderMemoryProvider",
     contentRetriever = "coderRetriever"
-    // qwen2.5-coder:14b does not support the Ollama tools API — no tools here
+    // qwen2.5-coder:7b does not support the Ollama tools API — no tools here
     // coderRetriever: minScore=0.75, maxResults=5 — highest threshold so only
     // precise code-context chunks are injected (near-misses produce wrong code)
     )
