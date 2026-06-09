@@ -323,6 +323,7 @@ public class ClusterConfig implements LocalConfig {
     if (qdrantApiKey != null && !qdrantApiKey.isBlank()) {
       builder.withApiKey(qdrantApiKey);
     }
+    builder.withTimeout(Duration.ofSeconds(10));
     return new QdrantClient(builder.build());
   }
 
