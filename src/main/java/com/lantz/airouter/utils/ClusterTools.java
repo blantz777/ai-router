@@ -64,6 +64,14 @@ public class ClusterTools {
 
   private static final Logger log = LoggerFactory.getLogger(ClusterTools.class);
 
+  /**
+   * Dedicated thread pool for parallel critic calls. Using a fixed pool (size 2) instead of the
+   * ForkJoinPool common pool prevents critic tasks from being queued behind unrelated blocking work
+   * (e.g. a previous chunk's coderAgent.code() call that is still occupying a ForkJoinPool thread).
+   */
+  private static final java.util.concurrent.ExecutorService CRITIC_POOL =
+      java.util.concurrent.Executors.newFixedThreadPool(2);
+
   /** Where generated images are saved. Created on first use. */
   private static final Path IMAGE_DIR = Path.of("/tmp/ai-router-images");
 
@@ -707,7 +715,8 @@ public class ClusterTools {
                   log.info(
                       "ClusterTools.parallelCriticReview: Critic 1 → done ({}c)", result.length());
                   return result;
-                })
+                },
+                CRITIC_POOL)
             .exceptionally(
                 ex -> {
                   log.warn(
@@ -722,7 +731,8 @@ public class ClusterTools {
                   log.info(
                       "ClusterTools.parallelCriticReview: Critic 2 → done ({}c)", result.length());
                   return result;
-                })
+                },
+                CRITIC_POOL)
             .exceptionally(
                 ex -> {
                   log.warn(
