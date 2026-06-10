@@ -6,7 +6,7 @@ import com.lantz.airouter.agents.*;
 import com.lantz.airouter.provider.ProxyService;
 import com.lantz.airouter.registry.BackendConfig;
 import com.lantz.airouter.registry.BackendRegistry;
-import com.lantz.airouter.utils.ClusterTools;
+import com.lantz.airouter.utils.ToolUtils;
 import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.protocol.interfaces.DispatchService;
 import com.lantz.protocol.interfaces.LocalConfig;
@@ -249,7 +249,7 @@ public class ClusterService implements DispatchService {
     final long t = System.currentTimeMillis();
     final String result =
         switch (category) {
-          case "code" -> ClusterTools.collectStream(coderAgent.code(sid, prompt));
+          case "code" -> ToolUtils.collectStream(coderAgent.code(sid, prompt));
           case "plan" -> plannerAgent.plan(sid, prompt);
           case "review" -> parallelCriticReview(sid, prompt);
           case "rag" -> ragAgent.answer(sid, prompt);
@@ -299,10 +299,10 @@ public class ClusterService implements DispatchService {
   public String parallelCriticReview(final String sessionId, final String code) {
     final CompletableFuture<String> c1 =
         CompletableFuture.supplyAsync(
-            () -> ClusterTools.collectStream(critic1Agent.review(sessionId, code)));
+            () -> ToolUtils.collectStream(critic1Agent.review(sessionId, code)));
     final CompletableFuture<String> c2 =
         CompletableFuture.supplyAsync(
-            () -> ClusterTools.collectStream(critic2Agent.review(sessionId, code)));
+            () -> ToolUtils.collectStream(critic2Agent.review(sessionId, code)));
     return """
                 ## Critic 1 — Correctness & Bug Review
 

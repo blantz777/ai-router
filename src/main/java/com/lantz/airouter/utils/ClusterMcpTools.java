@@ -13,9 +13,6 @@ import com.lantz.mcpserver.pojo.ToolDefinition;
 import com.lantz.mcpserver.pojo.ToolParameter;
 import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.protocol.interfaces.ProgressContext;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Base64;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -86,7 +83,7 @@ public class ClusterMcpTools implements McpToolProvider {
                         "A detailed visual description of the image to generate: subject, style, "
                             + "mood, lighting, colours, and composition. More detail produces better results.")),
                 GenerateImageTool::isImageRequest,
-                (args, key) -> generateImageContent(args, generateImageTool)),
+                (args, key) -> generateImageTool.generateImageContent(arg(args, "prompt"))),
             ToolDefinition.of(
                 "deep_code_review",
                 "Use this tool whenever the user asks you to review, critique, analyse, or "
@@ -262,34 +259,6 @@ public class ClusterMcpTools implements McpToolProvider {
   }
 
   // ── Private helpers ───────────────────────────────────────────────────────
-
-  private static ArrayNode generateImageContent(
-      final JsonNode arguments, final GenerateImageTool generateImageTool) throws Exception {
-    final String prompt = arg(arguments, "prompt");
-    final String result = generateImageTool.generateImage(prompt);
-
-    String imageUrl = "";
-    for (final String line : result.split("\n"))
-      if (line.startsWith("URL:")) {
-        imageUrl = line.substring(4).strip();
-        break;
-      }
-
-    final JsonNodeFactory f = JsonNodeFactory.instance;
-    final ArrayNode content = f.arrayNode();
-    content.add(f.objectNode().put("type", "text").put("text", result));
-
-    if (!imageUrl.isBlank()) {
-      final String filename = imageUrl.substring(imageUrl.lastIndexOf('/') + 1);
-      final Path imagePath = GenerateImageTool.IMAGE_DIR.resolve(filename);
-      if (Files.exists(imagePath)) {
-        final String base64 = Base64.getEncoder().encodeToString(Files.readAllBytes(imagePath));
-        content.add(
-            f.objectNode().put("type", "image").put("data", base64).put("mimeType", "image/png"));
-      }
-    }
-    return content;
-  }
 
   private static String arg(final JsonNode arguments, final String name) {
     final String value = arguments.path(name).asText("").strip();

@@ -1,6 +1,6 @@
 package com.lantz.airouter.tools;
 
-import com.lantz.airouter.utils.ClusterTools;
+import com.lantz.airouter.utils.ToolUtils;
 import com.lantz.protocol.interfaces.ProgressContext;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -15,18 +15,23 @@ import org.springframework.stereotype.Component;
  * Critic agents in parallel (Critic 1: correctness and bugs; Critic 2: design quality and
  * security). Returns a structured multi-part report.
  *
- * <p>The shared review pipeline ({@link ClusterTools#runReviewPipeline}) is used by this tool,
- * {@link ReviewFileTool}, and {@link ReviewDirectoryTool}, so it lives in {@link ClusterTools}.
+ * <p>The shared review pipeline ({@link ToolUtils#runReviewPipeline}) is used by this tool, {@link
+ * ReviewFileTool}, and {@link ReviewDirectoryTool}, so it lives in {@link ToolUtils}.
  */
 @Component
 public class DeepCodeReviewTool {
 
   private static final Logger log = LoggerFactory.getLogger(DeepCodeReviewTool.class);
 
-  private final ClusterTools clusterTools;
+  private final ToolUtils toolUtils;
 
-  public DeepCodeReviewTool(final ClusterTools clusterTools) {
-    this.clusterTools = clusterTools;
+  /**
+   * Creates a {@code DeepCodeReviewTool} backed by the shared pipeline utilities.
+   *
+   * @param toolUtils shared pipeline utilities (review, critique, chunking)
+   */
+  public DeepCodeReviewTool(final ToolUtils toolUtils) {
+    this.toolUtils = toolUtils;
   }
 
   /**
@@ -47,10 +52,15 @@ public class DeepCodeReviewTool {
     // Capture the progress sink on this thread before any sub-calls that may run on other threads.
     Consumer<String> progress = ProgressContext.get();
     progress.accept("⏳ Starting deep code review…");
-    return clusterTools.runReviewPipeline(code, memoryKey, progress);
+    return toolUtils.runReviewPipeline(code, memoryKey, progress);
   }
 
-  /** Returns {@code true} if the prompt contains a code block and a review-intent keyword. */
+  /**
+   * Returns {@code true} if the prompt contains a code block and a review-intent keyword.
+   *
+   * @param prompt the user prompt to test
+   * @return {@code true} if the prompt is a code-review request
+   */
   public static boolean isCodeReviewRequest(final String prompt) {
     if (prompt == null || prompt.isBlank()) return false;
     final String lower = prompt.toLowerCase();

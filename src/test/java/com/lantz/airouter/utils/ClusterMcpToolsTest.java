@@ -179,15 +179,19 @@ class ClusterMcpToolsTest {
   }
 
   @Test
-  @DisplayName("generate_image execute lambda: with image file produces base64 content")
+  @DisplayName("generate_image execute lambda: delegates to generateImageTool.generateImageContent")
   void generateImageExecuteWithFile() throws Exception {
-    java.nio.file.Path dir = java.nio.file.Path.of("/tmp/ai-router-images");
-    java.nio.file.Files.createDirectories(dir);
-    java.nio.file.Path file = dir.resolve("testimg.png");
-    java.nio.file.Files.write(file, new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47});
-
-    String fakeUrl = "URL: http://localhost:8080/images/testimg.png";
-    when(generateImageTool.generateImage(any())).thenReturn(fakeUrl + "\nsome text");
+    ArrayNode fakeContent =
+        new ObjectMapper()
+            .createArrayNode()
+            .add(new ObjectMapper().createObjectNode().put("type", "text").put("text", "done"))
+            .add(
+                new ObjectMapper()
+                    .createObjectNode()
+                    .put("type", "image")
+                    .put("data", "abc")
+                    .put("mimeType", "image/png"));
+    when(generateImageTool.generateImageContent(any())).thenReturn(fakeContent);
     ToolDefinition tool =
         mcpTools.toolDefinitions().stream()
             .filter(t -> t.name().equals("generate_image"))
@@ -195,9 +199,10 @@ class ClusterMcpToolsTest {
             .orElseThrow();
     ObjectNode args = new ObjectMapper().createObjectNode().put("prompt", "test image");
     ArrayNode result = tool.executeTool(args, "sess_img");
-    assertAll(() -> assertNotNull(result), () -> assertTrue(result.size() >= 2));
-
-    java.nio.file.Files.deleteIfExists(file);
+    assertAll(
+        () -> assertNotNull(result),
+        () -> assertTrue(result.size() >= 2),
+        () -> verify(generateImageTool).generateImageContent("test image"));
   }
 
   @Test
@@ -263,10 +268,13 @@ class ClusterMcpToolsTest {
   }
 
   @Test
-  @DisplayName("generate_image execute lambda calls generateImageTool.generateImage")
+  @DisplayName("generate_image execute lambda calls generateImageTool.generateImageContent")
   void generateImageExecute() throws Exception {
-    when(generateImageTool.generateImage(any()))
-        .thenReturn("URL: http://localhost:8080/images/test.png\nsome text");
+    ArrayNode fakeContent =
+        new ObjectMapper()
+            .createArrayNode()
+            .add(new ObjectMapper().createObjectNode().put("type", "text").put("text", "done"));
+    when(generateImageTool.generateImageContent(any())).thenReturn(fakeContent);
     ToolDefinition tool =
         mcpTools.toolDefinitions().stream()
             .filter(t -> t.name().equals("generate_image"))
@@ -275,7 +283,8 @@ class ClusterMcpToolsTest {
     ObjectNode args = new ObjectMapper().createObjectNode().put("prompt", "a sunset");
     ArrayNode result = tool.executeTool(args, "sess1");
     assertAll(
-        () -> assertNotNull(result), () -> verify(generateImageTool).generateImage("a sunset"));
+        () -> assertNotNull(result),
+        () -> verify(generateImageTool).generateImageContent("a sunset"));
   }
 
   // ── Static detection predicates ──────────────────────────────────────────

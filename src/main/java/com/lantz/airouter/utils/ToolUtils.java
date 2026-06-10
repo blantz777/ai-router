@@ -45,9 +45,9 @@ import org.springframework.stereotype.Component;
  * under {@code com.lantz.airouter.tools}.
  */
 @Component("clusterTools")
-public class ClusterTools {
+public class ToolUtils {
 
-  private static final Logger log = LoggerFactory.getLogger(ClusterTools.class);
+  private static final Logger log = LoggerFactory.getLogger(ToolUtils.class);
 
   /**
    * Maximum characters per review chunk sent to the sub-agent models. 4 000 chars ≈ 1 000 tokens —
@@ -70,7 +70,7 @@ public class ClusterTools {
    * @param critic2Agent design/security reviewer, runs in parallel in {@link #parallelCriticReview}
    * @param fastAgent fast 7b model used for lightweight analysis
    */
-  public ClusterTools(
+  public ToolUtils(
       CoderAgent coderAgent,
       Critic1Agent critic1Agent,
       Critic2Agent critic2Agent,

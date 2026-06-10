@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import com.lantz.airouter.utils.ClusterTools;
+import com.lantz.airouter.utils.ToolUtils;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -20,12 +20,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @DisplayName("ReviewFileTool")
 class ReviewFileToolTest {
 
-  @Mock private ClusterTools clusterTools;
+  @Mock private ToolUtils toolUtils;
   private ReviewFileTool tool;
 
   @BeforeEach
   void setUp() {
-    tool = new ReviewFileTool(clusterTools);
+    tool = new ReviewFileTool(toolUtils);
   }
 
   @Test
@@ -33,8 +33,8 @@ class ReviewFileToolTest {
   void reviewsSingleFile(@TempDir Path tempDir) throws Exception {
     Path file = tempDir.resolve("Foo.java");
     Files.writeString(file, "public class Foo {}");
-    when(clusterTools.buildChunks(any(), any())).thenReturn(List.of("public class Foo {}"));
-    when(clusterTools.runReviewPipeline(any(), any(), any())).thenReturn("review result");
+    when(toolUtils.buildChunks(any(), any())).thenReturn(List.of("public class Foo {}"));
+    when(toolUtils.runReviewPipeline(any(), any(), any())).thenReturn("review result");
 
     String result = tool.reviewFile(file.toString());
 

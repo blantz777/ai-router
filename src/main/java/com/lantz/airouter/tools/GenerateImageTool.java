@@ -2,6 +2,8 @@ package com.lantz.airouter.tools;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.net.URI;
@@ -35,6 +37,9 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class GenerateImageTool {
+
+  /** Spring-managed component — all configuration injected via {@code @Value}. */
+  public GenerateImageTool() {}
 
   private static final Logger log = LoggerFactory.getLogger(GenerateImageTool.class);
 
@@ -299,8 +304,50 @@ public class GenerateImageTool {
   }
 
   /**
+   * Generates an image and returns an MCP content array containing a text result block followed by
+   * an inline base64 image block (for clients that support image rendering).
+   *
+   * <p>This is the executor entry point called by the {@code generate_image} MCP tool definition.
+   * It calls {@link #generateImage(String)} for the actual generation and wraps the result in the
+   * multi-part MCP content format required by the protocol layer.
+   *
+   * @param prompt detailed visual description of the image to generate
+   * @return MCP content array: {@code [{type:"text", text:…}, {type:"image", data:…, mimeType:…}]}
+   * @throws Exception if generation or file I/O fails
+   */
+  public ArrayNode generateImageContent(final String prompt) throws Exception {
+    final String result = generateImage(prompt);
+
+    String imageUrl = "";
+    for (final String line : result.split("\n")) {
+      if (line.startsWith("URL:")) {
+        imageUrl = line.substring(4).strip();
+        break;
+      }
+    }
+
+    final JsonNodeFactory f = JsonNodeFactory.instance;
+    final ArrayNode content = f.arrayNode();
+    content.add(f.objectNode().put("type", "text").put("text", result));
+
+    if (!imageUrl.isBlank()) {
+      final String filename = imageUrl.substring(imageUrl.lastIndexOf('/') + 1);
+      final Path imagePath = IMAGE_DIR.resolve(filename);
+      if (Files.exists(imagePath)) {
+        final String base64 = Base64.getEncoder().encodeToString(Files.readAllBytes(imagePath));
+        content.add(
+            f.objectNode().put("type", "image").put("data", base64).put("mimeType", "image/png"));
+      }
+    }
+    return content;
+  }
+
+  /**
    * Returns {@code true} if the prompt appears to be an image-generation request (requires both an
    * action verb and an image-type noun).
+   *
+   * @param prompt the user prompt to test
+   * @return {@code true} if the prompt is an image-generation request
    */
   public static boolean isImageRequest(final String prompt) {
     if (prompt == null || prompt.isBlank()) return false;

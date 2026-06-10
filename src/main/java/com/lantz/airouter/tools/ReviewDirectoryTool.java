@@ -1,6 +1,6 @@
 package com.lantz.airouter.tools;
 
-import com.lantz.airouter.utils.ClusterTools;
+import com.lantz.airouter.utils.ToolUtils;
 import com.lantz.protocol.interfaces.ProgressContext;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,18 +20,23 @@ import org.springframework.stereotype.Component;
  *
  * <p>Walks a directory on the router's local filesystem, collects all {@code .java} files, groups
  * them by package directory, splits large packages into sub-chunks via {@link
- * ClusterTools#buildChunks}, and runs the full Coder + dual-Critic review pipeline on each chunk
- * via {@link ClusterTools#runReviewPipeline}.
+ * ToolUtils#buildChunks}, and runs the full Coder + dual-Critic review pipeline on each chunk via
+ * {@link ToolUtils#runReviewPipeline}.
  */
 @Component
 public class ReviewDirectoryTool {
 
   private static final Logger log = LoggerFactory.getLogger(ReviewDirectoryTool.class);
 
-  private final ClusterTools clusterTools;
+  private final ToolUtils toolUtils;
 
-  public ReviewDirectoryTool(final ClusterTools clusterTools) {
-    this.clusterTools = clusterTools;
+  /**
+   * Creates a {@code ReviewDirectoryTool} backed by the shared pipeline utilities.
+   *
+   * @param toolUtils shared pipeline utilities (review, critique, chunking)
+   */
+  public ReviewDirectoryTool(final ToolUtils toolUtils) {
+    this.toolUtils = toolUtils;
   }
 
   /**
@@ -97,7 +102,7 @@ public class ReviewDirectoryTool {
     for (Map.Entry<Path, List<Path>> entry : byPackage.entrySet()) {
       String pkgLabel = root.relativize(entry.getKey()).toString();
       if (pkgLabel.isEmpty()) pkgLabel = "(root)";
-      List<String> pkgChunks = clusterTools.buildChunks(entry.getValue(), root);
+      List<String> pkgChunks = toolUtils.buildChunks(entry.getValue(), root);
       for (int ci = 0; ci < pkgChunks.size(); ci++) {
         String heading =
             pkgChunks.size() > 1
@@ -139,7 +144,7 @@ public class ReviewDirectoryTool {
       progress.accept(
           "⏳ Reviewing chunk " + (i + 1) + " of " + chunks.size() + ": " + chunk.heading() + "…");
       String chunkMemoryKey = baseMemoryKey + ":chunk:" + (i + 1);
-      String review = clusterTools.runReviewPipeline(chunk.code(), chunkMemoryKey, progress);
+      String review = toolUtils.runReviewPipeline(chunk.code(), chunkMemoryKey, progress);
       report.append("---\n\n");
       report.append("## ").append(chunk.heading()).append("\n\n");
       report.append(review).append("\n\n");
@@ -148,7 +153,12 @@ public class ReviewDirectoryTool {
     return report.toString();
   }
 
-  /** Returns {@code true} if the prompt requests a directory-wide code review. */
+  /**
+   * Returns {@code true} if the prompt requests a directory-wide code review.
+   *
+   * @param prompt the user prompt to test
+   * @return {@code true} if the prompt is a directory review request
+   */
   public static boolean isReviewDirectoryRequest(final String prompt) {
     if (prompt == null || prompt.isBlank()) return false;
     final String lower = prompt.toLowerCase();

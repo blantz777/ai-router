@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.service.ClusterService;
+import com.lantz.mcpserver.pojo.ToolDefinition;
 import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.protocol.utils.FormatAdapter;
 import com.lantz.protocol.utils.ProtocolUtils;
@@ -506,12 +507,14 @@ public class AnthropicService {
 
   private boolean needsNarration(JsonNode body) {
     String toolName = extractCalledToolName(body);
-    if (toolName == null) return false;
-    return dispatch.getMcpTools().toolDefinitions().stream()
-        .filter(t -> t.name().equals(toolName))
-        .findFirst()
-        .map(t -> t.needsNarration())
-        .orElse(false);
+    if (toolName != null) {
+      return dispatch.getMcpTools().toolDefinitions().stream()
+          .filter(t -> t.name().equals(toolName))
+          .findFirst()
+          .map(ToolDefinition::needsNarration)
+          .orElse(false);
+    }
+    return false;
   }
 
   private static String extractCalledToolName(JsonNode body) {

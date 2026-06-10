@@ -1,6 +1,6 @@
 package com.lantz.airouter.tools;
 
-import com.lantz.airouter.utils.ClusterTools;
+import com.lantz.airouter.utils.ToolUtils;
 import com.lantz.protocol.interfaces.ProgressContext;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -16,18 +16,23 @@ import org.springframework.stereotype.Component;
  * MCP tool: {@code review_file}.
  *
  * <p>Reads a single source file from the router's local filesystem, splits it into chunks if needed
- * via {@link ClusterTools#buildChunks}, and runs the full Coder + dual-Critic review pipeline on
- * each chunk via {@link ClusterTools#runReviewPipeline}.
+ * via {@link ToolUtils#buildChunks}, and runs the full Coder + dual-Critic review pipeline on each
+ * chunk via {@link ToolUtils#runReviewPipeline}.
  */
 @Component
 public class ReviewFileTool {
 
   private static final Logger log = LoggerFactory.getLogger(ReviewFileTool.class);
 
-  private final ClusterTools clusterTools;
+  private final ToolUtils toolUtils;
 
-  public ReviewFileTool(final ClusterTools clusterTools) {
-    this.clusterTools = clusterTools;
+  /**
+   * Creates a {@code ReviewFileTool} backed by the shared pipeline utilities.
+   *
+   * @param toolUtils shared pipeline utilities (review, critique, chunking)
+   */
+  public ReviewFileTool(final ToolUtils toolUtils) {
+    this.toolUtils = toolUtils;
   }
 
   /**
@@ -55,7 +60,7 @@ public class ReviewFileTool {
     }
 
     List<String> chunks =
-        clusterTools.buildChunks(List.of(file), file.getParent() != null ? file.getParent() : file);
+        toolUtils.buildChunks(List.of(file), file.getParent() != null ? file.getParent() : file);
 
     StringBuilder report = new StringBuilder();
     report.append("# File Review\n\n");
@@ -76,15 +81,19 @@ public class ReviewFileTool {
           path,
           chunks.get(i).length());
       String review =
-          clusterTools.runReviewPipeline(
-              chunks.get(i), baseMemoryKey + ":chunk:" + (i + 1), progress);
+          toolUtils.runReviewPipeline(chunks.get(i), baseMemoryKey + ":chunk:" + (i + 1), progress);
       report.append("---\n\n## ").append(heading).append("\n\n").append(review).append("\n\n");
     }
 
     return report.toString();
   }
 
-  /** Returns {@code true} if the prompt requests a single-file code review. */
+  /**
+   * Returns {@code true} if the prompt requests a single-file code review.
+   *
+   * @param prompt the user prompt to test
+   * @return {@code true} if the prompt is a single-file review request
+   */
   public static boolean isReviewFileRequest(final String prompt) {
     if (prompt == null || prompt.isBlank()) return false;
     final String lower = prompt.toLowerCase();

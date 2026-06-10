@@ -7,7 +7,7 @@ import static org.mockito.Mockito.*;
 import com.lantz.airouter.TestTokenStream;
 import com.lantz.airouter.agents.CoderAgent;
 import com.lantz.airouter.agents.PlannerAgent;
-import com.lantz.airouter.utils.ClusterTools;
+import com.lantz.airouter.utils.ToolUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -21,12 +21,12 @@ class GenerateWithPlanToolTest {
 
   @Mock private PlannerAgent plannerAgent;
   @Mock private CoderAgent coderAgent;
-  @Mock private ClusterTools clusterTools;
+  @Mock private ToolUtils toolUtils;
   private GenerateWithPlanTool tool;
 
   @BeforeEach
   void setUp() {
-    tool = new GenerateWithPlanTool(plannerAgent, coderAgent, clusterTools);
+    tool = new GenerateWithPlanTool(plannerAgent, coderAgent, toolUtils);
   }
 
   @Test
@@ -34,7 +34,7 @@ class GenerateWithPlanToolTest {
   void producesPlanAndCode() {
     when(plannerAgent.plan(any(), any())).thenReturn("the plan");
     when(coderAgent.code(any(), any())).thenReturn(TestTokenStream.of("the code"));
-    when(clusterTools.parallelCriticReview(any(), any(), any())).thenReturn("critic report");
+    when(toolUtils.parallelCriticReview(any(), any(), any())).thenReturn("critic report");
 
     String result = tool.generateWithPlan("A REST API");
 

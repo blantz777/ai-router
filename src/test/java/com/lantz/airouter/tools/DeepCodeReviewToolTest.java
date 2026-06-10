@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import com.lantz.airouter.utils.ClusterTools;
+import com.lantz.airouter.utils.ToolUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -16,22 +16,22 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @DisplayName("DeepCodeReviewTool")
 class DeepCodeReviewToolTest {
 
-  @Mock private ClusterTools clusterTools;
+  @Mock private ToolUtils toolUtils;
   private DeepCodeReviewTool tool;
 
   @BeforeEach
   void setUp() {
-    tool = new DeepCodeReviewTool(clusterTools);
+    tool = new DeepCodeReviewTool(toolUtils);
   }
 
   @Test
   @DisplayName("delegates to clusterTools.runReviewPipeline")
   void delegates() {
-    when(clusterTools.runReviewPipeline(any(), any(), any())).thenReturn("review result");
+    when(toolUtils.runReviewPipeline(any(), any(), any())).thenReturn("review result");
     String result = tool.deepCodeReview("int x = 1;");
     assertAll(
         () -> assertEquals("review result", result),
-        () -> verify(clusterTools).runReviewPipeline(eq("int x = 1;"), any(), any()));
+        () -> verify(toolUtils).runReviewPipeline(eq("int x = 1;"), any(), any()));
   }
 
   @Test

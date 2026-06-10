@@ -19,18 +19,18 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("ClusterTools")
-class ClusterToolsTest {
+class ToolUtilsTest {
 
   @Mock private CoderAgent coderAgent;
   @Mock private Critic1Agent critic1Agent;
   @Mock private Critic2Agent critic2Agent;
   @Mock private FastAgent fastAgent;
 
-  private ClusterTools clusterTools;
+  private ToolUtils toolUtils;
 
   @BeforeEach
   void setUp() {
-    clusterTools = new ClusterTools(coderAgent, critic1Agent, critic2Agent, fastAgent);
+    toolUtils = new ToolUtils(coderAgent, critic1Agent, critic2Agent, fastAgent);
   }
 
   // ── collectStream ─────────────────────────────────────────────────────────
@@ -42,14 +42,14 @@ class ClusterToolsTest {
     @Test
     @DisplayName("assembles tokens into a single string")
     void assemblesTokens() {
-      String result = ClusterTools.collectStream(TestTokenStream.of("hello world"));
+      String result = ToolUtils.collectStream(TestTokenStream.of("hello world"));
       assertEquals("hello world", result);
     }
 
     @Test
     @DisplayName("returns empty string for empty stream")
     void emptyStream() {
-      String result = ClusterTools.collectStream(TestTokenStream.of(""));
+      String result = ToolUtils.collectStream(TestTokenStream.of(""));
       assertEquals("", result);
     }
   }
@@ -67,7 +67,7 @@ class ClusterToolsTest {
       when(critic1Agent.review(any(), any())).thenReturn(TestTokenStream.of("critic1 output"));
       when(critic2Agent.review(any(), any())).thenReturn(TestTokenStream.of("critic2 output"));
 
-      String result = clusterTools.runReviewPipeline("int x = 1;", "key");
+      String result = toolUtils.runReviewPipeline("int x = 1;", "key");
 
       assertAll(
           () -> assertTrue(result.contains("coder output")),
@@ -88,7 +88,7 @@ class ClusterToolsTest {
       when(critic1Agent.review(any(), any())).thenReturn(TestTokenStream.of("c1"));
       when(critic2Agent.review(any(), any())).thenReturn(TestTokenStream.of("c2"));
 
-      String result = clusterTools.parallelCriticReview("key", "int x = 1;");
+      String result = toolUtils.parallelCriticReview("key", "int x = 1;");
 
       assertAll(() -> assertTrue(result.contains("c1")), () -> assertTrue(result.contains("c2")));
     }
@@ -99,7 +99,7 @@ class ClusterToolsTest {
       when(critic1Agent.review(any(), any())).thenThrow(new RuntimeException("timeout"));
       when(critic2Agent.review(any(), any())).thenReturn(TestTokenStream.of("c2"));
 
-      String result = clusterTools.parallelCriticReview("key", "int x = 1;");
+      String result = toolUtils.parallelCriticReview("key", "int x = 1;");
 
       assertAll(
           () -> assertTrue(result.contains("unavailable")),
@@ -112,7 +112,7 @@ class ClusterToolsTest {
       when(critic1Agent.review(any(), any())).thenReturn(TestTokenStream.of("c1"));
       when(critic2Agent.review(any(), any())).thenThrow(new RuntimeException("timeout"));
 
-      String result = clusterTools.parallelCriticReview("key", "int x = 1;");
+      String result = toolUtils.parallelCriticReview("key", "int x = 1;");
 
       assertAll(
           () -> assertTrue(result.contains("c1")),
@@ -129,14 +129,14 @@ class ClusterToolsTest {
     @Test
     @DisplayName("escapes double braces")
     void escapesBraces() {
-      String result = ClusterTools.escapeBraces("{{hello}} {{world}}");
+      String result = ToolUtils.escapeBraces("{{hello}} {{world}}");
       assertEquals("{ {hello} } { {world} }", result);
     }
 
     @Test
     @DisplayName("leaves text without braces unchanged")
     void noChange() {
-      String result = ClusterTools.escapeBraces("no braces here");
+      String result = ToolUtils.escapeBraces("no braces here");
       assertEquals("no braces here", result);
     }
   }
