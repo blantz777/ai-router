@@ -26,7 +26,7 @@ import org.springframework.stereotype.Component;
  * <p>Methods here are reused across multiple tool classes:
  *
  * <ul>
- *   <li>{@link #runReviewPipeline} — Coder suggestion pass followed by parallel critic review;
+ *   <li>{@link #runReviewPipeline} — Coder and both Critics run concurrently on the same code;
  *       called by {@link com.lantz.airouter.tools.DeepCodeReviewTool}, {@link
  *       com.lantz.airouter.tools.ReviewFileTool}, and {@link
  *       com.lantz.airouter.tools.ReviewDirectoryTool}.
@@ -63,7 +63,7 @@ public class ToolUtils {
   private final FastAgent fastAgent;
 
   /**
-   * Creates a {@code ClusterTools} with the agents required for the shared review pipelines.
+   * Creates a {@code ToolUtils} with the agents required for the shared review pipelines.
    *
    * @param coderAgent used for the coder suggestion pass in the review pipeline
    * @param critic1Agent correctness reviewer, runs in parallel in {@link #parallelCriticReview}
@@ -86,8 +86,8 @@ public class ToolUtils {
   // =========================================================================
 
   /**
-   * Runs the standard Coder → parallel-Critics pipeline on the given code. Uses the current
-   * thread's {@link ProgressContext} for progress messages.
+   * Runs the Coder and both Critics concurrently on the given code. Uses the current thread's
+   * {@link ProgressContext} for progress messages.
    *
    * @param code source code to review
    * @param memoryKey LangChain4j memory key shared by all sub-agent calls in this invocation
@@ -107,9 +107,14 @@ public class ToolUtils {
   }
 
   /**
-   * Runs the standard Coder → parallel-Critics pipeline on the given code. Used by {@link
-   * com.lantz.airouter.tools.DeepCodeReviewTool}, {@link com.lantz.airouter.tools.ReviewFileTool},
-   * and {@link com.lantz.airouter.tools.ReviewDirectoryTool}.
+   * Runs the Coder and both Critics concurrently on the same source code, then merges their
+   * reports. All three agents start simultaneously — Coder on its dedicated node (qwen2.5-coder:7b,
+   * 10.0.1.248) and Critics on the M4 Mini (qwen2.5:7b, 10.0.1.251) — so wall-clock time is bounded
+   * by the slowest of the three rather than their sum.
+   *
+   * <p>Used by {@link com.lantz.airouter.tools.DeepCodeReviewTool}, {@link
+   * com.lantz.airouter.tools.ReviewFileTool}, and {@link
+   * com.lantz.airouter.tools.ReviewDirectoryTool}.
    *
    * @param code source code to review
    * @param memoryKey LangChain4j memory key shared by all sub-agent calls in this invocation
@@ -117,22 +122,66 @@ public class ToolUtils {
    * @return formatted report with coder suggestions and both critic reviews
    */
   public String runReviewPipeline(String code, String memoryKey, Consumer<String> progress) {
-    progress.accept("⏳ Coder reviewing code" + getChunkFromMemoryKey(memoryKey) + "…");
+    String safe = escapeBraces(code);
+    String chunk = getChunkFromMemoryKey(memoryKey);
+
+    progress.accept("⏳ Coder and Critics reviewing in parallel" + chunk + "...");
     log.info(
-        "ClusterTools.runReviewPipeline: coder start — memoryKey={} codeLen={}",
+        "ToolUtils.runReviewPipeline: all 3 agents start — memoryKey={} codeLen={}",
         memoryKey,
         code.length());
-    String improved =
-        collectStream(
-            coderAgent.code(
-                memoryKey,
-                "Review the following code. List concrete improvement suggestions as short bullet"
-                    + " points — do NOT rewrite the code, only list issues and suggestions:\n\n"
-                    + escapeBraces(code)));
-    log.info("ClusterTools.runReviewPipeline: coder done — outputLen={}", improved.length());
 
-    progress.accept("⏳ Critics reviewing in parallel" + getChunkFromMemoryKey(memoryKey) + "…");
-    String criticReport = parallelCriticReview(memoryKey, code, progress);
+    CompletableFuture<String> coderFuture =
+        CompletableFuture.supplyAsync(
+                () -> {
+                  log.info("ToolUtils.runReviewPipeline: Coder → start");
+                  String result =
+                      collectStream(
+                          coderAgent.code(
+                              memoryKey,
+                              "Review the following code. List concrete improvement suggestions as"
+                                  + " short bullet points — do NOT rewrite the code, only list"
+                                  + " issues and suggestions:\n\n"
+                                  + safe));
+                  log.info("ToolUtils.runReviewPipeline: Coder → done ({}c)", result.length());
+                  return result;
+                })
+            .exceptionally(
+                ex -> {
+                  log.warn("ToolUtils.runReviewPipeline: Coder → failed: {}", ex.getMessage());
+                  return "*(Coder unavailable: " + ex.getMessage() + ")*";
+                });
+
+    CompletableFuture<String> c1 =
+        CompletableFuture.supplyAsync(
+                () -> {
+                  log.info("ToolUtils.runReviewPipeline: Critic 1 → start");
+                  String result = collectStream(critic1Agent.review(memoryKey, safe));
+                  log.info("ToolUtils.runReviewPipeline: Critic 1 → done ({}c)", result.length());
+                  return result;
+                })
+            .exceptionally(
+                ex -> {
+                  log.warn("ToolUtils.runReviewPipeline: Critic 1 → failed: {}", ex.getMessage());
+                  return "*(Critic 1 unavailable: " + ex.getMessage() + ")*";
+                });
+
+    CompletableFuture<String> c2 =
+        CompletableFuture.supplyAsync(
+                () -> {
+                  log.info("ToolUtils.runReviewPipeline: Critic 2 → start");
+                  String result = collectStream(critic2Agent.review(memoryKey, safe));
+                  log.info("ToolUtils.runReviewPipeline: Critic 2 → done ({}c)", result.length());
+                  return result;
+                })
+            .exceptionally(
+                ex -> {
+                  log.warn("ToolUtils.runReviewPipeline: Critic 2 → failed: {}", ex.getMessage());
+                  return "*(Critic 2 unavailable: " + ex.getMessage() + ")*";
+                });
+
+    CompletableFuture.allOf(coderFuture, c1, c2).join();
+    log.info("ToolUtils.runReviewPipeline: all 3 agents done — memoryKey={}", memoryKey);
 
     return """
                 ### Coder — Improvement Suggestions
@@ -141,9 +190,17 @@ public class ToolUtils {
 
                 ---
 
+                ## Critic 1 — Correctness & Bug Review
+
+                %s
+
+                ---
+
+                ## Critic 2 — Design Quality & Security Review
+
                 %s
                 """
-        .formatted(improved, criticReport);
+        .formatted(coderFuture.join(), c1.join(), c2.join());
   }
 
   /**
