@@ -10,9 +10,9 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for correctness-focused code review.
  *
- * <p>Backed by {@code mistral:7b} on Intel Mini #1 (10.0.1.252:11434). Focuses on logic bugs, edge
- * cases, null-pointer risks, and incorrect input assumptions. Runs in parallel with {@link
- * Critic2Agent} during the review pipeline.
+ * <p>Backed by {@code qwen2.5:7b} on M4 Mini (10.0.1.251:11434). Focuses on logic bugs, edge cases,
+ * null-pointer risks, and incorrect input assumptions. Runs in parallel with {@link Critic2Agent}
+ * during the review pipeline.
  *
  * <p>The model does not support the Ollama tools API, so no {@code @Tool} wiring is included.
  *
@@ -23,7 +23,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
     wiringMode = AiServiceWiringMode.EXPLICIT,
     streamingChatModel = "critic1StreamingModel",
     chatMemoryProvider = "critic1MemoryProvider"
-    // mistral:7b does not support the Ollama tools API — no tools here
+    // qwen2.5:7b does not support the Ollama tools API — no tools here
     )
 @SystemMessage(
     """

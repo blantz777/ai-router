@@ -10,9 +10,9 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for design-quality and security-focused code review.
  *
- * <p>Backed by {@code deepseek-coder:6.7b} on Intel Mini #2 (10.0.1.253:11434). Focuses on
- * SOLID/DRY/KISS violations, design patterns, security vulnerabilities, performance, and
- * maintainability. Runs in parallel with {@link Critic1Agent} during the review pipeline.
+ * <p>Backed by {@code qwen2.5:7b} on M4 Mini (10.0.1.251:11434). Focuses on SOLID/DRY/KISS
+ * violations, design patterns, security vulnerabilities, performance, and maintainability. Runs in
+ * parallel with {@link Critic1Agent} during the review pipeline.
  *
  * <p>The model does not support the Ollama tools API, so no {@code @Tool} wiring is included.
  *
@@ -23,7 +23,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
     wiringMode = AiServiceWiringMode.EXPLICIT,
     streamingChatModel = "critic2StreamingModel",
     chatMemoryProvider = "critic2MemoryProvider"
-    // deepseek-coder:6.7b does not support the Ollama tools API — no tools here
+    // qwen2.5:7b does not support the Ollama tools API — no tools here
     )
 @SystemMessage(
     """

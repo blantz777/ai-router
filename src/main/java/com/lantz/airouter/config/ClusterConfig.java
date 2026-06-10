@@ -265,8 +265,8 @@ public class ClusterConfig implements LocalConfig {
   }
 
   /**
-   * Critic 1: derived from the first backend with {@code role=review}. Intel Mini #1
-   * (10.0.1.252:11434) — default model: mistral:7b
+   * Critic 1: derived from the first backend with {@code role=review}. M4 Mini (10.0.1.251:11434) —
+   * default model: qwen2.5:7b
    *
    * @return the critic-1 {@link OllamaChatModel} bean
    */
@@ -320,8 +320,8 @@ public class ClusterConfig implements LocalConfig {
   }
 
   /**
-   * Critic 2: derived from the second backend with {@code role=review}. Intel Mini #2
-   * (10.0.1.253:11434) — default model: deepseek-coder:6.7b
+   * Critic 2: derived from the second backend with {@code role=review}. M4 Mini (10.0.1.251:11434)
+   * — default model: qwen2.5:7b
    *
    * @return the critic-2 {@link OllamaChatModel} bean
    */
