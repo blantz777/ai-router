@@ -176,7 +176,14 @@ public class ToolUtils {
               String r1;
               try {
                 log.info("ToolUtils.runReviewPipeline: Critic 1 → start");
-                r1 = collectStream(critic1Agent.review(c1Key, safe));
+                r1 =
+                    collectStream(
+                        critic1Agent.review(
+                            c1Key,
+                            "Find correctness bugs, logic errors, edge cases, null risks, and"
+                                + " incorrect input assumptions in the following code. Do NOT"
+                                + " summarise what the code does — only list concrete issues:\n\n"
+                                + safe));
                 log.info("ToolUtils.runReviewPipeline: Critic 1 → done ({}c)", r1.length());
               } catch (Exception ex) {
                 log.warn("ToolUtils.runReviewPipeline: Critic 1 → failed: {}", ex.getMessage());
@@ -185,7 +192,15 @@ public class ToolUtils {
               String r2;
               try {
                 log.info("ToolUtils.runReviewPipeline: Critic 2 → start");
-                r2 = collectStream(critic2Agent.review(c2Key, safe));
+                r2 =
+                    collectStream(
+                        critic2Agent.review(
+                            c2Key,
+                            "Find design quality problems, SOLID/DRY/KISS violations, security"
+                                + " vulnerabilities, performance concerns, and testability issues"
+                                + " in the following code. Do NOT summarise what the code does —"
+                                + " only list concrete issues:\n\n"
+                                + safe));
                 log.info("ToolUtils.runReviewPipeline: Critic 2 → done ({}c)", r2.length());
               } catch (Exception ex) {
                 log.warn("ToolUtils.runReviewPipeline: Critic 2 → failed: {}", ex.getMessage());
@@ -258,7 +273,14 @@ public class ToolUtils {
     String r1;
     try {
       log.info("ToolUtils.parallelCriticReview: Critic 1 → start");
-      r1 = collectStream(critic1Agent.review(c1Key, safe));
+      r1 =
+          collectStream(
+              critic1Agent.review(
+                  c1Key,
+                  "Find correctness bugs, logic errors, edge cases, null risks, and incorrect"
+                      + " input assumptions in the following code. Do NOT summarise what the"
+                      + " code does — only list concrete issues:\n\n"
+                      + safe));
       log.info("ToolUtils.parallelCriticReview: Critic 1 → done ({}c)", r1.length());
     } catch (Exception ex) {
       log.warn("ToolUtils.parallelCriticReview: Critic 1 → failed: {}", ex.getMessage());
@@ -267,7 +289,15 @@ public class ToolUtils {
     String r2;
     try {
       log.info("ToolUtils.parallelCriticReview: Critic 2 → start");
-      r2 = collectStream(critic2Agent.review(c2Key, safe));
+      r2 =
+          collectStream(
+              critic2Agent.review(
+                  c2Key,
+                  "Find design quality problems, SOLID/DRY/KISS violations, security"
+                      + " vulnerabilities, performance concerns, and testability issues in the"
+                      + " following code. Do NOT summarise what the code does — only list"
+                      + " concrete issues:\n\n"
+                      + safe));
       log.info("ToolUtils.parallelCriticReview: Critic 2 → done ({}c)", r2.length());
     } catch (Exception ex) {
       log.warn("ToolUtils.parallelCriticReview: Critic 2 → failed: {}", ex.getMessage());
