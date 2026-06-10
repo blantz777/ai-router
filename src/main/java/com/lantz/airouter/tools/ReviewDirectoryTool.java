@@ -143,7 +143,7 @@ public class ReviewDirectoryTool {
           chunk.heading());
       progress.accept(
           "⏳ Reviewing chunk " + (i + 1) + " of " + chunks.size() + ": " + chunk.heading() + "…");
-      String chunkMemoryKey = baseMemoryKey + ":chunk:" + (i + 1);
+      String chunkMemoryKey = baseMemoryKey + ":chunk:" + (i + 1) + ":" + chunks.size();
       String review = toolUtils.runReviewPipeline(chunk.code(), chunkMemoryKey, progress);
       report.append("---\n\n");
       report.append("## ").append(chunk.heading()).append("\n\n");

@@ -21,6 +21,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  */
 @AiService(
     wiringMode = AiServiceWiringMode.EXPLICIT,
+    chatModel = "critic1Model",
     streamingChatModel = "critic1StreamingModel",
     chatMemoryProvider = "critic1MemoryProvider"
     // qwen2.5:7b does not support the Ollama tools API — no tools here
@@ -43,4 +44,15 @@ public interface Critic1Agent {
    * @return structured review listing bugs and issues with severity and suggested fixes
    */
   TokenStream review(@MemoryId String sessionId, @UserMessage String code);
+
+  /**
+   * Blocking (non-streaming) variant. Safe to call concurrently alongside other agents because it
+   * does not share a streaming callback handler. Use this inside parallel pipelines where
+   * concurrent {@link TokenStream} calls would cause callback cross-wiring.
+   *
+   * @param sessionId LangChain4j memory key for conversation continuity
+   * @param code source code to review
+   * @return structured review listing bugs and issues with severity and suggested fixes
+   */
+  String reviewBlocking(@MemoryId String sessionId, @UserMessage String code);
 }

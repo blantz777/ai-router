@@ -81,7 +81,8 @@ public class ReviewFileTool {
           path,
           chunks.get(i).length());
       String review =
-          toolUtils.runReviewPipeline(chunks.get(i), baseMemoryKey + ":chunk:" + (i + 1), progress);
+          toolUtils.runReviewPipeline(
+              chunks.get(i), baseMemoryKey + ":chunk:" + (i + 1) + ":" + chunks.size(), progress);
       report.append("---\n\n## ").append(heading).append("\n\n").append(review).append("\n\n");
     }
 

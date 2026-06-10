@@ -97,13 +97,20 @@ public class ToolUtils {
     return runReviewPipeline(code, memoryKey, ProgressContext.get());
   }
 
-  private String getChunkFromMemoryKey(String memoryKey) {
-    String chunk = "";
+  /**
+   * Extracts a human-readable chunk label from a memory key of the form {@code …:chunk:N:T},
+   * returning {@code ": part N/T"} (e.g. {@code ": part 2/5"}). Returns an empty string if the key
+   * contains no {@code :chunk:} segment, so callers can append it unconditionally.
+   */
+  private static String getChunkFromMemoryKey(String memoryKey) {
     int index = memoryKey.indexOf(":chunk:");
-    if (index >= 0) {
-      chunk = ": part " + memoryKey.substring(index + 7);
+    if (index < 0) return "";
+    String rest = memoryKey.substring(index + 7); // "N:T" or legacy "N"
+    int sep = rest.indexOf(':');
+    if (sep >= 0) {
+      return ": part " + rest.substring(0, sep) + "/" + rest.substring(sep + 1);
     }
-    return chunk;
+    return ": part " + rest; // legacy key without total — degrades gracefully
   }
 
   /**
@@ -131,6 +138,15 @@ public class ToolUtils {
         memoryKey,
         code.length());
 
+    // Each agent gets a unique memory key suffix so concurrent calls never read or write
+    // the same chat-memory slot simultaneously. Critics use reviewBlocking() (non-streaming)
+    // to avoid the LangChain4j streaming-callback cross-wiring bug that occurs when multiple
+    // TokenStream instances are active at the same time. Critics finish in 1-2 min on their own
+    // and no longer need streaming to avoid timeouts.
+    String coderKey = memoryKey + ":coder";
+    String c1Key = memoryKey + ":c1";
+    String c2Key = memoryKey + ":c2";
+
     CompletableFuture<String> coderFuture =
         CompletableFuture.supplyAsync(
                 () -> {
@@ -138,7 +154,7 @@ public class ToolUtils {
                   String result =
                       collectStream(
                           coderAgent.code(
-                              memoryKey,
+                              coderKey,
                               "Review the following code. List concrete improvement suggestions as"
                                   + " short bullet points — do NOT rewrite the code, only list"
                                   + " issues and suggestions:\n\n"
@@ -156,7 +172,7 @@ public class ToolUtils {
         CompletableFuture.supplyAsync(
                 () -> {
                   log.info("ToolUtils.runReviewPipeline: Critic 1 → start");
-                  String result = collectStream(critic1Agent.review(memoryKey, safe));
+                  String result = critic1Agent.reviewBlocking(c1Key, safe);
                   log.info("ToolUtils.runReviewPipeline: Critic 1 → done ({}c)", result.length());
                   return result;
                 })
@@ -170,7 +186,7 @@ public class ToolUtils {
         CompletableFuture.supplyAsync(
                 () -> {
                   log.info("ToolUtils.runReviewPipeline: Critic 2 → start");
-                  String result = collectStream(critic2Agent.review(memoryKey, safe));
+                  String result = critic2Agent.reviewBlocking(c2Key, safe);
                   log.info("ToolUtils.runReviewPipeline: Critic 2 → done ({}c)", result.length());
                   return result;
                 })
@@ -232,44 +248,48 @@ public class ToolUtils {
   public String parallelCriticReview(String memoryKey, String code, Consumer<String> progress) {
     String safe = escapeBraces(code);
     log.info(
-        "ClusterTools.parallelCriticReview: starting — memoryKey={} codeLen={}",
+        "ToolUtils.parallelCriticReview: starting — memoryKey={} codeLen={}",
         memoryKey,
         code.length());
+    // Unique key suffixes prevent concurrent memory slot collisions; reviewBlocking() avoids
+    // the streaming-callback cross-wiring bug present when multiple TokenStreams run together.
+    String c1Key = memoryKey + ":c1";
+    String c2Key = memoryKey + ":c2";
     CompletableFuture<String> c1 =
         CompletableFuture.supplyAsync(
                 () -> {
-                  log.info("ClusterTools.parallelCriticReview: Critic 1 → start");
-                  String result = collectStream(critic1Agent.review(memoryKey, safe));
+                  log.info("ToolUtils.parallelCriticReview: Critic 1 → start");
+                  String result = critic1Agent.reviewBlocking(c1Key, safe);
                   log.info(
-                      "ClusterTools.parallelCriticReview: Critic 1 → done ({}c)", result.length());
+                      "ToolUtils.parallelCriticReview: Critic 1 → done ({}c)", result.length());
                   return result;
                 })
             .exceptionally(
                 ex -> {
                   log.warn(
-                      "ClusterTools.parallelCriticReview: Critic 1 → failed: {}", ex.getMessage());
+                      "ToolUtils.parallelCriticReview: Critic 1 → failed: {}", ex.getMessage());
                   return "*(Critic 1 unavailable: " + ex.getMessage() + ")*";
                 });
     CompletableFuture<String> c2 =
         CompletableFuture.supplyAsync(
                 () -> {
-                  log.info("ClusterTools.parallelCriticReview: Critic 2 → start");
-                  String result = collectStream(critic2Agent.review(memoryKey, safe));
+                  log.info("ToolUtils.parallelCriticReview: Critic 2 → start");
+                  String result = critic2Agent.reviewBlocking(c2Key, safe);
                   log.info(
-                      "ClusterTools.parallelCriticReview: Critic 2 → done ({}c)", result.length());
+                      "ToolUtils.parallelCriticReview: Critic 2 → done ({}c)", result.length());
                   return result;
                 })
             .exceptionally(
                 ex -> {
                   log.warn(
-                      "ClusterTools.parallelCriticReview: Critic 2 → failed: {}", ex.getMessage());
+                      "ToolUtils.parallelCriticReview: Critic 2 → failed: {}", ex.getMessage());
                   return "*(Critic 2 unavailable: " + ex.getMessage() + ")*";
                 });
 
-    log.info("ClusterTools.parallelCriticReview: waiting for both critics…");
+    log.info("ToolUtils.parallelCriticReview: waiting for both critics…");
     String r1 = c1.join();
     String r2 = c2.join();
-    log.info("ClusterTools.parallelCriticReview: both critics done");
+    log.info("ToolUtils.parallelCriticReview: both critics done");
 
     return """
                 ## Critic 1 — Correctness & Bug Review
