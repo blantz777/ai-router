@@ -227,8 +227,8 @@ public class ClusterConfig implements LocalConfig {
         .baseUrl(backend.getUrl())
         .modelName(backend.getDefaultModel())
         .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(4096)
-        .numPredict(768)
+        .numCtx(8192)
+        .numPredict(1536)
         .logRequests(true)
         .build();
   }
@@ -238,6 +238,9 @@ public class ClusterConfig implements LocalConfig {
    * OllamaStreamingChatModel}. Used by {@link com.lantz.airouter.agents.CoderAgent} so that tokens
    * flow back to the router as they are generated; this prevents read-timeout failures on long
    * generations and allows Ollama to detect a dropped connection promptly.
+   *
+   * <p>numCtx=8192 gives room for the system prompt + full source file + response. numPredict=1536
+   * allows a thorough bullet-point suggestion list without over-generating.
    *
    * @return the coder {@link OllamaStreamingChatModel} bean
    */
@@ -258,8 +261,8 @@ public class ClusterConfig implements LocalConfig {
         .baseUrl(backend.getUrl())
         .modelName(backend.getDefaultModel())
         .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(4096)
-        .numPredict(768)
+        .numCtx(8192)
+        .numPredict(1536)
         .logRequests(true)
         .build();
   }
@@ -284,8 +287,8 @@ public class ClusterConfig implements LocalConfig {
         .baseUrl(backend.getUrl())
         .modelName(backend.getDefaultModel())
         .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(4096)
-        .numPredict(768)
+        .numCtx(8192)
+        .numPredict(2048)
         .logRequests(true)
         .build();
   }
@@ -293,6 +296,9 @@ public class ClusterConfig implements LocalConfig {
   /**
    * Streaming variant of {@link #critic1Model()} — same node and model. Used by {@link
    * com.lantz.airouter.agents.Critic1Agent} to prevent read-timeout failures on slow hardware.
+   *
+   * <p>numCtx=8192 gives room for the system prompt + full source file + response. numPredict=2048
+   * allows a thorough multi-issue review with severity labels and suggested fixes.
    *
    * @return the critic-1 {@link OllamaStreamingChatModel} bean
    */
@@ -313,8 +319,8 @@ public class ClusterConfig implements LocalConfig {
         .baseUrl(backend.getUrl())
         .modelName(backend.getDefaultModel())
         .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(4096)
-        .numPredict(768)
+        .numCtx(8192)
+        .numPredict(2048)
         .logRequests(true)
         .build();
   }
@@ -341,8 +347,8 @@ public class ClusterConfig implements LocalConfig {
         .baseUrl(backend.getUrl())
         .modelName(backend.getDefaultModel())
         .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(4096)
-        .numPredict(768)
+        .numCtx(8192)
+        .numPredict(2048)
         .logRequests(true)
         .build();
   }
@@ -350,6 +356,9 @@ public class ClusterConfig implements LocalConfig {
   /**
    * Streaming variant of {@link #critic2Model()} — same node and model. Used by {@link
    * com.lantz.airouter.agents.Critic2Agent} to prevent read-timeout failures on slow hardware.
+   *
+   * <p>numCtx=8192 gives room for the system prompt + full source file + response. numPredict=2048
+   * allows a thorough multi-issue review with severity labels and suggested fixes.
    *
    * @return the critic-2 {@link OllamaStreamingChatModel} bean
    */
@@ -372,8 +381,8 @@ public class ClusterConfig implements LocalConfig {
         .baseUrl(backend.getUrl())
         .modelName(backend.getDefaultModel())
         .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(4096)
-        .numPredict(768)
+        .numCtx(8192)
+        .numPredict(2048)
         .logRequests(true)
         .build();
   }
