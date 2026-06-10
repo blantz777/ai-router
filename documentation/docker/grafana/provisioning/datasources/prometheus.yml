@@ -1,0 +1,27 @@
+# Grafana datasource provisioning — Prometheus
+#
+# For an existing Grafana instance managed via Dockhand:
+#   Mount this file into your existing Grafana container at:
+#   /etc/grafana/provisioning/datasources/prometheus.yml
+#
+#   Or add the datasource manually:
+#   Connections > Data Sources > Add > Prometheus
+#   URL: http://10.0.1.252:9090
+#
+# Grafana reads provisioned datasources on startup. Restart Grafana after
+# adding this file for it to take effect.
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus (AI Cluster)
+    type: prometheus
+    uid: prometheus-ai-cluster
+    url: http://10.0.1.252:9090
+    access: proxy
+    isDefault: true
+    editable: false
+    jsonData:
+      httpMethod: POST
+      timeInterval: "15s"
+      queryTimeout: "60s"

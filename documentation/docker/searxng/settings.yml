@@ -1,0 +1,98 @@
+use_default_settings: true
+
+general:
+  debug: false
+  instance_name: "Private Cluster Search"
+  privacypolicy_url: false
+  donation_url: false
+  contact_url: false
+  enable_metrics: false
+
+server:
+  secret_key: "change-this-to-a-random-string-before-deploying"
+  bind_address: "0.0.0.0:8080"
+  public_instance: false
+  image_proxy: false
+
+ui:
+  static_use_hash: true
+  default_locale: "en"
+  query_in_title: false
+  infinite_scroll: false
+  default_theme: simple
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  default_lang: "en"
+  ban_time_on_fail: 5
+  max_ban_time_on_fail: 120
+  formats:
+    - html
+    - json
+
+# Engines to enable. Disabled engines are omitted from results but still installed.
+# For cluster use, keeping a reliable general set avoids rate-limit issues.
+engines:
+  - name: google
+    engine: google
+    shortcut: g
+    categories: general, news
+    disabled: false
+
+  - name: bing
+    engine: bing
+    shortcut: b
+    categories: general
+    disabled: false
+
+  - name: brave
+    engine: brave
+    shortcut: br
+    categories: general, news
+    disabled: false
+
+  - name: duckduckgo
+    engine: duckduckgo
+    shortcut: ddg
+    categories: general, news
+    disabled: false
+
+  - name: startpage
+    engine: startpage
+    shortcut: sp
+    categories: general
+    disabled: false
+
+  - name: wikipedia
+    engine: wikipedia
+    shortcut: wp
+    categories: general
+    disabled: false
+
+  - name: github
+    engine: github
+    shortcut: gh
+    categories: code
+    disabled: false
+
+  - name: stackoverflow
+    engine: stackoverflow
+    shortcut: so
+    categories: code
+    disabled: false
+
+  - name: arxiv
+    engine: arxiv
+    shortcut: arx
+    categories: science
+    disabled: false
+
+# Outgoing HTTP settings
+outgoing:
+  request_timeout: 3.0
+  max_request_timeout: 10.0
+  useragent_suffix: ""
+  pool_connections: 100
+  pool_maxsize: 20
+  enable_http2: true

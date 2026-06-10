@@ -6,6 +6,11 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.tools.DeepCodeReviewTool;
+import com.lantz.airouter.tools.GenerateImageTool;
+import com.lantz.airouter.tools.GenerateWithPlanTool;
+import com.lantz.airouter.tools.ReviewDirectoryTool;
+import com.lantz.airouter.tools.ReviewFileTool;
 import com.lantz.mcpserver.pojo.ToolDefinition;
 import com.lantz.protocol.interfaces.LocalConfig;
 import java.util.List;
@@ -22,14 +27,26 @@ import org.springframework.test.util.ReflectionTestUtils;
 @DisplayName("ClusterMcpTools")
 class ClusterMcpToolsTest {
 
-  @Mock private ClusterTools clusterTools;
+  @Mock private GenerateImageTool generateImageTool;
+  @Mock private DeepCodeReviewTool deepCodeReviewTool;
+  @Mock private ReviewFileTool reviewFileTool;
+  @Mock private ReviewDirectoryTool reviewDirectoryTool;
+  @Mock private GenerateWithPlanTool generateWithPlanTool;
   @Mock private LocalConfig localConfig;
+
   private ClusterMcpTools mcpTools;
 
   @BeforeEach
   void setUp() {
     when(localConfig.allToolDefinitions()).thenReturn(List.of());
-    mcpTools = new ClusterMcpTools(clusterTools, localConfig);
+    mcpTools =
+        new ClusterMcpTools(
+            generateImageTool,
+            deepCodeReviewTool,
+            reviewFileTool,
+            reviewDirectoryTool,
+            generateWithPlanTool,
+            localConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
   }
@@ -59,7 +76,14 @@ class ClusterMcpToolsTest {
     ToolDefinition extTool =
         ToolDefinition.of("external_tool", "desc", List.of(), p -> false, (args, key) -> null);
     when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
-    mcpTools = new ClusterMcpTools(clusterTools, localConfig);
+    mcpTools =
+        new ClusterMcpTools(
+            generateImageTool,
+            deepCodeReviewTool,
+            reviewFileTool,
+            reviewDirectoryTool,
+            generateWithPlanTool,
+            localConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
     when(localConfig.buildPromptMessage(any(), any())).thenReturn("external prompt");
@@ -139,11 +163,17 @@ class ClusterMcpToolsTest {
     ToolDefinition extTool =
         ToolDefinition.of("unknown_tool", "desc", List.of(), p -> false, (args, key) -> null);
     when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
-    mcpTools = new ClusterMcpTools(clusterTools, localConfig);
+    mcpTools =
+        new ClusterMcpTools(
+            generateImageTool,
+            deepCodeReviewTool,
+            reviewFileTool,
+            reviewDirectoryTool,
+            generateWithPlanTool,
+            localConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
     when(localConfig.buildPromptMessage(any(), any())).thenReturn(null);
-    // Should fall back to McpToolProvider.super.buildPromptMessage — no NPE
     assertDoesNotThrow(
         () -> mcpTools.buildPromptMessage(extTool, new ObjectMapper().createObjectNode()));
   }
@@ -151,15 +181,13 @@ class ClusterMcpToolsTest {
   @Test
   @DisplayName("generate_image execute lambda: with image file produces base64 content")
   void generateImageExecuteWithFile() throws Exception {
-    // Create the image file so the Files.exists branch is taken
     java.nio.file.Path dir = java.nio.file.Path.of("/tmp/ai-router-images");
     java.nio.file.Files.createDirectories(dir);
     java.nio.file.Path file = dir.resolve("testimg.png");
-    java.nio.file.Files.write(
-        file, new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47}); // minimal PNG header
+    java.nio.file.Files.write(file, new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47});
 
     String fakeUrl = "URL: http://localhost:8080/images/testimg.png";
-    when(clusterTools.generateImage(any())).thenReturn(fakeUrl + "\nsome text");
+    when(generateImageTool.generateImage(any())).thenReturn(fakeUrl + "\nsome text");
     ToolDefinition tool =
         mcpTools.toolDefinitions().stream()
             .filter(t -> t.name().equals("generate_image"))
@@ -172,12 +200,10 @@ class ClusterMcpToolsTest {
     java.nio.file.Files.deleteIfExists(file);
   }
 
-  // ── Execute lambdas via ToolDefinition.executeTool ───────────────────────
-
   @Test
-  @DisplayName("deep_code_review execute lambda delegates to clusterTools.deepCodeReview")
+  @DisplayName("deep_code_review execute lambda delegates to deepCodeReviewTool.deepCodeReview")
   void deepCodeReviewExecute() throws Exception {
-    when(clusterTools.deepCodeReview(any())).thenReturn("review output");
+    when(deepCodeReviewTool.deepCodeReview(any())).thenReturn("review output");
     ToolDefinition tool =
         mcpTools.toolDefinitions().stream()
             .filter(t -> t.name().equals("deep_code_review"))
@@ -188,13 +214,13 @@ class ClusterMcpToolsTest {
     assertAll(
         () -> assertNotNull(result),
         () -> assertTrue(result.get(0).path("text").asText().contains("review output")),
-        () -> verify(clusterTools).deepCodeReview("int x = 1;"));
+        () -> verify(deepCodeReviewTool).deepCodeReview("int x = 1;"));
   }
 
   @Test
-  @DisplayName("review_directory execute lambda delegates to clusterTools.reviewDirectory")
+  @DisplayName("review_directory execute lambda delegates to reviewDirectoryTool.reviewDirectory")
   void reviewDirectoryExecute() throws Exception {
-    when(clusterTools.reviewDirectory(any())).thenReturn("directory review");
+    when(reviewDirectoryTool.reviewDirectory(any())).thenReturn("directory review");
     ToolDefinition tool =
         mcpTools.toolDefinitions().stream()
             .filter(t -> t.name().equals("review_directory"))
@@ -203,13 +229,15 @@ class ClusterMcpToolsTest {
     ObjectNode args = new ObjectMapper().createObjectNode().put("path", "/tmp/project");
     ArrayNode result = tool.executeTool(args, "sess1");
     assertAll(
-        () -> assertNotNull(result), () -> verify(clusterTools).reviewDirectory("/tmp/project"));
+        () -> assertNotNull(result),
+        () -> verify(reviewDirectoryTool).reviewDirectory("/tmp/project"));
   }
 
   @Test
-  @DisplayName("generate_with_plan execute lambda delegates to clusterTools.generateWithPlan")
+  @DisplayName(
+      "generate_with_plan execute lambda delegates to generateWithPlanTool.generateWithPlan")
   void generateWithPlanExecute() throws Exception {
-    when(clusterTools.generateWithPlan(any())).thenReturn("planned output");
+    when(generateWithPlanTool.generateWithPlan(any())).thenReturn("planned output");
     ToolDefinition tool =
         mcpTools.toolDefinitions().stream()
             .filter(t -> t.name().equals("generate_with_plan"))
@@ -218,7 +246,8 @@ class ClusterMcpToolsTest {
     ObjectNode args = new ObjectMapper().createObjectNode().put("description", "a REST API");
     ArrayNode result = tool.executeTool(args, "sess1");
     assertAll(
-        () -> assertNotNull(result), () -> verify(clusterTools).generateWithPlan("a REST API"));
+        () -> assertNotNull(result),
+        () -> verify(generateWithPlanTool).generateWithPlan("a REST API"));
   }
 
   @Test
@@ -234,9 +263,9 @@ class ClusterMcpToolsTest {
   }
 
   @Test
-  @DisplayName("generate_image execute lambda calls clusterTools.generateImage")
+  @DisplayName("generate_image execute lambda calls generateImageTool.generateImage")
   void generateImageExecute() throws Exception {
-    when(clusterTools.generateImage(any()))
+    when(generateImageTool.generateImage(any()))
         .thenReturn("URL: http://localhost:8080/images/test.png\nsome text");
     ToolDefinition tool =
         mcpTools.toolDefinitions().stream()
@@ -245,7 +274,8 @@ class ClusterMcpToolsTest {
             .orElseThrow();
     ObjectNode args = new ObjectMapper().createObjectNode().put("prompt", "a sunset");
     ArrayNode result = tool.executeTool(args, "sess1");
-    assertAll(() -> assertNotNull(result), () -> verify(clusterTools).generateImage("a sunset"));
+    assertAll(
+        () -> assertNotNull(result), () -> verify(generateImageTool).generateImage("a sunset"));
   }
 
   // ── Static detection predicates ──────────────────────────────────────────
@@ -253,220 +283,226 @@ class ClusterMcpToolsTest {
   @Nested
   @DisplayName("isImageRequest")
   class IsImageRequest {
+
     @Test
     void nullReturnsFalse() {
-      assertFalse(ClusterMcpTools.isImageRequest(null));
+      assertFalse(GenerateImageTool.isImageRequest(null));
     }
 
     @Test
     void blankReturnsFalse() {
-      assertFalse(ClusterMcpTools.isImageRequest("   "));
+      assertFalse(GenerateImageTool.isImageRequest("   "));
     }
 
     @Test
     void generateImageIsTrue() {
-      assertTrue(ClusterMcpTools.isImageRequest("generate an image of a cat"));
+      assertTrue(GenerateImageTool.isImageRequest("generate an image of a cat"));
     }
 
     @Test
     void createPictureIsTrue() {
-      assertTrue(ClusterMcpTools.isImageRequest("create a picture of mountains"));
+      assertTrue(GenerateImageTool.isImageRequest("create a picture of mountains"));
     }
 
     @Test
     void drawArtworkIsTrue() {
-      assertTrue(ClusterMcpTools.isImageRequest("draw some artwork"));
+      assertTrue(GenerateImageTool.isImageRequest("draw some artwork"));
     }
 
     @Test
     void renderPortraitIsTrue() {
-      assertTrue(ClusterMcpTools.isImageRequest("render a portrait"));
+      assertTrue(GenerateImageTool.isImageRequest("render a portrait"));
     }
 
     @Test
     void nounWithoutVerbFalse() {
-      assertFalse(ClusterMcpTools.isImageRequest("look at this image"));
+      assertFalse(GenerateImageTool.isImageRequest("look at this image"));
     }
 
     @Test
     void verbWithoutNounFalse() {
-      assertFalse(ClusterMcpTools.isImageRequest("generate a poem"));
+      assertFalse(GenerateImageTool.isImageRequest("generate a poem"));
     }
   }
 
   @Nested
   @DisplayName("isCodeReviewRequest")
   class IsCodeReviewRequest {
+
     @Test
     void nullReturnsFalse() {
-      assertFalse(ClusterMcpTools.isCodeReviewRequest(null));
+      assertFalse(DeepCodeReviewTool.isCodeReviewRequest(null));
     }
 
     @Test
     void blankReturnsFalse() {
-      assertFalse(ClusterMcpTools.isCodeReviewRequest("   "));
+      assertFalse(DeepCodeReviewTool.isCodeReviewRequest("   "));
     }
 
     @Test
     void reviewWithCodeTrue() {
-      assertTrue(ClusterMcpTools.isCodeReviewRequest("review this:\n```java\nint x=1;\n```"));
+      assertTrue(DeepCodeReviewTool.isCodeReviewRequest("review this:\n```java\nint x=1;\n```"));
     }
 
     @Test
     void critiqueWithCodeTrue() {
-      assertTrue(ClusterMcpTools.isCodeReviewRequest("critique:\n```\ncode\n```"));
+      assertTrue(DeepCodeReviewTool.isCodeReviewRequest("critique:\n```\ncode\n```"));
     }
 
     @Test
     void reviewWithoutCodeFalse() {
-      assertFalse(ClusterMcpTools.isCodeReviewRequest("review this function"));
+      assertFalse(DeepCodeReviewTool.isCodeReviewRequest("review this function"));
     }
 
     @Test
     void codeWithoutReviewFalse() {
-      assertFalse(ClusterMcpTools.isCodeReviewRequest("explain ```int x = 1;```"));
+      assertFalse(DeepCodeReviewTool.isCodeReviewRequest("explain ```int x = 1;```"));
     }
 
     @Test
     void deep_code_reviewTrue() {
-      assertTrue(ClusterMcpTools.isCodeReviewRequest("deep_code_review```java\ncode\n```"));
+      assertTrue(DeepCodeReviewTool.isCodeReviewRequest("deep_code_review```java\ncode\n```"));
     }
   }
 
   @Nested
   @DisplayName("isGenerateWithPlanRequest")
   class IsGenerateWithPlanRequest {
+
     @Test
     void nullReturnsFalse() {
-      assertFalse(ClusterMcpTools.isGenerateWithPlanRequest(null));
+      assertFalse(GenerateWithPlanTool.isGenerateWithPlanRequest(null));
     }
 
     @Test
     void blankReturnsFalse() {
-      assertFalse(ClusterMcpTools.isGenerateWithPlanRequest("   "));
+      assertFalse(GenerateWithPlanTool.isGenerateWithPlanRequest("   "));
     }
 
     @Test
     void generateWithPlanTrue() {
-      assertTrue(ClusterMcpTools.isGenerateWithPlanRequest("generate_with_plan a REST API"));
+      assertTrue(GenerateWithPlanTool.isGenerateWithPlanRequest("generate_with_plan a REST API"));
     }
 
     @Test
     void implementWithPlanTrue() {
-      assertTrue(ClusterMcpTools.isGenerateWithPlanRequest("implement with a plan"));
+      assertTrue(GenerateWithPlanTool.isGenerateWithPlanRequest("implement with a plan"));
     }
 
     @Test
     void buildWithPlanTrue() {
-      assertTrue(ClusterMcpTools.isGenerateWithPlanRequest("build with a plan"));
+      assertTrue(GenerateWithPlanTool.isGenerateWithPlanRequest("build with a plan"));
     }
 
     @Test
     void createWithPlanTrue() {
-      assertTrue(ClusterMcpTools.isGenerateWithPlanRequest("create with a plan"));
+      assertTrue(GenerateWithPlanTool.isGenerateWithPlanRequest("create with a plan"));
     }
 
     @Test
     void generateWithoutPlanFalse() {
-      assertFalse(ClusterMcpTools.isGenerateWithPlanRequest("generate a service"));
+      assertFalse(GenerateWithPlanTool.isGenerateWithPlanRequest("generate a service"));
     }
   }
 
   @Nested
   @DisplayName("isReviewDirectoryRequest")
   class IsReviewDirectoryRequest {
+
     @Test
     void nullReturnsFalse() {
-      assertFalse(ClusterMcpTools.isReviewDirectoryRequest(null));
+      assertFalse(ReviewDirectoryTool.isReviewDirectoryRequest(null));
     }
 
     @Test
     void blankReturnsFalse() {
-      assertFalse(ClusterMcpTools.isReviewDirectoryRequest("   "));
+      assertFalse(ReviewDirectoryTool.isReviewDirectoryRequest("   "));
     }
 
     @Test
     void reviewDirectoryTrue() {
-      assertTrue(ClusterMcpTools.isReviewDirectoryRequest("review directory /home/user/project"));
+      assertTrue(
+          ReviewDirectoryTool.isReviewDirectoryRequest("review directory /home/user/project"));
     }
 
     @Test
     void reviewFolderTrue() {
-      assertTrue(ClusterMcpTools.isReviewDirectoryRequest("review folder ~/git/code"));
+      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("review folder ~/git/code"));
     }
 
     @Test
     void auditWithPathTrue() {
-      assertTrue(ClusterMcpTools.isReviewDirectoryRequest("audit ~/git/myapp"));
+      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("audit ~/git/myapp"));
     }
 
     @Test
     void analyzeWithPathTrue() {
-      assertTrue(ClusterMcpTools.isReviewDirectoryRequest("analyze /usr/src/app"));
+      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("analyze /usr/src/app"));
     }
 
     @Test
     void reviewDirectorySymbolTrue() {
-      assertTrue(ClusterMcpTools.isReviewDirectoryRequest("review_directory /tmp/project"));
+      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("review_directory /tmp/project"));
     }
 
     @Test
     void reviewWithoutPathFalse() {
-      assertFalse(ClusterMcpTools.isReviewDirectoryRequest("review my code please"));
+      assertFalse(ReviewDirectoryTool.isReviewDirectoryRequest("review my code please"));
     }
 
     @Test
     void auditWithoutPathFalse() {
-      assertFalse(ClusterMcpTools.isReviewDirectoryRequest("audit the security"));
+      assertFalse(ReviewDirectoryTool.isReviewDirectoryRequest("audit the security"));
     }
   }
 
   @Nested
   @DisplayName("isReviewFileRequest")
   class IsReviewFileRequest {
+
     @Test
     void nullReturnsFalse() {
-      assertFalse(ClusterMcpTools.isReviewFileRequest(null));
+      assertFalse(ReviewFileTool.isReviewFileRequest(null));
     }
 
     @Test
     void blankReturnsFalse() {
-      assertFalse(ClusterMcpTools.isReviewFileRequest("   "));
+      assertFalse(ReviewFileTool.isReviewFileRequest("   "));
     }
 
     @Test
     void reviewFileTrue() {
-      assertTrue(ClusterMcpTools.isReviewFileRequest("review file /home/user/Foo.java"));
+      assertTrue(ReviewFileTool.isReviewFileRequest("review file /home/user/Foo.java"));
     }
 
     @Test
     void reviewFileSymbolTrue() {
-      assertTrue(ClusterMcpTools.isReviewFileRequest("review_file ~/git/Ai-router/src/Foo.java"));
+      assertTrue(ReviewFileTool.isReviewFileRequest("review_file ~/git/Ai-router/src/Foo.java"));
     }
 
     @Test
     void reviewThisFileTrue() {
-      assertTrue(ClusterMcpTools.isReviewFileRequest("review this file /tmp/Bar.java"));
+      assertTrue(ReviewFileTool.isReviewFileRequest("review this file /tmp/Bar.java"));
     }
 
     @Test
     void analyzeFileTrue() {
-      assertTrue(ClusterMcpTools.isReviewFileRequest("analyze file /src/main/Baz.java"));
+      assertTrue(ReviewFileTool.isReviewFileRequest("analyze file /src/main/Baz.java"));
     }
 
     @Test
     void checkFileTrue() {
-      assertTrue(ClusterMcpTools.isReviewFileRequest("check file /usr/src/app/Main.java"));
+      assertTrue(ReviewFileTool.isReviewFileRequest("check file /usr/src/app/Main.java"));
     }
 
     @Test
     void reviewWithoutPathFalse() {
-      assertFalse(ClusterMcpTools.isReviewFileRequest("review this file please"));
+      assertFalse(ReviewFileTool.isReviewFileRequest("review this file please"));
     }
 
     @Test
     void reviewDirectoryNotFile() {
-      assertFalse(ClusterMcpTools.isReviewFileRequest("review directory /home/user/project"));
+      assertFalse(ReviewFileTool.isReviewFileRequest("review directory /home/user/project"));
     }
   }
 }
