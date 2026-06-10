@@ -138,7 +138,16 @@ public class ClusterMcpTools implements McpToolProvider {
     // ExternalMcpRegistry scans classpath:/mcp/*.jar, launches each as a
     // subprocess, calls listTools(), and converts the results to ToolDefinitions.
     // New MCP servers just need their JAR dropped in src/main/resources/mcp/.
-    final List<ToolDefinition> external = localConfig.allToolDefinitions();
+    //
+    // The MCP protocol carries no needsNarration field, so all externally loaded
+    // ToolDefinitions default to false. Apply withNarration(true) to any tool whose
+    // result is structured data that benefits from LLM narration before being shown
+    // to the user (e.g. a weather report markdown block).
+    final java.util.Set<String> narrationTools = java.util.Set.of("get_weather_forecast");
+    final List<ToolDefinition> external =
+        localConfig.allToolDefinitions().stream()
+            .map(t -> narrationTools.contains(t.name()) ? t.withNarration(true) : t)
+            .toList();
     log.info(
         "McpTools: {} internal tool(s), {} external tool(s) from LocalConfig",
         internal.size(),
