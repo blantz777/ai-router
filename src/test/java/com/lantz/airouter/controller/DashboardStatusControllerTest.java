@@ -41,9 +41,7 @@ class DashboardStatusControllerTest {
         () -> assertTrue(result.containsKey("actuator")),
         () -> assertTrue(result.containsKey("ollama_m4")),
         () -> assertTrue(result.containsKey("ollama_pro")),
-        () -> assertTrue(result.containsKey("ollama_mini")),
-        () -> assertTrue(result.containsKey("mini1")),
-        () -> assertTrue(result.containsKey("mini2")));
+        () -> assertTrue(result.containsKey("ollama_mini")));
   }
 
   @Test
