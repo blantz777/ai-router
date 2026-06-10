@@ -64,8 +64,8 @@ class ToolUtilsTest {
     @DisplayName("combines coder and critic output into a report")
     void combinesOutput() {
       when(coderAgent.code(any(), any())).thenReturn(TestTokenStream.of("coder output"));
-      when(critic1Agent.reviewBlocking(any(), any())).thenReturn("critic1 output");
-      when(critic2Agent.reviewBlocking(any(), any())).thenReturn("critic2 output");
+      when(critic1Agent.review(any(), any())).thenReturn(TestTokenStream.of("critic1 output"));
+      when(critic2Agent.review(any(), any())).thenReturn(TestTokenStream.of("critic2 output"));
 
       String result = toolUtils.runReviewPipeline("int x = 1;", "key");
 
@@ -85,8 +85,8 @@ class ToolUtilsTest {
     @Test
     @DisplayName("merges both critic results")
     void mergesBothCritics() {
-      when(critic1Agent.reviewBlocking(any(), any())).thenReturn("c1");
-      when(critic2Agent.reviewBlocking(any(), any())).thenReturn("c2");
+      when(critic1Agent.review(any(), any())).thenReturn(TestTokenStream.of("c1"));
+      when(critic2Agent.review(any(), any())).thenReturn(TestTokenStream.of("c2"));
 
       String result = toolUtils.parallelCriticReview("key", "int x = 1;");
 
@@ -96,8 +96,8 @@ class ToolUtilsTest {
     @Test
     @DisplayName("gracefully handles critic 1 failure")
     void critic1Failure() {
-      when(critic1Agent.reviewBlocking(any(), any())).thenThrow(new RuntimeException("timeout"));
-      when(critic2Agent.reviewBlocking(any(), any())).thenReturn("c2");
+      when(critic1Agent.review(any(), any())).thenThrow(new RuntimeException("timeout"));
+      when(critic2Agent.review(any(), any())).thenReturn(TestTokenStream.of("c2"));
 
       String result = toolUtils.parallelCriticReview("key", "int x = 1;");
 
@@ -109,8 +109,8 @@ class ToolUtilsTest {
     @Test
     @DisplayName("gracefully handles critic 2 failure")
     void critic2Failure() {
-      when(critic1Agent.reviewBlocking(any(), any())).thenReturn("c1");
-      when(critic2Agent.reviewBlocking(any(), any())).thenThrow(new RuntimeException("timeout"));
+      when(critic1Agent.review(any(), any())).thenReturn(TestTokenStream.of("c1"));
+      when(critic2Agent.review(any(), any())).thenThrow(new RuntimeException("timeout"));
 
       String result = toolUtils.parallelCriticReview("key", "int x = 1;");
 

@@ -132,17 +132,18 @@ public class ToolUtils {
     String safe = escapeBraces(code);
     String chunk = getChunkFromMemoryKey(memoryKey);
 
-    progress.accept("⏳ Coder and Critics reviewing in parallel" + chunk + "...");
+    progress.accept("⏳ Coder and Critics reviewing in parallel" + chunk + "…");
     log.info(
-        "ToolUtils.runReviewPipeline: all 3 agents start — memoryKey={} codeLen={}",
-        memoryKey,
-        code.length());
+        "ToolUtils.runReviewPipeline: start — memoryKey={} codeLen={}", memoryKey, code.length());
 
-    // Each agent gets a unique memory key suffix so concurrent calls never read or write
-    // the same chat-memory slot simultaneously. Critics use reviewBlocking() (non-streaming)
-    // to avoid the LangChain4j streaming-callback cross-wiring bug that occurs when multiple
-    // TokenStream instances are active at the same time. Critics finish in 1-2 min on their own
-    // and no longer need streaming to avoid timeouts.
+    // Each agent gets a unique memory key suffix to prevent concurrent chat-memory collisions.
+    //
+    // Coder runs streaming on one ForkJoin thread (different node: 10.0.1.248).
+    // Critics run streaming SEQUENTIALLY on a second ForkJoin thread (same node: 10.0.1.251).
+    // Running both critics streaming-concurrently caused LangChain4j callback cross-wiring
+    // (tokens from different streams written to the wrong StringBuilder). Running them
+    // sequentially on one thread avoids that while matching what Ollama does anyway
+    // (one inference at a time). Blocking (non-streaming) critics hit the 180s read timeout.
     String coderKey = memoryKey + ":coder";
     String c1Key = memoryKey + ":c1";
     String c2Key = memoryKey + ":c2";
@@ -168,36 +169,34 @@ public class ToolUtils {
                   return "*(Coder unavailable: " + ex.getMessage() + ")*";
                 });
 
-    CompletableFuture<String> c1 =
+    // Critics run sequentially on a single ForkJoin thread — no concurrent streaming.
+    CompletableFuture<String[]> criticsFuture =
         CompletableFuture.supplyAsync(
-                () -> {
-                  log.info("ToolUtils.runReviewPipeline: Critic 1 → start");
-                  String result = critic1Agent.reviewBlocking(c1Key, safe);
-                  log.info("ToolUtils.runReviewPipeline: Critic 1 → done ({}c)", result.length());
-                  return result;
-                })
-            .exceptionally(
-                ex -> {
-                  log.warn("ToolUtils.runReviewPipeline: Critic 1 → failed: {}", ex.getMessage());
-                  return "*(Critic 1 unavailable: " + ex.getMessage() + ")*";
-                });
+            () -> {
+              String r1;
+              try {
+                log.info("ToolUtils.runReviewPipeline: Critic 1 → start");
+                r1 = collectStream(critic1Agent.review(c1Key, safe));
+                log.info("ToolUtils.runReviewPipeline: Critic 1 → done ({}c)", r1.length());
+              } catch (Exception ex) {
+                log.warn("ToolUtils.runReviewPipeline: Critic 1 → failed: {}", ex.getMessage());
+                r1 = "*(Critic 1 unavailable: " + ex.getMessage() + ")*";
+              }
+              String r2;
+              try {
+                log.info("ToolUtils.runReviewPipeline: Critic 2 → start");
+                r2 = collectStream(critic2Agent.review(c2Key, safe));
+                log.info("ToolUtils.runReviewPipeline: Critic 2 → done ({}c)", r2.length());
+              } catch (Exception ex) {
+                log.warn("ToolUtils.runReviewPipeline: Critic 2 → failed: {}", ex.getMessage());
+                r2 = "*(Critic 2 unavailable: " + ex.getMessage() + ")*";
+              }
+              return new String[] {r1, r2};
+            });
 
-    CompletableFuture<String> c2 =
-        CompletableFuture.supplyAsync(
-                () -> {
-                  log.info("ToolUtils.runReviewPipeline: Critic 2 → start");
-                  String result = critic2Agent.reviewBlocking(c2Key, safe);
-                  log.info("ToolUtils.runReviewPipeline: Critic 2 → done ({}c)", result.length());
-                  return result;
-                })
-            .exceptionally(
-                ex -> {
-                  log.warn("ToolUtils.runReviewPipeline: Critic 2 → failed: {}", ex.getMessage());
-                  return "*(Critic 2 unavailable: " + ex.getMessage() + ")*";
-                });
-
-    CompletableFuture.allOf(coderFuture, c1, c2).join();
-    log.info("ToolUtils.runReviewPipeline: all 3 agents done — memoryKey={}", memoryKey);
+    CompletableFuture.allOf(coderFuture, criticsFuture).join();
+    log.info("ToolUtils.runReviewPipeline: done — memoryKey={}", memoryKey);
+    String[] criticResults = criticsFuture.join();
 
     return """
                 ### Coder — Improvement Suggestions
@@ -216,7 +215,7 @@ public class ToolUtils {
 
                 %s
                 """
-        .formatted(coderFuture.join(), c1.join(), c2.join());
+        .formatted(coderFuture.join(), criticResults[0], criticResults[1]);
   }
 
   /**
@@ -251,44 +250,29 @@ public class ToolUtils {
         "ToolUtils.parallelCriticReview: starting — memoryKey={} codeLen={}",
         memoryKey,
         code.length());
-    // Unique key suffixes prevent concurrent memory slot collisions; reviewBlocking() avoids
-    // the streaming-callback cross-wiring bug present when multiple TokenStreams run together.
+    // Critics run sequentially on one thread — avoids concurrent-streaming cross-wiring and
+    // the 180s read-timeout that blocking (non-streaming) Ollama calls can exceed.
     String c1Key = memoryKey + ":c1";
     String c2Key = memoryKey + ":c2";
-    CompletableFuture<String> c1 =
-        CompletableFuture.supplyAsync(
-                () -> {
-                  log.info("ToolUtils.parallelCriticReview: Critic 1 → start");
-                  String result = critic1Agent.reviewBlocking(c1Key, safe);
-                  log.info(
-                      "ToolUtils.parallelCriticReview: Critic 1 → done ({}c)", result.length());
-                  return result;
-                })
-            .exceptionally(
-                ex -> {
-                  log.warn(
-                      "ToolUtils.parallelCriticReview: Critic 1 → failed: {}", ex.getMessage());
-                  return "*(Critic 1 unavailable: " + ex.getMessage() + ")*";
-                });
-    CompletableFuture<String> c2 =
-        CompletableFuture.supplyAsync(
-                () -> {
-                  log.info("ToolUtils.parallelCriticReview: Critic 2 → start");
-                  String result = critic2Agent.reviewBlocking(c2Key, safe);
-                  log.info(
-                      "ToolUtils.parallelCriticReview: Critic 2 → done ({}c)", result.length());
-                  return result;
-                })
-            .exceptionally(
-                ex -> {
-                  log.warn(
-                      "ToolUtils.parallelCriticReview: Critic 2 → failed: {}", ex.getMessage());
-                  return "*(Critic 2 unavailable: " + ex.getMessage() + ")*";
-                });
 
-    log.info("ToolUtils.parallelCriticReview: waiting for both critics…");
-    String r1 = c1.join();
-    String r2 = c2.join();
+    String r1;
+    try {
+      log.info("ToolUtils.parallelCriticReview: Critic 1 → start");
+      r1 = collectStream(critic1Agent.review(c1Key, safe));
+      log.info("ToolUtils.parallelCriticReview: Critic 1 → done ({}c)", r1.length());
+    } catch (Exception ex) {
+      log.warn("ToolUtils.parallelCriticReview: Critic 1 → failed: {}", ex.getMessage());
+      r1 = "*(Critic 1 unavailable: " + ex.getMessage() + ")*";
+    }
+    String r2;
+    try {
+      log.info("ToolUtils.parallelCriticReview: Critic 2 → start");
+      r2 = collectStream(critic2Agent.review(c2Key, safe));
+      log.info("ToolUtils.parallelCriticReview: Critic 2 → done ({}c)", r2.length());
+    } catch (Exception ex) {
+      log.warn("ToolUtils.parallelCriticReview: Critic 2 → failed: {}", ex.getMessage());
+      r2 = "*(Critic 2 unavailable: " + ex.getMessage() + ")*";
+    }
     log.info("ToolUtils.parallelCriticReview: both critics done");
 
     return """
