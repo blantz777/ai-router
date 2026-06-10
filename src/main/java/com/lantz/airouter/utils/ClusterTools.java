@@ -97,6 +97,15 @@ public class ClusterTools {
     return runReviewPipeline(code, memoryKey, ProgressContext.get());
   }
 
+  private String getChunkFromMemoryKey(String memoryKey) {
+    String chunk = "";
+    int index = memoryKey.indexOf(":chunk:");
+    if (index >= 0) {
+      chunk = ": part " + memoryKey.substring(index + 7);
+    }
+    return chunk;
+  }
+
   /**
    * Runs the standard Coder → parallel-Critics pipeline on the given code. Used by {@link
    * com.lantz.airouter.tools.DeepCodeReviewTool}, {@link com.lantz.airouter.tools.ReviewFileTool},
@@ -108,7 +117,7 @@ public class ClusterTools {
    * @return formatted report with coder suggestions and both critic reviews
    */
   public String runReviewPipeline(String code, String memoryKey, Consumer<String> progress) {
-    progress.accept("⏳ Coder reviewing code…");
+    progress.accept("⏳ Coder reviewing code" + getChunkFromMemoryKey(memoryKey) + "…");
     log.info(
         "ClusterTools.runReviewPipeline: coder start — memoryKey={} codeLen={}",
         memoryKey,
@@ -122,7 +131,7 @@ public class ClusterTools {
                     + escapeBraces(code)));
     log.info("ClusterTools.runReviewPipeline: coder done — outputLen={}", improved.length());
 
-    progress.accept("⏳ Critics reviewing in parallel…");
+    progress.accept("⏳ Critics reviewing in parallel" + getChunkFromMemoryKey(memoryKey) + "…");
     String criticReport = parallelCriticReview(memoryKey, code, progress);
 
     return """

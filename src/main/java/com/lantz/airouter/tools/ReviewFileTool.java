@@ -61,7 +61,7 @@ public class ReviewFileTool {
     report.append("# File Review\n\n");
     report.append("**File:** `").append(path).append("`  \n");
     report.append("**Size:** ").append(content.length()).append(" chars");
-    report.append("  |  **Chunks:** ").append(chunks.size()).append("\n\n");
+    report.append("  |  **Parts:** ").append(chunks.size()).append("\n\n");
 
     String baseMemoryKey = "tool:file:" + UUID.randomUUID();
     for (int i = 0; i < chunks.size(); i++) {
@@ -75,9 +75,6 @@ public class ReviewFileTool {
           chunks.size(),
           path,
           chunks.get(i).length());
-      if (chunks.size() > 1) {
-        progress.accept("⏳ Reviewing part " + (i + 1) + " of " + chunks.size() + "…");
-      }
       String review =
           clusterTools.runReviewPipeline(
               chunks.get(i), baseMemoryKey + ":chunk:" + (i + 1), progress);
