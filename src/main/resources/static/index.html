@@ -39,6 +39,18 @@
       color: #64748b;
     }
 
+    h2.section-title {
+      max-width: 1100px;
+      margin: 2rem auto 0.75rem;
+      font-size: 0.8rem;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: #475569;
+      border-bottom: 1px solid #1e2130;
+      padding-bottom: 0.4rem;
+    }
+
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
@@ -96,6 +108,31 @@
     }
     .card a:hover { text-decoration: underline; }
 
+    /* Feed status table */
+    .feed-table {
+      max-width: 1100px;
+      margin: 0 auto;
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+    }
+    .feed-table th {
+      text-align: left;
+      color: #64748b;
+      font-weight: 600;
+      padding: 0.4rem 0.75rem;
+      border-bottom: 1px solid #2d3348;
+    }
+    .feed-table td {
+      padding: 0.45rem 0.75rem;
+      color: #94a3b8;
+      border-bottom: 1px solid #1a1f2e;
+    }
+    .feed-table tr:hover td { background: #1e2130; }
+    .feed-table td.source { color: #e2e8f0; font-weight: 500; }
+    .feed-table td.time   { color: #60a5fa; font-variant-numeric: tabular-nums; }
+    .feed-table td.never  { color: #475569; font-style: italic; }
+
     .refresh-btn {
       display: block;
       margin: 2rem auto 0;
@@ -119,7 +156,19 @@
   <div class="last-checked" id="last-checked">Checking&hellip;</div>
 </header>
 
+<h2 class="section-title">Cluster Services</h2>
 <div class="grid" id="grid"></div>
+
+<h2 class="section-title">Ingestion Feeds &mdash; Last Run</h2>
+<table class="feed-table">
+  <thead>
+    <tr><th>Source</th><th>Last Run (UTC)</th></tr>
+  </thead>
+  <tbody id="feed-tbody">
+    <tr><td colspan="2" class="never">Loading&hellip;</td></tr>
+  </tbody>
+</table>
+
 <button class="refresh-btn" onclick="refresh()">Refresh Now</button>
 
 <script>
@@ -129,6 +178,12 @@
       name: 'Router Health (Actuator)',
       desc: 'Spring Boot router health, bean status, JVM metrics.',
       url: 'http://10.0.1.251:8080/actuator/health'
+    },
+    {
+      key: 'ingest_watcher',
+      name: 'Ingest Watcher (Mini #1)',
+      desc: 'Document ingestion pipeline — file watcher, Tika parser, Qdrant upsert.',
+      url: 'http://10.0.1.252:8081/actuator/health'
     },
     {
       key: 'qdrant',
@@ -156,7 +211,7 @@
     },
   ];
 
-  // Build cards
+  // Build service cards
   const grid = document.getElementById('grid');
   services.forEach(svc => {
     const card = document.createElement('div');
@@ -172,8 +227,37 @@
     grid.appendChild(card);
   });
 
+  function formatUtc(iso) {
+    if (!iso || iso === 'unknown') return null;
+    try {
+      const d = new Date(iso);
+      return d.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC');
+    } catch { return iso; }
+  }
+
+  async function refreshFeeds() {
+    const tbody = document.getElementById('feed-tbody');
+    try {
+      const res = await fetch('/api/ingest/status');
+      const data = await res.json();
+      const keys = Object.keys(data).sort();
+      if (keys.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="2" class="never">No runs recorded yet.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = keys.map(source => {
+        const formatted = formatUtc(data[source]);
+        const timeCell = formatted
+          ? `<td class="time">${formatted}</td>`
+          : `<td class="never">never</td>`;
+        return `<tr><td class="source">${source}</td>${timeCell}</tr>`;
+      }).join('');
+    } catch (e) {
+      tbody.innerHTML = '<tr><td colspan="2" class="never">Ingest watcher unreachable.</td></tr>';
+    }
+  }
+
   async function refresh() {
-    // Grey all dots while checking
     services.forEach(s => {
       const d = document.getElementById('dot-' + s.key);
       if (d) d.className = 'dot checking';
@@ -192,6 +276,8 @@
         if (d) d.className = 'dot down';
       });
     }
+
+    await refreshFeeds();
 
     document.getElementById('last-checked').textContent =
       'Last checked: ' + new Date().toLocaleTimeString();

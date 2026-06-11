@@ -40,10 +40,13 @@ public class DashboardStatusController {
 
   private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(2);
 
+  private static final String INGEST_STATUS_URL = "http://10.0.1.252:8081/ingest/status";
+
   private static final Map<String, String> ENDPOINTS =
       Map.of(
           "qdrant", "http://10.0.0.254:6333/healthz",
           "actuator", "http://10.0.1.251:8080/actuator/health",
+          "ingest_watcher", "http://10.0.1.252:8081/actuator/health",
           "ollama_m4", "http://10.0.1.251:11434/api/tags",
           "ollama_pro", "http://10.0.1.250:11434/api/tags",
           "ollama_mini", "http://10.0.1.248:11434/api/tags");
@@ -94,6 +97,28 @@ public class DashboardStatusController {
       result.put(entry.getKey(), entry.getValue().join());
     }
     return result;
+  }
+
+  /**
+   * Proxies the ingest watcher's feed last-run status to avoid CORS issues on the dashboard.
+   *
+   * @return raw JSON from the ingest watcher, or an empty object if unreachable
+   */
+  @GetMapping(value = "/api/ingest/status", produces = MediaType.APPLICATION_JSON_VALUE)
+  public String ingestStatus() {
+    try {
+      final HttpRequest request =
+          HttpRequest.newBuilder()
+              .uri(URI.create(INGEST_STATUS_URL))
+              .timeout(PROBE_TIMEOUT)
+              .GET()
+              .build();
+      final HttpResponse<String> response =
+          http.send(request, HttpResponse.BodyHandlers.ofString());
+      return response.body();
+    } catch (Exception e) {
+      return "{}";
+    }
   }
 
   private String probe(final String url) {
