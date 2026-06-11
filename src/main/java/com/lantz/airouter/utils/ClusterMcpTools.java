@@ -8,6 +8,7 @@ import com.lantz.airouter.tools.GenerateImageTool;
 import com.lantz.airouter.tools.GenerateWithPlanTool;
 import com.lantz.airouter.tools.ReviewDirectoryTool;
 import com.lantz.airouter.tools.ReviewFileTool;
+import com.lantz.airouter.tools.WebSearchTool;
 import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.mcpserver.pojo.ToolDefinition;
 import com.lantz.mcpserver.pojo.ToolParameter;
@@ -54,6 +55,7 @@ public class ClusterMcpTools implements McpToolProvider {
    * @param reviewFileTool single-file review tool
    * @param reviewDirectoryTool directory-wide review tool
    * @param generateWithPlanTool planner-guided code generation tool
+   * @param webSearchTool SearXNG web search tool
    * @param localConfig supplies external tool definitions appended to the internal tool list
    */
   public ClusterMcpTools(
@@ -62,6 +64,7 @@ public class ClusterMcpTools implements McpToolProvider {
       final ReviewFileTool reviewFileTool,
       final ReviewDirectoryTool reviewDirectoryTool,
       final GenerateWithPlanTool generateWithPlanTool,
+      final WebSearchTool webSearchTool,
       final LocalConfig localConfig) {
     this.localConfig = localConfig;
 
@@ -146,7 +149,18 @@ public class ClusterMcpTools implements McpToolProvider {
                         "The software feature or task to implement, exactly as the user described it.")),
                 GenerateWithPlanTool::isGenerateWithPlanRequest,
                 (args, key) ->
-                    textContent(generateWithPlanTool.generateWithPlan(arg(args, "description")))));
+                    textContent(generateWithPlanTool.generateWithPlan(arg(args, "description")))),
+            ToolDefinition.of(
+                "web_search",
+                "Use this tool to search the web for current information, recent news, or any "
+                    + "topic that may be outside the model's training data or knowledge cutoff. "
+                    + "Returns the top 5 results from SearXNG (aggregated from Google, Bing, "
+                    + "DuckDuckGo, Wikipedia, and Stack Overflow). "
+                    + "Use this when asked to search the web, look something up online, or find "
+                    + "current news.",
+                List.of(new ToolParameter("query", "The search query to look up.")),
+                WebSearchTool::isWebSearchRequest,
+                (args, key) -> textContent(webSearchTool.search(arg(args, "query")))));
 
     // ── External tools from auto-discovered MCP servers ───────────────────
     // ExternalMcpRegistry scans classpath:/mcp/*.jar, launches each as a
@@ -235,6 +249,7 @@ public class ClusterMcpTools implements McpToolProvider {
           "Please generate with a plan: " + args.path("description").asText();
       case "review_file" -> "Please review file: " + args.path("path").asText();
       case "review_directory" -> "Please review directory: " + args.path("path").asText();
+      case "web_search" -> "Please search the web for: " + args.path("query").asText();
       default -> {
         final String external = localConfig.buildPromptMessage(tool, args);
         yield external != null ? external : McpToolProvider.super.buildPromptMessage(tool, args);

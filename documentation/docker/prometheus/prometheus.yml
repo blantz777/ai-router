@@ -44,6 +44,16 @@ scrape_configs:
           instance: "m4-mini"
           role: "router"
 
+  # Ingest Watcher — Spring Boot app on Intel Mini #1
+  - job_name: "ingest-watcher"
+    metrics_path: "/actuator/prometheus"
+    static_configs:
+      - targets: ["10.0.1.252:8081"]
+        labels:
+          instance: "intel-mini-1"
+          application: "ingest-watcher"
+          role: "ingest"
+
   # Node Exporter — host metrics for Intel Mini #1 (ingest + prometheus)
   - job_name: "node-intel-mini1"
     static_configs:
