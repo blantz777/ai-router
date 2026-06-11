@@ -145,7 +145,7 @@ public class BackendRegistry {
           newIndex.computeIfAbsent(model, k -> new ArrayList<>()).add(backend.id());
         }
         healthMap.get(backend.id()).set(true);
-        log.info(
+        log.debug(
             "BackendRegistry: {} ({}) — {} models discovered",
             backend.id(),
             backend.url(),
