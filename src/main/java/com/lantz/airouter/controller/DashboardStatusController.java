@@ -47,6 +47,7 @@ public class DashboardStatusController {
           "qdrant", "http://10.0.0.254:6333/healthz",
           "actuator", "http://10.0.1.251:8080/actuator/health",
           "ingest_watcher", "http://10.0.1.252:8081/actuator/health",
+          "searxng", "http://10.0.1.252:8888",
           "ollama_m4", "http://10.0.1.251:11434/api/tags",
           "ollama_pro", "http://10.0.1.250:11434/api/tags",
           "ollama_mini", "http://10.0.1.248:11434/api/tags");
