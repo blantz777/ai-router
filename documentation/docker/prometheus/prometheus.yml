@@ -26,6 +26,7 @@ scrape_configs:
       - targets: ["10.0.1.251:8080"]
         labels:
           instance: "m4-mini"
+          application: "ai-router"
           role: "router"
 
   # Prometheus self-monitoring
@@ -36,13 +37,20 @@ scrape_configs:
           instance: "intel-mini-1"
 
   # Node Exporter — host metrics for the M4 Mini router
-  # Uncomment after running node-exporter on 10.0.1.251 (see documentation)
-  # - job_name: "node-m4mini"
-  #   static_configs:
-  #     - targets: ["10.0.1.251:9100"]
-  #       labels:
-  #         instance: "m4-mini"
-  #         role: "router"
+  - job_name: "node-m4mini"
+    static_configs:
+      - targets: ["10.0.1.251:9100"]
+        labels:
+          instance: "m4-mini"
+          role: "router"
+
+  # Node Exporter — host metrics for Intel Mini #1 (ingest + prometheus)
+  - job_name: "node-intel-mini1"
+    static_configs:
+      - targets: ["10.0.1.252:9100"]
+        labels:
+          instance: "intel-mini-1"
+          role: "ingest"
 
   # Add additional Ollama nodes here if they expose metrics endpoints
   # - job_name: "node-macstudio"
