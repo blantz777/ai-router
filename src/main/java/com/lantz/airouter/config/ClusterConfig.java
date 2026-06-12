@@ -113,7 +113,8 @@ public class ClusterConfig implements LocalConfig {
     models.add(new String[] {"rag", "Shortcut → RAG agent (rag role)"});
     models.add(new String[] {"documents", "Shortcut → RAG agent (rag role)"});
     models.add(new String[] {"fast", "Shortcut → FastAgent"});
-    models.add(new String[] {"auto", "Default — routes to FastAgent"});
+    models.add(new String[] {"strong", "Shortcut → StrongAgent (high-capability)"});
+    models.add(new String[] {"auto", "Default — PromptClassifier selects route"});
 
     return models.toArray(new String[0][]);
   }

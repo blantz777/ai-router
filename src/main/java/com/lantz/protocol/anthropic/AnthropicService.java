@@ -206,20 +206,11 @@ public class AnthropicService {
       model.put("type", "model");
       model.put("id", "claude-" + entry[0]);
       // display_name = left column in the Claude Code model picker.
-      // The right column ("From gateway") is hardcoded by Claude Code for all
-      // non-Anthropic gateway models — no API field can override it.
-      // display_name = left column in the Claude Code model picker.
-      // Use the human-readable description (entry[1]) when available; fall back to
-      // the model name. The right column ("From gateway") is hardcoded by Claude Code
-      // for all non-Anthropic gateway models — no API field can override it.
-      String displayName =
-          (entry.length > 1
-                  && entry[1] != null
-                  && !entry[1].isBlank()
-                  && !entry[1].equals(entry[0]))
-              ? entry[1]
-              : entry[0];
-      model.put("display_name", displayName);
+      // Must be the model name/alias (entry[0]), NOT the backend description (entry[1]).
+      // Using the description here caused the description to show as the model name in
+      // the picker instead of the actual alias (e.g. "Coder - qwen2.5-coder:7b - Mac Mini"
+      // appeared where "coder" should have been shown).
+      model.put("display_name", entry[0]);
       model.put("created_at", created);
       data.add(model);
     }
