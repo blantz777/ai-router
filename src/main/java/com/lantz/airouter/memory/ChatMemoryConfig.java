@@ -164,7 +164,7 @@ public class ChatMemoryConfig {
     return sessionId ->
         MessageWindowChatMemory.builder()
             .id(sessionId)
-            .maxMessages(6)
+            .maxMessages(10)
             .chatMemoryStore(store)
             .build();
   }

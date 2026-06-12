@@ -63,6 +63,26 @@ public class AnthropicService {
   private static final long TOOL_USE_DEDUP_WINDOW_MS = 30_000;
 
   /**
+   * Deduplicates parallel specialist (strong, plan, code, etc.) requests.
+   *
+   * <p>Claude Code routinely sends two parallel /v1/messages requests for the same prompt. For the
+   * streaming fast path this is harmless — both get independent Ollama streams. For the specialist
+   * path ({@link #routeByCategory}), both requests would call the same {@code @AiService} with the
+   * same session ID, causing each turn's user and AI messages to be appended twice to the
+   * LangChain4j {@code ChatMemory}. With a 6-message window, the duplicates halve the effective
+   * context depth and produce incoherent conversation history.
+   *
+   * <p>Key: {@code sid + ":" + category + ":" + promptHash}. Value: the response text with its
+   * timestamp. The second parallel request returns the cached response without calling the agent.
+   * Entries are evicted lazily after {@link #SPECIALIST_DEDUP_WINDOW_MS}.
+   */
+  private record PendingSpecialistResponse(long timestamp, String response) {}
+
+  private final java.util.concurrent.ConcurrentHashMap<String, PendingSpecialistResponse>
+      recentSpecialistResponses = new java.util.concurrent.ConcurrentHashMap<>();
+  private static final long SPECIALIST_DEDUP_WINDOW_MS = 15_000;
+
+  /**
    * Creates an {@code AnthropicService} with all required collaborators injected by Spring.
    *
    * @param dispatch the cluster router
@@ -169,7 +189,23 @@ public class AnthropicService {
     if (stream) {
       if (category != null) {
         String sid = sid(sessionId);
-        String response = dispatch.routeByCategory(category, sid, prompt);
+        String dedupKey = sid + ":" + category + ":" + Integer.toHexString(prompt.hashCode());
+        long now = System.currentTimeMillis();
+        PendingSpecialistResponse cached = recentSpecialistResponses.get(dedupKey);
+        final String response;
+        if (cached != null && now - cached.timestamp() < SPECIALIST_DEDUP_WINDOW_MS) {
+          log.info(
+              "AnthropicService: dedup — replaying specialist '{}' response for session={}",
+              category,
+              sid);
+          response = cached.response();
+        } else {
+          response = dispatch.routeByCategory(category, sid, prompt);
+          recentSpecialistResponses.put(dedupKey, new PendingSpecialistResponse(now, response));
+          recentSpecialistResponses
+              .entrySet()
+              .removeIf(e -> now - e.getValue().timestamp() > SPECIALIST_DEDUP_WINDOW_MS);
+        }
         return sseEmitter(out -> writeAnthropicSse(response, model, out));
       }
       String sid = sid(sessionId);
