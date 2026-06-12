@@ -3,6 +3,7 @@ package com.lantz.airouter.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.agents.*;
+import com.lantz.airouter.classifier.PromptClassifier;
 import com.lantz.airouter.provider.ProxyService;
 import com.lantz.airouter.registry.BackendConfig;
 import com.lantz.airouter.registry.BackendRegistry;
@@ -55,8 +56,9 @@ public class ClusterService implements DispatchService {
           "review", "review",
           "rag", "rag",
           "documents", "rag",
+          "strong", "strong",
           "fast", "fast",
-          "auto", "fast");
+          "auto", "auto");
 
   // ── Agents ────────────────────────────────────────────────────────────────
   private final PlannerAgent plannerAgent;
@@ -65,9 +67,11 @@ public class ClusterService implements DispatchService {
   private final Critic2Agent critic2Agent;
   private final RagAgent ragAgent;
   private final FastAgent fastAgent;
+  private final StrongAgent strongAgent;
 
   // ── Infrastructure ────────────────────────────────────────────────────────
   private final McpToolProvider mcpTools;
+  private final PromptClassifier promptClassifier;
   private final LocalConfig localConfig;
   private final ProtocolUtils protocolUtils;
   private final ObjectMapper objectMapper;
@@ -83,12 +87,14 @@ public class ClusterService implements DispatchService {
    * @param critic2Agent second critic agent (design/security)
    * @param ragAgent retrieval-augmented generation agent
    * @param fastAgent general-purpose fast agent
+   * @param strongAgent high-capability agent for complex prompts (temporarily wired to fastModel)
    * @param mcpTools MCP tool provider
    * @param localConfig deployment-specific configuration
    * @param protocolUtils SSE/streaming helpers
    * @param objectMapper shared Jackson mapper
    * @param backendRegistry backend health and model index
    * @param proxyService forward-proxy for non-Ollama backends
+   * @param promptClassifier heuristic prompt classifier for auto routing
    */
   public ClusterService(
       final PlannerAgent plannerAgent,
@@ -97,24 +103,28 @@ public class ClusterService implements DispatchService {
       final Critic2Agent critic2Agent,
       final RagAgent ragAgent,
       final FastAgent fastAgent,
+      final StrongAgent strongAgent,
       final McpToolProvider mcpTools,
       final LocalConfig localConfig,
       final ProtocolUtils protocolUtils,
       final ObjectMapper objectMapper,
       final BackendRegistry backendRegistry,
-      final ProxyService proxyService) {
+      final ProxyService proxyService,
+      final PromptClassifier promptClassifier) {
     this.plannerAgent = plannerAgent;
     this.coderAgent = coderAgent;
     this.critic1Agent = critic1Agent;
     this.critic2Agent = critic2Agent;
     this.ragAgent = ragAgent;
     this.fastAgent = fastAgent;
+    this.strongAgent = strongAgent;
     this.mcpTools = mcpTools;
     this.localConfig = localConfig;
     this.protocolUtils = protocolUtils;
     this.objectMapper = objectMapper;
     this.backendRegistry = backendRegistry;
     this.proxyService = proxyService;
+    this.promptClassifier = promptClassifier;
   }
 
   // ── DispatchService ───────────────────────────────────────────────────────
@@ -166,11 +176,17 @@ public class ClusterService implements DispatchService {
     // ── Step 1: Short role aliases ────────────────────────────────────────
     if (modelHint != null) {
       final String role = SHORT_ALIASES.get(modelHint.toLowerCase());
+      if ("auto".equals(role)) {
+        // PromptClassifier determines the best route for unspecified model hints
+        final String category = promptClassifier.classify(prompt);
+        log.info("Dispatch: auto → classifier='{}' session={}", category, sid);
+        return routeByCategory(category, sid, prompt);
+      }
       if (role != null && !"fast".equals(role)) {
         log.info("Dispatch: alias '{}' → category='{}' session={}", modelHint, role, sid);
         return routeByCategory(role, sid, prompt);
       }
-      // "auto" / "fast" alias → fall through; registry won't find them anyway
+      // "fast" alias → fall through; registry won't find it anyway
     }
 
     // ── Step 2: Dynamic backend registry ─────────────────────────────────
@@ -253,6 +269,7 @@ public class ClusterService implements DispatchService {
           case "plan" -> plannerAgent.plan(sid, prompt);
           case "review" -> parallelCriticReview(sid, prompt);
           case "rag" -> ragAgent.answer(sid, prompt);
+          case "strong" -> strongAgent.chat(sid, prompt);
           default -> fastAgent.chat(sid, prompt);
         };
     log.info(
@@ -338,7 +355,11 @@ public class ClusterService implements DispatchService {
   public String resolveSpecialistCategory(final String modelHint) {
     if (modelHint == null) return null;
     final String role = SHORT_ALIASES.get(modelHint.toLowerCase());
-    return (role != null && !"fast".equals(role)) ? role : null;
+    if (role == null || "fast".equals(role)) return null;
+    // "auto" triggers classifier at dispatch time — treat as non-specialist here
+    // so the streaming path falls through to the Ollama fast stream correctly.
+    if ("auto".equals(role)) return null;
+    return role;
   }
 
   /**
@@ -402,6 +423,7 @@ public class ClusterService implements DispatchService {
       case "code" -> "CoderAgent";
       case "review" -> "Critic1+2 (parallel)";
       case "rag" -> "RagAgent";
+      case "strong" -> "StrongAgent";
       default -> "FastAgent";
     };
   }

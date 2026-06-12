@@ -28,29 +28,38 @@ public class WebSearchTool {
     this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
   }
 
-  public String search(String query) throws Exception {
-    String url =
-        searxngUrl
-            + "/search?q="
-            + URLEncoder.encode(query, StandardCharsets.UTF_8)
-            + "&format=json&categories=general";
-    HttpRequest request =
-        HttpRequest.newBuilder().uri(URI.create(url)).timeout(Duration.ofSeconds(15)).GET().build();
-    HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-    JsonNode root = mapper.readTree(response.body());
-    JsonNode results = root.path("results");
-    StringBuilder sb =
-        new StringBuilder("### Web Search Results for: ").append(query).append("\n\n");
-    int count = 0;
-    for (JsonNode result : results) {
-      if (count++ >= 5) break;
-      sb.append("**").append(result.path("title").asText()).append("**\n");
-      sb.append(result.path("url").asText()).append("\n");
-      sb.append(result.path("content").asText()).append("\n\n");
+  public String search(String query) {
+    try {
+      String url =
+          searxngUrl
+              + "/search?q="
+              + URLEncoder.encode(query, StandardCharsets.UTF_8)
+              + "&format=json&categories=general";
+      HttpRequest request =
+          HttpRequest.newBuilder()
+              .uri(URI.create(url))
+              .timeout(Duration.ofSeconds(15))
+              .GET()
+              .build();
+      HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+      JsonNode root = mapper.readTree(response.body());
+      JsonNode results = root.path("results");
+      StringBuilder sb =
+          new StringBuilder("### Web Search Results for: ").append(query).append("\n\n");
+      int count = 0;
+      for (JsonNode result : results) {
+        if (count++ >= 5) break;
+        sb.append("**").append(result.path("title").asText()).append("**\n");
+        sb.append(result.path("url").asText()).append("\n");
+        sb.append(result.path("content").asText()).append("\n\n");
+      }
+      if (count == 0) sb.append("No results found.");
+      log.info("WebSearchTool: '{}' -> {} results", query, count);
+      return sb.toString();
+    } catch (Exception e) {
+      log.warn("WebSearchTool: search unavailable -- {}", e.getMessage());
+      return "Search is temporarily unavailable. Please try again later.";
     }
-    if (count == 0) sb.append("No results found.");
-    log.info("WebSearchTool: '{}' -> {} results", query, count);
-    return sb.toString();
   }
 
   public static boolean isWebSearchRequest(String prompt) {
