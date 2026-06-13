@@ -7,19 +7,25 @@ import com.lantz.airouter.registry.BackendsConfiguration;
 import com.lantz.mcpclient.ExternalMcpRegistry;
 import com.lantz.mcpserver.pojo.ToolDefinition;
 import com.lantz.protocol.interfaces.LocalConfig;
+import dev.langchain4j.data.document.Metadata;
+import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import dev.langchain4j.model.ollama.OllamaStreamingChatModel;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
-import dev.langchain4j.rag.content.retriever.EmbeddingStoreContentRetriever;
 import dev.langchain4j.rag.query.Query;
-import dev.langchain4j.store.embedding.qdrant.QdrantEmbeddingStore;
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.QdrantGrpcClient;
+import io.qdrant.client.grpc.Points.ScoredPoint;
+import io.qdrant.client.grpc.Points.SearchPoints;
+import io.qdrant.client.grpc.Points.WithPayloadSelector;
+import io.qdrant.client.grpc.Points.WithVectorsSelector;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -490,56 +496,82 @@ public class ClusterConfig implements LocalConfig {
                     "No backend with role='fast' configured in backends[*].*"));
   }
 
-  /**
-   * Shared factory — builds an {@link EmbeddingStoreContentRetriever} wrapped in a {@link
-   * FallbackContentRetriever} that returns an empty list rather than propagating Qdrant errors to
-   * the agent.
-   */
   private ContentRetriever buildRetriever(
       final QdrantClient qdrantClient,
       final AllMiniLmL6V2EmbeddingModel embeddingModel,
       final int maxResults,
       final double minScore) {
-    final QdrantEmbeddingStore store =
-        QdrantEmbeddingStore.builder()
-            .client(qdrantClient)
-            .collectionName(qdrantCollection)
-            .build();
-
-    final ContentRetriever delegate =
-        EmbeddingStoreContentRetriever.builder()
-            .embeddingStore(store)
-            .embeddingModel(embeddingModel)
-            .maxResults(maxResults)
-            .minScore(minScore)
-            .build();
-
-    return new FallbackContentRetriever(delegate, qdrantCollection);
+    return new QdrantDirectRetriever(
+        qdrantClient, embeddingModel, qdrantCollection, maxResults, (float) minScore);
   }
 
   /**
-   * Wraps a {@link ContentRetriever} so that any exception during retrieval is caught, logged at
-   * WARN level, and treated as "no relevant documents found".
+   * Direct Qdrant retriever that explicitly requests vectors back (withVectors=true).
+   * QdrantEmbeddingStore.search() omits this flag, causing CosineSimilarity to fail with "vector
+   * length 0" when Qdrant returns points without embedded vectors.
    */
-  private static class FallbackContentRetriever implements ContentRetriever {
-    private final ContentRetriever delegate;
+  private static class QdrantDirectRetriever implements ContentRetriever {
+    private static final String PAYLOAD_TEXT_KEY = "text_segment";
+    private final QdrantClient qdrantClient;
+    private final AllMiniLmL6V2EmbeddingModel embeddingModel;
     private final String collectionName;
+    private final int maxResults;
+    private final float minScore;
 
-    FallbackContentRetriever(final ContentRetriever delegate, final String collectionName) {
-      this.delegate = delegate;
+    QdrantDirectRetriever(
+        final QdrantClient qdrantClient,
+        final AllMiniLmL6V2EmbeddingModel embeddingModel,
+        final String collectionName,
+        final int maxResults,
+        final float minScore) {
+      this.qdrantClient = qdrantClient;
+      this.embeddingModel = embeddingModel;
       this.collectionName = collectionName;
+      this.maxResults = maxResults;
+      this.minScore = minScore;
     }
 
     @Override
     public List<Content> retrieve(final Query query) {
       try {
+        float[] vector = embeddingModel.embed(query.text()).content().vector();
         log.info(
-            "Qdrant retrieval: querying collection '{}' with text: {}",
+            "Qdrant retrieval: querying '{}' dim={} minScore={} maxResults={}",
             collectionName,
-            query.text());
-        List<Content> results = delegate.retrieve(query);
-        log.info("Qdrant retrieval: got {} results", results.size());
-        return results;
+            vector.length,
+            minScore,
+            maxResults);
+
+        List<Float> vectorList = new ArrayList<>(vector.length);
+        for (float v : vector) vectorList.add(v);
+
+        SearchPoints request =
+            SearchPoints.newBuilder()
+                .setCollectionName(collectionName)
+                .addAllVector(vectorList)
+                .setLimit(maxResults)
+                .setScoreThreshold(minScore)
+                .setWithPayload(WithPayloadSelector.newBuilder().setEnable(true).build())
+                .setWithVectors(WithVectorsSelector.newBuilder().setEnable(true).build())
+                .build();
+
+        List<ScoredPoint> points = qdrantClient.searchAsync(request).get();
+        log.info("Qdrant retrieval: got {} results", points.size());
+
+        List<Content> contents = new ArrayList<>();
+        for (ScoredPoint point : points) {
+          Map<String, io.qdrant.client.grpc.JsonWithInt.Value> payload = point.getPayloadMap();
+          io.qdrant.client.grpc.JsonWithInt.Value textValue = payload.get(PAYLOAD_TEXT_KEY);
+          if (textValue == null) continue;
+          String text = textValue.getStringValue();
+          Metadata metadata = new Metadata();
+          payload.forEach(
+              (k, v) -> {
+                if (!k.equals(PAYLOAD_TEXT_KEY)) metadata.put(k, v.getStringValue());
+              });
+          contents.add(Content.from(TextSegment.from(text, metadata)));
+        }
+        return contents;
       } catch (Exception e) {
         log.warn(
             "Qdrant retrieval failed for collection '{}' — proceeding without context",
