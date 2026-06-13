@@ -81,7 +81,7 @@ public class AnthropicService {
 
   private final java.util.concurrent.ConcurrentHashMap<String, PendingSpecialistResponse>
       recentSpecialistResponses = new java.util.concurrent.ConcurrentHashMap<>();
-  private static final long SPECIALIST_DEDUP_WINDOW_MS = 15_000;
+  private static final long SPECIALIST_DEDUP_WINDOW_MS = 3_000;
 
   /**
    * Creates an {@code AnthropicService} with all required collaborators injected by Spring.
@@ -190,7 +190,9 @@ public class AnthropicService {
     if (stream) {
       if (category != null) {
         String sid = sid(sessionId);
-        String dedupKey = sid + ":" + category + ":" + Integer.toHexString(prompt.hashCode());
+        // Key on session+category only — prompt hash is unreliable because Claude Code's two
+        // parallel requests carry slightly different message histories/system-reminder blocks.
+        String dedupKey = sid + ":" + category;
         long now = System.currentTimeMillis();
         // Evict stale entries so a fresh request always creates a new future.
         recentSpecialistResponses
