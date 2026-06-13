@@ -526,12 +526,14 @@ public class ClusterConfig implements LocalConfig {
     @Override
     public List<Content> retrieve(final Query query) {
       try {
-        return delegate.retrieve(query);
+        log.info("Qdrant retrieval: querying collection '{}' with text: {}",
+            collectionName, query.text());
+        List<Content> results = delegate.retrieve(query);
+        log.info("Qdrant retrieval: got {} results", results.size());
+        return results;
       } catch (Exception e) {
-        log.warn(
-            "Qdrant retrieval failed for collection '{}' — proceeding without context: {}",
-            collectionName,
-            e.getMessage());
+        log.warn("Qdrant retrieval failed for collection '{}' — proceeding without context",
+            collectionName, e);
         return Collections.emptyList();
       }
     }
