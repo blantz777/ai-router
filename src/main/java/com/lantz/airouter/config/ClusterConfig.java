@@ -571,14 +571,25 @@ public class ClusterConfig implements LocalConfig {
                 .build();
 
         List<ScoredPoint> points = qdrantClient.searchAsync(request).get();
-        log.info("Qdrant retrieval: got {} results", points.size());
+        log.info(
+            "Qdrant retrieval: got {} results — scores: {}",
+            points.size(),
+            points.stream().map(p -> String.format("%.4f", p.getScore())).toList());
 
         List<Content> contents = new ArrayList<>();
         for (ScoredPoint point : points) {
           Map<String, io.qdrant.client.grpc.JsonWithInt.Value> payload = point.getPayloadMap();
           io.qdrant.client.grpc.JsonWithInt.Value textValue = payload.get(PAYLOAD_TEXT_KEY);
           if (textValue == null) continue;
-          String text = textValue.getStringValue();
+          // LangChain4j stores text_segment as a JSON struct {"text": "...", "metadata": {...}}
+          String text =
+              textValue.hasStructValue()
+                  ? textValue
+                      .getStructValue()
+                      .getFieldsOrDefault(
+                          "text", io.qdrant.client.grpc.JsonWithInt.Value.getDefaultInstance())
+                      .getStringValue()
+                  : textValue.getStringValue();
           Metadata metadata = new Metadata();
           payload.forEach(
               (k, v) -> {
