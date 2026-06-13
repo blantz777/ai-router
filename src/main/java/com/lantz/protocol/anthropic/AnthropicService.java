@@ -76,7 +76,8 @@ public class AnthropicService {
    * timestamp. The second parallel request returns the cached response without calling the agent.
    * Entries are evicted lazily after {@link #SPECIALIST_DEDUP_WINDOW_MS}.
    */
-  private record PendingSpecialistResponse(long timestamp, String response) {}
+  private record PendingSpecialistResponse(
+      long timestamp, java.util.concurrent.CompletableFuture<String> future) {}
 
   private final java.util.concurrent.ConcurrentHashMap<String, PendingSpecialistResponse>
       recentSpecialistResponses = new java.util.concurrent.ConcurrentHashMap<>();
@@ -191,20 +192,32 @@ public class AnthropicService {
         String sid = sid(sessionId);
         String dedupKey = sid + ":" + category + ":" + Integer.toHexString(prompt.hashCode());
         long now = System.currentTimeMillis();
-        PendingSpecialistResponse cached = recentSpecialistResponses.get(dedupKey);
+        java.util.concurrent.CompletableFuture<String> myFuture =
+            new java.util.concurrent.CompletableFuture<>();
+        PendingSpecialistResponse existing = recentSpecialistResponses.get(dedupKey);
         final String response;
-        if (cached != null && now - cached.timestamp() < SPECIALIST_DEDUP_WINDOW_MS) {
+        if (existing != null && now - existing.timestamp() < SPECIALIST_DEDUP_WINDOW_MS) {
           log.info(
-              "AnthropicService: dedup — replaying specialist '{}' response for session={}",
+              "AnthropicService: dedup — waiting on in-flight specialist '{}' for session={}",
               category,
               sid);
-          response = cached.response();
+          try {
+            response = existing.future().get(120, java.util.concurrent.TimeUnit.SECONDS);
+          } catch (Exception e) {
+            throw new RuntimeException("Dedup wait failed for specialist " + category, e);
+          }
         } else {
-          response = dispatch.routeByCategory(category, sid, prompt);
-          recentSpecialistResponses.put(dedupKey, new PendingSpecialistResponse(now, response));
+          recentSpecialistResponses.put(dedupKey, new PendingSpecialistResponse(now, myFuture));
           recentSpecialistResponses
               .entrySet()
               .removeIf(e -> now - e.getValue().timestamp() > SPECIALIST_DEDUP_WINDOW_MS);
+          try {
+            response = dispatch.routeByCategory(category, sid, prompt);
+            myFuture.complete(response);
+          } catch (Exception e) {
+            myFuture.completeExceptionally(e);
+            throw e;
+          }
         }
         return sseEmitter(out -> writeAnthropicSse(response, model, out));
       }
