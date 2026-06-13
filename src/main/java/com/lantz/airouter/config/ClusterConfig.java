@@ -419,6 +419,17 @@ public class ClusterConfig implements LocalConfig {
    * @return the shared {@link QdrantClient} bean
    */
   @Bean
+  public AllMiniLmL6V2EmbeddingModel embeddingModel() {
+    log.info("ClusterConfig: initialising AllMiniLmL6V2 embedding model");
+    long t = System.currentTimeMillis();
+    AllMiniLmL6V2EmbeddingModel model = new AllMiniLmL6V2EmbeddingModel();
+    float[] test = model.embed("warmup").content().vector();
+    log.info("ClusterConfig: embedding model ready — vector dim={} in {}ms",
+        test.length, System.currentTimeMillis() - t);
+    return model;
+  }
+
+  @Bean
   public QdrantClient qdrantClient() {
     final QdrantGrpcClient.Builder builder =
         QdrantGrpcClient.newBuilder(qdrantHost, qdrantPort, false, false);
@@ -436,8 +447,8 @@ public class ClusterConfig implements LocalConfig {
    * @return the planner {@link ContentRetriever} bean
    */
   @Bean
-  public ContentRetriever plannerRetriever(final QdrantClient qdrantClient) {
-    return buildRetriever(qdrantClient, plannerMaxResults, plannerMinScore);
+  public ContentRetriever plannerRetriever(final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
+    return buildRetriever(qdrantClient, embeddingModel, plannerMaxResults, plannerMinScore);
   }
 
   /**
@@ -447,8 +458,8 @@ public class ClusterConfig implements LocalConfig {
    * @return the coder {@link ContentRetriever} bean
    */
   @Bean
-  public ContentRetriever coderRetriever(final QdrantClient qdrantClient) {
-    return buildRetriever(qdrantClient, coderMaxResults, coderMinScore);
+  public ContentRetriever coderRetriever(final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
+    return buildRetriever(qdrantClient, embeddingModel, coderMaxResults, coderMinScore);
   }
 
   /**
@@ -458,8 +469,8 @@ public class ClusterConfig implements LocalConfig {
    * @return the RAG {@link ContentRetriever} bean
    */
   @Bean
-  public ContentRetriever ragRetriever(final QdrantClient qdrantClient) {
-    return buildRetriever(qdrantClient, ragMaxResults, ragMinScore);
+  public ContentRetriever ragRetriever(final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
+    return buildRetriever(qdrantClient, embeddingModel, ragMaxResults, ragMinScore);
   }
 
   // ── Private helpers ───────────────────────────────────────────────────────
@@ -480,7 +491,8 @@ public class ClusterConfig implements LocalConfig {
    * the agent.
    */
   private ContentRetriever buildRetriever(
-      final QdrantClient qdrantClient, final int maxResults, final double minScore) {
+      final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel,
+      final int maxResults, final double minScore) {
     final QdrantEmbeddingStore store =
         QdrantEmbeddingStore.builder()
             .client(qdrantClient)
@@ -490,7 +502,7 @@ public class ClusterConfig implements LocalConfig {
     final ContentRetriever delegate =
         EmbeddingStoreContentRetriever.builder()
             .embeddingStore(store)
-            .embeddingModel(new AllMiniLmL6V2EmbeddingModel())
+            .embeddingModel(embeddingModel)
             .maxResults(maxResults)
             .minScore(minScore)
             .build();
