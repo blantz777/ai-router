@@ -493,6 +493,10 @@ public class ClusterConfig implements LocalConfig {
   @Bean
   public ContentRetriever generalRetriever(
       final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
+    log.info(
+        "ClusterConfig: generalRetriever created minScore={} maxResults={}",
+        generalMinScore,
+        generalMaxResults);
     return buildRetriever(qdrantClient, embeddingModel, generalMaxResults, generalMinScore);
   }
 
@@ -547,7 +551,7 @@ public class ClusterConfig implements LocalConfig {
     public List<Content> retrieve(final Query query) {
       try {
         float[] vector = embeddingModel.embed(query.text()).content().vector();
-        log.debug(
+        log.info(
             "Qdrant retrieval: querying '{}' minScore={} maxResults={}",
             collectionName,
             minScore,
