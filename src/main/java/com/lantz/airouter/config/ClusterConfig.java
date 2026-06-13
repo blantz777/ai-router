@@ -424,8 +424,10 @@ public class ClusterConfig implements LocalConfig {
     long t = System.currentTimeMillis();
     AllMiniLmL6V2EmbeddingModel model = new AllMiniLmL6V2EmbeddingModel();
     float[] test = model.embed("warmup").content().vector();
-    log.info("ClusterConfig: embedding model ready — vector dim={} in {}ms",
-        test.length, System.currentTimeMillis() - t);
+    log.info(
+        "ClusterConfig: embedding model ready — vector dim={} in {}ms",
+        test.length,
+        System.currentTimeMillis() - t);
     return model;
   }
 
@@ -447,7 +449,8 @@ public class ClusterConfig implements LocalConfig {
    * @return the planner {@link ContentRetriever} bean
    */
   @Bean
-  public ContentRetriever plannerRetriever(final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
+  public ContentRetriever plannerRetriever(
+      final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
     return buildRetriever(qdrantClient, embeddingModel, plannerMaxResults, plannerMinScore);
   }
 
@@ -458,7 +461,8 @@ public class ClusterConfig implements LocalConfig {
    * @return the coder {@link ContentRetriever} bean
    */
   @Bean
-  public ContentRetriever coderRetriever(final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
+  public ContentRetriever coderRetriever(
+      final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
     return buildRetriever(qdrantClient, embeddingModel, coderMaxResults, coderMinScore);
   }
 
@@ -469,7 +473,8 @@ public class ClusterConfig implements LocalConfig {
    * @return the RAG {@link ContentRetriever} bean
    */
   @Bean
-  public ContentRetriever ragRetriever(final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
+  public ContentRetriever ragRetriever(
+      final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
     return buildRetriever(qdrantClient, embeddingModel, ragMaxResults, ragMinScore);
   }
 
@@ -491,8 +496,10 @@ public class ClusterConfig implements LocalConfig {
    * the agent.
    */
   private ContentRetriever buildRetriever(
-      final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel,
-      final int maxResults, final double minScore) {
+      final QdrantClient qdrantClient,
+      final AllMiniLmL6V2EmbeddingModel embeddingModel,
+      final int maxResults,
+      final double minScore) {
     final QdrantEmbeddingStore store =
         QdrantEmbeddingStore.builder()
             .client(qdrantClient)
@@ -526,14 +533,18 @@ public class ClusterConfig implements LocalConfig {
     @Override
     public List<Content> retrieve(final Query query) {
       try {
-        log.info("Qdrant retrieval: querying collection '{}' with text: {}",
-            collectionName, query.text());
+        log.info(
+            "Qdrant retrieval: querying collection '{}' with text: {}",
+            collectionName,
+            query.text());
         List<Content> results = delegate.retrieve(query);
         log.info("Qdrant retrieval: got {} results", results.size());
         return results;
       } catch (Exception e) {
-        log.warn("Qdrant retrieval failed for collection '{}' — proceeding without context",
-            collectionName, e);
+        log.warn(
+            "Qdrant retrieval failed for collection '{}' — proceeding without context",
+            collectionName,
+            e);
         return Collections.emptyList();
       }
     }
