@@ -535,10 +535,9 @@ public class ClusterConfig implements LocalConfig {
     public List<Content> retrieve(final Query query) {
       try {
         float[] vector = embeddingModel.embed(query.text()).content().vector();
-        log.info(
-            "Qdrant retrieval: querying '{}' dim={} minScore={} maxResults={}",
+        log.debug(
+            "Qdrant retrieval: querying '{}' minScore={} maxResults={}",
             collectionName,
-            vector.length,
             minScore,
             maxResults);
 
@@ -550,33 +549,15 @@ public class ClusterConfig implements LocalConfig {
                 .setCollectionName(collectionName)
                 .addAllVector(vectorList)
                 .setLimit(maxResults)
-                .setScoreThreshold(0.0f)
+                .setScoreThreshold(minScore)
                 .setWithPayload(WithPayloadSelector.newBuilder().setEnable(true).build())
                 .setWithVectors(WithVectorsSelector.newBuilder().setEnable(true).build())
                 .build();
 
         List<ScoredPoint> points = qdrantClient.searchAsync(request).get();
-        log.info(
-            "Qdrant retrieval: got {} results (top scores: {})",
-            points.size(),
-            points.stream().limit(3).map(p -> String.format("%.3f", p.getScore())).toList());
+        log.info("Qdrant retrieval: got {} results", points.size());
 
         List<Content> contents = new ArrayList<>();
-        for (int i = 0; i < Math.min(2, points.size()); i++) {
-          ScoredPoint dbg = points.get(i);
-          io.qdrant.client.grpc.JsonWithInt.Value src = dbg.getPayloadMap().get("source");
-          io.qdrant.client.grpc.JsonWithInt.Value file = dbg.getPayloadMap().get("file");
-          io.qdrant.client.grpc.JsonWithInt.Value txt = dbg.getPayloadMap().get("text_segment");
-          log.info(
-              "  result[{}] score={} source={} file={} text={}",
-              i,
-              String.format("%.3f", dbg.getScore()),
-              src != null ? src.getStringValue() : "?",
-              file != null ? file.getStringValue() : "?",
-              txt != null
-                  ? txt.getStringValue().substring(0, Math.min(120, txt.getStringValue().length()))
-                  : "?");
-        }
         for (ScoredPoint point : points) {
           Map<String, io.qdrant.client.grpc.JsonWithInt.Value> payload = point.getPayloadMap();
           io.qdrant.client.grpc.JsonWithInt.Value textValue = payload.get(PAYLOAD_TEXT_KEY);
