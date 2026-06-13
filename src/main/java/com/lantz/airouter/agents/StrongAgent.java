@@ -24,7 +24,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
     wiringMode = AiServiceWiringMode.EXPLICIT,
     chatModel = "fastModel",
     chatMemoryProvider = "fastMemoryProvider",
-    contentRetriever = "ragRetriever")
+    contentRetriever = "generalRetriever")
 @SystemMessage(
     """
         You are a highly capable assistant specialising in complex analysis, reasoning, and \

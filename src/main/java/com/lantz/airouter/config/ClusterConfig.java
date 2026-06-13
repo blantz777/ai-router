@@ -97,6 +97,12 @@ public class ClusterConfig implements LocalConfig {
   @Value("${retriever.rag.min-score:0.65}")
   private double ragMinScore;
 
+  @Value("${retriever.general.max-results:5}")
+  private int generalMaxResults;
+
+  @Value("${retriever.general.min-score:0.45}")
+  private double generalMinScore;
+
   // ── LocalConfig ───────────────────────────────────────────────────────────
 
   /**
@@ -482,6 +488,12 @@ public class ClusterConfig implements LocalConfig {
   public ContentRetriever ragRetriever(
       final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
     return buildRetriever(qdrantClient, embeddingModel, ragMaxResults, ragMinScore);
+  }
+
+  @Bean
+  public ContentRetriever generalRetriever(
+      final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
+    return buildRetriever(qdrantClient, embeddingModel, generalMaxResults, generalMinScore);
   }
 
   // ── Private helpers ───────────────────────────────────────────────────────

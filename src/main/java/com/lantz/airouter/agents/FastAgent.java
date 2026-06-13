@@ -26,7 +26,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
     wiringMode = AiServiceWiringMode.EXPLICIT,
     chatModel = "fastModel",
     chatMemoryProvider = "fastMemoryProvider",
-    contentRetriever = "ragRetriever")
+    contentRetriever = "generalRetriever")
 // clusterTools removed: no @Tool methods remain after moving all pipelines to MCP-only.
 // llama3.2:3b/8b cannot reliably decide when NOT to call a tool; weather and general
 // questions triggered generateImage, reviewDirectory, etc. All tools are MCP-only now.
