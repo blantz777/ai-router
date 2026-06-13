@@ -550,13 +550,16 @@ public class ClusterConfig implements LocalConfig {
                 .setCollectionName(collectionName)
                 .addAllVector(vectorList)
                 .setLimit(maxResults)
-                .setScoreThreshold(minScore)
+                .setScoreThreshold(0.0f)
                 .setWithPayload(WithPayloadSelector.newBuilder().setEnable(true).build())
                 .setWithVectors(WithVectorsSelector.newBuilder().setEnable(true).build())
                 .build();
 
         List<ScoredPoint> points = qdrantClient.searchAsync(request).get();
-        log.info("Qdrant retrieval: got {} results", points.size());
+        log.info(
+            "Qdrant retrieval: got {} results (top scores: {})",
+            points.size(),
+            points.stream().limit(3).map(p -> String.format("%.3f", p.getScore())).toList());
 
         List<Content> contents = new ArrayList<>();
         for (ScoredPoint point : points) {
