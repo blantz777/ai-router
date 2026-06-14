@@ -108,7 +108,8 @@ public class OllamaService {
     String prompt = adapter.extractPrompt(body, FormatAdapter.Format.OLLAMA);
     String model = adapter.extractModel(body);
     String convId = adapter.extractConversationId(body);
-    String sessionId = sessionIdExtractor.extract(req, convId, null);
+    String rawSessionId = sessionIdExtractor.extract(req, convId, null);
+    String sessionId = (rawSessionId != null) ? rawSessionId : UUID.randomUUID().toString();
     boolean stream = body.path("stream").asBoolean(false);
     com.fasterxml.jackson.databind.node.ArrayNode messages =
         body.path("messages").isArray()
