@@ -85,26 +85,47 @@ public class ProtocolUtils {
     String model = localConfig.getDefaultModelName();
     long timeout = parseTimeoutSecs(localConfig.getDefaultModelTimeout(), 180);
 
-    // Ensure a system message is present at index 0.
-    if (messages.isEmpty() || !"system".equals(messages.get(0).path("role").asText(""))) {
-      ArrayNode withSys = mapper.createArrayNode();
-      withSys.add(
-          mapper
-              .createObjectNode()
-              .put("role", "system")
-              .put("content", localConfig.getSystemMessage()));
-      withSys.addAll(messages);
-      messages = withSys;
+    // Separate system message from conversation turns.
+    boolean hasSystem =
+        !messages.isEmpty() && "system".equals(messages.get(0).path("role").asText(""));
+    ArrayNode turns = mapper.createArrayNode();
+    int msgStart = hasSystem ? 1 : 0;
+    for (int i = msgStart; i < messages.size(); i++) turns.add(messages.get(i));
+
+    // Keep only the most recent turns to avoid overwhelming small models with long history.
+    // Always keep an even number (user+assistant pairs) so the last message is from the user.
+    int maxTurns = 10;
+    if (turns.size() > maxTurns) {
+      int drop = turns.size() - maxTurns;
+      // drop must be even to preserve user/assistant pairing
+      if (drop % 2 != 0) drop++;
+      ArrayNode trimmed = mapper.createArrayNode();
+      for (int i = drop; i < turns.size(); i++) trimmed.add(turns.get(i));
+      turns = trimmed;
     }
+
+    // Prepend system message.
+    ArrayNode finalMessages = mapper.createArrayNode();
+    finalMessages.add(
+        mapper
+            .createObjectNode()
+            .put("role", "system")
+            .put("content", localConfig.getSystemMessage()));
+    finalMessages.addAll(turns);
+
+    log.info(
+        "OllamaStream → {} model={} messages={} (history turns={})",
+        url,
+        model,
+        finalMessages.size(),
+        turns.size());
 
     ObjectNode body = mapper.createObjectNode();
     body.put("model", model);
-    body.set("messages", messages);
+    body.set("messages", finalMessages);
     body.put("stream", true);
     body.putObject("options").put("num_ctx", 8192).put("num_predict", 2048);
 
-    log.info("OllamaStream → {} model={} messages={}", url, model, messages.size());
-    log.debug("OllamaStream messages:\n{}", messages);
     long start = System.currentTimeMillis();
 
     HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
