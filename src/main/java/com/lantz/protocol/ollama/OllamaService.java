@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.service.ClusterService;
 import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.protocol.interfaces.DispatchService;
 import com.lantz.protocol.interfaces.LocalConfig;
@@ -15,6 +16,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
@@ -40,7 +42,11 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 @Service
 public class OllamaService {
 
+  @Value("${ollama.fallback-category:}")
+  private String ollamaFallbackCategory;
+
   private final DispatchService dispatch;
+  private final ClusterService clusterService;
   private final FormatAdapter adapter;
   private final SessionIdExtractor sessionIdExtractor;
   private final LocalConfig localConfig;
@@ -60,12 +66,14 @@ public class OllamaService {
    */
   public OllamaService(
       DispatchService dispatch,
+      ClusterService clusterService,
       FormatAdapter adapter,
       SessionIdExtractor sessionIdExtractor,
       LocalConfig localConfig,
       ProtocolUtils protocolUtils,
       McpToolProvider mcpTools) {
     this.dispatch = dispatch;
+    this.clusterService = clusterService;
     this.adapter = adapter;
     this.sessionIdExtractor = sessionIdExtractor;
     this.localConfig = localConfig;
@@ -254,6 +262,69 @@ public class OllamaService {
 
     // Streaming: NDJSON — each chunk is
     // {"message":{"role":"assistant","content":"..."},"done":false}
+    // Check if the model maps to a specialist agent (rag, plan, code, review).
+    // If so, run synchronously and wrap as NDJSON — same pattern as AnthropicService.
+    String specialistCategory = clusterService.resolveSpecialistCategory(model);
+    if (specialistCategory != null) {
+      return (StreamingResponseBody)
+          out -> {
+            String response = clusterService.routeByCategory(specialistCategory, sessionId, prompt);
+            ObjectNode msg =
+                mapper.createObjectNode().put("role", "assistant").put("content", response);
+            ObjectNode chunk =
+                mapper
+                    .createObjectNode()
+                    .put("model", model)
+                    .put("created_at", Instant.now().toString())
+                    .put("done", false);
+            chunk.set("message", msg);
+            out.write((mapper.writeValueAsString(chunk) + "\n").getBytes(StandardCharsets.UTF_8));
+            ObjectNode doneMsg =
+                mapper.createObjectNode().put("role", "assistant").put("content", "");
+            ObjectNode done =
+                mapper
+                    .createObjectNode()
+                    .put("model", model)
+                    .put("created_at", Instant.now().toString())
+                    .put("done", true)
+                    .put("done_reason", "stop");
+            done.set("message", doneMsg);
+            out.write((mapper.writeValueAsString(done) + "\n").getBytes(StandardCharsets.UTF_8));
+            out.flush();
+          };
+    }
+
+    // If no specialist matched and a fallback category is configured, route there.
+    if (ollamaFallbackCategory != null && !ollamaFallbackCategory.isBlank()) {
+      final String fallback = ollamaFallbackCategory;
+      return (StreamingResponseBody)
+          out -> {
+            String response = clusterService.routeByCategory(fallback, sessionId, prompt);
+            ObjectNode msg =
+                mapper.createObjectNode().put("role", "assistant").put("content", response);
+            ObjectNode chunk =
+                mapper
+                    .createObjectNode()
+                    .put("model", model)
+                    .put("created_at", Instant.now().toString())
+                    .put("done", false);
+            chunk.set("message", msg);
+            out.write((mapper.writeValueAsString(chunk) + "\n").getBytes(StandardCharsets.UTF_8));
+            ObjectNode doneMsg =
+                mapper.createObjectNode().put("role", "assistant").put("content", "");
+            ObjectNode done =
+                mapper
+                    .createObjectNode()
+                    .put("model", model)
+                    .put("created_at", Instant.now().toString())
+                    .put("done", true)
+                    .put("done_reason", "stop");
+            done.set("message", doneMsg);
+            out.write((mapper.writeValueAsString(done) + "\n").getBytes(StandardCharsets.UTF_8));
+            out.flush();
+          };
+    }
+
     // Pass the full messages array so the model retains conversation history.
     res.setContentType("application/x-ndjson");
     return (StreamingResponseBody)
@@ -261,6 +332,7 @@ public class OllamaService {
           try {
             protocolUtils.ollamaStream(
                 messages,
+                model,
                 (text, done) -> {
                   if (!done && !text.isEmpty()) {
                     ObjectNode message =

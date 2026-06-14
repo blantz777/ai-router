@@ -81,8 +81,16 @@ public class ProtocolUtils {
   }
 
   public int ollamaStream(ArrayNode messages, ChunkHandler handler) throws Exception {
+    return ollamaStream(messages, null, handler);
+  }
+
+  public int ollamaStream(ArrayNode messages, String modelOverride, ChunkHandler handler)
+      throws Exception {
     String url = localConfig.getDefaultModelUrl();
-    String model = localConfig.getDefaultModelName();
+    String model =
+        (modelOverride != null && !modelOverride.isBlank())
+            ? modelOverride
+            : localConfig.getDefaultModelName();
     long timeout = parseTimeoutSecs(localConfig.getDefaultModelTimeout(), 180);
 
     // Separate system message from conversation turns.
