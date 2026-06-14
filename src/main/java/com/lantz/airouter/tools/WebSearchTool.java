@@ -64,11 +64,57 @@ public class WebSearchTool {
 
   public static boolean isWebSearchRequest(String prompt) {
     String lower = prompt.toLowerCase();
-    return lower.contains("search the web")
+
+    // Explicit search intent
+    if (lower.contains("search the web")
         || lower.contains("web search")
         || lower.contains("search online")
         || lower.contains("look up online")
-        || lower.contains("current news")
-        || lower.contains("latest news");
+        || lower.contains("search for")
+        || lower.contains("look up")
+        || lower.contains("find me ")
+        || lower.contains("google ")
+        || lower.contains("look it up")) return true;
+
+    // Requests for current / recent information
+    if (lower.contains("current news")
+        || lower.contains("latest news")
+        || lower.contains("recent news")
+        || lower.contains("today's news")
+        || lower.contains("in the news")
+        || lower.contains("what's happening")
+        || lower.contains("what is happening")
+        || lower.contains("what happened")
+        || lower.contains("right now")
+        || lower.contains("as of today")
+        || lower.contains("currently")
+        || lower.contains("latest ")
+        || lower.contains("recent ")
+        || lower.contains("breaking")) return true;
+
+    // Prices, stocks, sports scores — inherently real-time
+    if (lower.contains("price of")
+        || lower.contains("stock price")
+        || lower.contains("stock market")
+        || lower.contains("exchange rate")
+        || lower.contains("score of")
+        || lower.contains("game score")
+        || lower.contains("sports score")
+        || lower.contains("weather in")
+        || lower.contains("weather for")
+        || lower.contains("forecast for")) return true;
+
+    // "Who is", "what is", "where is" questions about real-world entities
+    // that a static model is unlikely to answer accurately
+    if ((lower.startsWith("who is ")
+            || lower.startsWith("who are ")
+            || lower.startsWith("what is the current")
+            || lower.startsWith("what is the latest")
+            || lower.startsWith("what is the status")
+            || lower.startsWith("what is the score")
+            || lower.startsWith("what is the price"))
+        && lower.length() > 20) return true;
+
+    return false;
   }
 }
