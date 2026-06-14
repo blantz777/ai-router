@@ -165,7 +165,7 @@ public class BackendRegistry {
     this.modelIndex = Collections.unmodifiableMap(newIndex);
 
     long healthy = healthMap.values().stream().filter(AtomicBoolean::get).count();
-    if (!sentInitialUpdate || log.isDebugEnabled()) {
+    if (!sentInitialUpdate || (backends.size() - healthy) > 0) {
       log.info(
               "BackendRegistry: index updated in {}ms — {} distinct models, {}/{} backends healthy",
               System.currentTimeMillis() - start,
