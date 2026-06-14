@@ -85,6 +85,8 @@ public class BackendRegistry {
   private final HttpClient http;
   private final ObjectMapper mapper = new ObjectMapper();
 
+  private boolean sentInitialUpdate = false;
+
   // ── Constructor ───────────────────────────────────────────────────────────
 
   /**
@@ -163,12 +165,15 @@ public class BackendRegistry {
     this.modelIndex = Collections.unmodifiableMap(newIndex);
 
     long healthy = healthMap.values().stream().filter(AtomicBoolean::get).count();
-    log.info(
-        "BackendRegistry: index updated in {}ms — {} distinct models, {}/{} backends healthy",
-        System.currentTimeMillis() - start,
-        newIndex.size(),
-        healthy,
-        backends.size());
+    if (!sentInitialUpdate || log.isDebugEnabled()) {
+      log.info(
+              "BackendRegistry: index updated in {}ms — {} distinct models, {}/{} backends healthy",
+              System.currentTimeMillis() - start,
+              newIndex.size(),
+              healthy,
+              backends.size());
+      sentInitialUpdate = true;
+    }
   }
 
   // ── Dispatch support ──────────────────────────────────────────────────────

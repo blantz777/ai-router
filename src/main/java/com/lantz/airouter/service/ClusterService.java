@@ -18,6 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -77,6 +78,7 @@ public class ClusterService implements DispatchService {
   private final ObjectMapper objectMapper;
   private final BackendRegistry backendRegistry;
   private final ProxyService proxyService;
+  private final boolean autoUpgrade;
 
   /**
    * Creates a {@code ClusterService} with all required agents and services injected by Spring.
@@ -110,7 +112,8 @@ public class ClusterService implements DispatchService {
       final ObjectMapper objectMapper,
       final BackendRegistry backendRegistry,
       final ProxyService proxyService,
-      final PromptClassifier promptClassifier) {
+      final PromptClassifier promptClassifier,
+      @Value("${cluster.routing.auto-upgrade:true}") final boolean autoUpgrade) {
     this.plannerAgent = plannerAgent;
     this.coderAgent = coderAgent;
     this.critic1Agent = critic1Agent;
@@ -125,6 +128,7 @@ public class ClusterService implements DispatchService {
     this.backendRegistry = backendRegistry;
     this.proxyService = proxyService;
     this.promptClassifier = promptClassifier;
+    this.autoUpgrade = autoUpgrade;
   }
 
   // ── DispatchService ───────────────────────────────────────────────────────
@@ -236,14 +240,12 @@ public class ClusterService implements DispatchService {
       }
 
       // ── Step 3: Default ───────────────────────────────────────────────
-      log.info("Dispatch: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
-      final String response = fastAgent.chat(sid, prompt);
+      final String response = dispatchToFastOrStrong(sid, prompt);
       return imageOnlyNote != null ? response + imageOnlyNote : response;
     }
 
     // ── Step 3: Default (no model hint) ──────────────────────────────────
-    log.info("Dispatch: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
-    return fastAgent.chat(sid, prompt);
+    return dispatchToFastOrStrong(sid, prompt);
   }
 
   // ── Cluster-specific routing ──────────────────────────────────────────────
@@ -411,6 +413,27 @@ public class ClusterService implements DispatchService {
   }
 
   // ── Private helpers ───────────────────────────────────────────────────────
+
+  /**
+   * Routes to FastAgent or upgrades to StrongAgent based on prompt complexity. Only upgrades when
+   * {@code cluster.routing.auto-upgrade=true}.
+   */
+  private String dispatchToFastOrStrong(final String sid, final String prompt) {
+    if (autoUpgrade) {
+      final String category = promptClassifier.classify(prompt);
+      if ("strong".equals(category)) {
+        log.info("Dispatch: auto-upgrade → StrongAgent (classifier='strong') session={}", sid);
+        return strongAgent.chat(sid, prompt);
+      }
+      if (!"fast".equals(category)) {
+        // classifier picked a specialist (code/plan/review/rag) — honour it
+        log.info("Dispatch: auto-upgrade → category='{}' session={}", category, sid);
+        return routeByCategory(category, sid, prompt);
+      }
+    }
+    log.info("Dispatch: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
+    return fastAgent.chat(sid, prompt);
+  }
 
   private static boolean isImageOnlyError(final Exception e) {
     final String msg = e.getMessage();
