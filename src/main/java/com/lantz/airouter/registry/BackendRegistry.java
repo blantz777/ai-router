@@ -167,11 +167,11 @@ public class BackendRegistry {
     long healthy = healthMap.values().stream().filter(AtomicBoolean::get).count();
     if (!sentInitialUpdate || (backends.size() - healthy) > 0) {
       log.info(
-              "BackendRegistry: index updated in {}ms — {} distinct models, {}/{} backends healthy",
-              System.currentTimeMillis() - start,
-              newIndex.size(),
-              healthy,
-              backends.size());
+          "BackendRegistry: index updated in {}ms — {} distinct models, {}/{} backends healthy",
+          System.currentTimeMillis() - start,
+          newIndex.size(),
+          healthy,
+          backends.size());
       sentInitialUpdate = true;
     }
   }
