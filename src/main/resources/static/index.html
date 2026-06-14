@@ -183,7 +183,8 @@
       key: 'ingest_watcher',
       name: 'Ingest Watcher (Mini #1)',
       desc: 'Document ingestion pipeline — file watcher, Tika parser, Qdrant upsert.',
-      url: 'http://10.0.1.252:8081/actuator/health'
+      url: 'http://10.0.1.252:8081/actuator/health',
+      dashboard: 'http://10.0.1.252:8081/'
     },
     {
       key: 'qdrant',
@@ -229,6 +230,7 @@
       </div>
       <div class="card-desc">${svc.desc}</div>
       <a href="${svc.url}" target="_blank" rel="noopener">${svc.url}</a>
+      ${svc.dashboard ? `<a href="${svc.dashboard}" target="_blank" rel="noopener" style="margin-top:0.4rem;display:block">Dashboard &rarr;</a>` : ''}
     `;
     grid.appendChild(card);
   });
