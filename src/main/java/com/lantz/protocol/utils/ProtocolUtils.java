@@ -70,10 +70,6 @@ public class ProtocolUtils {
    * @throws Exception if the HTTP call fails or the stream cannot be read
    */
   public int ollamaStream(String prompt, ChunkHandler handler) throws Exception {
-    String url = localConfig.getDefaultModelUrl();
-    String model = localConfig.getDefaultModelName();
-    long timeout = parseTimeoutSecs(localConfig.getDefaultModelTimeout(), 180);
-
     ObjectNode sysMsg =
         mapper
             .createObjectNode()
@@ -81,6 +77,25 @@ public class ProtocolUtils {
             .put("content", localConfig.getSystemMessage());
     ObjectNode userMsg = mapper.createObjectNode().put("role", "user").put("content", prompt);
     ArrayNode messages = mapper.createArrayNode().add(sysMsg).add(userMsg);
+    return ollamaStream(messages, handler);
+  }
+
+  public int ollamaStream(ArrayNode messages, ChunkHandler handler) throws Exception {
+    String url = localConfig.getDefaultModelUrl();
+    String model = localConfig.getDefaultModelName();
+    long timeout = parseTimeoutSecs(localConfig.getDefaultModelTimeout(), 180);
+
+    // Ensure a system message is present at index 0.
+    if (messages.isEmpty() || !"system".equals(messages.get(0).path("role").asText(""))) {
+      ArrayNode withSys = mapper.createArrayNode();
+      withSys.add(
+          mapper
+              .createObjectNode()
+              .put("role", "system")
+              .put("content", localConfig.getSystemMessage()));
+      withSys.addAll(messages);
+      messages = withSys;
+    }
 
     ObjectNode body = mapper.createObjectNode();
     body.put("model", model);
@@ -88,8 +103,8 @@ public class ProtocolUtils {
     body.put("stream", true);
     body.putObject("options").put("num_ctx", 8192).put("num_predict", 2048);
 
-    log.info("OllamaStream → {} model={} promptLen={}", url, model, prompt.length());
-    log.debug("OllamaStream prompt:\n{}", prompt);
+    log.info("OllamaStream → {} model={} messages={}", url, model, messages.size());
+    log.debug("OllamaStream messages:\n{}", messages);
     long start = System.currentTimeMillis();
 
     HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();

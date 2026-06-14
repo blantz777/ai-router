@@ -102,6 +102,10 @@ public class OllamaService {
     String convId = adapter.extractConversationId(body);
     String sessionId = sessionIdExtractor.extract(req, convId, null);
     boolean stream = body.path("stream").asBoolean(false);
+    com.fasterxml.jackson.databind.node.ArrayNode messages =
+        body.path("messages").isArray()
+            ? (com.fasterxml.jackson.databind.node.ArrayNode) body.path("messages")
+            : mapper.createArrayNode();
 
     // Always respond as NDJSON — the CLI sends Accept: application/x-ndjson regardless of stream
     // flag.
@@ -250,12 +254,13 @@ public class OllamaService {
 
     // Streaming: NDJSON — each chunk is
     // {"message":{"role":"assistant","content":"..."},"done":false}
+    // Pass the full messages array so the model retains conversation history.
     res.setContentType("application/x-ndjson");
     return (StreamingResponseBody)
         out -> {
           try {
             protocolUtils.ollamaStream(
-                prompt,
+                messages,
                 (text, done) -> {
                   if (!done && !text.isEmpty()) {
                     ObjectNode message =
