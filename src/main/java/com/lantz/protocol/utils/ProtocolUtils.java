@@ -20,6 +20,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass;
 import org.springframework.stereotype.Component;
 
@@ -32,6 +33,12 @@ import org.springframework.stereotype.Component;
 public class ProtocolUtils {
 
   private static final Logger log = LoggerFactory.getLogger(ProtocolUtils.class);
+
+  @Value("${ollama.stream.max-turns:30}")
+  private int ollamaMaxTurns;
+
+  @Value("${ollama.stream.num-ctx:32768}")
+  private int ollamaNumCtx;
 
   private final LocalConfig localConfig;
   private final ObjectMapper mapper = new ObjectMapper();
@@ -102,7 +109,7 @@ public class ProtocolUtils {
 
     // Keep only the most recent turns to avoid overwhelming small models with long history.
     // Always keep an even number (user+assistant pairs) so the last message is from the user.
-    int maxTurns = 10;
+    int maxTurns = ollamaMaxTurns;
     if (turns.size() > maxTurns) {
       int drop = turns.size() - maxTurns;
       // drop must be even to preserve user/assistant pairing
@@ -132,7 +139,7 @@ public class ProtocolUtils {
     body.put("model", model);
     body.set("messages", finalMessages);
     body.put("stream", true);
-    body.putObject("options").put("num_ctx", 8192).put("num_predict", 2048);
+    body.putObject("options").put("num_ctx", ollamaNumCtx).put("num_predict", 2048);
 
     long start = System.currentTimeMillis();
 

@@ -256,6 +256,34 @@ resetting the keep-alive timer back to 5 minutes:
 launchctl setenv OLLAMA_KEEP_ALIVE -1  # macOS, then restart Ollama
 ```
 
+## Access logging
+
+Tomcat's access log is enabled and writes one line per request to `/tmp/ai-router-access.yyyy-MM-dd.log`:
+
+```
+2026-06-13 20:34:47 192.168.1.50 "POST /api/chat HTTP/1.1" 200 142 3821ms
+2026-06-13 20:34:47 192.168.1.50 "GET /api/tags HTTP/1.1" 200 318 2ms
+```
+
+Fields: timestamp, client IP, request line, HTTP status, response bytes, elapsed ms.
+
+Controlled by `application.properties`:
+```properties
+server.tomcat.accesslog.enabled=true
+server.tomcat.accesslog.directory=/tmp
+server.tomcat.accesslog.prefix=ai-router-access
+server.tomcat.accesslog.suffix=.log
+server.tomcat.accesslog.file-date-format=.yyyy-MM-dd
+server.tomcat.accesslog.pattern=%{yyyy-MM-dd HH:mm:ss}t %a "%r" %s %b %Dms
+server.tomcat.accesslog.rotate=true
+server.tomcat.accesslog.rename-on-rotate=true
+```
+
+To tail live:
+```bash
+tail -f /tmp/ai-router-access.$(date +%Y-%m-%d).log
+```
+
 ## Source layout
 
 ```

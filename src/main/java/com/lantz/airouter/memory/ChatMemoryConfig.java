@@ -41,14 +41,17 @@ public class ChatMemoryConfig {
   /** Creates a {@code ChatMemoryConfig}; bean properties are injected by Spring. */
   public ChatMemoryConfig() {}
 
-  @Value("${memory.token-limit.planner:6144}")
+  @Value("${memory.token-limit.planner:16384}")
   private int plannerTokenLimit;
 
-  @Value("${memory.token-limit.coder:6144}")
+  @Value("${memory.token-limit.coder:16384}")
   private int coderTokenLimit;
 
-  @Value("${memory.token-limit.default:4096}")
+  @Value("${memory.token-limit.default:16384}")
   private int defaultTokenLimit;
+
+  @Value("${memory.message-limit.fast:40}")
+  private int fastMessageLimit;
 
   /**
    * Per-session memory provider for {@link com.lantz.airouter.agents.PlannerAgent}.
@@ -162,7 +165,7 @@ public class ChatMemoryConfig {
     return sessionId ->
         MessageWindowChatMemory.builder()
             .id(sessionId)
-            .maxMessages(10)
+            .maxMessages(fastMessageLimit)
             .chatMemoryStore(store)
             .build();
   }
