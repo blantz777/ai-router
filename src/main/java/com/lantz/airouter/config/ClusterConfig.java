@@ -79,6 +79,9 @@ public class ClusterConfig implements LocalConfig {
   @Value("${qdrant.api-key:}")
   private String qdrantApiKey;
 
+  @Value("${qdrant.timeout-seconds:30}")
+  private int qdrantTimeoutSeconds;
+
   @Value("${qdrant.collection}")
   private String qdrantCollection;
 
@@ -489,7 +492,7 @@ public class ClusterConfig implements LocalConfig {
     if (qdrantApiKey != null && !qdrantApiKey.isBlank()) {
       builder.withApiKey(qdrantApiKey);
     }
-    builder.withTimeout(Duration.ofSeconds(10));
+    builder.withTimeout(Duration.ofSeconds(qdrantTimeoutSeconds));
     return new QdrantClient(builder.build());
   }
 
