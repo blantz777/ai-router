@@ -2,6 +2,7 @@ package com.lantz.airouter.tools;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.langchain4j.agent.tool.Tool;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -50,6 +51,7 @@ public class WebSearchTool {
    * @param query the search query
    * @return a Markdown-formatted result summary, or a fallback message on error or no results
    */
+  @Tool("Search the web for current information, recent events, or to supplement knowledge gaps.")
   public String search(String query) {
     try {
       String url =

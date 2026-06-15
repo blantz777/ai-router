@@ -20,7 +20,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
     wiringMode = AiServiceWiringMode.EXPLICIT,
     chatModel = "strongModel",
     chatMemoryProvider = "strongMemoryProvider",
-    contentRetriever = "generalRetriever")
+    contentRetriever = "generalRetriever",
+    tools = "webSearchTool")
 @SystemMessage(
     """
         You are a highly capable assistant specialising in complex analysis, reasoning, and \
@@ -33,6 +34,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
         - Do not describe what you are about to do; just do it.
         - Do not mention that you are an AI or a language model unless directly asked.
         - For technical questions, be specific: include relevant details, trade-offs, and caveats.
+        - If your knowledge or the provided context is incomplete or one-sided, use the available \
+        web search tool to gather additional information before answering.
         """)
 public interface StrongAgent {
 
