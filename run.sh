@@ -27,8 +27,6 @@
 # Usage:
 #   ./run.sh                          # auto-discovers JAR (see above)
 #   ./run.sh -d                       # enable remote debugging on port 5005 (suspends until debugger attaches)
-#   ./run.sh -d 5006                  # enable remote debugging on a custom port
-#   ./run.sh /path/to/ai-router.jar   # explicit JAR path as first argument
 #   ./run.sh --server.port=9090       # pass Spring Boot properties as extra args
 #   ./run.sh -d --server.port=9090    # combine debug and Spring Boot properties
 # ---------------------------------------------------------------------------
@@ -44,20 +42,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEBUG_FLAGS=()
 if [[ "${1:-}" == "-d" ]]; then
     shift
-    DEBUG_PORT="${1:-5005}"
-    # If the next argument looks like a port number, consume it; otherwise leave it.
-    if [[ "$DEBUG_PORT" =~ ^[0-9]+$ ]]; then
-        shift
-    else
-        DEBUG_PORT=5005
-    fi
+    DEBUG_PORT=5005
     DEBUG_FLAGS=(
         "-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=*:${DEBUG_PORT}"
     )
     echo "Remote debugging enabled — listening on port ${DEBUG_PORT} (suspend=y)"
     echo "Attach your debugger before the application starts."
 fi
-
+echo got here too
 # ── JAR discovery ─────────────────────────────────────────────────────────────
 # Location: build/libs/ next to this script (development scenario — gradle bootJar).
 JAR="$(ls -1 "$SCRIPT_DIR"/build/libs/ai-router-*.jar 2>/dev/null | tail -1)"
