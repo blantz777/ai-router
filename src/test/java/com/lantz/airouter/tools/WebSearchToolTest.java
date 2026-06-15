@@ -175,7 +175,7 @@ class WebSearchToolTest {
       assertTrue(WebSearchTool.isWebSearchRequest(prompt));
     }
 
-    // ── Prices, stocks, sports, weather — real-time ─────────────────────────
+    // ── Prices, stocks, sports — real-time ──────────────────────────────────
     @ParameterizedTest(name = "realtime: \"{0}\"")
     @ValueSource(
         strings = {
@@ -185,13 +185,23 @@ class WebSearchToolTest {
           "the exchange rate for euros",
           "the score of the Lakers game",
           "the game score last night",
-          "tonight's sports score",
-          "the weather in Tokyo",
-          "the weather for Saturday",
-          "the forecast for the weekend"
+          "tonight's sports score"
         })
     void realtimeKeywords(String prompt) {
       assertTrue(WebSearchTool.isWebSearchRequest(prompt));
+    }
+
+    // ── Weather prompts must NOT match web_search (they route to the dedicated
+    //    get_weather_forecast tool, which web_search would otherwise shadow) ──
+    @ParameterizedTest(name = "weather not web_search: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "What is the weather in Las Vegas, NV",
+          "the weather for Saturday",
+          "the forecast for the weekend"
+        })
+    void weatherDoesNotMatchWebSearch(String prompt) {
+      assertFalse(WebSearchTool.isWebSearchRequest(prompt));
     }
 
     // ── startsWith entity questions (length > 20) ───────────────────────────

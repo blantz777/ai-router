@@ -89,9 +89,10 @@ public class WebSearchTool {
    *
    * <p>Returns true for prompts with explicit search intent (e.g. "search the web", "look up"),
    * requests for current or recent information (news, "latest", "right now"), inherently real-time
-   * topics (prices, stock quotes, sports scores, weather), and sufficiently long "who/what is the
+   * topics (prices, stock quotes, sports scores), and sufficiently long "who/what is the
    * current/latest…" questions about real-world entities a static model is unlikely to answer
-   * accurately. All matching is case-insensitive.
+   * accurately. All matching is case-insensitive. Weather/forecast prompts are deliberately
+   * excluded so they route to the dedicated {@code get_weather_forecast} tool instead.
    *
    * @param prompt the user prompt
    * @return {@code true} if the prompt warrants a web search, {@code false} otherwise
@@ -133,10 +134,12 @@ public class WebSearchTool {
         || lower.contains("exchange rate")
         || lower.contains("score of")
         || lower.contains("game score")
-        || lower.contains("sports score")
-        || lower.contains("weather in")
-        || lower.contains("weather for")
-        || lower.contains("forecast for")) return true;
+        || lower.contains("sports score")) return true;
+
+    // Weather/forecast prompts are intentionally NOT matched here: web_search precedes the external
+    // get_weather_forecast tool in the tool list, so matching "weather"/"forecast" here would
+    // shadow
+    // the dedicated weather tool. Letting them fall through routes them to get_weather_forecast.
 
     // "Who is", "what is", "where is" questions about real-world entities
     // that a static model is unlikely to answer accurately
