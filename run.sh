@@ -59,23 +59,13 @@ if [[ "${1:-}" == "-d" ]]; then
 fi
 
 # ── JAR discovery ─────────────────────────────────────────────────────────────
-# Priority 1: explicit path passed as first argument.
-# Priority 2: JAR sitting next to this script (deployed scenario — scp jar + run.sh together).
-# Priority 3: build/libs/ next to this script (development scenario — gradle bootJar).
-if [[ "${1:-}" == *.jar ]]; then
-    JAR="$1"
-    shift
-else
-    JAR="$(ls -1 "$SCRIPT_DIR"/ai-router-*.jar 2>/dev/null | tail -1)"
-    if [[ -z "$JAR" ]]; then
-        JAR="$(ls -1 "$SCRIPT_DIR"/build/libs/ai-router-*.jar 2>/dev/null | tail -1)"
-    fi
-    if [[ -z "$JAR" ]]; then
-        echo "ERROR: No JAR found." >&2
-        echo "  Looked in: $SCRIPT_DIR  and  $SCRIPT_DIR/build/libs/" >&2
-        echo "  Run './gradlew bootJar' first, or pass the JAR path as the first argument." >&2
-        exit 1
-    fi
+# Location: build/libs/ next to this script (development scenario — gradle bootJar).
+JAR="$(ls -1 "$SCRIPT_DIR"/build/libs/ai-router-*.jar 2>/dev/null | tail -1)"
+if [[ -z "$JAR" ]]; then
+    echo "ERROR: No JAR found." >&2
+    echo "  Looked in: $SCRIPT_DIR/build/libs/" >&2
+    echo "  Run './gradlew bootJar' first, or pass the JAR path as the first argument." >&2
+    exit 1
 fi
 
 echo "Starting: $JAR"
