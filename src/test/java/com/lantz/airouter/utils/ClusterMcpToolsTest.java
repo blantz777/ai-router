@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.skills.SkillRegistry;
 import com.lantz.airouter.tools.DeepCodeReviewTool;
 import com.lantz.airouter.tools.GenerateImageTool;
 import com.lantz.airouter.tools.GenerateWithPlanTool;
@@ -39,6 +40,10 @@ class ClusterMcpToolsTest {
   @Mock private WebSearchTool webSearchTool;
   @Mock private LocalConfig localConfig;
 
+  // "skills" base contains only README.md (no SKILL.md) → loads to an EMPTY registry, so the
+  // activate_skill tool is NOT registered in the default fixture.
+  private final SkillRegistry emptyRegistry = new SkillRegistry("skills");
+
   private ClusterMcpTools mcpTools;
 
   @BeforeEach
@@ -52,6 +57,7 @@ class ClusterMcpToolsTest {
             reviewDirectoryTool,
             generateWithPlanTool,
             webSearchTool,
+            emptyRegistry,
             localConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
@@ -90,6 +96,7 @@ class ClusterMcpToolsTest {
             reviewDirectoryTool,
             generateWithPlanTool,
             webSearchTool,
+            emptyRegistry,
             localConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
@@ -178,6 +185,7 @@ class ClusterMcpToolsTest {
             reviewDirectoryTool,
             generateWithPlanTool,
             webSearchTool,
+            emptyRegistry,
             localConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
@@ -365,6 +373,7 @@ class ClusterMcpToolsTest {
             reviewDirectoryTool,
             generateWithPlanTool,
             webSearchTool,
+            emptyRegistry,
             localConfig);
 
     ToolDefinition resolvedWeather =
@@ -381,6 +390,49 @@ class ClusterMcpToolsTest {
         () -> assertEquals(8, tools.toolDefinitions().size()),
         () -> assertTrue(resolvedWeather.needsNarration()),
         () -> assertFalse(resolvedOther.needsNarration()));
+  }
+
+  // ── Agent Skills: activate_skill tool ─────────────────────────────────────
+
+  @Test
+  @DisplayName("activate_skill is NOT registered when the skill registry is empty")
+  void activateSkillAbsentWhenRegistryEmpty() {
+    // setUp() wires emptyRegistry ("skills" base → no SKILL.md → empty).
+    boolean present =
+        mcpTools.toolDefinitions().stream().anyMatch(t -> t.name().equals("activate_skill"));
+    assertFalse(present);
+  }
+
+  @Test
+  @DisplayName("activate_skill IS registered, matches a 'skill' prompt, and returns the skill text")
+  void activateSkillPresentWhenRegistryNonEmpty() throws Exception {
+    SkillRegistry registry = new SkillRegistry("skills-fixtures");
+    ClusterMcpTools tools =
+        new ClusterMcpTools(
+            generateImageTool,
+            deepCodeReviewTool,
+            reviewFileTool,
+            reviewDirectoryTool,
+            generateWithPlanTool,
+            webSearchTool,
+            registry,
+            localConfig);
+
+    ToolDefinition activate =
+        tools.toolDefinitions().stream()
+            .filter(t -> t.name().equals("activate_skill"))
+            .findFirst()
+            .orElseThrow();
+
+    ObjectNode args = new ObjectMapper().createObjectNode().put("skill_name", "greeting");
+    ArrayNode result = activate.executeTool(args, "sess_skill");
+
+    assertAll(
+        () -> assertTrue(activate.hasTool("please use the greeting skill"), "predicate matches"),
+        () -> assertFalse(activate.hasTool("just chatting"), "predicate rejects unrelated prompt"),
+        () -> assertNotNull(result),
+        () -> assertTrue(result.get(0).path("text").asText().startsWith("# Skill: greeting")),
+        () -> assertTrue(result.get(0).path("text").asText().contains("warm, friendly greeting")));
   }
 
   // ── dispatchToolCall / onToolCallProgress ────────────────────────────────

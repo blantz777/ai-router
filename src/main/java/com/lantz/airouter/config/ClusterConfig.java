@@ -65,6 +65,7 @@ public class ClusterConfig implements LocalConfig {
   @Autowired private BackendsConfiguration backendsConfig;
   @Autowired private BackendRegistry backendRegistry;
   @Autowired private ExternalMcpRegistry externalMcpRegistry;
+  @Autowired private com.lantz.airouter.skills.SkillRegistry skillRegistry;
 
   @Value("${mcp.server.name:private-cluster}")
   private String serverName;
@@ -178,7 +179,8 @@ public class ClusterConfig implements LocalConfig {
                 - Do not show example responses or hypothetical responses — just give your real answer.
                 - Do not describe what you are about to do; just do it.
                 - Do not mention that you are an AI or a language model unless directly asked.
-                """;
+                """
+        + skillRegistry.catalogForSystemPrompt();
   }
 
   // ── Request logging ───────────────────────────────────────────────────────

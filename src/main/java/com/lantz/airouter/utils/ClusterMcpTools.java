@@ -56,6 +56,8 @@ public class ClusterMcpTools implements McpToolProvider {
    * @param reviewDirectoryTool directory-wide review tool
    * @param generateWithPlanTool planner-guided code generation tool
    * @param webSearchTool SearXNG web search tool
+   * @param skillRegistry registry of Agent Skills; supplies the {@code activate_skill} tool when
+   *     any skills are bundled under {@code src/main/resources/skills/}
    * @param localConfig supplies external tool definitions appended to the internal tool list
    */
   public ClusterMcpTools(
@@ -65,6 +67,7 @@ public class ClusterMcpTools implements McpToolProvider {
       final ReviewDirectoryTool reviewDirectoryTool,
       final GenerateWithPlanTool generateWithPlanTool,
       final WebSearchTool webSearchTool,
+      final com.lantz.airouter.skills.SkillRegistry skillRegistry,
       final LocalConfig localConfig) {
     this.localConfig = localConfig;
 
@@ -182,6 +185,23 @@ public class ClusterMcpTools implements McpToolProvider {
         external.size());
 
     final List<ToolDefinition> all = new java.util.ArrayList<>(internal);
+    // ── Agent Skills ───────────────────────────────────────────────────────
+    // When skills are bundled under src/main/resources/skills/, expose an activate_skill tool so
+    // the model can load a skill's full instructions on demand (the catalogue of available skills
+    // is injected into the system prompt by ClusterConfig.getSystemMessage()).
+    if (!skillRegistry.isEmpty()) {
+      all.add(
+          ToolDefinition.of(
+              "activate_skill",
+              "Loads the full step-by-step instructions for one of the available skills listed in "
+                  + "the system prompt. Call this with the skill's name BEFORE attempting a task "
+                  + "that matches a skill, then follow the returned instructions.",
+              List.of(
+                  new ToolParameter(
+                      "skill_name", "The exact name of the skill to activate (as listed).")),
+              p -> p != null && p.toLowerCase(java.util.Locale.ROOT).contains("skill"),
+              (args, key) -> textContent(skillRegistry.activate(arg(args, "skill_name")))));
+    }
     all.addAll(external);
     this.tools = java.util.Collections.unmodifiableList(all);
 

@@ -8,6 +8,7 @@ import com.google.common.util.concurrent.Futures;
 import com.lantz.airouter.registry.BackendProperties;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendsConfiguration;
+import com.lantz.airouter.skills.SkillRegistry;
 import com.lantz.mcpclient.ExternalMcpRegistry;
 import com.lantz.mcpserver.pojo.ToolDefinition;
 import dev.langchain4j.data.embedding.Embedding;
@@ -52,6 +53,9 @@ class ClusterConfigTest {
     ReflectionTestUtils.setField(config, "backendRegistry", backendRegistry);
     ReflectionTestUtils.setField(config, "externalMcpRegistry", externalMcpRegistry);
     ReflectionTestUtils.setField(config, "qdrantCollection", "documents");
+    // "skills" base holds only README.md (no SKILL.md) → empty registry, so getSystemMessage()
+    // appends an empty catalogue by default. Tests that need a catalogue override this field.
+    ReflectionTestUtils.setField(config, "skillRegistry", new SkillRegistry("skills"));
   }
 
   private static BackendProperties backend(String url, String model, String timeout) {
@@ -118,12 +122,26 @@ class ClusterConfigTest {
   }
 
   @Test
-  @DisplayName("getSystemMessage returns the FastAgent system prompt")
+  @DisplayName(
+      "getSystemMessage returns the FastAgent prompt with no catalogue for an empty registry")
   void getSystemMessage() {
     String msg = config.getSystemMessage();
     assertAll(
         () -> assertNotNull(msg),
-        () -> assertTrue(msg.contains("helpful general-purpose assistant")));
+        () -> assertTrue(msg.contains("helpful general-purpose assistant")),
+        () -> assertFalse(msg.contains("You have access to the following skills:")));
+  }
+
+  @Test
+  @DisplayName("getSystemMessage appends the skill catalogue when the registry is non-empty")
+  void getSystemMessageWithSkills() {
+    ReflectionTestUtils.setField(config, "skillRegistry", new SkillRegistry("skills-fixtures"));
+    String msg = config.getSystemMessage();
+    assertAll(
+        () -> assertTrue(msg.contains("helpful general-purpose assistant")),
+        () -> assertTrue(msg.contains("You have access to the following skills:")),
+        () -> assertTrue(msg.contains("- greeting: Greets the user warmly and politely")),
+        () -> assertTrue(msg.contains("`activate_skill`")));
   }
 
   // ── Bean factory happy paths + exception paths ────────────────────────────
