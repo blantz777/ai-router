@@ -1,5 +1,23 @@
 # Gemini Inbound Interface Design
 
+> **Status: IMPLEMENTED (Approach B).** The native `GeminiController` described here was built and
+> the Gemini CLI integration works end-to-end. The wire-format and DTO descriptions below remain
+> accurate, but note the following corrections to the "where it lives" details:
+> - The Gemini classes now live in the **`com.lantz:frontend-protocols`** library, package
+>   **`com.lantz.protocol.gemini`** (`GeminiController`, `GeminiService`, `GeminiAdapter`,
+>   `GeminiRequest`, `GeminiResponse`) — **not** `com.lantz.airouter.gemini` /
+>   `com.lantz.airouter.controller` as the code samples show. The controller is gated by
+>   `wire.enable.gemini.controller`.
+> - Session-ID handling lives in `com.lantz.protocol.utils.SessionIdExtractor`; Gemini scorer
+>   (complexity-rubric) sessions use a `{id}:scorer` suffix so MCP tool detection is skipped for them.
+> - **Approach A (the OpenAI-shim / `ProviderRegistry` route in §3.1) was never built** — the
+>   `Wildcard_Provider_Proxy_Design.md` it references is itself superseded. Ignore the
+>   `provider.gemini.*` property snippet; outbound Gemini, if needed, is a `backends[*]` entry of
+>   `type=gemini` (see `Backend_Registry_Design.md`).
+>
+> The remaining sections are retained as design background; treat package/class paths as indicative,
+> not literal.
+
 *Adds a native `GeminiController` so clients that speak Google's Gemini wire format
 can talk to the router — and documents how Gemini CLI and Google ADK CLI connect to it.*
 

@@ -12,18 +12,14 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  * <p>Intended for prompts that require deep reasoning, multi-step analysis, or broad knowledge —
  * cases where {@link FastAgent} (7b) would produce shallow or incomplete answers.
  *
- * <p><b>Current wiring:</b> temporarily backed by {@code fastModel} (qwen2.5:7b on M4 Mini,
- * 10.0.1.251) so routing and logging can be verified before the Mac Studio arrives. Once the Mac
- * Studio is online, {@code strongModel} will be wired to {@code qwen3:32b} on the Mac Studio and
- * this agent will provide significantly better responses on complex prompts.
- *
- * <p>Session memory uses the same {@code fastMemoryProvider} as {@link FastAgent} during the
- * temporary wiring phase.
+ * <p>Backed by {@code qwen3:30b-a3b} on the Mac Studio M2 Max (10.0.1.247). The MoE architecture
+ * delivers 20-30 tok/s while matching or exceeding dense 30B reasoning quality. Thinking mode
+ * (chain-of-thought) is available via the {@code /think} system prompt directive when needed.
  */
 @AiService(
     wiringMode = AiServiceWiringMode.EXPLICIT,
-    chatModel = "fastModel",
-    chatMemoryProvider = "fastMemoryProvider",
+    chatModel = "strongModel",
+    chatMemoryProvider = "strongMemoryProvider",
     contentRetriever = "generalRetriever")
 @SystemMessage(
     """

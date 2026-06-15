@@ -227,13 +227,17 @@ public String dispatch(String prompt, String modelHint, String sessionId) {
     // ── MCP tool detection (unchanged) ────────────────────────────────────────
     // ... existing tool detection code ...
 
-    // ── Step 1: Short role aliases (static, 7 entries) ────────────────────────
+    // ── Step 1: Short role aliases (static, 9 entries) ────────────────────────
     if (modelHint != null) {
         String role = SHORT_ALIASES.get(modelHint.toLowerCase());
-        if (role != null && !role.equals("fast")) {
-            return routeByCategory(role, sid, prompt);
+        if ("auto".equals(role)) {
+            // classify then route by category (code/plan/review/rag/strong/fast)
+            return routeByCategory(promptClassifier.classify(prompt), sid, prompt);
         }
-        // "auto" / "fast" / null alias → fall through to step 2
+        if (role != null && !role.equals("fast")) {
+            return routeByCategory(role, sid, prompt);   // plan/code/review/rag/strong
+        }
+        // "fast" / null alias → fall through to step 2
     }
 
     // ── Step 2: Dynamic model registry ────────────────────────────────────────
@@ -272,15 +276,22 @@ private String dispatchToBackend(BackendConfig backend, String prompt,
 
 ```java
 private static final Map<String, String> SHORT_ALIASES = Map.of(
-    "planner",  "plan",
-    "coder",    "code",
-    "critic",   "review",
-    "review",   "review",
-    "rag",      "rag",
-    "fast",     "fast",
-    "auto",     "fast"
+    "planner",   "plan",
+    "coder",     "code",
+    "critic",    "review",
+    "review",    "review",
+    "rag",       "rag",
+    "documents", "rag",
+    "strong",    "strong",
+    "fast",      "fast",
+    "auto",      "auto"
 );
 ```
+
+`auto` maps to its own marker rather than to `fast`: in `dispatch()` it triggers the
+`PromptClassifier` and routes by the classified category (`code`/`plan`/`review`/`rag`/
+`strong`/`fast`). The `fast` alias falls through (the registry won't find it) and lands on
+FastAgent.
 
 Claude model names (`claude-sonnet-4-6`, etc.) are **not** in this map and are not
 expected to appear in any backend's model list. They fall through to FastAgent,
@@ -316,24 +327,24 @@ backends[1].url=http://10.0.1.248:11434
 backends[1].type=ollama
 backends[1].role=code
 backends[1].label=2018 Mac Mini
-backends[1].default-model=qwen2.5-coder:32b
-backends[1].timeout=120s
+backends[1].default-model=qwen2.5-coder:7b
+backends[1].timeout=600s
 
 backends[2].id=mini1
-backends[2].url=http://10.0.1.252:11434
+backends[2].url=http://10.0.1.251:11434
 backends[2].type=ollama
 backends[2].role=review
-backends[2].label=Intel Mini #1
-backends[2].default-model=mistral:7b
-backends[2].timeout=60s
+backends[2].label=Critic 1 - M4 Mini
+backends[2].default-model=qwen2.5:7b
+backends[2].timeout=180s
 
 backends[3].id=mini2
-backends[3].url=http://10.0.1.253:11434
+backends[3].url=http://10.0.1.251:11434
 backends[3].type=ollama
 backends[3].role=review
-backends[3].label=Intel Mini #2
-backends[3].default-model=deepseek-coder:6.7b
-backends[3].timeout=60s
+backends[3].label=Critic 2 - M4 Mini
+backends[3].default-model=qwen2.5:7b
+backends[3].timeout=180s
 
 backends[4].id=m4
 backends[4].url=http://10.0.1.251:11434
@@ -390,7 +401,8 @@ it drives the Spring Boot Ollama starter; `ClusterConfig` reads it from the
 
 - **Remove:** `@Autowired Map<String, String> modelAliasRegistry`.
 - **Remove:** `@Value registry.enabled` and `@Value registry.log-misses`.
-- **Remove:** `resolveSpecialistCategory()` public method.
+- **Keep:** `resolveSpecialistCategory()` — still present (a `DispatchService` override used by the
+  Anthropic/OpenAI streaming paths to decide synchronous vs. live-stream dispatch).
 - **Add:** `@Autowired BackendRegistry backendRegistry`.
 - **Add:** `private static final Map<String,String> SHORT_ALIASES` constant.
 - **Update:** `dispatch()` — three-step logic described in §4.
@@ -434,14 +446,12 @@ Example response after a refresh:
   "data": [
     {"id": "llama3.2",            "description": "Mac Pro"},
     {"id": "llama3.2:1b",         "description": "Mac Pro"},
-    {"id": "qwen2.5-coder:32b",   "description": "2018 Mac Mini"},
-    {"id": "mistral:7b",          "description": "Intel Mini #1"},
-    {"id": "deepseek-coder:6.7b", "description": "Intel Mini #2"},
+    {"id": "qwen2.5-coder:7b",    "description": "2018 Mac Mini"},
     {"id": "qwen2.5:7b",          "description": "M4 Mini"},
     {"id": "x/flux2-klein:4b",    "description": "M4 Mini"},
     {"id": "planner",             "description": "Shortcut → plan"},
     {"id": "coder",               "description": "Shortcut → code"},
-    {"id": "auto",                "description": "Default — FastAgent"}
+    {"id": "auto",                "description": "Default — PromptClassifier selects route"}
   ]
 }
 ```
@@ -451,13 +461,13 @@ Example response after a refresh:
 ## 9. Failover Summary
 
 ```
-Request arrives with model="mistral:7b"
+Request arrives with model="qwen2.5:7b"
   │
-  ├─ Step 1: SHORT_ALIASES.get("mistral:7b") → null (not a role alias)
+  ├─ Step 1: SHORT_ALIASES.get("qwen2.5:7b") → null (not a role alias)
   │
-  ├─ Step 2: backendRegistry.resolve("mistral:7b")
+  ├─ Step 2: backendRegistry.resolve("qwen2.5:7b")
   │            → [mini1 (healthy=true), mini2 (healthy=true)]
-  │            (both Intel Minis have mistral:7b; mini1 is first = preferred)
+  │            (both critic backends serve qwen2.5:7b; mini1 is first = preferred)
   │
   ├─ Try mini1 (role=review) → routeByCategory("review", ...) → parallelCriticReview()
   │     ✓ success → return result

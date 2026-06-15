@@ -405,6 +405,35 @@ public class ClusterConfig implements LocalConfig {
   }
 
   /**
+   * Strong: derived from the backend with {@code role=strong}. Mac Studio (10.0.1.247:11434) —
+   * default model: qwen3:30b-a3b.
+   *
+   * <p>Higher token budget (numCtx=32768) to support deep reasoning chains and long context inputs.
+   * numPredict=4096 allows thorough multi-step analysis.
+   *
+   * @return the strong {@link OllamaChatModel} bean used by StrongAgent
+   */
+  @Bean
+  public OllamaChatModel strongModel() {
+    final BackendProperties backend =
+        backendsConfig
+            .findByRole("strong")
+            .orElseThrow(
+                () ->
+                    new IllegalStateException(
+                        "No backend with role='strong' configured in backends[*].*"));
+    log.info("ClusterConfig: strongModel → {} @ {}", backend.getDefaultModel(), backend.getUrl());
+    return OllamaChatModel.builder()
+        .baseUrl(backend.getUrl())
+        .modelName(backend.getDefaultModel())
+        .timeout(parseDuration(backend.getTimeout()))
+        .numCtx(32768)
+        .numPredict(4096)
+        .logRequests(true)
+        .build();
+  }
+
+  /**
    * Fast / RAG: derived from the backend with {@code role=fast}. M4 Mini native Ollama
    * (10.0.1.251:11434) — default model: qwen2.5:7b
    *

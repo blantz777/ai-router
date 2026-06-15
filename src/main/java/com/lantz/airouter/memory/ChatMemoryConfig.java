@@ -151,6 +151,26 @@ public class ChatMemoryConfig {
   }
 
   /**
+   * Per-session memory provider for {@link com.lantz.airouter.agents.StrongAgent}.
+   *
+   * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.default} (default:
+   * 16 384 tokens). Strong prompts tend to be long and multi-turn, so a generous token window is
+   * appropriate.
+   *
+   * @param store the shared backing store for all session memories
+   * @return a provider that constructs a new memory window per session ID
+   */
+  @Bean
+  public ChatMemoryProvider strongMemoryProvider(final SessionMemoryStore store) {
+    return sessionId ->
+        TokenWindowChatMemory.builder()
+            .id(sessionId)
+            .maxTokens(defaultTokenLimit, new SimpleTokenizer())
+            .chatMemoryStore(store)
+            .build();
+  }
+
+  /**
    * Per-session memory provider for {@link com.lantz.airouter.agents.FastAgent}.
    *
    * <p>Uses a {@code MessageWindowChatMemory} capped at 6 messages. Fast-agent responses are

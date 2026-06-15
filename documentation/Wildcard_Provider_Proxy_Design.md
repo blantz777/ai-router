@@ -1,7 +1,19 @@
 # Wildcard Provider Proxy — Inbound Interface Extension
 
-*Adds external-provider routing to the existing router without new inbound controllers or
-client-side changes. A client selects a provider by prefixing the model name:
+> **⚠️ Status: SUPERSEDED (historical design proposal).** The `provider/model`-prefix wildcard
+> described here was **not** implemented. External-provider routing instead landed via the
+> **Backend Registry** (`Backend_Registry_Design.md`): cloud providers are first-class
+> `backends[*]` entries with `type=openai|anthropic|gemini` and are resolved by plain model name
+> with ordered failover — there is no `groq/…` prefix convention, no `ProviderRegistry`, and no
+> `ProviderConfig`. The surviving piece is **`ProxyService`** (in `com.lantz.airouter.provider`),
+> but its real signature is `forward(String prompt, BackendConfig backend, String modelHint,
+> String sessionId)` — it forwards to a `BackendConfig`, not the `ProviderConfig` shown below.
+> Gemini *inbound* support was later added natively (see `Gemini_Inbound_Design.md`), so §2.3's
+> "one true gap" is also closed. The remainder of this document is retained for historical context
+> only; do not treat its class designs or property blocks as current.
+
+*Original proposal: add external-provider routing to the existing router without new inbound
+controllers or client-side changes. A client selects a provider by prefixing the model name:
 `groq/llama-3.3-70b-versatile` instead of `llama-3.3-70b-versatile`.*
 
 ---

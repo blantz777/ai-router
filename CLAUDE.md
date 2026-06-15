@@ -1,8 +1,9 @@
 # Private AI Cluster — LangChain4j Router
 
 Spring Boot 3.5.3 application that acts as the single entry point for all AI clients on the LAN.
-Accepts OpenAI, Anthropic, and Ollama wire formats; routes to the correct LangChain4j agent
-on the correct cluster node; exposes MCP tools via the `com.lantz:mcpserver` library.
+Accepts OpenAI, Anthropic, Ollama, and Gemini wire formats; routes to the correct LangChain4j
+agent on the correct cluster node (or proxies to a cloud backend); exposes MCP tools via the
+`com.lantz:mcpserver` library.
 
 ## Build & run
 
@@ -34,16 +35,28 @@ Override properties at runtime without rebuilding:
 
 ## Cluster topology
 
-| Agent    | Model                | Node              | IP:port            |
-|----------|----------------------|-------------------|--------------------|
-| Planner  | llama3:70b           | Mac Pro           | 10.0.1.250:11434   |
-| Coder    | qwen2.5-coder:7b     | 2018 Mac Mini     | 10.0.1.248:11434   |
-| Critic 1 | qwen2.5:7b           | M4 Mini           | 10.0.1.251:11434   |
-| Critic 2 | qwen2.5:7b           | M4 Mini           | 10.0.1.251:11434   |
-| RAG/Fast | qwen2.5:7b           | M4 Mini (Ollama)  | 10.0.1.251:11434   |
-| Images   | x/flux2-klein:4b     | M4 Mini (Ollama)  | 10.0.1.251:11434   |
+Topology is **property-driven** via the `backends[*]` block in `application.properties` (one
+entry per backend, in failover-priority order). `BackendRegistry` discovers each node's live
+models at startup and re-discovers every `backends.refresh-interval-ms` (default 5 min), or
+immediately via `POST /api/admin/refresh`. Current entries:
 
-The router itself runs on the M4 Mini at **10.0.1.251:8080**.
+| id | Agent role | default-model        | Node              | url                |
+|----|------------|----------------------|-------------------|--------------------|
+| macstudio-plan   | plan   | qwen3:30b-a3b         | Mac Studio M2 Max | 10.0.1.247:11434   |
+| macstudio-code   | code   | qwen2.5-coder:32b     | Mac Studio M2 Max | 10.0.1.247:11434   |
+| macstudio-strong | strong | qwen3:30b-a3b         | Mac Studio M2 Max | 10.0.1.247:11434   |
+| macpro  | plan   | llama3.2              | Mac Pro (fallback)| 10.0.1.250:11434   |
+| mini3   | code   | qwen2.5-coder:7b      | 2018 Mini (fallback)| 10.0.1.248:11434 |
+| mini1   | review | qwen2.5:7b (Critic 1) | M4 Mini           | 10.0.1.251:11434   |
+| mini2   | review | qwen2.5:7b (Critic 2) | M4 Mini           | 10.0.1.251:11434   |
+| m4      | fast   | qwen2.5:7b (Fast/RAG) | M4 Mini           | 10.0.1.251:11434   |
+
+Mac Pro and 2018 Mini are kept at lower priority as automatic failbacks during the transition
+period. Remove their entries after 24-48 hours of stable Mac Studio operation.
+
+Image generation uses `x/flux2-klein:4b` on the M4 Mini's native Ollama (`cluster.image.*`).
+Cloud backends (OpenAI/Anthropic/Gemini) can be appended as additional `backends[*]` entries and
+are reached via `ProxyService`. The router itself runs on the M4 Mini at **10.0.1.251:8080**.
 
 **Important:** FastAgent and RagAgent must use native Ollama (`:11434`), not Exo (`:52415`).
 Exo passes raw Llama tool-call tokens through as text; native Ollama converts them to structured
@@ -54,8 +67,11 @@ Exo passes raw Llama tool-call tokens through as text; native Ollama converts th
 | Path                   | Method | Format              | Client           |
 |------------------------|--------|---------------------|------------------|
 | `/v1/messages`         | POST   | Anthropic           | Claude Code (stream:true supported) |
+| `/v1/messages/count_tokens` | POST | Anthropic        | Token-count endpoint (from `frontend-protocols`) |
 | `/v1/chat/completions` | POST   | OpenAI              | Continue.dev, React apps |
 | `/v1/models`           | GET    | OpenAI              | Model enumeration |
+| `/v1beta/models/{model}:generateContent`       | POST | Gemini | Synchronous generation |
+| `/v1beta/models/{model}:streamGenerateContent` | POST | Gemini | Streaming generation (SSE) |
 | `/ollama/api/chat`     | POST   | Ollama              | OpenWebUI (string-concatenates base URL) |
 | `/api/chat`            | POST   | Ollama              | Ollama CLI (Go resolver strips path prefix) |
 | `/ollama/api/tags`     | GET    | Ollama              | OpenWebUI model list |
@@ -66,35 +82,42 @@ Exo passes raw Llama tool-call tokens through as text; native Ollama converts th
 | `/mcp`                 | GET    | —                   | Returns 405 (no SSE stream) |
 | `/images/{filename}`   | GET    | PNG                 | Serve generated images |
 | `/api/status`          | GET    | JSON                | Dashboard health proxy |
+| `/api/admin/refresh`   | POST   | JSON                | Force BackendRegistry model re-discovery |
+| `/api/admin/health`    | GET    | JSON                | Per-backend health status |
 | `/`                    | GET    | HTML                | Cluster dashboard |
 | `/actuator/health`     | GET    | Spring              | Health check     |
 
 ## Routing logic
 
-`DispatchService.dispatch()` uses a two-step strategy:
+`ClusterService.dispatch()` (the `DispatchService` impl) uses a multi-step strategy:
 
-**Step 1 — Model name lookup**
-If the request includes a model name that maps to a *specialist* category (`plan`, `code`,
-`review`, `rag`), the request routes directly to that agent.
+**Step 0 — MCP tool detection.** Checked first across all protocols (`mcpTools.findMcpTool()`)
+so tool invocations are handled before any model routing. Scorer sessions (`:scorer` suffix)
+are excluded.
 
-**Step 2 — FastAgent (default for everything else)**
-All other requests go to `FastAgent` (qwen2.5:7b). FastAgent handles general chat; tool
-invocations come through the MCP path or the `AnthropicController` tool_use detection.
+**Step 1 — Short role aliases.** A static map (`SHORT_ALIASES`) of nine names —
+`planner`/`coder`/`critic`/`review`/`rag`/`documents`/`strong`/`fast`/`auto` — maps a model hint
+directly to a routing category. `auto` invokes the `PromptClassifier` to pick the route.
 
-### Model routing table
+**Step 2 — Dynamic backend registry.** `BackendRegistry` holds the live set of models discovered
+from all configured `backends[*]` nodes. A matching model routes to that backend's agent (Ollama)
+or is forwarded via `ProxyService` (cloud/OpenAI/Anthropic/Gemini backends). Failover iterates the
+ordered candidate list, marking failing backends unhealthy; image-only models fall back to chat
+with a note.
 
-| Model name                                                  | Routes to | Notes |
-|-------------------------------------------------------------|-----------|-------|
-| `claude-opus-4-5/4-6`, `claude-sonnet-4-5/4-6`, `claude-haiku-4-5` | fast | Claude Code self-identification |
-| `llama3:70b` / `planner`                                   | plan      | Explicit specialist |
-| `qwen2.5-coder:7b` / `coder`                              | code      | Explicit specialist |
-| `mistral:7b` / `deepseek-coder:6.7b` / `review` / `critic` | review   | Explicit specialist |
-| `llama3.2:8b` / `qwen2.5:7b` / `fast` / `auto`            | fast      | FastAgent |
-| `rag` / `documents`                                        | rag       | RAG agent + Qdrant |
-| `image`                                                    | fast      | FastAgent path |
+**Step 3 — FastAgent / StrongAgent default.** Any unmatched hint (including Claude Code's own
+`claude-*` self-identification) falls through here. When `cluster.routing.auto-upgrade=true`
+(default), the `PromptClassifier` inspects the prompt and may upgrade to `StrongAgent` or another
+specialist (code/plan/review/rag); otherwise FastAgent handles it.
 
-`auto` is the recommended OpenWebUI default — routes to FastAgent which handles general chat
-and delegates image generation requests through the keyword-detection path.
+Routing categories: `plan` → PlannerAgent, `code` → CoderAgent, `review` → Critic 1 + Critic 2 in
+parallel, `rag` → RagAgent, `strong` → StrongAgent, anything else → FastAgent.
+
+> **`StrongAgent` is wired to `strongModel` (`qwen3:30b-a3b` on Mac Studio M2 Max, 10.0.1.247).**
+> The MoE architecture delivers 20-30 tok/s with reasoning quality well above qwen2.5:7b.
+
+`auto` is the recommended OpenWebUI/default model — it lets the `PromptClassifier` choose the route
+rather than always using FastAgent.
 
 ## Streaming
 
@@ -120,14 +143,16 @@ block, strips the `mcp__server__` prefix from the tool name, and looks up the ma
 qwen2.5:7b with a narration prompt so the LLM presents it conversationally. If `false`,
 the result text is returned to Claude Code verbatim without any LLM pass.
 
-Currently `needsNarration = true`: `get_weather_forecast` (structured markdown report).
-Currently `needsNarration = false`: all cluster tools (`generate_image`, `deep_code_review`,
-`review_file`, `review_directory`, `generate_with_plan`) and `hello_world`.
+Currently `needsNarration = true`: `get_weather_forecast` (structured markdown report,
+loaded externally from the bundled `mcpsample` server). `needsNarration = false` for all
+internal cluster tools (`generate_image`, `deep_code_review`, `review_file`,
+`review_directory`, `generate_with_plan`, `web_search`, `activate_skill`).
 
 **Claude Code `<system-reminder>` stripping:** Claude Code injects its own meta-content
-(`<system-reminder>` blocks, `<session>` wrappers) into every user message. `DispatchService.
-stripSystemReminders()` removes these before the prompt reaches any model to prevent 20 KB+
-prompt bloat.
+(`<system-reminder>` blocks, `<session>` wrappers) into every user message. The Anthropic
+protocol layer (`AnthropicService`/`AnthropicUtils.stripSystemReminders()` in
+`com.lantz:frontend-protocols`) removes these before the prompt reaches any model to prevent
+20 KB+ prompt bloat.
 
 ## Tools
 
@@ -135,25 +160,38 @@ prompt bloat.
 
 The MCP server is provided by the **`com.lantz:mcpserver`** library (see `../mcpserver`).
 `McpController` handles the JSON-RPC 2.0 protocol; `ClusterMcpTools` implements `McpToolProvider`
-with a `List<ToolDefinition>` defining the four cluster tools.
-`ClusterMcpTools` overrides `mcpServerName()` → `"private-cluster"` so the MCP `initialize`
-handshake advertises a meaningful identity to Claude Code and other MCP clients.
+with a `List<ToolDefinition>` of internal cluster tools, plus any tools auto-discovered from
+external MCP servers (`com.lantz.mcpclient.ExternalMcpRegistry`).
+`ClusterMcpTools` advertises `mcpServerName()` → `"private-cluster"` (from `mcp.server.name`) so
+the MCP `initialize` handshake presents a meaningful identity to Claude Code and other MCP clients.
 
-Tool definitions live in `ClusterMcpTools` constructor, each created via `ToolDefinition.of()`:
+Internal tool definitions live in the `ClusterMcpTools` constructor, each created via
+`ToolDefinition.of()` (each implemented by a dedicated class in `com.lantz.airouter.tools`):
 
 | Tool | Input | Pipeline |
 |------|-------|----------|
 | `generate_image` | `prompt` | SCS enhancement → Ollama `/api/generate` → saves PNG → returns URL + inline base64 |
 | `deep_code_review` | `code` | Coder suggestions → Critic 1 + 2 in parallel |
-| `generate_with_plan` | `description` | Planner → Coder → Critic 1 + 2 in parallel |
+| `review_file` | `path` | Reads one file → full Coder + dual-Critic pipeline |
 | `review_directory` | `path` | Walks directory, chunks by package, full pipeline per chunk |
+| `generate_with_plan` | `description` | Planner → Coder → Critic 1 + 2 in parallel |
+| `web_search` | `query` | SearXNG search → top-5 results as Markdown |
+
+When any Agent Skills are bundled, an `activate_skill` tool (input `skill_name`) is also
+registered — it returns the named skill's full instructions. `get_weather_forecast` is loaded
+externally from the bundled `mcpsample` server, not defined here.
+
+**`web_search` vs weather:** `WebSearchTool.isWebSearchRequest` intentionally does **not**
+match weather/forecast prompts. Because `web_search` precedes the external
+`get_weather_forecast` in the tool list, matching "weather"/"forecast" there would shadow the
+dedicated weather tool, so those prompts fall through to `get_weather_forecast`.
 
 ### Image prompt enhancement
 
-Before sending to the image model, `ClusterTools.generateImage()` calls qwen2.5:7b with a
-Subject-Context-Style (SCS) system prompt to enrich the bare user description into a detailed
-single-paragraph prompt covering subject, context, and style. Adds 1–3 s; negligible against
-Flux's 60–90 s generation time.
+Before sending to the image model, `GenerateImageTool.generateImage()` calls qwen2.5:7b
+(fastModel) with a Subject-Context-Style (SCS) system prompt to enrich the bare user description
+into a detailed single-paragraph prompt covering subject, context, and style. Adds 1–3 s;
+negligible against Flux's 60–90 s generation time.
 
 Controlled by `application.properties`:
 ```properties
@@ -169,18 +207,20 @@ Override at runtime without rebuilding:
 
 The log shows before/after on every generation:
 ```
-INFO  ClusterTools.generateImage: enhancing prompt — original='a sunset over the ocean'
-INFO  ClusterTools.generateImage: enhanced prompt  — result='A blazing sun descends toward...'
-INFO  ClusterTools.generateImage: sending to model='x/flux2-klein:4b' (enhanced)
+INFO  GenerateImageTool.generateImage: enhancing prompt — original='a sunset over the ocean'
+INFO  GenerateImageTool.generateImage: enhanced prompt — result='A blazing sun descends toward...'
+INFO  GenerateImageTool.generateImage: sending to model='x/flux2-klein:4b' (enhanced)
 ```
 
 ### Image serving
 
-Generated images are saved to `/tmp/ai-router-images/` on the router machine and served at:
+Generated images are saved to the image directory (default `/tmp/ai-router-images/`, configurable
+via `image.dir`) on the router machine and served at:
 ```
 GET http://10.0.1.251:8080/images/{uuid}.png
 ```
-`ClusterTools.generateImage()` returns the HTTP URL in its result string.
+`GenerateImageTool` returns the HTTP URL in its result string. `ImageController` serves the files
+and evicts those older than `image.eviction-minutes` (default 60) on a 10-minute background scan.
 
 ### Claude Code MCP configuration
 
@@ -210,9 +250,39 @@ Claude Code's MCP tool calls require a two-layer protocol:
 
 This only works when Claude Code is connected to the **real Anthropic API**. When connected
 to the router (qwen2.5:7b), step 2 fails because qwen2.5:7b cannot return Anthropic-format
-`tool_use` blocks. `AnthropicController` compensates by detecting tool requests via keyword
-matching (`ClusterMcpTools.is*Request()`) and emitting synthetic `tool_use` SSE blocks so
-Claude Code still calls `/mcp` correctly.
+`tool_use` blocks. The Anthropic protocol layer compensates by detecting tool requests via the
+keyword-matching predicates each tool registers (e.g. `GenerateImageTool::isImageRequest`,
+`WebSearchTool::isWebSearchRequest`) through `ClusterMcpTools.findMcpTool()`, then emitting
+synthetic `tool_use` SSE blocks so Claude Code still calls `/mcp` correctly.
+
+## Agent Skills
+
+Agent Skills (Anthropic's Agent-Skills format) are bundled under
+`src/main/resources/skills/<name>/SKILL.md` — YAML front matter (`name`/`description`) plus an
+instruction body. Sibling files load as bundled resources (a `scripts/` subdirectory is
+excluded); `src/main/resources/skills/README.md` documents the format and is itself ignored
+(no `SKILL.md`).
+
+`SkillRegistry` (`com.lantz.airouter.skills`, a `@Component`) loads the skills at startup via
+`ClassPathSkillLoader` and wires them into two places:
+
+- `ClusterConfig.getSystemMessage()` appends `catalogForSystemPrompt()` — a catalogue of
+  available skills (name + description) injected into the FastAgent / Ollama-stream system prompt.
+- `ClusterMcpTools` registers an `activate_skill` tool (only when at least one skill is present)
+  that returns a named skill's full instructions on demand.
+
+When no skills are present the feature is fully dormant: empty catalogue text, no
+`activate_skill` tool.
+
+The `com.lantz.airouter.skills.override` package (`Skill`, `SkillResource`, `Skills`,
+`ClassPathSkillLoader`) is a lightweight stand-in for `dev.langchain4j.skills.*` (LangChain4j is
+pinned at `1.0.0` here). On a LangChain4j 1.11.x upgrade, swap those imports for the official
+module and delete the `override` package; `SkillRegistry` itself is Ai-router glue and stays.
+
+**Caveat (activation is incomplete):** the `@AiService` agents have **no tool-calling wired**, so
+the `activate_skill` tool only works for tool-capable MCP clients (e.g. Claude Code over `/mcp`),
+**not** the local chat path. The router-side match-and-inject activation approach is still pending
+— see `documentation/Skills_Activation_Design.md`.
 
 ## RAG pipeline
 
@@ -220,11 +290,14 @@ Planner, Coder, and RagAgent have `EmbeddingStoreContentRetriever` wired. On eve
 LangChain4j queries Qdrant with the user prompt (embedded via AllMiniLmL6V2EmbeddingModel)
 and prepends matching document chunks as context.
 
+Tuned via `retriever.*` properties in `application.properties` (current values shown; the
+`@Value` defaults in `ClusterConfig` are higher — 0.72/0.75/0.65):
+
 | Agent | Retriever | minScore | maxResults |
 |-------|-----------|----------|------------|
-| PlannerAgent | plannerRetriever | 0.72 | 5 |
-| CoderAgent   | coderRetriever   | 0.75 | 5 |
-| RagAgent     | ragRetriever     | 0.65 | 8 |
+| PlannerAgent | plannerRetriever | 0.40 | 5 |
+| CoderAgent   | coderRetriever   | 0.40 | 5 |
+| RagAgent     | ragRetriever     | 0.30 | 8 |
 
 Qdrant runs on the NAS at `10.0.0.254:6334` (gRPC port — **not** 6333 which is REST).
 Requires API key set in `application.properties` (`qdrant.api-key`).
@@ -241,7 +314,10 @@ Each agent holds per-session history in `SessionMemoryStore` (30-minute idle evi
 | React app    | `X-Session-Id` request header              |
 | Continue.dev | `null` — client sends full history inline  |
 
-Memory limits: Planner and Coder `TokenWindowChatMemory(6144)`; others `TokenWindowChatMemory(4096)`.
+Memory limits (`application.properties`): Planner/Coder/Critics/RAG use `TokenWindowChatMemory`
+(default 16 384 tokens, `memory.token-limit.*`); FastAgent and StrongAgent use
+`MessageWindowChatMemory` (40 messages = 20 exchanges, `memory.message-limit.fast`). Idle
+eviction is `memory.session-timeout-minutes` (30).
 
 ## Warmup
 
@@ -290,47 +366,71 @@ tail -f /tmp/ai-router-access.$(date +%Y-%m-%d).log
 src/main/java/
 ├── com/lantz/airouter/
 │   ├── AiRouterApplication.java
-│   ├── agents/
-│   │   ├── PlannerAgent.java       @AiService — llama3:70b, plannerRetriever
-│   │   ├── CoderAgent.java         @AiService — qwen2.5-coder:7b, coderRetriever
-│   │   ├── Critic1Agent.java       @AiService — mistral:7b
-│   │   ├── Critic2Agent.java       @AiService — deepseek-coder:6.7b
-│   │   ├── RagAgent.java           @AiService — qwen2.5:7b, ragRetriever
-│   │   └── FastAgent.java          @AiService — qwen2.5:7b, general chat
+│   ├── agents/                        @AiService interfaces (EXPLICIT wiring)
+│   │   ├── PlannerAgent.java       plannerModel (llama3.2), plannerRetriever
+│   │   ├── CoderAgent.java         coderModel (qwen2.5-coder:7b), coderRetriever
+│   │   ├── Critic1Agent.java       critic1Model (qwen2.5:7b) — correctness/bugs
+│   │   ├── Critic2Agent.java       critic2Model (qwen2.5:7b) — design/security
+│   │   ├── RagAgent.java           fastModel (qwen2.5:7b), ragRetriever
+│   │   ├── FastAgent.java          fastModel (qwen2.5:7b), general chat
+│   │   └── StrongAgent.java        high-capability route (temp. wired to fastModel)
+│   ├── classifier/
+│   │   └── PromptClassifier.java     heuristic complexity/category classifier (auto routing)
 │   ├── config/
-│   │   └── ClusterConfig.java      OllamaChatModel beans, QdrantClient,
-│   │                               plannerRetriever/coderRetriever/ragRetriever
+│   │   ├── ClusterConfig.java        OllamaChatModel beans, QdrantClient, retrievers;
+│   │   │                             implements LocalConfig
+│   │   └── RequestLoggingFilter.java inbound request logging filter
 │   ├── controller/
+│   │   ├── AdminController.java            POST /api/admin/refresh (registry refresh)
 │   │   ├── DashboardStatusController.java  GET /api/status health proxy
-│   │   └── ImageController.java            GET /images/{filename}
-│   ├── mcp/
-│   │   ├── ExternalMcpRegistry.java  scans classpath:/mcp/*.jar, launches subprocesses
-│   │   └── McpClientSupport.java     connects to one MCP server, executes tool calls
+│   │   └── ImageController.java            GET /images/{filename}; image.dir + eviction
 │   ├── memory/
 │   │   ├── ChatMemoryConfig.java     ChatMemoryProvider beans per agent
-│   │   └── SessionMemoryStore.java   ConcurrentHashMap with 30-min idle eviction
+│   │   └── SessionMemoryStore.java   ConcurrentHashMap with idle eviction
+│   ├── provider/
+│   │   └── ProxyService.java         forwards requests to non-Ollama (cloud) backends
+│   ├── registry/                     dynamic backend topology (backends[*] props)
+│   │   ├── BackendProperties.java    @ConfigurationProperties binding POJO (Lombok)
+│   │   ├── BackendConfig.java        immutable backend snapshot
+│   │   ├── BackendType.java          OLLAMA | OPENAI | ANTHROPIC | GEMINI
+│   │   ├── BackendsConfiguration.java binds the backends[*] list
+│   │   └── BackendRegistry.java      live model index + health + periodic refresh
 │   ├── service/
-│   │   └── ClusterService.java       implements DispatchService; routes to agents
+│   │   └── ClusterService.java       implements DispatchService; routes to agents/backends
+│   ├── skills/                       Agent Skills (see "Agent Skills")
+│   │   ├── SkillRegistry.java        @Component — loads skills, catalogue + activate_skill
+│   │   └── override/                 lightweight stand-in for dev.langchain4j.skills.*
+│   │       ├── Skill.java / SkillResource.java / Skills.java
+│   │       └── ClassPathSkillLoader.java
+│   ├── tools/                        MCP tool implementations (one class per tool)
+│   │   ├── GenerateImageTool.java / DeepCodeReviewTool.java
+│   │   ├── ReviewFileTool.java / ReviewDirectoryTool.java
+│   │   ├── GenerateWithPlanTool.java / WebSearchTool.java
 │   ├── utils/
 │   │   ├── ClusterMcpTools.java      implements McpToolProvider; internal + external tools
-│   │   └── ClusterTools.java         tool implementations: generateImage, deepCodeReview,
-│   │                                 generateWithPlan, reviewDirectory
+│   │   └── ToolUtils.java            streaming/collection helpers
 │   └── warmup/
 │       └── ModelWarmupService.java   pre-loads all models at startup, sets keep_alive=-1
 │
-└── (com/lantz/protocol/  →  extracted to the com.lantz:frontend-protocols library)
+└── (com/lantz/protocol/  →  in the com.lantz:frontend-protocols library)
 
 The generic wire-format protocol layer (Anthropic/OpenAI/Ollama/Gemini controllers + services,
-FormatAdapter, ProtocolUtils, SessionIdExtractor, DispatchService/LocalConfig interfaces) now
-lives in **`com.lantz:frontend-protocols:1.0.0`** (`../frontend-protocols`, package
-`com.lantz.protocol`). It is pulled in as a dependency and component-scanned via
-`scanBasePackages = {"com.lantz.airouter", "com.lantz.protocol"}`. `ClusterService` implements its
-`DispatchService` seam; `ClusterConfig` implements `LocalConfig`.
+FormatAdapter, ProtocolUtils, SessionIdExtractor, DispatchService/LocalConfig interfaces) lives in
+**`com.lantz:frontend-protocols:1.0.0`** (`../frontend-protocols`, package `com.lantz.protocol`).
+It is pulled in as a dependency and component-scanned via
+`scanBasePackages = {"com.lantz.airouter", "com.lantz.protocol"}`. The external MCP client
+(`ExternalMcpRegistry`, `McpClientSupport`) now lives in the `com.lantz.mcpclient` package (pulled
+in via the MCP libraries), not in this project. `ClusterService` implements the `DispatchService`
+seam; `ClusterConfig` implements `LocalConfig`.
 
 src/main/resources/
-├── application.properties            All cluster config
+├── application.properties            cluster config + backends[*] topology
+├── mcp.properties                    MCP server identity/transport + external HTTP MCP servers
 ├── mcp/
-│   └── mcpsample-1.0.0.jar          bundled weather MCP subprocess
+│   └── mcpsample-1.0.0.jar          bundled weather MCP subprocess (get_weather_forecast)
+├── skills/
+│   ├── README.md                     Agent-Skills format docs (ignored by the loader)
+│   └── <name>/SKILL.md               drop-in Agent Skills (none bundled by default)
 └── static/index.html                 Cluster dashboard
 ```
 
@@ -350,14 +450,17 @@ five `OllamaChatModel` beans. Without EXPLICIT, LangChain4j throws an ambiguity 
 
 | Interface    | chatModel     | chatMemoryProvider    | contentRetriever  | Notes |
 |--------------|---------------|-----------------------|-------------------|-------|
-| PlannerAgent | plannerModel  | plannerMemoryProvider | plannerRetriever  | minScore=0.72, maxResults=5 |
-| CoderAgent   | coderModel    | coderMemoryProvider   | coderRetriever    | minScore=0.75, maxResults=5 |
-| Critic1Agent | critic1Model  | critic1MemoryProvider | —                 | mistral:7b |
-| Critic2Agent | critic2Model  | critic2MemoryProvider | —                 | deepseek-coder:6.7b |
-| RagAgent     | fastModel     | ragMemoryProvider     | ragRetriever      | minScore=0.65, maxResults=8 |
+| PlannerAgent | plannerModel  | plannerMemoryProvider | plannerRetriever  | minScore=0.40, maxResults=5 |
+| CoderAgent   | coderModel    | coderMemoryProvider   | coderRetriever    | minScore=0.40, maxResults=5 |
+| Critic1Agent | critic1Model  | critic1MemoryProvider | —                 | qwen2.5:7b — correctness/bugs |
+| Critic2Agent | critic2Model  | critic2MemoryProvider | —                 | qwen2.5:7b — design/security |
+| RagAgent     | fastModel     | ragMemoryProvider     | ragRetriever      | minScore=0.30, maxResults=8 |
 | FastAgent    | fastModel     | fastMemoryProvider    | —                 | qwen2.5:7b |
+| StrongAgent  | strongModel   | strongMemoryProvider  | generalRetriever  | qwen3:30b-a3b on Mac Studio (10.0.1.247)   |
 
-No `@Tool` annotations or `tools = {…}` wiring — tool invocations go through the MCP path.
+No `@Tool` annotations or `tools = {…}` wiring on the agents — tool invocations go through the MCP
+path. (This is why the `activate_skill` tool does not work on the local chat path — see "Agent
+Skills".)
 
 ## Client connection settings
 
@@ -401,16 +504,40 @@ const client = new OpenAI({
 
 ## Key dependency notes
 
-- **LangChain4j BOM `1.0.0-beta1`** — use this exact version string.
+- **LangChain4j BOM `1.0.0`** — imported in `build.gradle` (`dev.langchain4j:langchain4j-bom`).
+  The `skills.override` stand-in exists because the official `dev.langchain4j.skills.*` module is
+  only available on 1.11.x.
 - **`com.lantz:mcpserver:1.6.0`** — the MCP server library (see `../mcpserver`). Published to
   `~/.m2`. Rebuild and republish with `cd ../mcpserver && ./gradlew publishToMavenLocal` if
-  `McpController`, `McpToolProvider`, or `ToolDefinition` change.
+  `McpController`, `McpToolProvider`, or `ToolDefinition` change. The external MCP *client*
+  (`com.lantz.mcpclient.*`) and `langchain4j-mcp` are pulled in alongside it.
 - **`com.lantz:frontend-protocols:1.0.0`** — the wire-format protocol layer (see
   `../frontend-protocols`), extracted from this project. Republish it before rebuilding here if
   the protocol controllers/services or the `DispatchService`/`LocalConfig` seams change.
+- **Lombok `1.18.34`** (`compileOnly` + `annotationProcessor`, plus the test-scope equivalents)
+  generates the simple accessors on `BackendProperties` (`@Getter`/`@Setter`). The root
+  `lombok.config` sets `lombok.addLombokGeneratedAnnotation = true`, so every generated member
+  carries `@lombok.Generated` and JaCoCo excludes it from coverage.
 - **`langchain4j-embeddings-all-minilm-l6-v2`** — bundles an ONNX model (~80 MB). Expected.
-- **`OllamaImageModel`** does not exist in 1.0.0-beta1. Image generation calls Ollama's
+- **`OllamaImageModel`** does not exist in this LangChain4j version. Image generation calls Ollama's
   `/api/generate` directly via `java.net.http.HttpClient` with `HTTP_1_1` forced (Ollama's
   HTTP/2 implementation silently drops large image responses).
 - **Qdrant gRPC port is 6334**, not 6333 (REST). Connecting to 6333 returns HTTP/1.1 text
   and gRPC throws "First received frame was not SETTINGS" (hex `485454502f` = `HTTP/`).
+
+## Build quality gates
+
+`./gradlew check` (and therefore `build`) runs three gates:
+
+- **Spotless** (`com.diffplug.spotless`, google-java-format) — `compileJava` depends on
+  `spotlessApply`, so sources are auto-formatted on every build.
+- **PMD** (`7.3.0`, `pmd-ruleset.xml`) — runs on main sources (`pmdMain`, after `test`);
+  `pmdTest` is disabled.
+- **JaCoCo coverage verification** (`jacocoTestCoverageVerification`, wired into `check`) —
+  enforces **LINE ≥ 0.95 AND BRANCH ≥ 0.95**. The class scope excludes
+  `**/AiRouterApplication.class` and `**/agents/**`. The suite currently clears the gate
+  (~0.99 line / 0.95 branch over 556 tests).
+
+`./gradlew bootJar` builds the deployable artifact without running these gates. The OWASP
+`dependencyCheckAnalyze` task is configured (fails on CVSS ≥ 7) but opt-in — not wired into
+`check`/`build`. `withJavadocJar()` + the `expandJavadoc` task render Javadoc into `javadoc/`.

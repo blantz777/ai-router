@@ -24,15 +24,20 @@ gRPC Netty shaded) need JVM flags that can't live in the JAR manifest. See **CLA
 - **MCP** server/client come from `com.lantz:mcpserver` / `com.lantz:mcpclient`.
 - Agents (Planner, Coder, Critics, RAG, Fast, Strong) are LangChain4j `@AiService`s wired to
   Ollama nodes; RAG retrieval is backed by Qdrant.
+- **Agent Skills** dropped under `src/main/resources/skills/<name>/SKILL.md` are loaded at
+  startup, advertised in the chat system prompt, and exposed via an `activate_skill` MCP tool
+  (dormant when no skills are present). See **CLAUDE.md** for the activation caveat.
 
 ## Build quality gates
 
 `./gradlew build` runs Spotless (google-java-format), PMD, the test suite, and a JaCoCo
-verification requiring **LINE ≥ 0.95 AND BRANCH ≥ 0.95**.
+verification requiring **LINE ≥ 0.95 AND BRANCH ≥ 0.95** (`AiRouterApplication` and the
+`agents/` package are excluded from the JaCoCo class scope). The OWASP dependency-check
+plugin is configured but opt-in only (`./gradlew dependencyCheckAnalyze`), not wired into
+`build`.
 
-> **Note:** application-level coverage is currently well below that bar (≈0.59 line / 0.43 branch),
-> so `build` fails on the coverage gate today. Use `./gradlew bootJar` to produce the deployable
-> artifact, and `./gradlew test` to run the suite (151 tests).
+The suite (556 tests) currently clears the gate (~0.99 line / 0.95 branch). `./gradlew bootJar`
+produces the deployable artifact without running the gate.
 
 The authoritative, detailed documentation for this project is **[CLAUDE.md](CLAUDE.md)**; design
 notes live under [`documentation/`](documentation/).

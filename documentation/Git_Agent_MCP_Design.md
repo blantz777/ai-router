@@ -119,13 +119,19 @@ The router already supports two MCP import modes via `mcpclient`:
 subprocess, because it maintains the local bare clone cache and working trees between calls.
 
 ```properties
-# Ai-Router application.properties
-mcp.external.git-agent.url=http://10.0.1.XXX:8082/mcp
+# Ai-Router application.properties — HTTP MCP server via the mcpclient mcp.http.servers[*] block.
+# (The base URL is the host; the client appends /mcp itself.)
+mcp.http.servers[0].name=git-agent
+mcp.http.servers[0].url=http://10.0.1.XXX:8082
+mcp.http.servers[0].timeout-seconds=600
+# mcp.http.servers[0].headers[0]=X-API-Key: <secret>   # if the service requires auth
 ```
 
-The router's `ExternalMcpRegistry` discovers the tools at startup via a `listTools()` call,
-registers them in `ClusterMcpTools`, and advertises them to Claude Code in every
-`/v1/messages` response. No router code changes are required beyond the properties entry.
+The router's `ExternalMcpRegistry` (in the `com.lantz:mcpclient` library) connects each enabled
+`mcp.http.servers[*]` entry at startup, discovers the tools via `listTools()`, and surfaces them
+to `ClusterMcpTools` through the `LocalConfig` seam (`ClusterConfig.allToolDefinitions()`); they
+are then advertised to Claude Code in every `/v1/messages` response. No router code changes are
+required beyond the properties entry.
 
 ### 3.2 Tool name prefix
 
@@ -531,8 +537,10 @@ git-agent.repos.ingest-watcher=git@gitserver:brian/ingest-watcher.git
 ### 6.2 Ai-Router `application.properties` additions
 
 ```properties
-# git-agent MCP server — HTTP endpoint mode
-mcp.external.git-agent.url=http://10.0.1.XXX:8082/mcp
+# git-agent MCP server — HTTP endpoint mode (mcpclient mcp.http.servers[*] block)
+mcp.http.servers[0].name=git-agent
+mcp.http.servers[0].url=http://10.0.1.XXX:8082
+mcp.http.servers[0].timeout-seconds=600
 ```
 
 ---
@@ -582,7 +590,7 @@ git-agent/
 | 5 | `deep_code_review` — read-only, file/dir/repo scope | ✅ Done |
 | 6 | `generate_with_plan` — planner → coder → critics → proposal branch | ✅ Done |
 | 7 | Remove `deep_code_review`, `generate_with_plan`, `review_file` from router `ClusterMcpTools` | Pending — after Phase 8 verified on Mac Studio |
-| 8 | Deploy to Mac Studio; wire Ai-Router `mcp.external.git-agent.url`; smoke-test all six tools | Pending Mac Studio deployment |
+| 8 | Deploy to Mac Studio; wire Ai-Router `mcp.http.servers[*]` (name=git-agent); smoke-test all six tools | Pending Mac Studio deployment |
 | 9 | Build step in fix/test loops (compile + test, Coder retry on failure) | Future — after Phase 8 stable |
 | 10 | Sandboxed test execution via Mac Pro | Future — after Phase 9 stable |
 

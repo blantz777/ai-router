@@ -497,6 +497,11 @@ This section assumes you have Grafana running and can log in, but have not used 
 
 ## 2.3 Setup Steps
 
+> **Status: Ai-Router side DONE.** `io.micrometer:micrometer-registry-prometheus` is already in
+> `build.gradle` and the `management.*` properties (Steps 1–2 below) are already set in
+> `application.properties` — `/actuator/prometheus` is exposed. The Prometheus + Grafana setup on
+> Intel Mini #1 (and optional Node Exporter) is host-side work not tracked in this repo.
+
 ### Ai-Router (10.0.1.251) — Spring Boot Changes
 
 #### Step 1: Add Micrometer Prometheus dependency
@@ -689,6 +694,17 @@ docker compose pull && docker compose up -d   # upgrade
 ---
 
 # Section 3: SearXNG Self-Hosted Search Engine
+
+> **Status: Ai-Router integration IMPLEMENTED.** `searxng.url` is set in `application.properties`,
+> `WebSearchTool` exists in `com.lantz.airouter.tools`, and `web_search` is registered in
+> `ClusterMcpTools`. Two deltas from the plan below: (1) the `isWebSearchRequest(...)` keyword
+> predicate lives on **`WebSearchTool`** (a static method referenced from `ClusterMcpTools`), not on
+> `ClusterMcpTools`; (2) it **deliberately does NOT match weather/forecast prompts** — those route
+> to the dedicated `get_weather_forecast` MCP tool, which `web_search` would otherwise shadow.
+> The "graceful search-unavailable" TODO item is also already done (`WebSearchTool.search()` returns
+> a fallback message instead of throwing). The `tools/call` registration uses
+> `ToolDefinition.of(name, description, List<ToolParameter>, predicate, executor)` — the
+> `Map.of("query","string")` / trailing-boolean form in §3.3 is illustrative, not the current API.
 
 ## 3.1 Overview
 

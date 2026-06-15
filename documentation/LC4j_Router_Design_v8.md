@@ -70,37 +70,47 @@ without modification:
   and most third-party tools)
 - **Anthropic format** — `POST /v1/messages` (used by Claude Code)
 - **Ollama format** — `POST /ollama/api/chat` (used by OpenWebUI)
-- **MCP tools** — `GET/POST /mcp/tools` (used by Claude Code tool calls)
+- **MCP tools** — `POST /mcp` (JSON-RPC 2.0; used by Claude Code tool calls)
 
 When a request arrives, the router inspects the prompt and request metadata, selects the most
 appropriate agent, and forwards the work to the correct cluster node. The response is then
 translated back to the format the client expects.
 
-## 2.1 The five agents
+## 2.1 The agents
+
+> **Note (current cluster):** The original five-agent split below has since changed. The critics
+> now both run **qwen2.5:7b on the M4 Mini** (the Intel Minis were retired), the Coder runs
+> **qwen2.5-coder:7b**, and a **StrongAgent** was added for complex general prompts. See
+> `MODEL_ROUTING.md` and the `backends[*]` block in `application.properties` for the authoritative,
+> live model/node assignments. The table below reflects the current state.
 
 | Agent    | Model                           | Node           | Endpoint                               | Used for |
 |----------|---------------------------------|----------------|----------------------------------------|----------|
 | Planner  | llama3:70b                      | Mac Pro        | 10.0.1.250:11434                       | Reasoning, task decomposition, complex queries |
-| Coder    | qwen2.5-coder:32b               | 2018 Mac Mini  | 10.0.1.248:11434                       | Code generation, refactoring, code review |
-| Critic 1 | mistral:7b                      | Intel Mini #1  | 10.0.1.252:11434                       | Correctness, bugs, edge cases |
-| Critic 2 | deepseek-coder:6.7b             | Intel Mini #2  | 10.0.1.253:11434                       | Code quality, design patterns, security |
+| Coder    | qwen2.5-coder:7b                | 2018 Mac Mini  | 10.0.1.248:11434                       | Code generation, refactoring, code review |
+| Critic 1 | qwen2.5:7b                      | M4 Mini        | 10.0.1.251:11434                       | Correctness, bugs, edge cases |
+| Critic 2 | qwen2.5:7b                      | M4 Mini        | 10.0.1.251:11434                       | Code quality, design patterns, security |
+| Strong   | qwen2.5:7b *(temp; → qwen3:32b)*| M4 Mini        | 10.0.1.251:11434                       | Complex analysis, deep reasoning, comparisons |
 | RAG/Fast | qwen2.5:7b + Qdrant             | M4 Mini (Ollama) | 10.0.1.251:11434 + 10.0.0.254:6334  | Document Q&A and simple/fast queries |
 
 ## 2.2 Routing logic
 
-The router uses a lightweight classification step before each request to select the agent. The
-classification is itself a fast LLM call to the Fast agent (`llama3.2:8b` on Exo), asking it
-to categorise the incoming prompt. The categories map directly to agents:
+The router uses a lightweight classification step (only for the `auto` model hint and the
+FastAgent fallback path) to select the agent. Classification is **not** an LLM call — it is the
+zero-latency heuristic `PromptClassifier` (keyword/length matching). The categories map directly
+to agents:
 
 - `code` / programming / debug / refactor → Coder agent
 - `plan` / design / architecture / multi-step → Planner agent
 - `review` / critique / check / verify → Critic 1 + Critic 2 (parallel)
 - `rag` / document / search / "what does" / "according to" → RAG agent
+- `strong` / complex analysis / comparison / long prompts → Strong agent
 - everything else → Fast agent (default)
 
-The classification adds roughly 200–400 ms latency on the first hop. For low-latency paths where
-the client specifies a model explicitly (e.g. `ANTHROPIC_MODEL=llama3:70b`), the router bypasses
-classification and routes directly by model name.
+The classifier adds negligible latency (no model round-trip). For paths where the client
+specifies a model explicitly (e.g. `ANTHROPIC_MODEL=llama3:70b`) or a short alias
+(`coder`, `planner`, …), the router bypasses classification and routes directly. See
+`MODEL_ROUTING.md` for the full dispatch pipeline and classifier rules.
 
 ## 2.3 Multi-agent pipeline (Planner + Coder + Critic)
 
@@ -131,38 +141,51 @@ top-level packages:
 |---|---|
 | `config/ClusterConfig.java` | `OllamaChatModel` beans per cluster node; QdrantClient; RAG content retrievers |
 | `agents/PlannerAgent.java` | `@AiService` — llama3:70b on Mac Pro; plannerRetriever |
-| `agents/CoderAgent.java` | `@AiService` — qwen2.5-coder:32b on 2018 Mini; coderRetriever |
-| `agents/Critic1Agent.java` | `@AiService` — mistral:7b on Mini #1 (10.0.1.252) |
-| `agents/Critic2Agent.java` | `@AiService` — deepseek-coder:6.7b on Mini #2 (10.0.1.253). Critics called in parallel via `CompletableFuture`. |
+| `agents/CoderAgent.java` | `@AiService` — qwen2.5-coder:7b on 2018 Mini; coderRetriever |
+| `agents/Critic1Agent.java` | `@AiService` — qwen2.5:7b on M4 Mini (10.0.1.251) |
+| `agents/Critic2Agent.java` | `@AiService` — qwen2.5:7b on M4 Mini (10.0.1.251). Critics called in parallel via `CompletableFuture`. |
 | `agents/RagAgent.java` | `@AiService` with `ContentRetriever` — retrieves from Qdrant, generates with qwen2.5:7b |
 | `agents/FastAgent.java` | `@AiService` — qwen2.5:7b on M4 Mini native Ollama (:11434). General chat and default path. |
+| `agents/StrongAgent.java` | `@AiService` — qwen2.5:7b (temp; → qwen3:32b) on M4 Mini. Complex analysis / reasoning path. |
+| `classifier/PromptClassifier.java` | Heuristic keyword/length prompt classifier (no LLM call) |
 | `memory/ChatMemoryConfig.java` | `ChatMemoryProvider` beans per agent — see Section 6 |
 | `memory/SessionMemoryStore.java` | `ConcurrentHashMap`-backed `ChatMemoryStore` with 30-min idle eviction |
-| `service/ClusterService.java` | Implements `DispatchService`; routes prompts to agents by model name or keyword |
-| `tools/ClusterMcpTools.java` | Implements `McpToolProvider`; combines internal + external tools; used by `McpController` |
-| `tools/ClusterTools.java` | Tool implementations: `generateImage`, `deepCodeReview`, `generateWithPlan`, `reviewDirectory` |
-| `mcp/ExternalMcpRegistry.java` | Scans `classpath:/mcp/*.jar`, launches subprocesses, aggregates external tool definitions |
-| `mcp/McpClientSupport.java` | Connects to one MCP server (stdio or HTTP), discovers tools, executes calls |
+| `service/ClusterService.java` | Implements `DispatchService`; routes prompts to agents by model name or classifier category |
+| `config/ClusterConfig.java` | Implements `LocalConfig`; also surfaces external MCP tools via the autowired `ExternalMcpRegistry` |
+| `utils/ClusterMcpTools.java` | Implements `McpToolProvider`; combines internal + external tools; used by `McpController` |
+| `tools/*.java` | Internal tool implementations — `GenerateImageTool`, `DeepCodeReviewTool`, `ReviewFileTool`, `ReviewDirectoryTool`, `GenerateWithPlanTool`, `WebSearchTool` (each one a `@Component`) |
 | `controller/DashboardStatusController.java` | `GET /api/status` — probes all cluster endpoints in parallel |
 | `controller/ImageController.java` | `GET /images/{filename}` — serves generated images |
 | `warmup/ModelWarmupService.java` | Fires on startup; pre-loads all models; sets `keep_alive=-1` |
 
-**`com.lantz.protocol`** — generic protocol layer (target: move to `com.lantz:mcpserver`):
+**`com.lantz.protocol`** — generic protocol layer, now extracted into the
+**`com.lantz:frontend-protocols:1.0.0`** library (`../frontend-protocols`; package name unchanged).
+Ai-router pulls it in as a dependency and component-scans it
+(`scanBasePackages = {"com.lantz.airouter", "com.lantz.protocol"}`); `ClusterService` implements the
+`DispatchService` seam and `ClusterConfig` implements `LocalConfig`. The classes below live in that
+library, **not** in Ai-router:
 
 | Package / File | Responsibility |
 |---|---|
-| `interfaces/DispatchService.java` | Interface: route prompt → response |
-| `interfaces/LocalConfig.java` | Interface: deployment-specific config (server name, timeout) |
-| `utils/FormatAdapter.java` | Anthropic ↔ OpenAI ↔ Ollama wire-format translation |
+| `interfaces/DispatchService.java` | Interface: route prompt → response (impl: `ClusterService`) |
+| `interfaces/LocalConfig.java` | Interface: deployment-specific config — model catalogue, prompt messages (impl: `ClusterConfig`) |
+| `utils/FormatAdapter.java` | Anthropic ↔ OpenAI ↔ Ollama ↔ Gemini wire-format translation |
 | `utils/ProtocolUtils.java` | Ollama streaming + MCP tool argument/result helpers |
 | `utils/SessionIdExtractor.java` | Per-client session ID strategy — see Section 6.2 |
-| `anthropic/AnthropicController.java` | `POST /v1/messages` |
+| `SharedController.java` | `GET /v1/models` (format chosen by request header) |
+| `anthropic/AnthropicController.java` | `POST /v1/messages`, `POST /v1/messages/count_tokens` |
 | `anthropic/AnthropicService.java` | Anthropic SSE logic, `tool_use` detection and deduplication |
 | `anthropic/AnthropicUtils.java` | Prompt sanitisation, slash-command parsing |
 | `ollama/OllamaController.java` | `POST /ollama/api/chat`, `POST /api/chat`, `GET /ollama/api/tags`, etc. |
 | `ollama/OllamaService.java` | Ollama NDJSON streaming logic, MCP tool keyword detection |
-| `openai/OpenAiController.java` | `POST /v1/chat/completions`, `GET /v1/models` |
+| `openai/OpenAiController.java` | `POST /v1/chat/completions` |
 | `openai/OpenAiService.java` | OpenAI SSE logic |
+| `gemini/GeminiController.java`, `GeminiService.java`, `GeminiAdapter.java` | Gemini CLI inbound surface — see `Gemini_Inbound_Design.md` |
+
+The **MCP client** layer (`ExternalMcpRegistry`, `McpClientSupport`) was likewise extracted, into
+the **`com.lantz:mcpclient`** library (`../mcpclient`); Ai-router reaches it through the
+`LocalConfig` seam (`ClusterConfig` autowires `ExternalMcpRegistry`). See
+`External_MCP_Integration.md`.
 
 `resources/static/index.html` — cluster dashboard served at `/`.
 
@@ -500,10 +523,10 @@ String response  = plannerAgent.plan(sessionId, prompt);
 |------------------------|--------|-----------|-------------|
 | `/v1/chat/completions` | POST   | OpenAI    | Main inference endpoint — Continue.dev, React apps, OpenAI-compatible clients |
 | `/v1/messages`         | POST   | Anthropic | Inference endpoint for Claude Code |
-| `/v1/models`           | GET    | OpenAI    | Returns list of available models / agents |
+| `/v1/messages/count_tokens` | POST | Anthropic | Approximate input-token count (`{"input_tokens": N}`) |
+| `/v1/models`           | GET    | OpenAI/Anthropic | Returns list of available models / agents (format chosen by request header) |
 | `/ollama/api/chat`     | POST   | Ollama    | Inference endpoint for OpenWebUI |
-| `/mcp/tools`           | GET    | MCP       | Lists available MCP tools |
-| `/mcp/tools/call`      | POST   | MCP       | Executes an MCP tool call from Claude Code |
+| `/mcp`                 | POST   | MCP JSON-RPC 2.0 | Single MCP endpoint — `tools/list` and `tools/call` are JSON-RPC methods (not separate paths) |
 | `/api/status`          | GET    | JSON      | Health proxy — probes all cluster services in parallel |
 | `/`                    | GET    | HTML      | Cluster dashboard |
 | `/actuator/health`     | GET    | Spring    | Spring Boot health check |
@@ -558,14 +581,15 @@ const client = new OpenAI({
 
 ## MCP server (Claude Code tools)
 
-Add to `~/.claude/settings.json`:
+Add to `~/.claude.json` (not `~/.claude/settings.json`):
 
 ```json
 {
   "mcpServers": {
     "private-cluster": {
+      "type": "http",
       "url": "http://10.0.1.251:8080/mcp",
-      "tools": ["deep_code_review", "generate_with_plan"]
+      "timeout": 600000
     }
   }
 }
