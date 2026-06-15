@@ -4,13 +4,19 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.TestTokenStream;
 import com.lantz.airouter.agents.*;
+import com.lantz.airouter.classifier.PromptClassifier;
 import com.lantz.airouter.provider.ProxyService;
+import com.lantz.airouter.registry.BackendConfig;
 import com.lantz.airouter.registry.BackendRegistry;
+import com.lantz.airouter.registry.BackendType;
 import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.protocol.utils.ProtocolUtils;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -30,11 +36,13 @@ class ClusterServiceTest {
   @Mock private Critic2Agent critic2Agent;
   @Mock private RagAgent ragAgent;
   @Mock private FastAgent fastAgent;
+  @Mock private StrongAgent strongAgent;
   @Mock private McpToolProvider mcpTools;
   @Mock private LocalConfig localConfig;
   @Mock private ProtocolUtils protocolUtils;
   @Mock private BackendRegistry backendRegistry;
   @Mock private ProxyService proxyService;
+  @Mock private PromptClassifier promptClassifier;
 
   private ClusterService service;
 
@@ -48,12 +56,44 @@ class ClusterServiceTest {
             critic2Agent,
             ragAgent,
             fastAgent,
+            strongAgent,
             mcpTools,
             localConfig,
             protocolUtils,
             new ObjectMapper(),
             backendRegistry,
-            proxyService);
+            proxyService,
+            promptClassifier,
+            false);
+  }
+
+  /** Builds a service instance with {@code cluster.routing.auto-upgrade=true}. */
+  private ClusterService autoUpgradeService() {
+    return new ClusterService(
+        plannerAgent,
+        coderAgent,
+        critic1Agent,
+        critic2Agent,
+        ragAgent,
+        fastAgent,
+        strongAgent,
+        mcpTools,
+        localConfig,
+        protocolUtils,
+        new ObjectMapper(),
+        backendRegistry,
+        proxyService,
+        promptClassifier,
+        true);
+  }
+
+  private static BackendConfig ollamaBackend(String id, String defaultModel, String role) {
+    return new BackendConfig(
+        id, "http://host:11434", BackendType.OLLAMA, role, "", id, defaultModel, "120s");
+  }
+
+  private static BackendConfig cloudBackend(String id, BackendType type) {
+    return new BackendConfig(id, "http://host", type, "fast", "key", id, "cloud-model", "120s");
   }
 
   // ── dispatch ──────────────────────────────────────────────────────────────
@@ -301,7 +341,7 @@ class ClusterServiceTest {
           () -> assertEquals("rag", aliases.get("rag")),
           () -> assertEquals("rag", aliases.get("documents")),
           () -> assertEquals("fast", aliases.get("fast")),
-          () -> assertEquals("fast", aliases.get("auto")));
+          () -> assertEquals("auto", aliases.get("auto")));
     }
 
     @Test
@@ -322,6 +362,293 @@ class ClusterServiceTest {
     @DisplayName("getMcpTools returns the provider")
     void getMcpTools() {
       assertSame(mcpTools, service.getMcpTools());
+    }
+
+    @Test
+    @DisplayName("getBackendRegistry returns the registry")
+    void getBackendRegistry() {
+      assertSame(backendRegistry, service.getBackendRegistry());
+    }
+  }
+
+  // ── dispatch: MCP tool path ───────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("dispatch MCP tool path")
+  class DispatchMcpTool {
+
+    @Test
+    @DisplayName("tool result is narrated through FastAgent")
+    void narratesToolResult() throws Exception {
+      ObjectNode args = new ObjectMapper().createObjectNode();
+      ArrayNode toolResult = new ObjectMapper().createArrayNode();
+      when(mcpTools.findMcpTool("what is the weather")).thenReturn("get_weather_forecast");
+      when(protocolUtils.buildToolArguments(any(), eq(mcpTools), eq("get_weather_forecast"), any()))
+          .thenReturn(args);
+      when(mcpTools.dispatchToolCall(eq("get_weather_forecast"), eq(args), eq("sess-tool")))
+          .thenReturn(toolResult);
+      when(protocolUtils.extractTextFromToolResult(toolResult)).thenReturn("Sunny, 25C");
+      when(fastAgent.chat(eq("sess-tool"), contains("Sunny, 25C"))).thenReturn("It is sunny.");
+
+      String result = service.dispatch("what is the weather", "auto", "sess-tool");
+      assertEquals("It is sunny.", result);
+    }
+
+    @Test
+    @DisplayName("image-generation tool result returns the View-it-at URL line")
+    void imageToolResultReturnsUrl() throws Exception {
+      ObjectNode args = new ObjectMapper().createObjectNode();
+      ArrayNode toolResult = new ObjectMapper().createArrayNode();
+      when(mcpTools.findMcpTool(anyString())).thenReturn("generate_image");
+      when(protocolUtils.buildToolArguments(any(), any(), any(), any())).thenReturn(args);
+      when(mcpTools.dispatchToolCall(any(), any(), any())).thenReturn(toolResult);
+      when(protocolUtils.extractTextFromToolResult(toolResult))
+          .thenReturn("Image generated successfully\nURL: http://host/img.png");
+
+      String result = service.dispatch("draw a cat", "auto", "sess-img");
+      assertAll(
+          () -> assertTrue(result.contains("http://host/img.png")),
+          () -> assertTrue(result.contains("View it at")),
+          () -> verifyNoInteractions(fastAgent));
+    }
+
+    @Test
+    @DisplayName("image tool result without URL line returns raw tool text")
+    void imageToolResultWithoutUrl() throws Exception {
+      ObjectNode args = new ObjectMapper().createObjectNode();
+      ArrayNode toolResult = new ObjectMapper().createArrayNode();
+      when(mcpTools.findMcpTool(anyString())).thenReturn("generate_image");
+      when(protocolUtils.buildToolArguments(any(), any(), any(), any())).thenReturn(args);
+      when(mcpTools.dispatchToolCall(any(), any(), any())).thenReturn(toolResult);
+      when(protocolUtils.extractTextFromToolResult(toolResult))
+          .thenReturn("Image generated successfully (no url here)");
+
+      String result = service.dispatch("draw a dog", "auto", "sess-img2");
+      assertEquals("Image generated successfully (no url here)", result);
+    }
+
+    @Test
+    @DisplayName("scorer session skips MCP tool detection")
+    void scorerSessionSkipsTool() {
+      when(promptClassifier.classify(anyString())).thenReturn("fast");
+      when(fastAgent.chat(anyString(), anyString())).thenReturn("scored");
+      // ":scorer" suffix → findMcpTool must NOT be consulted.
+      String result = service.dispatch("rate this 1-10", "auto", "sess-1:scorer");
+      assertAll(
+          () -> assertEquals("scored", result),
+          () -> verify(mcpTools, never()).findMcpTool(anyString()));
+    }
+
+    @Test
+    @DisplayName("tool dispatch failure falls through to normal routing")
+    void toolFailureFallsThrough() throws Exception {
+      ObjectNode args = new ObjectMapper().createObjectNode();
+      when(mcpTools.findMcpTool(anyString())).thenReturn("get_weather_forecast");
+      when(protocolUtils.buildToolArguments(any(), any(), any(), any())).thenReturn(args);
+      when(mcpTools.dispatchToolCall(any(), any(), any()))
+          .thenThrow(new RuntimeException("tool boom"));
+      when(promptClassifier.classify(anyString())).thenReturn("fast");
+      when(fastAgent.chat(anyString(), anyString())).thenReturn("recovered");
+
+      String result = service.dispatch("weather please", "auto", "sess-fail");
+      assertEquals("recovered", result);
+    }
+  }
+
+  // ── dispatch: backend registry path ───────────────────────────────────────
+
+  @Nested
+  @DisplayName("dispatch backend registry path")
+  class DispatchBackend {
+
+    @BeforeEach
+    void noTool() {
+      when(mcpTools.findMcpTool(anyString())).thenReturn(null);
+    }
+
+    @Test
+    @DisplayName("primary Ollama model routes through the backend's specialist agent")
+    void ollamaPrimaryModelUsesAgent() {
+      BackendConfig backend = ollamaBackend("coder-node", "qwen2.5-coder:7b", "code");
+      when(backendRegistry.resolve("qwen2.5-coder:7b")).thenReturn(List.of(backend));
+      when(coderAgent.code("sess-b1", "build it")).thenReturn(TestTokenStream.of("agent code out"));
+
+      String result = service.dispatch("build it", "qwen2.5-coder:7b", "sess-b1");
+      assertAll(
+          () -> assertEquals("agent code out", result),
+          () -> verify(coderAgent).code("sess-b1", "build it"),
+          () -> verifyNoInteractions(proxyService));
+    }
+
+    @Test
+    @DisplayName("secondary Ollama model forwards via ProxyService")
+    void ollamaSecondaryModelForwards() {
+      BackendConfig backend = ollamaBackend("img-node", "qwen2.5:7b", "fast");
+      when(backendRegistry.resolve("x/flux2-klein:4b")).thenReturn(List.of(backend));
+      when(proxyService.forward(eq("make art"), eq(backend), eq("x/flux2-klein:4b"), eq("sess-b2")))
+          .thenReturn("proxied");
+
+      String result = service.dispatch("make art", "x/flux2-klein:4b", "sess-b2");
+      assertEquals("proxied", result);
+    }
+
+    @Test
+    @DisplayName("cloud backend forwards via ProxyService")
+    void cloudBackendForwards() {
+      BackendConfig backend = cloudBackend("groq", BackendType.OPENAI);
+      when(backendRegistry.resolve("cloud-model")).thenReturn(List.of(backend));
+      when(proxyService.forward(eq("hi"), eq(backend), eq("cloud-model"), eq("sess-b3")))
+          .thenReturn("cloud reply");
+
+      String result = service.dispatch("hi", "cloud-model", "sess-b3");
+      assertEquals("cloud reply", result);
+    }
+
+    @Test
+    @DisplayName("failed backend is marked unhealthy and the next candidate is tried")
+    void failoverToNextBackend() {
+      BackendConfig bad = cloudBackend("bad", BackendType.OPENAI);
+      BackendConfig good = cloudBackend("good", BackendType.OPENAI);
+      when(backendRegistry.resolve("cloud-model")).thenReturn(List.of(bad, good));
+      when(proxyService.forward(any(), eq(bad), any(), any()))
+          .thenThrow(new RuntimeException("network error"));
+      when(proxyService.forward(any(), eq(good), any(), any())).thenReturn("second backend ok");
+
+      String result = service.dispatch("hi", "cloud-model", "sess-b4");
+      assertAll(
+          () -> assertEquals("second backend ok", result),
+          () -> verify(backendRegistry).markUnhealthy("bad"));
+    }
+
+    @Test
+    @DisplayName("all backends failing falls back to FastAgent")
+    void allBackendsFailFallbackFast() {
+      BackendConfig bad = cloudBackend("bad", BackendType.OPENAI);
+      when(backendRegistry.resolve("cloud-model")).thenReturn(List.of(bad));
+      when(proxyService.forward(any(), any(), any(), any()))
+          .thenThrow(new RuntimeException("down"));
+      when(localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
+      when(fastAgent.chat(eq("sess-b5"), eq("hi"))).thenReturn("fast fallback");
+
+      String result = service.dispatch("hi", "cloud-model", "sess-b5");
+      assertAll(
+          () -> assertEquals("fast fallback", result),
+          () -> verify(backendRegistry).markUnhealthy("bad"));
+    }
+
+    @Test
+    @DisplayName("image-only model error appends an explanatory note to the FastAgent reply")
+    void imageOnlyErrorAppendsNote() {
+      BackendConfig backend = ollamaBackend("img", "qwen2.5:7b", "fast");
+      when(backendRegistry.resolve("flux-image")).thenReturn(List.of(backend));
+      // modelHint != defaultModel → forwards via proxy, which raises the image-only error.
+      when(proxyService.forward(any(), eq(backend), eq("flux-image"), any()))
+          .thenThrow(new RuntimeException("model flux-image does not support chat"));
+      when(localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
+      when(fastAgent.chat(eq("sess-b6"), eq("hello"))).thenReturn("here is a chat reply");
+
+      String result = service.dispatch("hello", "flux-image", "sess-b6");
+      assertAll(
+          () -> assertTrue(result.contains("here is a chat reply")),
+          () -> assertTrue(result.contains("image-generation model")),
+          () -> verify(backendRegistry, never()).markUnhealthy(anyString()));
+    }
+
+    @Test
+    @DisplayName("backend failure with null exception message is treated as a normal failure")
+    void nullMessageExceptionNotImageOnly() {
+      BackendConfig backend = cloudBackend("nullmsg", BackendType.OPENAI);
+      when(backendRegistry.resolve("cloud-model")).thenReturn(List.of(backend));
+      // Exception with a null message → isImageOnlyError must return false (msg == null branch).
+      when(proxyService.forward(any(), any(), any(), any()))
+          .thenThrow(new RuntimeException((String) null));
+      when(localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
+      when(fastAgent.chat(eq("sess-bn"), eq("hi"))).thenReturn("fast after null err");
+
+      String result = service.dispatch("hi", "cloud-model", "sess-bn");
+      assertAll(
+          () -> assertEquals("fast after null err", result),
+          () -> verify(backendRegistry).markUnhealthy("nullmsg"));
+    }
+
+    @Test
+    @DisplayName("empty candidate list routes to FastAgent")
+    void emptyCandidatesFastAgent() {
+      when(backendRegistry.resolve("unknown")).thenReturn(List.of());
+      when(localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
+      when(fastAgent.chat(eq("sess-b7"), eq("hi"))).thenReturn("default fast");
+
+      String result = service.dispatch("hi", "unknown", "sess-b7");
+      assertEquals("default fast", result);
+    }
+  }
+
+  // ── dispatchToFastOrStrong (auto-upgrade) ─────────────────────────────────
+
+  @Nested
+  @DisplayName("dispatch auto-upgrade path")
+  class AutoUpgrade {
+
+    @BeforeEach
+    void noTool() {
+      when(mcpTools.findMcpTool(anyString())).thenReturn(null);
+    }
+
+    @Test
+    @DisplayName("classifier 'strong' upgrades a no-hint request to StrongAgent")
+    void upgradesToStrong() {
+      ClusterService svc = autoUpgradeService();
+      when(promptClassifier.classify("complex prompt")).thenReturn("strong");
+      when(strongAgent.chat("sess-au1", "complex prompt")).thenReturn("strong reply");
+
+      String result = svc.dispatch("complex prompt", null, "sess-au1");
+      assertAll(
+          () -> assertEquals("strong reply", result),
+          () -> verify(strongAgent).chat("sess-au1", "complex prompt"),
+          () -> verifyNoInteractions(fastAgent));
+    }
+
+    @Test
+    @DisplayName("classifier specialist category is honoured (code)")
+    void upgradesToSpecialist() {
+      ClusterService svc = autoUpgradeService();
+      when(promptClassifier.classify("write a function")).thenReturn("code");
+      when(coderAgent.code("sess-au2", "write a function"))
+          .thenReturn(TestTokenStream.of("code out"));
+
+      String result = svc.dispatch("write a function", null, "sess-au2");
+      assertAll(
+          () -> assertEquals("code out", result),
+          () -> verify(coderAgent).code("sess-au2", "write a function"));
+    }
+
+    @Test
+    @DisplayName("classifier 'fast' stays on FastAgent")
+    void staysFast() {
+      ClusterService svc = autoUpgradeService();
+      when(promptClassifier.classify("hello there")).thenReturn("fast");
+      when(localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
+      when(fastAgent.chat("sess-au3", "hello there")).thenReturn("fast reply");
+
+      String result = svc.dispatch("hello there", null, "sess-au3");
+      assertAll(
+          () -> assertEquals("fast reply", result),
+          () -> verify(fastAgent).chat("sess-au3", "hello there"),
+          () -> verifyNoInteractions(strongAgent));
+    }
+  }
+
+  // ── routeByCategory: strong arm ───────────────────────────────────────────
+
+  @Nested
+  @DisplayName("routeByCategory strong")
+  class RouteByCategoryStrong {
+
+    @Test
+    @DisplayName("strong category calls StrongAgent (covers agentLabel strong arm)")
+    void strongCategory() {
+      when(strongAgent.chat("sid", "deep question")).thenReturn("strong out");
+      assertEquals("strong out", service.routeByCategory("strong", "sid", "deep question"));
     }
   }
 }

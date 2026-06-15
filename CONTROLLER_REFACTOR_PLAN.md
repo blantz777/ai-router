@@ -1,8 +1,18 @@
-# Controller Refactor Plan — Move Protocol Controllers to `mcpserver`
+# Controller Refactor Plan — Move Protocol Controllers to a library
+
+> **STATUS: COMPLETED (with a revised target).** The protocol layer was extracted not into
+> `mcpserver` but into a dedicated new library, **`com.lantz:frontend-protocols:1.0.0`**
+> (`../frontend-protocols`, package `com.lantz.protocol`). The full layer moved — the Anthropic /
+> OpenAI / Ollama / Gemini controllers and services, plus `FormatAdapter`, `ProtocolUtils`,
+> `SessionIdExtractor`, and the `DispatchService` / `LocalConfig` seams. The cluster coupling was
+> broken by broadening `DispatchService` so the services depend only on the interface
+> (`ClusterService` implements it). Ai-router now consumes the library and component-scans
+> `com.lantz.protocol`. The historical plan below is retained for context; the chosen home was a
+> separate frontend-protocols artifact rather than `mcpserver`.
 
 Move `AnthropicController`, `OpenAiController`, and `OllamaController` from
-`ai-router` into the `com.lantz:mcpserver` library so any application that depends
-on the library can opt in to any or all wire-format endpoints via
+`ai-router` into a reusable library so any application that depends
+on it can opt in to any or all wire-format endpoints via
 `@ConditionalOnProperty`, with no boilerplate of their own.
 
 ---

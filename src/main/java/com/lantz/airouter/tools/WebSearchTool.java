@@ -14,6 +14,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+/**
+ * Web search tool backed by a self-hosted SearXNG instance.
+ *
+ * <p>Issues a JSON-format query against the configured SearXNG endpoint and formats the top results
+ * as Markdown for inclusion in a model prompt. Also provides a static heuristic ({@link
+ * #isWebSearchRequest(String)}) for detecting prompts that warrant a live web lookup.
+ */
 @Component
 public class WebSearchTool {
 
@@ -23,11 +30,26 @@ public class WebSearchTool {
   private final HttpClient http;
   private final ObjectMapper mapper = new ObjectMapper();
 
+  /**
+   * Creates the web search tool with a 10-second connect-timeout HTTP client.
+   *
+   * @param searxngUrl base URL of the SearXNG instance ({@code searxng.url})
+   */
   public WebSearchTool(@Value("${searxng.url}") String searxngUrl) {
     this.searxngUrl = searxngUrl;
     this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
   }
 
+  /**
+   * Searches the web for the given query and returns the top five results as Markdown.
+   *
+   * <p>Queries the SearXNG {@code /search} endpoint (general category, JSON format) and renders
+   * each result as a title, URL, and content snippet. Returns "No results found." when the search
+   * succeeds but is empty, and a graceful "temporarily unavailable" message if the request fails.
+   *
+   * @param query the search query
+   * @return a Markdown-formatted result summary, or a fallback message on error or no results
+   */
   public String search(String query) {
     try {
       String url =
@@ -62,6 +84,18 @@ public class WebSearchTool {
     }
   }
 
+  /**
+   * Heuristically decides whether a prompt should trigger a live web search.
+   *
+   * <p>Returns true for prompts with explicit search intent (e.g. "search the web", "look up"),
+   * requests for current or recent information (news, "latest", "right now"), inherently real-time
+   * topics (prices, stock quotes, sports scores, weather), and sufficiently long "who/what is the
+   * current/latest…" questions about real-world entities a static model is unlikely to answer
+   * accurately. All matching is case-insensitive.
+   *
+   * @param prompt the user prompt
+   * @return {@code true} if the prompt warrants a web search, {@code false} otherwise
+   */
   public static boolean isWebSearchRequest(String prompt) {
     String lower = prompt.toLowerCase();
 
@@ -106,15 +140,13 @@ public class WebSearchTool {
 
     // "Who is", "what is", "where is" questions about real-world entities
     // that a static model is unlikely to answer accurately
-    if ((lower.startsWith("who is ")
+    return (lower.startsWith("who is ")
             || lower.startsWith("who are ")
             || lower.startsWith("what is the current")
             || lower.startsWith("what is the latest")
             || lower.startsWith("what is the status")
             || lower.startsWith("what is the score")
             || lower.startsWith("what is the price"))
-        && lower.length() > 20) return true;
-
-    return false;
+        && lower.length() > 20;
   }
 }

@@ -1,0 +1,398 @@
+package com.lantz.airouter.config;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.google.common.util.concurrent.Futures;
+import com.lantz.airouter.registry.BackendProperties;
+import com.lantz.airouter.registry.BackendRegistry;
+import com.lantz.airouter.registry.BackendsConfiguration;
+import com.lantz.mcpclient.ExternalMcpRegistry;
+import com.lantz.mcpserver.pojo.ToolDefinition;
+import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
+import dev.langchain4j.model.output.Response;
+import dev.langchain4j.rag.content.Content;
+import dev.langchain4j.rag.content.retriever.ContentRetriever;
+import dev.langchain4j.rag.query.Query;
+import io.qdrant.client.QdrantClient;
+import io.qdrant.client.grpc.JsonWithInt.Struct;
+import io.qdrant.client.grpc.JsonWithInt.Value;
+import io.qdrant.client.grpc.Points.ScoredPoint;
+import io.qdrant.client.grpc.Points.SearchPoints;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
+
+@ExtendWith(MockitoExtension.class)
+@DisplayName("ClusterConfig")
+class ClusterConfigTest {
+
+  @Mock private BackendsConfiguration backendsConfig;
+  @Mock private BackendRegistry backendRegistry;
+  @Mock private ExternalMcpRegistry externalMcpRegistry;
+
+  private ClusterConfig config;
+
+  @BeforeEach
+  void setUp() {
+    config = new ClusterConfig();
+    ReflectionTestUtils.setField(config, "backendsConfig", backendsConfig);
+    ReflectionTestUtils.setField(config, "backendRegistry", backendRegistry);
+    ReflectionTestUtils.setField(config, "externalMcpRegistry", externalMcpRegistry);
+    ReflectionTestUtils.setField(config, "qdrantCollection", "documents");
+  }
+
+  private static BackendProperties backend(String url, String model, String timeout) {
+    BackendProperties b = new BackendProperties();
+    b.setUrl(url);
+    b.setDefaultModel(model);
+    b.setTimeout(timeout);
+    return b;
+  }
+
+  // ── LocalConfig surface ───────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("getModelsList appends static role shortcuts to live registry models")
+  void getModelsList() {
+    when(backendRegistry.allModels())
+        .thenReturn(List.<String[]>of(new String[] {"llama3.2", "Mac Pro"}));
+
+    String[][] models = config.getModelsList();
+
+    List<String> ids = java.util.Arrays.stream(models).map(m -> m[0]).toList();
+    assertAll(
+        () -> assertTrue(ids.contains("llama3.2"), "live model present"),
+        () -> assertTrue(ids.contains("planner")),
+        () -> assertTrue(ids.contains("coder")),
+        () -> assertTrue(ids.contains("critic")),
+        () -> assertTrue(ids.contains("review")),
+        () -> assertTrue(ids.contains("rag")),
+        () -> assertTrue(ids.contains("documents")),
+        () -> assertTrue(ids.contains("fast")),
+        () -> assertTrue(ids.contains("strong")),
+        () -> assertTrue(ids.contains("auto")),
+        // 1 live + 9 shortcuts
+        () -> assertEquals(10, models.length));
+  }
+
+  @Test
+  @DisplayName("allToolDefinitions delegates to the external MCP registry")
+  void allToolDefinitions() {
+    List<ToolDefinition> defs = List.of();
+    when(externalMcpRegistry.allToolDefinitions()).thenReturn(defs);
+    assertSame(defs, config.allToolDefinitions());
+  }
+
+  @Test
+  @DisplayName("buildPromptMessage delegates to the external MCP registry")
+  void buildPromptMessage() {
+    ToolDefinition tool = mock(ToolDefinition.class);
+    JsonNode args = mock(JsonNode.class);
+    when(externalMcpRegistry.buildPromptMessage(tool, args)).thenReturn("prompt");
+    assertEquals("prompt", config.buildPromptMessage(tool, args));
+  }
+
+  @Test
+  @DisplayName("getDefaultModelUrl/Name/Timeout read from the fast backend")
+  void defaultModelCoordinates() {
+    when(backendsConfig.findByRole("fast"))
+        .thenReturn(Optional.of(backend("http://fast:11434", "qwen2.5:7b", "180s")));
+
+    assertAll(
+        () -> assertEquals("http://fast:11434", config.getDefaultModelUrl()),
+        () -> assertEquals("qwen2.5:7b", config.getDefaultModelName()),
+        () -> assertEquals("180s", config.getDefaultModelTimeout()));
+  }
+
+  @Test
+  @DisplayName("getSystemMessage returns the FastAgent system prompt")
+  void getSystemMessage() {
+    String msg = config.getSystemMessage();
+    assertAll(
+        () -> assertNotNull(msg),
+        () -> assertTrue(msg.contains("helpful general-purpose assistant")));
+  }
+
+  // ── Bean factory happy paths + exception paths ────────────────────────────
+
+  @Test
+  @DisplayName("requestLoggingFilter bean is constructed with the configured enabled flag")
+  void requestLoggingFilterBean() {
+    ReflectionTestUtils.setField(config, "logRequestsEnabled", false);
+    RequestLoggingFilter filter = config.requestLoggingFilter();
+    assertAll(
+        () -> assertNotNull(filter),
+        () -> assertEquals(false, ReflectionTestUtils.getField(filter, "enabled")));
+  }
+
+  @Test
+  @DisplayName("plannerModel builds an OllamaChatModel from the plan backend")
+  void plannerModelHappy() {
+    when(backendsConfig.findByRole("plan"))
+        .thenReturn(Optional.of(backend("http://plan:11434", "llama3.2", "60s")));
+    assertNotNull(config.plannerModel());
+  }
+
+  @Test
+  @DisplayName("plannerModel throws when no plan backend is configured")
+  void plannerModelMissing() {
+    when(backendsConfig.findByRole("plan")).thenReturn(Optional.empty());
+    assertThrows(IllegalStateException.class, () -> config.plannerModel());
+  }
+
+  @Test
+  @DisplayName("coderModel throws when no code backend is configured")
+  void coderModelMissing() {
+    when(backendsConfig.findByRole("code")).thenReturn(Optional.empty());
+    assertThrows(IllegalStateException.class, () -> config.coderModel());
+  }
+
+  @Test
+  @DisplayName("coderStreamingModel throws when no code backend is configured")
+  void coderStreamingModelMissing() {
+    when(backendsConfig.findByRole("code")).thenReturn(Optional.empty());
+    assertThrows(IllegalStateException.class, () -> config.coderStreamingModel());
+  }
+
+  @Test
+  @DisplayName("critic1Model throws when no review backend is configured")
+  void critic1ModelMissing() {
+    when(backendsConfig.findByRole("review")).thenReturn(Optional.empty());
+    assertThrows(IllegalStateException.class, () -> config.critic1Model());
+  }
+
+  @Test
+  @DisplayName("critic1StreamingModel throws when no review backend is configured")
+  void critic1StreamingModelMissing() {
+    when(backendsConfig.findByRole("review")).thenReturn(Optional.empty());
+    assertThrows(IllegalStateException.class, () -> config.critic1StreamingModel());
+  }
+
+  @Test
+  @DisplayName("critic2Model throws when fewer than two review backends exist")
+  void critic2ModelMissing() {
+    when(backendsConfig.findByType("ollama")).thenReturn(List.of());
+    assertThrows(IllegalStateException.class, () -> config.critic2Model());
+  }
+
+  @Test
+  @DisplayName("critic2StreamingModel throws when fewer than two review backends exist")
+  void critic2StreamingModelMissing() {
+    when(backendsConfig.findByType("ollama")).thenReturn(List.of());
+    assertThrows(IllegalStateException.class, () -> config.critic2StreamingModel());
+  }
+
+  @Test
+  @DisplayName("critic2Model picks the second review backend when two exist")
+  void critic2ModelHappy() {
+    BackendProperties review1 = backend("http://r1:11434", "qwen2.5:7b", "60s");
+    review1.setRole("review");
+    review1.setType("ollama");
+    BackendProperties review2 = backend("http://r2:11434", "qwen2.5:7b", "60s");
+    review2.setRole("review");
+    review2.setType("ollama");
+    when(backendsConfig.findByType("ollama")).thenReturn(List.of(review1, review2));
+    assertNotNull(config.critic2Model());
+  }
+
+  @Test
+  @DisplayName("fastModel throws when no fast backend is configured")
+  void fastModelMissing() {
+    when(backendsConfig.findByRole("fast")).thenReturn(Optional.empty());
+    assertThrows(IllegalStateException.class, () -> config.fastModel());
+  }
+
+  // ── parseDuration ─────────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("parseDuration")
+  class ParseDuration {
+
+    private Duration parse(String value) throws Exception {
+      Method m = ClusterConfig.class.getDeclaredMethod("parseDuration", String.class);
+      m.setAccessible(true);
+      return (Duration) m.invoke(config, value);
+    }
+
+    @Test
+    @DisplayName("parses a valid 'Ns' string")
+    void valid() throws Exception {
+      assertEquals(Duration.ofSeconds(180), parse("180s"));
+    }
+
+    @Test
+    @DisplayName("falls back to 60s on a non-numeric 'Ns' string (NumberFormatException path)")
+    void nonNumeric() throws Exception {
+      assertEquals(Duration.ofSeconds(60), parse("abcs"));
+    }
+
+    @Test
+    @DisplayName("falls back to 60s when the string does not end with 's'")
+    void noSuffix() throws Exception {
+      assertEquals(Duration.ofSeconds(60), parse("180"));
+    }
+
+    @Test
+    @DisplayName("falls back to 60s on null")
+    void nullValue() throws Exception {
+      assertEquals(Duration.ofSeconds(60), parse(null));
+    }
+  }
+
+  // ── QdrantDirectRetriever ─────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("QdrantDirectRetriever")
+  @ExtendWith(MockitoExtension.class)
+  class QdrantDirectRetrieverTests {
+
+    @Mock private QdrantClient qdrantClient;
+    @Mock private AllMiniLmL6V2EmbeddingModel embeddingModel;
+
+    @SuppressWarnings("unchecked")
+    private ContentRetriever newRetriever(int maxResults, float minScore) throws Exception {
+      Class<?> cls = Class.forName("com.lantz.airouter.config.ClusterConfig$QdrantDirectRetriever");
+      Constructor<?> ctor =
+          cls.getDeclaredConstructor(
+              QdrantClient.class,
+              AllMiniLmL6V2EmbeddingModel.class,
+              String.class,
+              int.class,
+              float.class);
+      ctor.setAccessible(true);
+      return (ContentRetriever)
+          ctor.newInstance(qdrantClient, embeddingModel, "documents", maxResults, minScore);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void stubEmbedding() {
+      Embedding emb = Embedding.from(new float[] {0.1f, 0.2f, 0.3f});
+      Response<Embedding> resp = Response.from(emb);
+      when(embeddingModel.embed(anyString())).thenReturn((Response) resp);
+    }
+
+    private ScoredPoint structPoint(String text, float score) {
+      Struct struct =
+          Struct.newBuilder()
+              .putFields("text", Value.newBuilder().setStringValue(text).build())
+              .build();
+      return ScoredPoint.newBuilder()
+          .setScore(score)
+          .putPayload("text_segment", Value.newBuilder().setStructValue(struct).build())
+          .putPayload("source", Value.newBuilder().setStringValue("file.md").build())
+          .build();
+    }
+
+    @SuppressWarnings("unchecked")
+    private void stubSearch(List<ScoredPoint> points) {
+      when(qdrantClient.searchAsync(any(SearchPoints.class)))
+          .thenReturn(Futures.immediateFuture(points));
+    }
+
+    @Test
+    @DisplayName("maps struct-valued text_segment payloads to Content with metadata")
+    void mapsStructResults() throws Exception {
+      stubEmbedding();
+      stubSearch(List.of(structPoint("hello world", 0.9f)));
+
+      ContentRetriever retriever = newRetriever(5, 0.65f);
+      List<Content> result = retriever.retrieve(Query.from("what is hello"));
+
+      assertAll(
+          () -> assertEquals(1, result.size()),
+          () ->
+              assertTrue(
+                  result.get(0).textSegment().text().contains("hello world"),
+                  "text extracted from struct"),
+          () ->
+              assertEquals("file.md", result.get(0).textSegment().metadata().getString("source")));
+    }
+
+    @Test
+    @DisplayName("maps a plain (non-struct) string text_segment payload")
+    void mapsPlainStringResult() throws Exception {
+      stubEmbedding();
+      ScoredPoint point =
+          ScoredPoint.newBuilder()
+              .setScore(0.8f)
+              .putPayload("text_segment", Value.newBuilder().setStringValue("plain text").build())
+              .build();
+      stubSearch(List.of(point));
+
+      ContentRetriever retriever = newRetriever(5, 0.65f);
+      List<Content> result = retriever.retrieve(Query.from("query"));
+
+      assertAll(
+          () -> assertEquals(1, result.size()),
+          () -> assertEquals("plain text", result.get(0).textSegment().text()));
+    }
+
+    @Test
+    @DisplayName("skips points that have no text_segment payload key")
+    void skipsPointsWithoutText() throws Exception {
+      stubEmbedding();
+      ScoredPoint noText =
+          ScoredPoint.newBuilder()
+              .setScore(0.95f)
+              .putPayload("other", Value.newBuilder().setStringValue("x").build())
+              .build();
+      stubSearch(List.of(noText, structPoint("kept", 0.7f)));
+
+      ContentRetriever retriever = newRetriever(5, 0.65f);
+      List<Content> result = retriever.retrieve(Query.from("query"));
+
+      assertAll(
+          () -> assertEquals(1, result.size()),
+          () -> assertTrue(result.get(0).textSegment().text().contains("kept")));
+    }
+
+    @Test
+    @DisplayName("returns an empty list when the search yields no points")
+    void emptyResults() throws Exception {
+      stubEmbedding();
+      stubSearch(List.of());
+
+      ContentRetriever retriever = newRetriever(8, 0.65f);
+      List<Content> result = retriever.retrieve(Query.from("nothing matches"));
+
+      assertTrue(result.isEmpty());
+    }
+
+    @Test
+    @DisplayName("returns an empty list and swallows the error when search throws")
+    void searchFailureReturnsEmpty() throws Exception {
+      stubEmbedding();
+      when(qdrantClient.searchAsync(any(SearchPoints.class)))
+          .thenThrow(new RuntimeException("qdrant down"));
+
+      ContentRetriever retriever = newRetriever(5, 0.65f);
+      List<Content> result = retriever.retrieve(Query.from("query"));
+
+      assertTrue(result.isEmpty());
+    }
+
+    @Test
+    @DisplayName("returns an empty list when the embedding model itself fails")
+    void embeddingFailureReturnsEmpty() throws Exception {
+      when(embeddingModel.embed(anyString())).thenThrow(new RuntimeException("onnx error"));
+
+      ContentRetriever retriever = newRetriever(5, 0.65f);
+      List<Content> result = retriever.retrieve(Query.from("query"));
+
+      assertTrue(result.isEmpty());
+    }
+  }
+}

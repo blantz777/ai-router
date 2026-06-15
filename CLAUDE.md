@@ -318,24 +318,14 @@ src/main/java/
 │   └── warmup/
 │       └── ModelWarmupService.java   pre-loads all models at startup, sets keep_alive=-1
 │
-└── com/lantz/protocol/              ← generic protocol layer (target: com.lantz:mcpserver)
-    ├── interfaces/
-    │   ├── DispatchService.java      interface: route prompt → response
-    │   └── LocalConfig.java          interface: deployment-specific config
-    ├── utils/
-    │   ├── FormatAdapter.java        Anthropic ↔ OpenAI ↔ Ollama wire-format translation
-    │   ├── ProtocolUtils.java        Ollama streaming + MCP tool arg/result helpers
-    │   └── SessionIdExtractor.java   per-client session ID strategy
-    ├── anthropic/
-    │   ├── AnthropicController.java  POST /v1/messages
-    │   ├── AnthropicService.java     Anthropic SSE logic, tool_use detection/dedup
-    │   └── AnthropicUtils.java       prompt sanitisation, slash-command parsing
-    ├── ollama/
-    │   ├── OllamaController.java     POST /ollama/api/chat, GET /ollama/api/tags
-    │   └── OllamaService.java        Ollama NDJSON logic, MCP tool detection
-    └── openai/
-        ├── OpenAiController.java     POST /v1/chat/completions, GET /v1/models
-        └── OpenAiService.java        OpenAI SSE logic
+└── (com/lantz/protocol/  →  extracted to the com.lantz:frontend-protocols library)
+
+The generic wire-format protocol layer (Anthropic/OpenAI/Ollama/Gemini controllers + services,
+FormatAdapter, ProtocolUtils, SessionIdExtractor, DispatchService/LocalConfig interfaces) now
+lives in **`com.lantz:frontend-protocols:1.0.0`** (`../frontend-protocols`, package
+`com.lantz.protocol`). It is pulled in as a dependency and component-scanned via
+`scanBasePackages = {"com.lantz.airouter", "com.lantz.protocol"}`. `ClusterService` implements its
+`DispatchService` seam; `ClusterConfig` implements `LocalConfig`.
 
 src/main/resources/
 ├── application.properties            All cluster config
@@ -346,13 +336,12 @@ src/main/resources/
 
 ## Protocol package design
 
-The `com.lantz.protocol` package contains generic wire-format protocol code with no
-dependency on the private cluster. Classes are annotated with `@ConditionalOnMissingClass`
-for themselves — this is a no-op today but prepares for moving the package to the
-`com.lantz:mcpserver` library, where consuming applications can override any class by
-providing their own implementation on the classpath.
-
-See `CONTROLLER_REFACTOR_PLAN.md` for the full migration plan.
+The `com.lantz.protocol` package was extracted into the **`com.lantz:frontend-protocols`**
+library (`../frontend-protocols`). It contains generic wire-format protocol code with no
+dependency on the private cluster — the deployment-specific seams are the `DispatchService`
+(routing + MCP tools, implemented by `ClusterService`) and `LocalConfig` (model catalogue +
+prompt messages, implemented by `ClusterConfig`) interfaces. To change the protocol layer, edit
+that library and `./gradlew publishToMavenLocal`, then rebuild this project.
 
 ## Wiring mode
 
@@ -413,9 +402,12 @@ const client = new OpenAI({
 ## Key dependency notes
 
 - **LangChain4j BOM `1.0.0-beta1`** — use this exact version string.
-- **`com.lantz:mcpserver:1.2.0`** — the MCP server library (see `../mcpserver`). Published to
+- **`com.lantz:mcpserver:1.6.0`** — the MCP server library (see `../mcpserver`). Published to
   `~/.m2`. Rebuild and republish with `cd ../mcpserver && ./gradlew publishToMavenLocal` if
   `McpController`, `McpToolProvider`, or `ToolDefinition` change.
+- **`com.lantz:frontend-protocols:1.0.0`** — the wire-format protocol layer (see
+  `../frontend-protocols`), extracted from this project. Republish it before rebuilding here if
+  the protocol controllers/services or the `DispatchService`/`LocalConfig` seams change.
 - **`langchain4j-embeddings-all-minilm-l6-v2`** — bundles an ONNX model (~80 MB). Expected.
 - **`OllamaImageModel`** does not exist in 1.0.0-beta1. Image generation calls Ollama's
   `/api/generate` directly via `java.net.http.HttpClient` with `HTTP_1_1` forced (Ollama's

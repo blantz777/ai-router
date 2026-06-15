@@ -3,12 +3,11 @@ package com.lantz.airouter.memory;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
-import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.*;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.memory.chat.TokenWindowChatMemory;
-import dev.langchain4j.model.Tokenizer;
+import dev.langchain4j.model.TokenCountEstimator;
 import java.lang.reflect.Constructor;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +28,7 @@ class ChatMemoryConfigTest {
     ReflectionTestUtils.setField(config, "plannerTokenLimit", 6144);
     ReflectionTestUtils.setField(config, "coderTokenLimit", 6144);
     ReflectionTestUtils.setField(config, "defaultTokenLimit", 4096);
+    ReflectionTestUtils.setField(config, "fastMessageLimit", 6);
     store = new SessionMemoryStore(30);
   }
 
@@ -97,11 +97,11 @@ class ChatMemoryConfigTest {
 
   // ── SimpleTokenizer ──────────────────────────────────────────────────────
 
-  private Tokenizer tokenizer() throws Exception {
+  private TokenCountEstimator tokenizer() throws Exception {
     Class<?> cls = Class.forName("com.lantz.airouter.memory.ChatMemoryConfig$SimpleTokenizer");
     Constructor<?> ctor = cls.getDeclaredConstructor();
     ctor.setAccessible(true);
-    return (Tokenizer) ctor.newInstance();
+    return (TokenCountEstimator) ctor.newInstance();
   }
 
   @Nested
@@ -169,6 +169,18 @@ class ChatMemoryConfigTest {
     }
 
     @Test
+    @DisplayName(
+        "estimateTokenCountInMessage: an unrecognised message type falls through to toString (default branch)")
+    void messageDefaultBranch() throws Exception {
+      // CustomMessage is none of System/User/Ai/ToolExecutionResult, so the switch hits default ->
+      // message.toString().
+      CustomMessage msg = CustomMessage.from(java.util.Map.of("k", "v"));
+      int count = tokenizer().estimateTokenCountInMessage(msg);
+      // toString() of a CustomMessage is non-empty, so the estimate is at least 1.
+      assertTrue(count >= 1);
+    }
+
+    @Test
     @DisplayName("estimateTokenCountInMessages: sums individual messages")
     void messages() throws Exception {
       List<ChatMessage> msgs =
@@ -178,24 +190,6 @@ class ChatMemoryConfigTest {
               );
       int count = tokenizer().estimateTokenCountInMessages(msgs);
       assertEquals(3, count);
-    }
-
-    @Test
-    @DisplayName("estimateTokenCountInToolSpecifications: sums description lengths")
-    void toolSpecs() throws Exception {
-      ToolSpecification spec =
-          ToolSpecification.builder().name("fn").description("12345678").build();
-      int count = tokenizer().estimateTokenCountInToolSpecifications(List.of(spec));
-      assertEquals(2, count);
-    }
-
-    @Test
-    @DisplayName("estimateTokenCountInToolExecutionRequests: sums argument lengths")
-    void toolRequests() throws Exception {
-      ToolExecutionRequest req =
-          ToolExecutionRequest.builder().id("z").name("fn").arguments("12345678").build();
-      int count = tokenizer().estimateTokenCountInToolExecutionRequests(List.of(req));
-      assertEquals(2, count);
     }
   }
 }

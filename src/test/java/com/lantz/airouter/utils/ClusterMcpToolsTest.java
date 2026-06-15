@@ -11,9 +11,13 @@ import com.lantz.airouter.tools.GenerateImageTool;
 import com.lantz.airouter.tools.GenerateWithPlanTool;
 import com.lantz.airouter.tools.ReviewDirectoryTool;
 import com.lantz.airouter.tools.ReviewFileTool;
+import com.lantz.airouter.tools.WebSearchTool;
 import com.lantz.mcpserver.pojo.ToolDefinition;
+import com.lantz.mcpserver.pojo.ToolParameter;
 import com.lantz.protocol.interfaces.LocalConfig;
+import com.lantz.protocol.interfaces.ProgressContext;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -32,6 +36,7 @@ class ClusterMcpToolsTest {
   @Mock private ReviewFileTool reviewFileTool;
   @Mock private ReviewDirectoryTool reviewDirectoryTool;
   @Mock private GenerateWithPlanTool generateWithPlanTool;
+  @Mock private WebSearchTool webSearchTool;
   @Mock private LocalConfig localConfig;
 
   private ClusterMcpTools mcpTools;
@@ -46,16 +51,17 @@ class ClusterMcpToolsTest {
             reviewFileTool,
             reviewDirectoryTool,
             generateWithPlanTool,
+            webSearchTool,
             localConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
   }
 
   @Test
-  @DisplayName("toolDefinitions returns 5 internal tools when no external tools")
+  @DisplayName("toolDefinitions returns 6 internal tools when no external tools")
   void toolDefinitions() {
     List<ToolDefinition> tools = mcpTools.toolDefinitions();
-    assertEquals(5, tools.size());
+    assertEquals(6, tools.size());
   }
 
   @Test
@@ -83,6 +89,7 @@ class ClusterMcpToolsTest {
             reviewFileTool,
             reviewDirectoryTool,
             generateWithPlanTool,
+            webSearchTool,
             localConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
@@ -170,6 +177,7 @@ class ClusterMcpToolsTest {
             reviewFileTool,
             reviewDirectoryTool,
             generateWithPlanTool,
+            webSearchTool,
             localConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
@@ -285,6 +293,138 @@ class ClusterMcpToolsTest {
     assertAll(
         () -> assertNotNull(result),
         () -> verify(generateImageTool).generateImageContent("a sunset"));
+  }
+
+  @Test
+  @DisplayName("review_file execute lambda delegates to reviewFileTool.reviewFile")
+  void reviewFileExecute() throws Exception {
+    when(reviewFileTool.reviewFile(any())).thenReturn("file review");
+    ToolDefinition tool =
+        mcpTools.toolDefinitions().stream()
+            .filter(t -> t.name().equals("review_file"))
+            .findFirst()
+            .orElseThrow();
+    ObjectNode args = new ObjectMapper().createObjectNode().put("path", "/tmp/Foo.java");
+    ArrayNode result = tool.executeTool(args, "sess1");
+    assertAll(
+        () -> assertNotNull(result),
+        () -> assertTrue(result.get(0).path("text").asText().contains("file review")),
+        () -> verify(reviewFileTool).reviewFile("/tmp/Foo.java"));
+  }
+
+  @Test
+  @DisplayName("web_search execute lambda delegates to webSearchTool.search")
+  void webSearchExecute() throws Exception {
+    when(webSearchTool.search(any())).thenReturn("search results");
+    ToolDefinition tool =
+        mcpTools.toolDefinitions().stream()
+            .filter(t -> t.name().equals("web_search"))
+            .findFirst()
+            .orElseThrow();
+    ObjectNode args = new ObjectMapper().createObjectNode().put("query", "latest java news");
+    ArrayNode result = tool.executeTool(args, "sess1");
+    assertAll(
+        () -> assertNotNull(result),
+        () -> assertTrue(result.get(0).path("text").asText().contains("search results")),
+        () -> verify(webSearchTool).search("latest java news"));
+  }
+
+  @Test
+  @DisplayName("buildPromptMessage for web_search includes the query")
+  void buildPromptMessageWebSearch() {
+    ObjectNode args = new ObjectMapper().createObjectNode().put("query", "spring boot 3.5");
+    ToolDefinition tool =
+        mcpTools.toolDefinitions().stream()
+            .filter(t -> t.name().equals("web_search"))
+            .findFirst()
+            .orElseThrow();
+    String result = mcpTools.buildPromptMessage(tool, args);
+    assertTrue(result.contains("spring boot 3.5"));
+  }
+
+  // ── External tool assembly ────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("external get_weather_forecast tool gets withNarration(true) applied")
+  void externalWeatherToolMarkedForNarration() {
+    ToolDefinition weather =
+        ToolDefinition.of(
+            "get_weather_forecast",
+            "weather",
+            List.of(new ToolParameter("location", "where")),
+            p -> false,
+            (args, key) -> null);
+    ToolDefinition other =
+        ToolDefinition.of("other_external", "x", List.of(), p -> false, (args, key) -> null);
+    when(localConfig.allToolDefinitions()).thenReturn(List.of(weather, other));
+    ClusterMcpTools tools =
+        new ClusterMcpTools(
+            generateImageTool,
+            deepCodeReviewTool,
+            reviewFileTool,
+            reviewDirectoryTool,
+            generateWithPlanTool,
+            webSearchTool,
+            localConfig);
+
+    ToolDefinition resolvedWeather =
+        tools.toolDefinitions().stream()
+            .filter(t -> t.name().equals("get_weather_forecast"))
+            .findFirst()
+            .orElseThrow();
+    ToolDefinition resolvedOther =
+        tools.toolDefinitions().stream()
+            .filter(t -> t.name().equals("other_external"))
+            .findFirst()
+            .orElseThrow();
+    assertAll(
+        () -> assertEquals(8, tools.toolDefinitions().size()),
+        () -> assertTrue(resolvedWeather.needsNarration()),
+        () -> assertFalse(resolvedOther.needsNarration()));
+  }
+
+  // ── dispatchToolCall / onToolCallProgress ────────────────────────────────
+
+  @Test
+  @DisplayName("dispatchToolCall installs a log sink when no progress context is set")
+  void dispatchToolCallInstallsLogSink() throws Exception {
+    ProgressContext.clear();
+    when(deepCodeReviewTool.deepCodeReview(any())).thenReturn("reviewed");
+    ObjectNode args = new ObjectMapper().createObjectNode().put("code", "int x = 1;");
+    ArrayNode result = mcpTools.dispatchToolCall("deep_code_review", args, "memkey");
+    assertAll(
+        () -> assertNotNull(result),
+        () -> verify(deepCodeReviewTool).deepCodeReview("int x = 1;"),
+        // log sink was installed for the call and cleared afterwards
+        () -> assertFalse(ProgressContext.isSet()));
+  }
+
+  @Test
+  @DisplayName("dispatchToolCall leaves an already-set progress sink untouched")
+  void dispatchToolCallKeepsExistingSink() throws Exception {
+    AtomicReference<String> captured = new AtomicReference<>();
+    ProgressContext.set(captured::set);
+    try {
+      when(deepCodeReviewTool.deepCodeReview(any())).thenReturn("reviewed");
+      ObjectNode args = new ObjectMapper().createObjectNode().put("code", "int y = 2;");
+      mcpTools.dispatchToolCall("deep_code_review", args, "memkey");
+      // The pre-existing sink must survive the call (installedLogSink branch == false).
+      assertTrue(ProgressContext.isSet());
+    } finally {
+      ProgressContext.clear();
+    }
+  }
+
+  @Test
+  @DisplayName("onToolCallProgress sets the sink when non-null and clears it when null")
+  void onToolCallProgressSetAndClear() {
+    ProgressContext.clear();
+    AtomicReference<String> captured = new AtomicReference<>();
+    mcpTools.onToolCallProgress(captured::set);
+    boolean setAfterInstall = ProgressContext.isSet();
+    mcpTools.onToolCallProgress(null);
+    boolean setAfterClear = ProgressContext.isSet();
+    assertAll(() -> assertTrue(setAfterInstall), () -> assertFalse(setAfterClear));
   }
 
   // ── Static detection predicates ──────────────────────────────────────────

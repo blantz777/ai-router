@@ -67,4 +67,49 @@ class ReviewDirectoryToolTest {
     assertThrows(
         IllegalArgumentException.class, () -> tool.reviewDirectory("/nonexistent/path/xyz"));
   }
+
+  @Test
+  @DisplayName("emits per-part headings when a package splits into multiple chunks")
+  void multiChunkHeadings(@TempDir Path tempDir) throws Exception {
+    Files.writeString(tempDir.resolve("Foo.java"), "public class Foo {}");
+    Files.writeString(tempDir.resolve("Bar.java"), "public class Bar {}");
+    // Two chunks for the single (root) package → exercises the chunks.size() > 1 heading branch.
+    when(toolUtils.buildChunks(any(), any())).thenReturn(List.of("chunk one", "chunk two"));
+    when(toolUtils.runReviewPipeline(any(), any(), any())).thenReturn("review result");
+
+    String result = tool.reviewDirectory(tempDir.toString());
+
+    assertAll(
+        () -> assertTrue(result.contains("part 1 of 2"), "first part heading"),
+        () -> assertTrue(result.contains("part 2 of 2"), "second part heading"),
+        () -> verify(toolUtils, times(2)).runReviewPipeline(any(), any(), any()));
+  }
+
+  @Test
+  @DisplayName("skips an inaccessible subdirectory via visitFileFailed instead of aborting")
+  void skipsInaccessibleDirectory(@TempDir Path tempDir) throws Exception {
+    Files.writeString(tempDir.resolve("Ok.java"), "public class Ok {}");
+    Path locked = tempDir.resolve("locked");
+    Files.createDirectory(locked);
+    Files.writeString(locked.resolve("Hidden.java"), "public class Hidden {}");
+
+    java.io.File lockedFile = locked.toFile();
+    boolean denied = lockedFile.setReadable(false) && lockedFile.setExecutable(false);
+    org.junit.jupiter.api.Assumptions.assumeTrue(
+        denied && !lockedFile.canRead(),
+        "Filesystem does not enforce unreadable dir (likely running as root)");
+
+    when(toolUtils.buildChunks(any(), any())).thenReturn(List.of("public class Ok {}"));
+    when(toolUtils.runReviewPipeline(any(), any(), any())).thenReturn("review result");
+
+    try {
+      String result = tool.reviewDirectory(tempDir.toString());
+      assertAll(
+          () -> assertTrue(result.contains("Project Directory Review")),
+          () -> assertTrue(result.contains("Ok.java")));
+    } finally {
+      lockedFile.setReadable(true);
+      lockedFile.setExecutable(true);
+    }
+  }
 }

@@ -85,7 +85,7 @@ public class BackendRegistry {
   private final HttpClient http;
   private final ObjectMapper mapper = new ObjectMapper();
 
-  private boolean sentInitialUpdate = false;
+  private boolean sentInitialUpdate;
 
   // ── Constructor ───────────────────────────────────────────────────────────
 

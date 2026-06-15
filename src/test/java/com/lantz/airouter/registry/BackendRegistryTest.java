@@ -1,0 +1,484 @@
+package com.lantz.airouter.registry;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+@DisplayName("BackendRegistry")
+class BackendRegistryTest {
+
+  private WireMockServer wireMock;
+  private String baseUrl;
+
+  @BeforeEach
+  void setUp() {
+    wireMock = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    wireMock.start();
+    baseUrl = "http://localhost:" + wireMock.port();
+  }
+
+  @AfterEach
+  void tearDown() {
+    wireMock.stop();
+  }
+
+  private BackendProperties prop(
+      String id, String url, String type, String apiKey, String defaultModel) {
+    BackendProperties p = new BackendProperties();
+    p.setId(id);
+    p.setUrl(url);
+    p.setType(type);
+    p.setApiKey(apiKey);
+    p.setLabel(null); // exercise label-falls-back-to-id in allModels()
+    p.setDefaultModel(defaultModel);
+    return p;
+  }
+
+  private BackendRegistry registry(BackendProperties... props) {
+    BackendsConfiguration cfg = new BackendsConfiguration();
+    cfg.setBackends(List.of(props));
+    return new BackendRegistry(cfg);
+  }
+
+  // ── Discovery: Ollama ───────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("refresh discovers Ollama models and indexes them; backend stays healthy")
+  void ollamaDiscoverySuccess() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withBody(
+                        "{\"models\":[{\"name\":\"llama3.2\"},{\"name\":\"qwen2.5\"},{\"name\":\"\"}]}")));
+
+    BackendRegistry reg = registry(prop("mini", baseUrl, "ollama", "", "llama3.2"));
+    reg.refresh();
+
+    assertTrue(reg.healthSnapshot().get("mini"));
+    // blank name is skipped → 2 models
+    List<BackendConfig> resolved = reg.resolve("llama3.2");
+    assertEquals(1, resolved.size());
+    assertEquals("mini", resolved.get(0).id());
+    assertTrue(reg.resolve("").isEmpty());
+    assertTrue(reg.resolve("qwen2.5").size() == 1);
+  }
+
+  // ── Discovery: OpenAI / Anthropic ─────────────────────────────────────────
+
+  @Test
+  @DisplayName("refresh discovers OpenAI models with Bearer auth header")
+  void openAiDiscoverySuccess() {
+    wireMock.stubFor(
+        get(urlEqualTo("/v1/models"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withBody("{\"data\":[{\"id\":\"gpt-4\"},{\"id\":\"\"}]}")));
+
+    BackendRegistry reg = registry(prop("groq", baseUrl, "openai", "secret", "gpt-4"));
+    reg.refresh();
+
+    assertEquals(1, reg.resolve("gpt-4").size());
+    wireMock.verify(
+        getRequestedFor(urlEqualTo("/v1/models"))
+            .withHeader("Authorization", equalTo("Bearer secret")));
+  }
+
+  @Test
+  @DisplayName("refresh discovers OpenAI models without auth header when apiKey is blank")
+  void openAiDiscoveryNoAuth() {
+    wireMock.stubFor(
+        get(urlEqualTo("/v1/models"))
+            .willReturn(
+                aResponse().withStatus(200).withBody("{\"data\":[{\"id\":\"local-model\"}]}")));
+
+    BackendRegistry reg = registry(prop("local", baseUrl, "openai", "", "local-model"));
+    reg.refresh();
+
+    assertEquals(1, reg.resolve("local-model").size());
+    wireMock.verify(getRequestedFor(urlEqualTo("/v1/models")).withoutHeader("Authorization"));
+  }
+
+  @Test
+  @DisplayName("refresh discovers Anthropic models with x-api-key header")
+  void anthropicDiscoverySuccess() {
+    wireMock.stubFor(
+        get(urlEqualTo("/v1/models"))
+            .willReturn(
+                aResponse().withStatus(200).withBody("{\"data\":[{\"id\":\"claude-3\"}]}")));
+
+    BackendRegistry reg = registry(prop("anthropic", baseUrl, "anthropic", "ak", "claude-3"));
+    reg.refresh();
+
+    assertEquals(1, reg.resolve("claude-3").size());
+    wireMock.verify(
+        getRequestedFor(urlEqualTo("/v1/models"))
+            .withHeader("x-api-key", equalTo("ak"))
+            .withHeader("anthropic-version", equalTo("2023-06-01")));
+  }
+
+  // ── Discovery: Gemini ───────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("refresh discovers Gemini models, strips models/ prefix, appends key query param")
+  void geminiDiscoverySuccess() {
+    wireMock.stubFor(
+        get(urlPathEqualTo("/v1beta/models"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withBody(
+                        "{\"models\":[{\"name\":\"models/gemini-2.0-flash\"},{\"name\":\"bare-name\"},{\"name\":\"\"}]}")));
+
+    BackendRegistry reg = registry(prop("gem", baseUrl, "gemini", "gkey", "gemini-2.0-flash"));
+    reg.refresh();
+
+    assertEquals(1, reg.resolve("gemini-2.0-flash").size());
+    assertEquals(1, reg.resolve("bare-name").size());
+    wireMock.verify(
+        getRequestedFor(urlPathEqualTo("/v1beta/models")).withQueryParam("key", equalTo("gkey")));
+  }
+
+  @Test
+  @DisplayName("Gemini discovery without apiKey omits the key query param")
+  void geminiDiscoveryNoKey() {
+    wireMock.stubFor(
+        get(urlPathEqualTo("/v1beta/models"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withBody("{\"models\":[{\"name\":\"models/gemini-flash\"}]}")));
+
+    BackendRegistry reg = registry(prop("gem", baseUrl, "gemini", "", "gemini-flash"));
+    reg.refresh();
+
+    assertEquals(1, reg.resolve("gemini-flash").size());
+    wireMock.verify(
+        getRequestedFor(urlPathEqualTo("/v1beta/models")).withQueryParam("key", absent()));
+  }
+
+  @Test
+  @DisplayName("OpenAI discovery non-200 marks backend unhealthy (HTTP throw path)")
+  void openAiDiscoveryNon200() {
+    wireMock.stubFor(
+        get(urlEqualTo("/v1/models")).willReturn(aResponse().withStatus(401).withBody("nope")));
+    BackendRegistry reg = registry(prop("groq", baseUrl, "openai", "k", "m"));
+    reg.refresh();
+    assertFalse(reg.healthSnapshot().get("groq"));
+  }
+
+  @Test
+  @DisplayName("Anthropic discovery non-200 marks backend unhealthy (HTTP throw path)")
+  void anthropicDiscoveryNon200() {
+    wireMock.stubFor(get(urlEqualTo("/v1/models")).willReturn(aResponse().withStatus(403)));
+    BackendRegistry reg = registry(prop("ant", baseUrl, "anthropic", "k", "m"));
+    reg.refresh();
+    assertFalse(reg.healthSnapshot().get("ant"));
+  }
+
+  @Test
+  @DisplayName("Gemini discovery non-200 marks backend unhealthy (HTTP throw path)")
+  void geminiDiscoveryNon200() {
+    wireMock.stubFor(get(urlPathEqualTo("/v1beta/models")).willReturn(aResponse().withStatus(500)));
+    BackendRegistry reg = registry(prop("gem", baseUrl, "gemini", "k", "m"));
+    reg.refresh();
+    assertFalse(reg.healthSnapshot().get("gem"));
+  }
+
+  // ── Health transitions ────────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("non-200 during refresh marks the backend unhealthy and drops its models")
+  void refreshNon200MarksUnhealthy() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags")).willReturn(aResponse().withStatus(503).withBody("down")));
+
+    BackendRegistry reg = registry(prop("mini", baseUrl, "ollama", "", "m"));
+    reg.refresh();
+
+    assertFalse(reg.healthSnapshot().get("mini"));
+    assertTrue(reg.resolve("m").isEmpty());
+  }
+
+  @Test
+  @DisplayName("unreachable backend during refresh marks it unhealthy (exception path)")
+  void refreshUnreachableMarksUnhealthy() {
+    BackendRegistry reg = registry(prop("dead", "http://localhost:1", "ollama", "", "m"));
+    reg.refresh();
+    assertFalse(reg.healthSnapshot().get("dead"));
+  }
+
+  @Test
+  @DisplayName("down→up transition: a recovered backend is healthy again after refresh")
+  void downThenUpTransition() {
+    // First refresh: fail → unhealthy
+    wireMock.stubFor(get(urlEqualTo("/api/tags")).willReturn(aResponse().withStatus(500)));
+    BackendRegistry reg = registry(prop("mini", baseUrl, "ollama", "", "llama3.2"));
+    reg.refresh();
+    assertFalse(reg.healthSnapshot().get("mini"));
+
+    // Replace stub: succeed → healthy
+    wireMock.resetAll();
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(
+                aResponse().withStatus(200).withBody("{\"models\":[{\"name\":\"llama3.2\"}]}")));
+    reg.refresh();
+    assertTrue(reg.healthSnapshot().get("mini"));
+    assertEquals(1, reg.resolve("llama3.2").size());
+  }
+
+  @Test
+  @DisplayName("up→down transition: a healthy backend goes unhealthy after a failing refresh")
+  void upThenDownTransition() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(
+                aResponse().withStatus(200).withBody("{\"models\":[{\"name\":\"llama3.2\"}]}")));
+    BackendRegistry reg = registry(prop("mini", baseUrl, "ollama", "", "llama3.2"));
+    reg.refresh();
+    assertTrue(reg.healthSnapshot().get("mini"));
+
+    wireMock.resetAll();
+    wireMock.stubFor(get(urlEqualTo("/api/tags")).willReturn(aResponse().withStatus(500)));
+    reg.refresh();
+    assertFalse(reg.healthSnapshot().get("mini"));
+  }
+
+  @Test
+  @DisplayName("sentInitialUpdate flag: first all-healthy refresh logs initial update")
+  void sentInitialUpdateFirstHealthy() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(
+                aResponse().withStatus(200).withBody("{\"models\":[{\"name\":\"llama3.2\"}]}")));
+    BackendRegistry reg = registry(prop("mini", baseUrl, "ollama", "", "llama3.2"));
+
+    // Field starts false
+    assertFalse((boolean) ReflectionTestUtils.getField(reg, "sentInitialUpdate"));
+    reg.refresh();
+    // After first refresh it flips true (the !sentInitialUpdate branch)
+    assertTrue((boolean) ReflectionTestUtils.getField(reg, "sentInitialUpdate"));
+
+    // A second all-healthy refresh: !sentInitialUpdate is false AND unhealthy==0 → no re-log,
+    // flag stays true.
+    reg.refresh();
+    assertTrue((boolean) ReflectionTestUtils.getField(reg, "sentInitialUpdate"));
+  }
+
+  @Test
+  @DisplayName("initialize() runs the startup refresh")
+  void initializeRunsRefresh() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(
+                aResponse().withStatus(200).withBody("{\"models\":[{\"name\":\"llama3.2\"}]}")));
+    BackendRegistry reg = registry(prop("mini", baseUrl, "ollama", "", "llama3.2"));
+    reg.initialize();
+    assertEquals(1, reg.resolve("llama3.2").size());
+  }
+
+  // ── markUnhealthy ───────────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("markUnhealthy flips a known backend's health flag")
+  void markUnhealthyKnown() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(aResponse().withStatus(200).withBody("{\"models\":[{\"name\":\"m\"}]}")));
+    BackendRegistry reg = registry(prop("mini", baseUrl, "ollama", "", "m"));
+    reg.refresh();
+    assertTrue(reg.healthSnapshot().get("mini"));
+
+    reg.markUnhealthy("mini");
+    assertFalse(reg.healthSnapshot().get("mini"));
+    // resolve now filters it out
+    assertTrue(reg.resolve("m").isEmpty());
+  }
+
+  @Test
+  @DisplayName("markUnhealthy is a no-op for an unknown backend id")
+  void markUnhealthyUnknown() {
+    BackendRegistry reg = registry(prop("mini", baseUrl, "ollama", "", "m"));
+    reg.markUnhealthy("does-not-exist"); // null flag branch, no exception
+    assertEquals(1, reg.healthSnapshot().size());
+  }
+
+  // ── resolve: ordering / primary ─────────────────────────────────────────
+
+  @Test
+  @DisplayName("resolve puts the default-model backend (primary) first, keeps others' order")
+  void resolvePrimaryFirst() {
+    // Two backends both serve "shared-model"; only b2 has it as default-model.
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withBody("{\"models\":[{\"name\":\"shared-model\"}]}")));
+
+    BackendRegistry reg =
+        registry(
+            prop("b1", baseUrl, "ollama", "", "other-default"),
+            prop("b2", baseUrl, "ollama", "", "shared-model"));
+    reg.refresh();
+
+    List<BackendConfig> resolved = reg.resolve("shared-model");
+    assertEquals(2, resolved.size());
+    assertEquals("b2", resolved.get(0).id()); // primary first
+    assertEquals("b1", resolved.get(1).id());
+  }
+
+  @Test
+  @DisplayName("resolve keeps original order when no backend is the primary for the model")
+  void resolveNoPrimaryKeepsOrder() {
+    // Both serve "shared" but neither has it as default-model → comparator returns 0.
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(
+                aResponse().withStatus(200).withBody("{\"models\":[{\"name\":\"shared\"}]}")));
+
+    BackendRegistry reg =
+        registry(
+            prop("b1", baseUrl, "ollama", "", "def1"), prop("b2", baseUrl, "ollama", "", "def2"));
+    reg.refresh();
+
+    List<BackendConfig> resolved = reg.resolve("shared");
+    assertEquals(2, resolved.size());
+    assertEquals("b1", resolved.get(0).id());
+    assertEquals("b2", resolved.get(1).id());
+  }
+
+  @Test
+  @DisplayName("allModels uses the first listed backend when none designates the model as default")
+  void allModelsNoPrimaryFallsBackToFirst() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(
+                aResponse().withStatus(200).withBody("{\"models\":[{\"name\":\"shared\"}]}")));
+
+    BackendProperties b1 = prop("b1", baseUrl, "ollama", "", "def1");
+    b1.setLabel("First Label");
+    BackendProperties b2 = prop("b2", baseUrl, "ollama", "", "def2");
+    b2.setLabel("Second Label");
+    BackendRegistry reg = registry(b1, b2);
+    reg.refresh();
+
+    List<String[]> models = reg.allModels();
+    assertEquals(1, models.size());
+    assertEquals("First Label", models.get(0)[1]); // orElse(first listed)
+  }
+
+  @Test
+  @DisplayName("resolve returns empty list for an unknown model")
+  void resolveUnknownModel() {
+    BackendRegistry reg = registry(prop("mini", baseUrl, "ollama", "", "m"));
+    assertTrue(reg.resolve("nonexistent").isEmpty());
+  }
+
+  // ── Informational getters ─────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("allModels returns [id,label]; label falls back to id when unset")
+  void allModelsLabelFallback() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(
+                aResponse().withStatus(200).withBody("{\"models\":[{\"name\":\"llama3.2\"}]}")));
+    BackendRegistry reg = registry(prop("mini", baseUrl, "ollama", "", "llama3.2"));
+    reg.refresh();
+
+    List<String[]> models = reg.allModels();
+    assertEquals(1, models.size());
+    assertEquals("llama3.2", models.get(0)[0]);
+    assertEquals("mini", models.get(0)[1]); // label==id because label unset
+  }
+
+  @Test
+  @DisplayName("allModels prefers the default-model backend's label as primary")
+  void allModelsPrimaryLabel() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(
+                aResponse().withStatus(200).withBody("{\"models\":[{\"name\":\"shared\"}]}")));
+
+    BackendProperties b1 = prop("b1", baseUrl, "ollama", "", "other");
+    BackendProperties b2 = prop("b2", baseUrl, "ollama", "", "shared");
+    b2.setLabel("Primary B2");
+    BackendRegistry reg = registry(b1, b2);
+    reg.refresh();
+
+    List<String[]> models = reg.allModels();
+    assertEquals(1, models.size());
+    assertEquals("Primary B2", models.get(0)[1]);
+  }
+
+  @Test
+  @DisplayName("ollamaBackends returns only OLLAMA-type backends in order")
+  void ollamaBackendsFilter() {
+    BackendRegistry reg =
+        registry(
+            prop("o1", baseUrl, "ollama", "", "m1"),
+            prop("g", baseUrl, "openai", "k", "m2"),
+            prop("o2", baseUrl, "ollama", "", "m3"));
+    List<BackendConfig> ollama = reg.ollamaBackends();
+    assertEquals(2, ollama.size());
+    assertEquals("o1", ollama.get(0).id());
+    assertEquals("o2", ollama.get(1).id());
+  }
+
+  @Test
+  @DisplayName("allBackends returns every configured backend in declaration order")
+  void allBackendsOrder() {
+    BackendRegistry reg =
+        registry(prop("a", baseUrl, "ollama", "", "m"), prop("b", baseUrl, "openai", "k", "m2"));
+    List<BackendConfig> all = reg.allBackends();
+    assertEquals(2, all.size());
+    assertEquals("a", all.get(0).id());
+    assertEquals("b", all.get(1).id());
+  }
+
+  @Test
+  @DisplayName("healthSnapshot reflects all backends, all healthy at construction")
+  void healthSnapshotInitial() {
+    BackendRegistry reg =
+        registry(prop("a", baseUrl, "ollama", "", "m"), prop("b", baseUrl, "ollama", "", "m2"));
+    Map<String, Boolean> snap = reg.healthSnapshot();
+    assertEquals(2, snap.size());
+    assertTrue(snap.get("a"));
+    assertTrue(snap.get("b"));
+  }
+
+  @Test
+  @DisplayName("mixed cluster: one healthy + one unreachable → partial index, partial health")
+  void mixedHealthRefresh() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(
+                aResponse().withStatus(200).withBody("{\"models\":[{\"name\":\"good\"}]}")));
+
+    BackendRegistry reg =
+        registry(
+            prop("good", baseUrl, "ollama", "", "good"),
+            prop("bad", "http://localhost:1", "ollama", "", "bad"));
+    reg.refresh();
+
+    assertTrue(reg.healthSnapshot().get("good"));
+    assertFalse(reg.healthSnapshot().get("bad"));
+    assertEquals(1, reg.resolve("good").size());
+    assertTrue(reg.resolve("bad").isEmpty());
+  }
+}

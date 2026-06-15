@@ -55,4 +55,26 @@ class GenerateWithPlanToolTest {
   void throwsOnBlank() {
     assertThrows(IllegalArgumentException.class, () -> tool.generateWithPlan("   "));
   }
+
+  @Test
+  @DisplayName("isGenerateWithPlanRequest: false for null and blank prompts")
+  void isGenerateWithPlanNullBlank() {
+    assertAll(
+        () -> assertFalse(GenerateWithPlanTool.isGenerateWithPlanRequest(null)),
+        () -> assertFalse(GenerateWithPlanTool.isGenerateWithPlanRequest("  ")));
+  }
+
+  @Test
+  @DisplayName("isGenerateWithPlanRequest: true when a plan keyword is present")
+  void isGenerateWithPlanTrue() {
+    assertAll(
+        () -> assertTrue(GenerateWithPlanTool.isGenerateWithPlanRequest("generate with a plan")),
+        () -> assertTrue(GenerateWithPlanTool.isGenerateWithPlanRequest("build with a plan")));
+  }
+
+  @Test
+  @DisplayName("isGenerateWithPlanRequest: false for an unrelated prompt")
+  void isGenerateWithPlanFalse() {
+    assertFalse(GenerateWithPlanTool.isGenerateWithPlanRequest("just write some code"));
+  }
 }

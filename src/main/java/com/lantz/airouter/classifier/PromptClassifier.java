@@ -35,6 +35,9 @@ public class PromptClassifier {
 
   private static final Logger log = LoggerFactory.getLogger(PromptClassifier.class);
 
+  /** Creates the heuristic prompt classifier; it holds no injected collaborators. */
+  public PromptClassifier() {}
+
   // ── Code signals ──────────────────────────────────────────────────────────
 
   private static final String[] CODE_STRONG = {
@@ -225,7 +228,7 @@ public class PromptClassifier {
 
   // ── Private helpers ───────────────────────────────────────────────────────
 
-  private static boolean containsAny(final String lower, final String[] signals) {
+  private static boolean containsAny(final String lower, final String... signals) {
     for (final String signal : signals) {
       if (lower.contains(signal)) return true;
     }

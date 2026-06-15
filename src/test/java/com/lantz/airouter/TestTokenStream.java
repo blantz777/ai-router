@@ -1,8 +1,6 @@
 package com.lantz.airouter;
 
-import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.response.ChatResponse;
-import dev.langchain4j.model.output.Response;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.tool.ToolExecution;
@@ -48,23 +46,12 @@ public class TestTokenStream implements TokenStream {
   }
 
   @Override
-  public TokenStream onNext(Consumer<String> handler) {
-    return this;
-  }
-
-  @Override
   public TokenStream onRetrieved(Consumer<List<Content>> handler) {
     return this;
   }
 
   @Override
   public TokenStream onToolExecuted(Consumer<ToolExecution> handler) {
-    return this;
-  }
-
-  @SuppressWarnings("deprecation")
-  @Override
-  public TokenStream onComplete(Consumer<Response<AiMessage>> handler) {
     return this;
   }
 

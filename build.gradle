@@ -98,7 +98,15 @@ dependencies {
     implementation 'dev.langchain4j:langchain4j-qdrant'
     implementation 'com.fasterxml.jackson.core:jackson-databind'
     implementation 'com.lantz:mcpserver:1.6.0'
+    implementation 'com.lantz:frontend-protocols:1.0.0'
     implementation 'dev.langchain4j:langchain4j-mcp'
+
+    // Lombok — generates simple accessors (annotated @lombok.Generated so JaCoCo skips them).
+    compileOnly 'org.projectlombok:lombok:1.18.34'
+    annotationProcessor 'org.projectlombok:lombok:1.18.34'
+    testCompileOnly 'org.projectlombok:lombok:1.18.34'
+    testAnnotationProcessor 'org.projectlombok:lombok:1.18.34'
+
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'com.github.tomakehurst:wiremock-standalone:3.0.1'
 }
@@ -147,9 +155,33 @@ jacocoTestReport {
     // that cause "Can't add different class with same name" errors in JaCoCo.
     classDirectories.setFrom(files(
             fileTree(dir: "${buildDir}/classes/java/main",
-                     excludes: ['**/AiRouterApplication.class'])
+                     excludes: ['**/AiRouterApplication.class', '**/agents/**'])
     ))
 }
+
+jacocoTestCoverageVerification {
+    // Same class scope as the report (exclude the Spring Boot bootstrap class).
+    classDirectories.setFrom(files(
+            fileTree(dir: "${buildDir}/classes/java/main",
+                     excludes: ['**/AiRouterApplication.class', '**/agents/**'])
+    ))
+    violationRules {
+        rule {
+            limit {
+                counter = 'LINE'
+                value = 'COVEREDRATIO'
+                minimum = 0.95
+            }
+            limit {
+                counter = 'BRANCH'
+                value = 'COVEREDRATIO'
+                minimum = 0.95
+            }
+        }
+    }
+}
+
+check.dependsOn jacocoTestCoverageVerification
 
 // ── Javadoc expansion ─────────────────────────────────────────────────────────
 // After the javadoc JAR is built, expand it into javadoc/ at the project root so

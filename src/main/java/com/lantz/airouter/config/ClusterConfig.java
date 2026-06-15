@@ -52,6 +52,8 @@ import org.springframework.context.annotation.Configuration;
  * BackendRegistry#allModels()} so the catalogue reflects the live set of discovered models.
  */
 @Configuration
+// Config aggregator: a @Configuration class legitimately holds many bean/config fields.
+@SuppressWarnings("PMD.TooManyFields")
 public class ClusterConfig implements LocalConfig {
 
   /** Creates a {@code ClusterConfig}; all fields are injected by Spring. */
@@ -425,10 +427,10 @@ public class ClusterConfig implements LocalConfig {
   // ── Qdrant ────────────────────────────────────────────────────────────────
 
   /**
-   * Single shared Qdrant gRPC client. checkCompatibility=false suppresses the startup WARN when
-   * Qdrant is not yet running.
+   * Single shared AllMiniLmL6V2 ONNX embedding model (384-dim cosine vectors). Pre-initialised here
+   * with a warmup embedding so the first real request does not pay the model load cost.
    *
-   * @return the shared {@link QdrantClient} bean
+   * @return the shared {@link AllMiniLmL6V2EmbeddingModel} bean
    */
   @Bean
   public AllMiniLmL6V2EmbeddingModel embeddingModel() {
@@ -443,6 +445,12 @@ public class ClusterConfig implements LocalConfig {
     return model;
   }
 
+  /**
+   * Single shared Qdrant gRPC client. checkCompatibility=false suppresses the startup WARN when
+   * Qdrant is not yet running; an API key is applied only when configured.
+   *
+   * @return the shared {@link QdrantClient} bean
+   */
   @Bean
   public QdrantClient qdrantClient() {
     final QdrantGrpcClient.Builder builder =
@@ -458,6 +466,8 @@ public class ClusterConfig implements LocalConfig {
    * Planner retriever — minScore=0.72, maxResults=5.
    *
    * @param qdrantClient the shared Qdrant client
+   * @param embeddingModel the embedding model used to vectorise the query when retrieving planner
+   *     context
    * @return the planner {@link ContentRetriever} bean
    */
   @Bean
@@ -470,6 +480,8 @@ public class ClusterConfig implements LocalConfig {
    * Coder retriever — minScore=0.75, maxResults=5.
    *
    * @param qdrantClient the shared Qdrant client
+   * @param embeddingModel the embedding model used to vectorise the query when retrieving coder
+   *     context
    * @return the coder {@link ContentRetriever} bean
    */
   @Bean
@@ -482,6 +494,8 @@ public class ClusterConfig implements LocalConfig {
    * RAG retriever — minScore=0.65, maxResults=8.
    *
    * @param qdrantClient the shared Qdrant client
+   * @param embeddingModel the embedding model used to vectorise the query when retrieving
+   *     knowledge-base context
    * @return the RAG {@link ContentRetriever} bean
    */
   @Bean
@@ -490,6 +504,14 @@ public class ClusterConfig implements LocalConfig {
     return buildRetriever(qdrantClient, embeddingModel, ragMaxResults, ragMinScore);
   }
 
+  /**
+   * General-purpose retriever using the {@code general} minScore/maxResults thresholds.
+   *
+   * @param qdrantClient the shared Qdrant client
+   * @param embeddingModel the embedding model used to vectorise the query when retrieving general
+   *     context
+   * @return the general {@link ContentRetriever} bean
+   */
   @Bean
   public ContentRetriever generalRetriever(
       final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
@@ -593,7 +615,7 @@ public class ClusterConfig implements LocalConfig {
           Metadata metadata = new Metadata();
           payload.forEach(
               (k, v) -> {
-                if (!k.equals(PAYLOAD_TEXT_KEY)) metadata.put(k, v.getStringValue());
+                if (!PAYLOAD_TEXT_KEY.equals(k)) metadata.put(k, v.getStringValue());
               });
           contents.add(Content.from(TextSegment.from(text, metadata)));
         }

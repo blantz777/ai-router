@@ -93,6 +93,32 @@ class ImageControllerTest {
     }
 
     @Test
+    @DisplayName("returns 400 for '..' without any slash (exercises the dotdot OR-branch)")
+    void rejects400ForDotDotOnly() throws Exception {
+      // No '/' or '\\' so the first two OR-conditions are false and the contains("..") branch
+      // is the deciding one (L73).
+      ResponseEntity<byte[]> result = controller.serveImage("foo..bar.png");
+      assertEquals(HttpStatus.BAD_REQUEST, result.getStatusCode());
+    }
+
+    @Test
+    @DisplayName("returns 404 when the path exists but is a directory (not a regular file)")
+    void returns404WhenPathIsDirectory() throws Exception {
+      String dirName = "dir_" + UUID.randomUUID();
+      Path subDir = IMAGE_DIR.resolve(dirName);
+      Files.createDirectory(subDir);
+      createdFiles.add(subDir);
+      try {
+        // exists() is true but isRegularFile() is false → exercises the second OR-branch on L80
+        ResponseEntity<byte[]> result = controller.serveImage(dirName);
+        assertEquals(HttpStatus.NOT_FOUND, result.getStatusCode());
+      } finally {
+        Files.deleteIfExists(subDir);
+        createdFiles.remove(subDir);
+      }
+    }
+
+    @Test
     @DisplayName("returns 404 and logs 'directory does not exist' when IMAGE_DIR is absent")
     void returns404WhenDirMissing() throws Exception {
       // Delete all files in IMAGE_DIR, then delete the directory to cover the else-branch (L74)
@@ -170,6 +196,70 @@ class ImageControllerTest {
 
       assertFalse(Files.exists(oldFile), "Old file should have been evicted");
       createdFiles.remove(oldFile); // already deleted
+    }
+
+    @Test
+    @DisplayName("logs (does not throw) when an individual old file cannot be deleted")
+    void handlesUndeletableOldFile() throws Exception {
+      // Put an old file directly under IMAGE_DIR, then make IMAGE_DIR read-only so the per-file
+      // Files.delete() throws IOException — exercising the inner catch (L121-123).
+      Path lockedOld = IMAGE_DIR.resolve("locked_" + UUID.randomUUID() + ".png");
+      Files.write(lockedOld, new byte[] {0x06});
+      createdFiles.add(lockedOld);
+      java.nio.file.attribute.FileTime oldTime =
+          java.nio.file.attribute.FileTime.from(java.time.Instant.now().minusSeconds(7200));
+      Files.setLastModifiedTime(lockedOld, oldTime);
+
+      java.io.File imageDirFile = IMAGE_DIR.toFile();
+      boolean dirLocked = imageDirFile.setWritable(false);
+      try {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            dirLocked && !imageDirFile.canWrite(),
+            "Filesystem does not enforce read-only dir (likely running as root); "
+                + "skipping delete-failure path");
+
+        ImageController shortEviction = new ImageController(1);
+        Method m = ImageController.class.getDeclaredMethod("evictOldImages");
+        m.setAccessible(true);
+        assertDoesNotThrow(
+            () -> {
+              try {
+                m.invoke(shortEviction);
+              } catch (Exception e) {
+                throw new RuntimeException(e);
+              }
+            });
+        assertTrue(Files.exists(lockedOld), "File survived because delete failed under read-only");
+      } finally {
+        imageDirFile.setWritable(true);
+      }
+    }
+
+    @Test
+    @DisplayName("logs (does not throw) when the directory listing itself fails")
+    void handlesDirListFailure() throws Exception {
+      // Make IMAGE_DIR unreadable so Files.isDirectory() is still true but Files.list() throws
+      // an IOException — exercising the outer catch (L125-126).
+      java.io.File imageDirFile = IMAGE_DIR.toFile();
+      boolean denied = imageDirFile.setReadable(false);
+      org.junit.jupiter.api.Assumptions.assumeTrue(
+          denied && !imageDirFile.canRead(),
+          "Filesystem does not enforce unreadable dir (likely running as root); "
+              + "skipping list-failure path");
+      try {
+        Method m = ImageController.class.getDeclaredMethod("evictOldImages");
+        m.setAccessible(true);
+        assertDoesNotThrow(
+            () -> {
+              try {
+                m.invoke(controller);
+              } catch (Exception e) {
+                throw new RuntimeException(e);
+              }
+            });
+      } finally {
+        imageDirFile.setReadable(true);
+      }
     }
 
     @Test

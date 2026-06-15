@@ -97,6 +97,9 @@ public class ClusterService implements DispatchService {
    * @param backendRegistry backend health and model index
    * @param proxyService forward-proxy for non-Ollama backends
    * @param promptClassifier heuristic prompt classifier for auto routing
+   * @param autoUpgrade when {@code true} ({@code cluster.routing.auto-upgrade}, default {@code
+   *     true}), the default/{@code auto} route consults the {@link PromptClassifier} and upgrades
+   *     to {@code StrongAgent} or another specialist instead of always using FastAgent
    */
   public ClusterService(
       final PlannerAgent plannerAgent,
@@ -262,6 +265,7 @@ public class ClusterService implements DispatchService {
    * @param prompt the user prompt
    * @return the agent's response text
    */
+  @Override
   public String routeByCategory(final String category, final String sid, final String prompt) {
     log.info("Dispatch: category='{}' → {} session={}", category, agentLabel(category), sid);
     final long t = System.currentTimeMillis();
@@ -354,6 +358,7 @@ public class ClusterService implements DispatchService {
    * @return a specialist category ({@code "plan"}, {@code "code"}, {@code "review"}, {@code
    *     "rag"}), or {@code null} for the fast path
    */
+  @Override
   public String resolveSpecialistCategory(final String modelHint) {
     if (modelHint == null) return null;
     final String role = SHORT_ALIASES.get(modelHint.toLowerCase());
@@ -389,6 +394,7 @@ public class ClusterService implements DispatchService {
    * @return the matching tool name, or {@code null} if no tool matches
    * @see McpToolProvider#findMcpTool(String)
    */
+  @Override
   public String findMcpTool(final String prompt) {
     return mcpTools.findMcpTool(prompt);
   }
@@ -399,6 +405,7 @@ public class ClusterService implements DispatchService {
    * @return the MCP server name advertised in the {@code initialize} handshake
    * @see McpToolProvider#mcpServerName()
    */
+  @Override
   public String getMcpServerName() {
     return mcpTools.mcpServerName();
   }
@@ -408,6 +415,7 @@ public class ClusterService implements DispatchService {
    *
    * @return the MCP tool provider
    */
+  @Override
   public McpToolProvider getMcpTools() {
     return mcpTools;
   }

@@ -131,6 +131,33 @@ class ModelWarmupServiceTest {
   }
 
   @Test
+  @DisplayName("warmUp skips backends that have a blank default-model")
+  void warmUpSkipsBlankDefaultModel() {
+    when(backendRegistry.ollamaBackends())
+        .thenReturn(
+            List.of(
+                // blank default-model → hits the skip branch (continue) and is never warmed
+                new BackendConfig(
+                    "nomodel", baseUrl, BackendType.OLLAMA, "fast", "", "No Model", "", "60s")));
+    wireMock.stubFor(
+        post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(200).withBody("{}")));
+    wireMock.stubFor(
+        post(urlEqualTo("/api/generate")).willReturn(aResponse().withStatus(200).withBody("{}")));
+
+    ModelWarmupService svc = new ModelWarmupService(backendRegistry);
+    ReflectionTestUtils.setField(svc, "imageUrl", baseUrl);
+    ReflectionTestUtils.setField(svc, "imageModel", "image-model");
+
+    assertDoesNotThrow(
+        () -> {
+          svc.warmUp();
+          Thread.sleep(1500);
+        });
+    // The blank-model backend was skipped: no /api/chat warmup request was sent.
+    wireMock.verify(0, postRequestedFor(urlEqualTo("/api/chat")));
+  }
+
+  @Test
   @DisplayName("warmUp handles connection refused gracefully (exception path)")
   void warmUpConnectionRefused() {
     String deadUrl = "http://localhost:1";

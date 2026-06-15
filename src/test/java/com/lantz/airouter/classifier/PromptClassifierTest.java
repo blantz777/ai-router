@@ -1,0 +1,322 @@
+package com.lantz.airouter.classifier;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/**
+ * Exhaustive heuristic coverage for {@link PromptClassifier}. Each nested class targets one arm of
+ * {@code classify()} so every keyword group, the code-block detector, the length thresholds, and
+ * the {@code strong} default are exercised.
+ *
+ * <p>All category prompts are deliberately padded past the 30-character short-prompt cutoff so they
+ * reach the keyword rules rather than returning {@code fast} early.
+ */
+@DisplayName("PromptClassifier")
+class PromptClassifierTest {
+
+  private final PromptClassifier classifier = new PromptClassifier();
+
+  // ── Blank / null / short → fast ───────────────────────────────────────────
+
+  @Nested
+  @DisplayName("trivial inputs → fast")
+  class Trivial {
+
+    @Test
+    @DisplayName("null prompt → fast")
+    void nullPrompt() {
+      assertEquals("fast", classifier.classify(null));
+    }
+
+    @Test
+    @DisplayName("empty string → fast")
+    void emptyPrompt() {
+      assertEquals("fast", classifier.classify(""));
+    }
+
+    @Test
+    @DisplayName("blank whitespace → fast")
+    void blankPrompt() {
+      assertEquals("fast", classifier.classify("    \t\n  "));
+    }
+
+    @ParameterizedTest(name = "short prompt → fast: \"{0}\"")
+    @ValueSource(strings = {"hi", "hello there", "what time is it now?", "a code review please"})
+    @DisplayName("prompts shorter than 30 chars → fast")
+    void shortPrompt(String prompt) {
+      // All under 30 chars: short-circuit before any keyword check.
+      assertEquals("fast", classifier.classify(prompt));
+    }
+  }
+
+  // ── Code ──────────────────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("code signals → code")
+  class Code {
+
+    @ParameterizedTest(name = "code keyword → code: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "Please write a function that reverses a string",
+          "I need you to write a method to sort the list",
+          "write a class to model a bank account please",
+          "implement a binary search over this array now",
+          "implement this interface for the repository layer",
+          "can you fix this bug in the pagination logic",
+          "please fix the bug in the date parsing routine",
+          "debug this null pointer exception for me please",
+          "refactor this method to remove the duplication",
+          "refactor the service layer to use constructor injection",
+          "add error handling around the file read operations",
+          "write a unit test for the discount calculator",
+          "please write tests covering the edge cases here",
+          "write a test that asserts the boundary condition",
+          "generate code for a REST controller in Spring",
+          "code this algorithm in Java for me right away",
+          "convert this to TypeScript from the Python source",
+          "translate this to Rust keeping the same behaviour",
+          "write a script to back up the database nightly",
+          "write a program that counts word frequencies now",
+          "write a query to join orders and customers tables",
+          "build the sql query for the monthly sales report",
+          "give me a regex for matching email addresses here",
+          "what regular expression matches a phone number?"
+        })
+    @DisplayName("CODE_STRONG keywords route to code")
+    void codeKeywords(String prompt) {
+      assertEquals("code", classifier.classify(prompt));
+    }
+
+    @Test
+    @DisplayName("fenced code block with backticks → code")
+    void backtickCodeBlock() {
+      assertEquals(
+          "code", classifier.classify("Take a look at this snippet:\n```\nint x = 1;\n```"));
+    }
+
+    @Test
+    @DisplayName("fenced code block with tildes → code")
+    void tildeCodeBlock() {
+      assertEquals(
+          "code", classifier.classify("Consider the following block:\n~~~\nint y = 2;\n~~~"));
+    }
+  }
+
+  // ── Plan ──────────────────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("plan signals → plan")
+  class Plan {
+
+    @ParameterizedTest(name = "plan keyword → plan: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "design a notification system for our mobile app",
+          "design the schema for a multi-tenant platform",
+          "architect a resilient event-driven pipeline here",
+          "give me an implementation plan for the migration",
+          "how should i implement rate limiting on the API?",
+          "how should we implement caching across services?",
+          "break this down into smaller actionable tasks now",
+          "break down the onboarding flow into milestones",
+          "give me a step by step plan for the rollout today",
+          "what are the steps to implement single sign-on?",
+          "what are the steps to build a recommendation engine",
+          "walk through the system design for a chat backend",
+          "propose an api design for the billing endpoints",
+          "draft a database schema for an inventory system",
+          "define the data model for the analytics warehouse",
+          "produce a class diagram for the domain entities",
+          "sketch a sequence diagram for the checkout flow"
+        })
+    @DisplayName("PLAN_STRONG keywords route to plan")
+    void planKeywords(String prompt) {
+      assertEquals("plan", classifier.classify(prompt));
+    }
+  }
+
+  // ── Review ────────────────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("review signals → review")
+  class Review {
+
+    @ParameterizedTest(name = "review keyword → review: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "please review this code and tell me the issues",
+          "review the code in the service layer carefully",
+          "critique this approach to error propagation here",
+          "what's wrong with the locking in this routine?",
+          "whats wrong with the way this loop terminates?",
+          "find bugs hiding in the concurrency handling now",
+          "find issues with the validation logic over here",
+          "check this code for off-by-one mistakes carefully",
+          "do a code review of the new authentication module",
+          "perform a security review of the upload handler",
+          "is this code correct for the leap-year calculation",
+          "analyse this code path for hidden race conditions",
+          "analyze this code to spot the memory leak source"
+        })
+    @DisplayName("REVIEW_STRONG keywords route to review")
+    void reviewKeywords(String prompt) {
+      assertEquals("review", classifier.classify(prompt));
+    }
+  }
+
+  // ── RAG ───────────────────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("rag signals → rag")
+  class Rag {
+
+    @ParameterizedTest(name = "rag keyword → rag: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "according to the policy, when does coverage start",
+          "what does the document say about refund timelines",
+          "what does the doc state regarding warranty claims",
+          "please search the documents for the SLA clauses",
+          "find in the documents the section on data retention",
+          "look up in the manual the reset procedure please",
+          "based on the document, who approves the budget here",
+          "from the knowledge base, what is the escalation path",
+          "in the knowledge base, where is the runbook stored"
+        })
+    @DisplayName("RAG_SIGNALS keywords route to rag")
+    void ragKeywords(String prompt) {
+      assertEquals("rag", classifier.classify(prompt));
+    }
+  }
+
+  // ── Strong ────────────────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("strong signals → strong")
+  class Strong {
+
+    @ParameterizedTest(name = "strong keyword → strong: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "explain the difference between TCP and UDP here",
+          "compare and contrast REST with gRPC for our needs",
+          "what is the trade-off of sharding the database now",
+          "describe the tradeoff between latency and accuracy",
+          "give me the pros and cons of a monorepo strategy",
+          "list the advantages and disadvantages of GraphQL",
+          "please analyse the failure modes of this pipeline",
+          "analyze the scalability of this queueing design now",
+          "what are the implications of eventual consistency",
+          "do a deep dive into the garbage collector behaviour",
+          "explain transactions in detail with isolation levels",
+          "thoroughly cover the CAP theorem with examples too",
+          "give a comprehensive overview of OAuth2 flows here",
+          "elaborate on the actor model and its guarantees too",
+          "walk me through the consensus algorithm in Raft now",
+          "explain in depth how TLS handshakes are negotiated",
+          "what is the best approach to zero-downtime deploys",
+          "which approach scales better for write-heavy loads",
+          "which is better for our case, Postgres or Mongo here",
+          "evaluate the resilience of this retry strategy now",
+          "give an assessment of the current caching strategy",
+          "what is your recommendation for the message broker",
+          "should i use a queue or a stream for this workload",
+          "should we use microservices or a modular monolith"
+        })
+    @DisplayName("STRONG_SIGNALS keywords route to strong")
+    void strongKeywords(String prompt) {
+      assertEquals("strong", classifier.classify(prompt));
+    }
+
+    @Test
+    @DisplayName("very long prompt (>300 chars) with no keyword → strong")
+    void longPromptIsStrong() {
+      // No code/plan/review/rag/strong keyword, but length alone pushes it to strong.
+      String filler = "lorem ipsum dolor sit amet ".repeat(15); // > 300 chars
+      assertEquals("strong", classifier.classify(filler));
+    }
+  }
+
+  // ── Fast signals ──────────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("fast signals → fast")
+  class Fast {
+
+    @ParameterizedTest(name = "fast keyword → fast: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "generate an image of a serene mountain lake scene",
+          "generate a picture of a cat wearing a tiny hat now",
+          "draw a quick sketch of a sailboat at sunset please",
+          "create an image of a futuristic city at nighttime",
+          "create a picture of a cozy reading nook with books",
+          "make an image of a robot tending a garden outdoors",
+          "make a picture of a snowy cabin in the deep woods",
+          "paint a watercolor of a quiet harbour in the morning",
+          "what is the boiling point of water at sea level now",
+          "what are the primary colors used in this painting?",
+          "who is the current secretary general of the body?",
+          "who was the first person to walk on the moon ever?",
+          "when did the second world war finally come to an end",
+          "when was the printing press first invented in Europe",
+          "where is the tallest waterfall located in the world",
+          "where was the treaty originally signed back in history",
+          "how do i reset my router to factory default settings",
+          "how do you make a classic french omelette properly?",
+          "what does this acronym stand for in networking terms"
+        })
+    @DisplayName("FAST_SIGNALS keywords route to fast (>=30 chars, no stronger signal)")
+    void fastKeywords(String prompt) {
+      assertEquals("fast", classifier.classify(prompt));
+    }
+  }
+
+  // ── Default ───────────────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("no signal matched → strong (default)")
+  class Default {
+
+    @ParameterizedTest(name = "no-signal default → strong: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "The quarterly results were mixed across regions.",
+          "Our team shipped the new dashboard last sprint ok.",
+          "The garden looks lovely this time of the year too."
+        })
+    @DisplayName("medium-length prompt with no keyword → strong")
+    void noSignalDefault(String prompt) {
+      // >= 30 chars, matches no code/plan/review/rag/strong/fast keyword, <= 300 chars.
+      assertEquals("strong", classifier.classify(prompt));
+    }
+  }
+
+  // ── Precedence ────────────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("ordering precedence")
+  class Precedence {
+
+    @Test
+    @DisplayName("code wins over review when both keywords present")
+    void codeBeatsReview() {
+      // Contains both "fix this bug" (code) and "review this code" (review); code is checked first.
+      assertEquals("code", classifier.classify("review this code and also fix this bug for me"));
+    }
+
+    @Test
+    @DisplayName("plan wins over strong when both keywords present")
+    void planBeatsStrong() {
+      // Contains "design a" (plan) and "compare and contrast" (strong); plan is checked first.
+      assertEquals(
+          "plan", classifier.classify("design a service and compare and contrast the options"));
+    }
+  }
+}
