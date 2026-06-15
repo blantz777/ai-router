@@ -36,8 +36,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class ImageController {
 
   private static final Logger log = LoggerFactory.getLogger(ImageController.class);
-  private static final Path IMAGE_DIR = Path.of("/tmp/ai-router-images");
 
+  private final Path imageDir;
   private final long evictionMinutes;
 
   /**
@@ -45,9 +45,14 @@ public class ImageController {
    *
    * @param evictionMinutes number of minutes after which generated images are deleted (default: 60,
    *     configurable via {@code image.eviction-minutes})
+   * @param imageDir directory the generated images are served from and evicted in (default {@code
+   *     /tmp/ai-router-images}, configurable via {@code image.dir})
    */
-  public ImageController(@Value("${image.eviction-minutes:60}") final long evictionMinutes) {
+  public ImageController(
+      @Value("${image.eviction-minutes:60}") final long evictionMinutes,
+      @Value("${image.dir:/tmp/ai-router-images}") final String imageDir) {
     this.evictionMinutes = evictionMinutes;
+    this.imageDir = Path.of(imageDir);
 
     final ScheduledExecutorService scheduler =
         Executors.newSingleThreadScheduledExecutor(
@@ -74,17 +79,17 @@ public class ImageController {
       log.warn("Rejected path traversal attempt: {}", filename);
       response = ResponseEntity.badRequest().build();
     } else {
-      final Path imagePath = IMAGE_DIR.resolve(filename);
+      final Path imagePath = imageDir.resolve(filename);
       log.info("Image request: {} → {} exists={}", filename, imagePath, Files.exists(imagePath));
 
       if (!Files.exists(imagePath) || !Files.isRegularFile(imagePath)) {
         // List what IS in the directory to help diagnose mismatches
-        if (Files.isDirectory(IMAGE_DIR)) {
-          try (Stream<Path> dirStream = Files.list(IMAGE_DIR)) {
+        if (Files.isDirectory(imageDir)) {
+          try (Stream<Path> dirStream = Files.list(imageDir)) {
             log.info("Available images: {}", dirStream.map(Path::getFileName).toList());
           }
         } else {
-          log.info("Image directory does not exist: {}", IMAGE_DIR);
+          log.info("Image directory does not exist: {}", imageDir);
         }
         response = ResponseEntity.notFound().build();
       } else {
@@ -100,12 +105,12 @@ public class ImageController {
   // ── Eviction ──────────────────────────────────────────────────────────────
 
   private void evictOldImages() {
-    if (!Files.isDirectory(IMAGE_DIR)) return;
+    if (!Files.isDirectory(imageDir)) return;
 
     final Instant cutoff = Instant.now().minusSeconds(evictionMinutes * 60);
     final AtomicInteger deleted = new AtomicInteger();
 
-    try (Stream<Path> stream = Files.list(IMAGE_DIR)) {
+    try (Stream<Path> stream = Files.list(imageDir)) {
       stream
           .filter(Files::isRegularFile)
           .forEach(

@@ -86,6 +86,25 @@ class ReviewDirectoryToolTest {
   }
 
   @Test
+  @DisplayName("labels a sub-package by its relative path (non-empty pkgLabel branch)")
+  void labelsSubPackageByRelativePath(@TempDir Path tempDir) throws Exception {
+    // A .java file in a SUBDIRECTORY makes root.relativize(parent) non-empty, so the
+    // pkgLabel.isEmpty() guard takes its false branch (the package keeps its relative label).
+    Path sub = tempDir.resolve("com").resolve("example");
+    Files.createDirectories(sub);
+    Files.writeString(sub.resolve("Nested.java"), "public class Nested {}");
+    when(toolUtils.buildChunks(any(), any())).thenReturn(List.of("public class Nested {}"));
+    when(toolUtils.runReviewPipeline(any(), any(), any())).thenReturn("review result");
+
+    String result = tool.reviewDirectory(tempDir.toString());
+
+    assertAll(
+        () ->
+            assertTrue(result.contains("Package `com/example`"), "relative package label emitted"),
+        () -> assertTrue(result.contains("review result")));
+  }
+
+  @Test
   @DisplayName("skips an inaccessible subdirectory via visitFileFailed instead of aborting")
   void skipsInaccessibleDirectory(@TempDir Path tempDir) throws Exception {
     Files.writeString(tempDir.resolve("Ok.java"), "public class Ok {}");

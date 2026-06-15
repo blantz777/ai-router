@@ -603,6 +603,34 @@ class ClusterMcpToolsTest {
     void auditWithoutPathFalse() {
       assertFalse(ReviewDirectoryTool.isReviewDirectoryRequest("audit the security"));
     }
+
+    @Test
+    @DisplayName("'review the directory' is the deciding verb (distinct from 'review directory')")
+    void reviewTheDirectoryTrue() {
+      // Contains "review the directory" but NOT the substring "review directory" — forces the
+      // dedicated OR-operand to be the deciding true branch.
+      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("review the directory ~/proj"));
+    }
+
+    @Test
+    @DisplayName("'review the project' is the deciding verb")
+    void reviewTheProjectTrue() {
+      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("review the project /home/me/app"));
+    }
+
+    @Test
+    @DisplayName("British 'analyse' is the deciding verb")
+    void analyseBritishTrue() {
+      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("analyse /usr/src/app"));
+    }
+
+    @Test
+    @DisplayName("bare '.' current-directory token satisfies the second hasPath alternative")
+    void bareDotPathTrue() {
+      // No slash-based path, so the first path regex fails; the trailing " ." matches the
+      // (\\s|:)\\.(\\s|$) alternative — exercising the second hasPath OR-branch.
+      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("audit ."));
+    }
   }
 
   @Nested
@@ -652,6 +680,13 @@ class ClusterMcpToolsTest {
     @Test
     void reviewDirectoryNotFile() {
       assertFalse(ReviewFileTool.isReviewFileRequest("review directory /home/user/project"));
+    }
+
+    @Test
+    @DisplayName("British 'analyse file' is the deciding verb")
+    void analyseFileBritishTrue() {
+      // Covers the "analyse file" OR-operand specifically (distinct from "analyze file").
+      assertTrue(ReviewFileTool.isReviewFileRequest("analyse file /src/main/Baz.java"));
     }
   }
 }

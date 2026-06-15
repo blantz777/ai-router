@@ -215,6 +215,49 @@ class ClusterConfigTest {
     assertThrows(IllegalStateException.class, () -> config.fastModel());
   }
 
+  @Test
+  @DisplayName("qdrantClient skips the API key when none is configured (blank-key branch)")
+  void qdrantClientWithoutApiKey() {
+    ReflectionTestUtils.setField(config, "qdrantHost", "localhost");
+    ReflectionTestUtils.setField(config, "qdrantPort", 6334);
+    ReflectionTestUtils.setField(config, "qdrantApiKey", "");
+    // The gRPC client is built lazily (no connection until a call is made), so this is safe.
+    QdrantClient client = config.qdrantClient();
+    try {
+      assertNotNull(client);
+    } finally {
+      client.close();
+    }
+  }
+
+  @Test
+  @DisplayName("qdrantClient skips the API key when it is null (null-key short-circuit branch)")
+  void qdrantClientWithNullApiKey() {
+    ReflectionTestUtils.setField(config, "qdrantHost", "localhost");
+    ReflectionTestUtils.setField(config, "qdrantPort", 6334);
+    ReflectionTestUtils.setField(config, "qdrantApiKey", null);
+    QdrantClient client = config.qdrantClient();
+    try {
+      assertNotNull(client);
+    } finally {
+      client.close();
+    }
+  }
+
+  @Test
+  @DisplayName("qdrantClient applies the API key when one is configured (non-blank-key branch)")
+  void qdrantClientWithApiKey() {
+    ReflectionTestUtils.setField(config, "qdrantHost", "localhost");
+    ReflectionTestUtils.setField(config, "qdrantPort", 6334);
+    ReflectionTestUtils.setField(config, "qdrantApiKey", "secret-key");
+    QdrantClient client = config.qdrantClient();
+    try {
+      assertNotNull(client);
+    } finally {
+      client.close();
+    }
+  }
+
   // ── parseDuration ─────────────────────────────────────────────────────────
 
   @Nested
