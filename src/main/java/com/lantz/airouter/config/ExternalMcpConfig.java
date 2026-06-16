@@ -9,7 +9,6 @@ import com.lantz.airouter.utils.ToolMode;
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import java.util.*;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Configuration;
 
 /**
@@ -21,8 +20,6 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration
 public class ExternalMcpConfig {
-
-  @Autowired JsonNodeFactory factory;
 
   /** Tool names whose results should be narrated by an LLM before being returned to the client. */
   private static final Set<String> NARRATION_TOOLS_LIST = Collections.emptySet();
@@ -78,7 +75,8 @@ public class ExternalMcpConfig {
             .filter(t -> t.name().equals("get_weather_forecast"))
             .findFirst()
             .get();
-    JsonNode args = JsonNodeFactory.instance.objectNode().put("location", location);
+    final JsonNodeFactory factory = JsonNodeFactory.instance;
+    JsonNode args = factory.objectNode().put("location", location);
     ArrayNode result = definition.executor().execute(args, null);
     return result.get(0).path("text").asText();
   }
