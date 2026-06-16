@@ -42,7 +42,7 @@ public class ClusterMcpTools implements McpToolProvider {
   private static final Logger log = LoggerFactory.getLogger(ClusterMcpTools.class);
 
   @Getter private final List<ClusterToolDefinition> tools;
-  @Getter private final List<ClusterToolDefinition> llmTools;
+  private final List<RouterTool> llmTools;
   private final LocalConfig localConfig;
 
   /**
@@ -65,10 +65,10 @@ public class ClusterMcpTools implements McpToolProvider {
     // ── LLM-callable tools (passed to LangChain4j agents) ─────────────────
     // RouterTool instances whose usage is LLM or BOTH have @Tool-annotated methods and are
     // passed to AiServices.builder so the model can call them via LangChain4j tool-use.
-    final List<ClusterToolDefinition> llmToolList = new java.util.ArrayList<>();
+    final List<RouterTool> llmToolList = new java.util.ArrayList<>();
     routerTools.stream()
         .filter(t -> t.usage() == ToolMode.LLM || t.usage() == ToolMode.BOTH)
-        .forEach(t -> llmToolList.add(t.toClusterToolDefinition()));
+        .forEach(llmToolList::add);
 
     // ── Internal cluster tools ─────────────────────────────────────────────
     final List<ClusterToolDefinition> internal =
@@ -112,10 +112,10 @@ public class ClusterMcpTools implements McpToolProvider {
         external.stream()
             .filter(t -> t.usage() == ToolMode.MCP || t.usage() == ToolMode.BOTH)
             .toList());
-    llmToolList.addAll(
-        external.stream()
-            .filter(t -> t.usage() == ToolMode.LLM || t.usage() == ToolMode.BOTH)
-            .toList());
+//    llmToolList.addAll(
+//        external.stream()
+//            .filter(t -> t.usage() == ToolMode.LLM || t.usage() == ToolMode.BOTH)
+//            .toList());
     this.tools = java.util.Collections.unmodifiableList(all);
     this.llmTools = java.util.Collections.unmodifiableList(llmToolList);
 
@@ -129,7 +129,7 @@ public class ClusterMcpTools implements McpToolProvider {
     log.info(
         "LLMTools: tool catalog ready — {} tool(s): {}",
         this.llmTools.size(),
-        this.llmTools.stream().map(ClusterToolDefinition::name).toList());
+        this.llmTools.stream().map(RouterTool::name).toList());
   }
 
   @Override
@@ -147,7 +147,7 @@ public class ClusterMcpTools implements McpToolProvider {
    *
    * @return unmodifiable list of tool bean instances; empty if no tools are configured for LLM use
    */
-  public List<ClusterToolDefinition> llmTools() {
+  public List<RouterTool> llmTools() {
     return llmTools;
   }
 

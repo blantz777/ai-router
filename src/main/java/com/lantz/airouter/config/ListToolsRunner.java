@@ -1,6 +1,7 @@
 package com.lantz.airouter.config;
 
 import com.lantz.airouter.tools.ClusterToolDefinition;
+import com.lantz.airouter.tools.RouterTool;
 import com.lantz.airouter.utils.ClusterMcpTools;
 import java.io.PrintStream;
 import java.util.ArrayList;
@@ -47,7 +48,7 @@ public class ListToolsRunner implements CommandLineRunner {
   @Override
   public void run(final String[] args) {
     List<ClusterToolDefinition> tools = new ArrayList<>(clusterMcpTools.getTools());
-    tools.addAll(clusterMcpTools.getLlmTools());
+    tools.addAll(RouterTool.toClusterToolDefinitions(clusterMcpTools.llmTools()));
     final Map<String, List<ClusterToolDefinition>> bySource =
         tools.stream().collect(Collectors.groupingBy(ClusterToolDefinition::source));
 
