@@ -138,10 +138,11 @@ class ClusterMcpToolsTest {
   }
 
   @Test
-  @DisplayName("toolDefinitions returns 6 internal tools when no external tools")
+  @DisplayName(
+      "toolDefinitions returns 5 internal tools when no external tools (web_search is LLM-only)")
   void toolDefinitions() {
     List<ToolDefinition> tools = mcpTools.toolDefinitions();
-    assertEquals(6, tools.size());
+    assertEquals(5, tools.size());
   }
 
   @Test
@@ -402,8 +403,9 @@ class ClusterMcpToolsTest {
   @DisplayName("web_search execute lambda delegates to webSearchTool.search")
   void webSearchExecute() throws Exception {
     when(webSearchTool.search(any())).thenReturn("search results");
+    // web_search is ToolMode.LLM so it lives in llmTools(), not toolDefinitions()
     ToolDefinition tool =
-        mcpTools.toolDefinitions().stream()
+        mcpTools.llmTools().stream()
             .filter(t -> t.name().equals("web_search"))
             .findFirst()
             .orElseThrow();
@@ -419,8 +421,9 @@ class ClusterMcpToolsTest {
   @DisplayName("buildPromptMessage for web_search includes the query")
   void buildPromptMessageWebSearch() {
     ObjectNode args = new ObjectMapper().createObjectNode().put("query", "spring boot 3.5");
+    // web_search is ToolMode.LLM so it lives in llmTools(), not toolDefinitions()
     ToolDefinition tool =
-        mcpTools.toolDefinitions().stream()
+        mcpTools.llmTools().stream()
             .filter(t -> t.name().equals("web_search"))
             .findFirst()
             .orElseThrow();
@@ -457,7 +460,7 @@ class ClusterMcpToolsTest {
             externalMcpConfig);
 
     assertAll(
-        () -> assertEquals(8, tools.toolDefinitions().size()),
+        () -> assertEquals(7, tools.toolDefinitions().size()),
         () ->
             assertTrue(
                 tools.toolDefinitions().stream()
@@ -472,6 +475,49 @@ class ClusterMcpToolsTest {
                     .findFirst()
                     .orElseThrow()
                     .needsNarration()));
+  }
+
+  @Test
+  @DisplayName("llmTools contains web_search (ToolMode.LLM)")
+  void llmToolsContainsWebSearch() {
+    List<com.lantz.airouter.tools.ClusterToolDefinition> llm = mcpTools.llmTools();
+    assertTrue(llm.stream().anyMatch(t -> t.name().equals("web_search")));
+    assertFalse(mcpTools.toolDefinitions().stream().anyMatch(t -> t.name().equals("web_search")));
+  }
+
+  @Test
+  @DisplayName("external tool with ToolMode.LLM appears in llmTools, not in toolDefinitions")
+  void externalLlmToolAppearsInLlmTools() {
+    ToolDefinition extTool =
+        ToolDefinition.of("external_llm", "llm ext", List.of(), p -> false, (args, key) -> null);
+    when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
+    ExternalMcpConfig llmConfig =
+        new ExternalMcpConfig() {
+          @Override
+          public List<com.lantz.airouter.tools.ClusterToolDefinition> filterTools(
+              List<com.lantz.airouter.tools.ClusterToolDefinition> tools) {
+            return tools.stream()
+                .map(t -> t.withUsage(com.lantz.airouter.utils.ToolMode.LLM))
+                .collect(java.util.stream.Collectors.toList());
+          }
+        };
+    ClusterMcpTools tools =
+        new ClusterMcpTools(
+            List.of(
+                generateImageTool,
+                deepCodeReviewTool,
+                reviewFileTool,
+                reviewDirectoryTool,
+                generateWithPlanTool,
+                webSearchTool),
+            emptyRegistry,
+            localConfig,
+            llmConfig);
+    assertAll(
+        () -> assertTrue(tools.llmTools().stream().anyMatch(t -> t.name().equals("external_llm"))),
+        () ->
+            assertFalse(
+                tools.toolDefinitions().stream().anyMatch(t -> t.name().equals("external_llm"))));
   }
 
   // ── Agent Skills: activate_skill tool ─────────────────────────────────────

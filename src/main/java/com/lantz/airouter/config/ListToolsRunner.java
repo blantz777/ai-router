@@ -2,8 +2,8 @@ package com.lantz.airouter.config;
 
 import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.utils.ClusterMcpTools;
+import com.lantz.mcpserver.pojo.ToolDefinition;
 import java.io.PrintStream;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -17,9 +17,8 @@ import org.springframework.stereotype.Component;
 /**
  * Prints all registered MCP tools grouped by source and exits.
  *
- * <p>Activated by passing {@code --list-tools} on the command line. Each tool is printed with its
- * name, usage mode, and description. After the list is complete the application exits cleanly. When
- * {@code --list-tools} is absent the runner returns immediately without side effects.
+ * <p>Activated by passing {@code --list-tools=true} on the command line. Each tool is printed with
+ * its name, usage mode, and description. After the list is complete the application exits cleanly.
  */
 @Component
 @ConditionalOnProperty(name = "list-tools", havingValue = "true")
@@ -46,10 +45,9 @@ public class ListToolsRunner implements CommandLineRunner {
 
   @Override
   public void run(final String[] args) {
-    List<ClusterToolDefinition> tools = new ArrayList<>(clusterMcpTools.getTools());
-    tools.addAll(clusterMcpTools.llmTools());
-    final Map<String, List<ClusterToolDefinition>> bySource =
-        tools.stream().collect(Collectors.groupingBy(ClusterToolDefinition::source));
+    final List<ToolDefinition> tools = clusterMcpTools.toolDefinitions();
+    final Map<String, List<ToolDefinition>> bySource =
+        tools.stream().collect(Collectors.groupingBy(ToolDefinition::source));
 
     bySource.entrySet().stream()
         .sorted(Map.Entry.comparingByKey())
@@ -59,10 +57,14 @@ public class ListToolsRunner implements CommandLineRunner {
               entry
                   .getValue()
                   .forEach(
-                      tool ->
-                          out.printf(
-                              "    %-30s [%-4s]%n  %s%n%n",
-                              tool.name(), tool.usage().name(), tool.description()));
+                      tool -> {
+                        final String usage =
+                            (tool instanceof ClusterToolDefinition ctd)
+                                ? ctd.usage().name()
+                                : "MCP";
+                        out.printf(
+                            "    %-30s [%-4s]%n  %s%n%n", tool.name(), usage, tool.description());
+                      });
               out.println();
             });
 

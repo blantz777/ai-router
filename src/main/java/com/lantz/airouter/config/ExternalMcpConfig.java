@@ -73,11 +73,11 @@ public class ExternalMcpConfig {
   //          + "forecast, or climate conditions for any location. "
   //          + "Returns current conditions plus a 3-day forecast including temperature, "
   //          + "weather description, humidity, and wind speed.")
-  String get_weather_forecast(@P("location") String location) throws Exception {
+  String getWeatherForecast(@P("location") String location) throws Exception {
     log.info("Got here");
     ClusterToolDefinition definition =
         ClusterMcpTools.getExternalTools().stream()
-            .filter(t -> t.name().equals("get_weather_forecast"))
+            .filter(t -> "get_weather_forecast".equals(t.name()))
             .findFirst()
             .get();
     final JsonNodeFactory factory = JsonNodeFactory.instance;

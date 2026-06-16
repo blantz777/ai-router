@@ -44,6 +44,7 @@ public class ClusterMcpTools implements McpToolProvider {
   @Getter private final List<ClusterToolDefinition> tools;
   private final List<ClusterToolDefinition> llmTools;
   private final LocalConfig localConfig;
+
   @Getter private static List<ClusterToolDefinition> externalTools;
 
   /**
@@ -56,6 +57,7 @@ public class ClusterMcpTools implements McpToolProvider {
    * @param localConfig supplies external tool definitions appended to the internal tool list
    * @param externalMcpConfig post-processing hook for assembled external tool lists
    */
+  @SuppressWarnings("PMD.AssignmentToNonFinalStatic")
   public ClusterMcpTools(
       final List<RouterTool> routerTools,
       final com.lantz.airouter.skills.SkillRegistry skillRegistry,
