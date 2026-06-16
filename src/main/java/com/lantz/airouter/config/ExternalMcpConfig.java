@@ -3,6 +3,8 @@ package com.lantz.airouter.config;
 import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.utils.ToolMode;
 import java.util.*;
+
+import dev.langchain4j.agent.tool.Tool;
 import org.springframework.context.annotation.Configuration;
 
 /**
@@ -22,7 +24,7 @@ public class ExternalMcpConfig {
   private static final Map<String, ToolMode> TOOL_MODE_MAP =
       Map.of(
           "hello_world", ToolMode.NONE,
-          "get_weather_forecast", ToolMode.LLM);
+          "get_weather_forecast", ToolMode.MCP);
 
   /**
    * Post-processes the assembled list of external {@link ClusterToolDefinition}s.
@@ -57,4 +59,5 @@ public class ExternalMcpConfig {
     }
     return result;
   }
+
 }

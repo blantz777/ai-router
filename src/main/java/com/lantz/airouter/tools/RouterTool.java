@@ -64,8 +64,6 @@ public interface RouterTool {
   }
 
   static List<ClusterToolDefinition> toClusterToolDefinitions(List<RouterTool> tools) {
-    return tools.stream()
-            .map(RouterTool::toClusterToolDefinition)
-            .toList();
+    return tools.stream().map(RouterTool::toClusterToolDefinition).toList();
   }
 }

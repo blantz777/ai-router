@@ -112,10 +112,10 @@ public class ClusterMcpTools implements McpToolProvider {
         external.stream()
             .filter(t -> t.usage() == ToolMode.MCP || t.usage() == ToolMode.BOTH)
             .toList());
-//    llmToolList.addAll(
-//        external.stream()
-//            .filter(t -> t.usage() == ToolMode.LLM || t.usage() == ToolMode.BOTH)
-//            .toList());
+    //    llmToolList.addAll(
+    //        external.stream()
+    //            .filter(t -> t.usage() == ToolMode.LLM || t.usage() == ToolMode.BOTH)
+    //            .toList());
     this.tools = java.util.Collections.unmodifiableList(all);
     this.llmTools = java.util.Collections.unmodifiableList(llmToolList);
 

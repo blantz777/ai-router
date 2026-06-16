@@ -5,7 +5,6 @@ import com.lantz.airouter.agents.StrongAgent;
 import com.lantz.airouter.registry.BackendProperties;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendsConfiguration;
-import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.tools.RouterTool;
 import com.lantz.airouter.utils.ClusterMcpTools;
 import com.lantz.mcpclient.ExternalMcpRegistry;
