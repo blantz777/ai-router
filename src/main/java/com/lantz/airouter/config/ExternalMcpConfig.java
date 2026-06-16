@@ -27,13 +27,13 @@ public class ExternalMcpConfig {
   private static final Logger log = LoggerFactory.getLogger(ExternalMcpConfig.class);
 
   /** Tool names whose results should be narrated by an LLM before being returned to the client. */
-  private static final Set<String> NARRATION_TOOLS_LIST = Collections.emptySet();
+  private static final Set<String> NARRATION_TOOLS_LIST = Set.of("get_weather_forecast");
 
   /** Overrides the {@link ToolMode} for specific external tools. {@link ToolMode#NONE} disables. */
   private static final Map<String, ToolMode> TOOL_MODE_MAP =
       Map.of(
           "hello_world", ToolMode.NONE,
-          "get_weather_forecast", ToolMode.LLM);
+          "get_weather_forecast", ToolMode.MCP);
 
   /**
    * Post-processes the assembled list of external {@link ClusterToolDefinition}s.
@@ -69,11 +69,11 @@ public class ExternalMcpConfig {
     return result;
   }
 
-  @Tool(
-      "Use this tool whenever the user asks about the weather, temperature, "
-          + "forecast, or climate conditions for any location. "
-          + "Returns current conditions plus a 3-day forecast including temperature, "
-          + "weather description, humidity, and wind speed.")
+//  @Tool(
+//      "Use this tool whenever the user asks about the weather, temperature, "
+//          + "forecast, or climate conditions for any location. "
+//          + "Returns current conditions plus a 3-day forecast including temperature, "
+//          + "weather description, humidity, and wind speed.")
   String get_weather_forecast(@P("location") String location) throws Exception {
     log.info("Got here");
     ClusterToolDefinition definition =
