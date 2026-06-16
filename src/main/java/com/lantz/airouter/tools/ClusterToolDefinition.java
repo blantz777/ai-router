@@ -80,6 +80,12 @@ public final class ClusterToolDefinition extends ToolDefinition {
     return usage;
   }
 
+  @Override
+  public String name() {
+    return super.name();
+  }
+  ;
+
   // ── Copy-with-change ──────────────────────────────────────────────────────
 
   /**

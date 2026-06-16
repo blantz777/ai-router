@@ -2,9 +2,8 @@ package com.lantz.airouter.config;
 
 import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.utils.ClusterMcpTools;
-import com.lantz.mcpserver.pojo.ToolDefinition;
 import java.io.PrintStream;
-import java.util.Comparator;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -47,26 +46,23 @@ public class ListToolsRunner implements CommandLineRunner {
 
   @Override
   public void run(final String[] args) {
-    final List<ToolDefinition> tools = clusterMcpTools.toolDefinitions();
-    final Map<String, List<ToolDefinition>> bySource =
-        tools.stream().collect(Collectors.groupingBy(ToolDefinition::source));
+    List<ClusterToolDefinition> tools = new ArrayList<>(clusterMcpTools.getTools());
+    tools.addAll(clusterMcpTools.getLlmTools());
+    final Map<String, List<ClusterToolDefinition>> bySource =
+        tools.stream().collect(Collectors.groupingBy(ClusterToolDefinition::source));
 
     bySource.entrySet().stream()
-        .sorted(Comparator.comparing(Map.Entry::getKey))
+        .sorted(Map.Entry.comparingByKey())
         .forEach(
             entry -> {
               out.println("Source: " + entry.getKey());
               entry
                   .getValue()
                   .forEach(
-                      tool -> {
-                        final String usage =
-                            (tool instanceof ClusterToolDefinition ctd)
-                                ? ctd.usage().name()
-                                : "MCP";
-                        out.printf(
-                            "    %-30s [%-4s]%n  %s%n%n", tool.name(), usage, tool.description());
-                      });
+                      tool ->
+                          out.printf(
+                              "    %-30s [%-4s]%n  %s%n%n",
+                              tool.name(), tool.usage().name(), tool.description()));
               out.println();
             });
 
