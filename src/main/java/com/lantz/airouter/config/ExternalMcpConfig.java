@@ -2,9 +2,7 @@ package com.lantz.airouter.config;
 
 import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.utils.ToolMode;
-
 import java.util.*;
-
 import org.springframework.context.annotation.Configuration;
 
 /**
@@ -21,7 +19,8 @@ public class ExternalMcpConfig {
   private static final Set<String> NARRATION_TOOLS_LIST = Collections.emptySet();
 
   /** Overrides the {@link ToolMode} for specific external tools. {@link ToolMode#NONE} disables. */
-  private static final Map<String, ToolMode> TOOL_MODE_MAP = Map.of(
+  private static final Map<String, ToolMode> TOOL_MODE_MAP =
+      Map.of(
           "hello_world", ToolMode.NONE,
           "get_weather_forecast", ToolMode.LLM);
 
@@ -29,12 +28,13 @@ public class ExternalMcpConfig {
    * Post-processes the assembled list of external {@link ClusterToolDefinition}s.
    *
    * <ul>
-   *   <li>Tools in {@link #NARRATION_TOOLS_LIST} have {@code needsNarration} set to {@code true}.</li>
-   *   <li>Tools in {@link #TOOL_MODE_MAP} have their {@code usage} overridden to the mapped value.</li>
-   *   <li>Tools whose final {@code usage} is {@link ToolMode#NONE} are removed.</li>
+   *   <li>Tools in {@link #NARRATION_TOOLS_LIST} have {@code needsNarration} set to {@code true}.
+   *   <li>Tools in {@link #TOOL_MODE_MAP} have their {@code usage} overridden to the mapped value.
+   *   <li>Tools whose final {@code usage} is {@link ToolMode#NONE} are removed.
    *   <li>Future usage: The description may be replaced here, or appended, if matching not working
-   *       as desired</li>
-   *   <li>Also Future: A tool may have it's name rewritten if conflicts are found with multiple servers</li>
+   *       as desired
+   *   <li>Also Future: A tool may have it's name rewritten if conflicts are found with multiple
+   *       servers
    * </ul>
    *
    * @param tools the raw external tool list built from {@code LocalConfig.allToolDefinitions()}
