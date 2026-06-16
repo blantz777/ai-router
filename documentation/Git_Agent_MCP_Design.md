@@ -37,7 +37,7 @@ problems:
 
 ## 2. Infrastructure
 
-### 2.1 Host: Mac Studio M2 Max (10.0.1.XXX)
+### 2.1 Host: Mac Studio M2 Max (10.0.1.247 / studio.blantz.net)
 
 The service runs on the Mac Studio for two reasons:
 
@@ -57,6 +57,36 @@ The Mac Studio runs:
 - Service shells out to the system `git` binary via `ProcessBuilder` — no JGit dependency
 - Repos are addressed by short name (e.g. `Ai-router`) mapped to full SSH URLs in
   `application.properties`
+- Git server: Synology NAS at `synology:29418` (non-standard SSH port)
+- No git server runs on the Mac Studio — the service SSHes from the Studio to the Synology
+
+#### SSH key setup (one-time, on Mac Studio)
+
+```bash
+# 1. Generate a dedicated key pair for the git-agent service
+ssh-keygen -t ed25519 -f ~/.ssh/id_git_agent -C "git-agent@studio.blantz.net" -N ""
+
+# 2. Add the Host alias to ~/.ssh/config so git resolves 'gitserver' correctly
+cat >> ~/.ssh/config << 'EOF'
+Host gitserver
+    HostName synology
+    Port 29418
+    User git
+    IdentityFile ~/.ssh/id_git_agent
+    StrictHostKeyChecking accept-new
+EOF
+
+# 3. Authorise the public key on the git server
+#    (copy the output of the next command and add it to the git server's authorised keys)
+cat ~/.ssh/id_git_agent.pub
+
+# 4. Smoke-test the connection (port 29418 via the alias)
+ssh -T gitserver
+
+# 5. Create the workspace directories
+sudo mkdir -p /opt/git-agent/repos /opt/git-agent/work
+sudo chown -R brian:staff /opt/git-agent
+```
 
 ### 2.3 Local workspace layout
 
@@ -122,7 +152,7 @@ subprocess, because it maintains the local bare clone cache and working trees be
 # Ai-Router application.properties — HTTP MCP server via the mcpclient mcp.http.servers[*] block.
 # (The base URL is the host; the client appends /mcp itself.)
 mcp.http.servers[0].name=git-agent
-mcp.http.servers[0].url=http://10.0.1.XXX:8082
+mcp.http.servers[0].url=http://10.0.1.247:8082
 mcp.http.servers[0].timeout-seconds=600
 # mcp.http.servers[0].headers[0]=X-API-Key: <secret>   # if the service requires auth
 ```
@@ -530,6 +560,7 @@ git-agent.commit-name=git-agent
 git-agent.commit-email=git-agent@local
 
 # Repo name → SSH URL mapping
+# gitserver resolves via ~/.ssh/config Host alias → studio.blantz.net
 git-agent.repos.Ai-router=git@gitserver:brian/Ai-router.git
 git-agent.repos.ingest-watcher=git@gitserver:brian/ingest-watcher.git
 ```
@@ -539,7 +570,7 @@ git-agent.repos.ingest-watcher=git@gitserver:brian/ingest-watcher.git
 ```properties
 # git-agent MCP server — HTTP endpoint mode (mcpclient mcp.http.servers[*] block)
 mcp.http.servers[0].name=git-agent
-mcp.http.servers[0].url=http://10.0.1.XXX:8082
+mcp.http.servers[0].url=http://10.0.1.247:8082
 mcp.http.servers[0].timeout-seconds=600
 ```
 
@@ -589,8 +620,7 @@ git-agent/
 | 4 | `fix_issue` — write-back, single file + description | ✅ Done |
 | 5 | `deep_code_review` — read-only, file/dir/repo scope | ✅ Done |
 | 6 | `generate_with_plan` — planner → coder → critics → proposal branch | ✅ Done |
-| 7 | Remove `deep_code_review`, `generate_with_plan`, `review_file` from router `ClusterMcpTools` | Pending — after Phase 8 verified on Mac Studio |
-| 8 | Deploy to Mac Studio; wire Ai-Router `mcp.http.servers[*]` (name=git-agent); smoke-test all six tools | Pending Mac Studio deployment |
+| 7+8 | Remove replaced tools from router **and** deploy git-agent to Mac Studio in the same release — do not deploy one without the other to avoid duplicate tool names under `mcp__private-cluster__`. Steps: (1) remove from router, build+deploy router, (2) deploy git-agent JAR to Mac Studio, start service, (3) add `mcp.http.servers[0]` entry to router `mcp.properties`, redeploy router. | Pending |
 | 9 | Build step in fix/test loops (compile + test, Coder retry on failure) | Future — after Phase 8 stable |
 | 10 | Sandboxed test execution via Mac Pro | Future — after Phase 9 stable |
 

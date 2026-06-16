@@ -3,6 +3,7 @@ package com.lantz.airouter.utils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.tools.DeepCodeReviewTool;
 import com.lantz.airouter.tools.GenerateImageTool;
 import com.lantz.airouter.tools.GenerateWithPlanTool;
@@ -177,7 +178,7 @@ public class ClusterMcpTools implements McpToolProvider {
     final java.util.Set<String> narrationTools = java.util.Set.of("get_weather_forecast");
     final List<ToolDefinition> external =
         localConfig.allToolDefinitions().stream()
-            .map(t -> narrationTools.contains(t.name()) ? t.withNarration(true) : t)
+            .map(t -> narrationTools.contains(t.name()) ? ClusterToolDefinition.from(t, true) : t)
             .toList();
     log.info(
         "McpTools: {} internal tool(s), {} external tool(s) from LocalConfig",

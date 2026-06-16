@@ -53,6 +53,7 @@ public class WebSearchTool {
    */
   @Tool("Search the web for current information, recent events, or to supplement knowledge gaps.")
   public String search(String query) {
+    log.info("WebSearchTool: model requested search — query='{}'", query);
     try {
       String url =
           searxngUrl
