@@ -9,6 +9,9 @@ import com.lantz.airouter.utils.ToolMode;
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import java.util.*;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Configuration;
 
 /**
@@ -20,6 +23,8 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration
 public class ExternalMcpConfig {
+
+  private static final Logger log = LoggerFactory.getLogger(ExternalMcpConfig.class);
 
   /** Tool names whose results should be narrated by an LLM before being returned to the client. */
   private static final Set<String> NARRATION_TOOLS_LIST = Collections.emptySet();
@@ -70,6 +75,7 @@ public class ExternalMcpConfig {
           + "Returns current conditions plus a 3-day forecast including temperature, "
           + "weather description, humidity, and wind speed.")
   String get_weather_forecast(@P("location") String location) throws Exception {
+    log.info("Got here");
     ClusterToolDefinition definition =
         ClusterMcpTools.getExternalTools().stream()
             .filter(t -> t.name().equals("get_weather_forecast"))
