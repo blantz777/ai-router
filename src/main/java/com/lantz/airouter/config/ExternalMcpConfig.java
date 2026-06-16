@@ -1,10 +1,15 @@
 package com.lantz.airouter.config;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.lantz.airouter.tools.ClusterToolDefinition;
+import com.lantz.airouter.utils.ClusterMcpTools;
 import com.lantz.airouter.utils.ToolMode;
-import java.util.*;
-
+import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
+import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Configuration;
 
 /**
@@ -17,6 +22,8 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class ExternalMcpConfig {
 
+  @Autowired JsonNodeFactory factory;
+
   /** Tool names whose results should be narrated by an LLM before being returned to the client. */
   private static final Set<String> NARRATION_TOOLS_LIST = Collections.emptySet();
 
@@ -24,7 +31,7 @@ public class ExternalMcpConfig {
   private static final Map<String, ToolMode> TOOL_MODE_MAP =
       Map.of(
           "hello_world", ToolMode.NONE,
-          "get_weather_forecast", ToolMode.MCP);
+          "get_weather_forecast", ToolMode.LLM);
 
   /**
    * Post-processes the assembled list of external {@link ClusterToolDefinition}s.
@@ -60,4 +67,19 @@ public class ExternalMcpConfig {
     return result;
   }
 
+  @Tool(
+      "Use this tool whenever the user asks about the weather, temperature, "
+          + "forecast, or climate conditions for any location. "
+          + "Returns current conditions plus a 3-day forecast including temperature, "
+          + "weather description, humidity, and wind speed.")
+  String get_weather_forecast(@P("location") String location) throws Exception {
+    ClusterToolDefinition definition =
+        ClusterMcpTools.getExternalTools().stream()
+            .filter(t -> t.name().equals("get_weather_forecast"))
+            .findFirst()
+            .get();
+    JsonNode args = JsonNodeFactory.instance.objectNode().put("location", location);
+    ArrayNode result = definition.executor().execute(args, null);
+    return result.get(0).path("text").asText();
+  }
 }

@@ -44,6 +44,7 @@ public class ClusterMcpTools implements McpToolProvider {
   @Getter private final List<ClusterToolDefinition> tools;
   private final List<RouterTool> llmTools;
   private final LocalConfig localConfig;
+  @Getter private static List<ClusterToolDefinition> externalTools;
 
   /**
    * Constructs McpTools combining the cluster's own tools with any external tools discovered by
@@ -81,9 +82,10 @@ public class ClusterMcpTools implements McpToolProvider {
     // ExternalMcpRegistry scans classpath:/mcp/*.jar, launches each as a
     // subprocess, calls listTools(), and converts the results to ToolDefinitions.
     // New MCP servers just need their JAR dropped in src/main/resources/mcp/.
-    final List<ClusterToolDefinition> external =
-        externalMcpConfig.filterTools(
-            localConfig.allToolDefinitions().stream().map(ClusterToolDefinition::from).toList());
+    this.externalTools =
+        localConfig.allToolDefinitions().stream().map(ClusterToolDefinition::from).toList();
+
+    final List<ClusterToolDefinition> external = externalMcpConfig.filterTools(this.externalTools);
 
     final List<ClusterToolDefinition> all = new java.util.ArrayList<>(internal);
     // ── Agent Skills ───────────────────────────────────────────────────────
