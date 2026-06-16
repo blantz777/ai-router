@@ -1,0 +1,60 @@
+package com.lantz.airouter.config;
+
+import com.lantz.airouter.tools.ClusterToolDefinition;
+import com.lantz.airouter.utils.ToolMode;
+
+import java.util.*;
+
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * Configuration for external MCP tool post-processing.
+ *
+ * <p>Owns the narration tool set and the {@link #filterTools} hook that downstream code calls after
+ * the raw external {@link ClusterToolDefinition} list is assembled from {@code LocalConfig}.
+ * Additional filtering, enrichment, or reordering of external tools belongs here.
+ */
+@Configuration
+public class ExternalMcpConfig {
+
+  /** Tool names whose results should be narrated by an LLM before being returned to the client. */
+  private static final Set<String> NARRATION_TOOLS_LIST = Collections.emptySet();
+
+  /** Overrides the {@link ToolMode} for specific external tools. {@link ToolMode#NONE} disables. */
+  private static final Map<String, ToolMode> TOOL_MODE_MAP = Map.of(
+          "hello_world", ToolMode.NONE,
+          "get_weather_forecast", ToolMode.LLM);
+
+  /**
+   * Post-processes the assembled list of external {@link ClusterToolDefinition}s.
+   *
+   * <ul>
+   *   <li>Tools in {@link #NARRATION_TOOLS_LIST} have {@code needsNarration} set to {@code true}.</li>
+   *   <li>Tools in {@link #TOOL_MODE_MAP} have their {@code usage} overridden to the mapped value.</li>
+   *   <li>Tools whose final {@code usage} is {@link ToolMode#NONE} are removed.</li>
+   *   <li>Future usage: The description may be replaced here, or appended, if matching not working
+   *       as desired</li>
+   *   <li>Also Future: A tool may have it's name rewritten if conflicts are found with multiple servers</li>
+   * </ul>
+   *
+   * @param tools the raw external tool list built from {@code LocalConfig.allToolDefinitions()}
+   * @return the processed list
+   */
+  public List<ClusterToolDefinition> filterTools(final List<ClusterToolDefinition> tools) {
+    final List<ClusterToolDefinition> result = new ArrayList<>();
+    for (ClusterToolDefinition tool : tools) {
+      ClusterToolDefinition current = tool;
+      if (NARRATION_TOOLS_LIST.contains(current.name())) {
+        current = current.withNarration(true);
+      }
+      final ToolMode overrideMode = TOOL_MODE_MAP.get(current.name());
+      if (overrideMode != null) {
+        current = current.withUsage(overrideMode);
+      }
+      if (current.usage() != ToolMode.NONE) {
+        result.add(current);
+      }
+    }
+    return result;
+  }
+}

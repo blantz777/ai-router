@@ -1,6 +1,11 @@
 package com.lantz.airouter.tools;
 
+import static com.lantz.airouter.utils.ClusterMcpTools.arg;
+import static com.lantz.airouter.utils.ClusterMcpTools.textContent;
+
 import com.lantz.airouter.utils.ToolUtils;
+import com.lantz.mcpserver.ToolExecutor;
+import com.lantz.mcpserver.pojo.ToolParameter;
 import com.lantz.protocol.interfaces.ProgressContext;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -8,8 +13,10 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
@@ -20,7 +27,8 @@ import org.springframework.stereotype.Component;
  * chunk via {@link ToolUtils#runReviewPipeline}.
  */
 @Component
-public class ReviewFileTool {
+@Order(3)
+public class ReviewFileTool implements RouterTool {
 
   private static final Logger log = LoggerFactory.getLogger(ReviewFileTool.class);
 
@@ -33,6 +41,41 @@ public class ReviewFileTool {
    */
   public ReviewFileTool(final ToolUtils toolUtils) {
     this.toolUtils = toolUtils;
+  }
+
+  @Override
+  public String name() {
+    return "review_file";
+  }
+
+  @Override
+  public String description() {
+    return "Use this tool whenever the user asks you to review, analyse, or check a "
+        + "single source file. "
+        + "Reads the file from the router machine's filesystem and runs the full "
+        + "Coder improvement pass + dual-Critic review pipeline on it. "
+        + "For reviewing an entire project directory use review_directory instead.";
+  }
+
+  @Override
+  public List<ToolParameter> parameters() {
+    return List.of(
+        new ToolParameter(
+            "path",
+            "Path to the file to review. Must start with one of: / (absolute), "
+                + "./ (relative to working directory), or ~/ (home directory). "
+                + "Examples: /home/user/project/Foo.java, ./src/main/java/Foo.java, ~/project/Foo.java. "
+                + "Pass the path exactly as given by the user without any modification."));
+  }
+
+  @Override
+  public Predicate<String> matcher() {
+    return ReviewFileTool::isReviewFileRequest;
+  }
+
+  @Override
+  public ToolExecutor executor() {
+    return (args, key) -> textContent(reviewFile(arg(args, "path")));
   }
 
   /**

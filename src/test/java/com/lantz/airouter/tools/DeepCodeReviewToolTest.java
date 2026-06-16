@@ -50,25 +50,25 @@ class DeepCodeReviewToolTest {
   @DisplayName("isCodeReviewRequest: false for null and blank prompts")
   void isCodeReviewNullBlank() {
     assertAll(
-        () -> assertFalse(DeepCodeReviewTool.isCodeReviewRequest(null)),
-        () -> assertFalse(DeepCodeReviewTool.isCodeReviewRequest("   ")));
+        () -> assertFalse(tool.isCodeReviewRequest(null)),
+        () -> assertFalse(tool.isCodeReviewRequest("   ")));
   }
 
   @Test
   @DisplayName("isCodeReviewRequest: true when both review intent and a code fence are present")
   void isCodeReviewTrue() {
-    assertTrue(DeepCodeReviewTool.isCodeReviewRequest("please review this ```int x=1;```"));
+    assertTrue(tool.isCodeReviewRequest("please review this ```int x=1;```"));
   }
 
   @Test
   @DisplayName("isCodeReviewRequest: false when intent is present but there is no code fence")
   void isCodeReviewIntentNoCode() {
-    assertFalse(DeepCodeReviewTool.isCodeReviewRequest("please review my approach"));
+    assertFalse(tool.isCodeReviewRequest("please review my approach"));
   }
 
   @Test
   @DisplayName("isCodeReviewRequest: false when a code fence is present but no review intent")
   void isCodeReviewCodeNoIntent() {
-    assertFalse(DeepCodeReviewTool.isCodeReviewRequest("here is ```int x=1;```"));
+    assertFalse(tool.isCodeReviewRequest("here is ```int x=1;```"));
   }
 }

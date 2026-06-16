@@ -1,11 +1,19 @@
 package com.lantz.airouter.tools;
 
+import static com.lantz.airouter.utils.ClusterMcpTools.arg;
+import static com.lantz.airouter.utils.ClusterMcpTools.textContent;
+
 import com.lantz.airouter.utils.ToolUtils;
+import com.lantz.mcpserver.ToolExecutor;
+import com.lantz.mcpserver.pojo.ToolParameter;
 import com.lantz.protocol.interfaces.ProgressContext;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
@@ -19,7 +27,8 @@ import org.springframework.stereotype.Component;
  * ReviewFileTool}, and {@link ReviewDirectoryTool}, so it lives in {@link ToolUtils}.
  */
 @Component
-public class DeepCodeReviewTool {
+@Order(2)
+public class DeepCodeReviewTool implements RouterTool {
 
   private static final Logger log = LoggerFactory.getLogger(DeepCodeReviewTool.class);
 
@@ -32,6 +41,40 @@ public class DeepCodeReviewTool {
    */
   public DeepCodeReviewTool(final ToolUtils toolUtils) {
     this.toolUtils = toolUtils;
+  }
+
+  @Override
+  public String name() {
+    return "deep_code_review";
+  }
+
+  @Override
+  public String description() {
+    return "Use this tool whenever the user asks you to review, critique, analyse, or "
+        + "check source code for quality, bugs, or improvements. "
+        + "Passes the code through a Coder agent for improvement suggestions, then "
+        + "through two Critic agents in parallel (Critic 1: correctness and bugs; "
+        + "Critic 2: design quality and security). "
+        + "Returns a structured multi-part report. "
+        + "For reviewing an entire project directory use review_directory instead.";
+  }
+
+  @Override
+  public Predicate<String> matcher() {
+    return this::isCodeReviewRequest;
+  }
+
+  @Override
+  public List<ToolParameter> parameters() {
+    return List.of(
+        new ToolParameter(
+            "code",
+            "The complete source code to review — paste the full file or the relevant snippet."));
+  }
+
+  @Override
+  public ToolExecutor executor() {
+    return (args, key) -> textContent(deepCodeReview(arg(args, "code")));
   }
 
   /**
@@ -61,7 +104,7 @@ public class DeepCodeReviewTool {
    * @param prompt the user prompt to test
    * @return {@code true} if the prompt is a code-review request
    */
-  public static boolean isCodeReviewRequest(final String prompt) {
+  public boolean isCodeReviewRequest(final String prompt) {
     if (prompt == null || prompt.isBlank()) return false;
     final String lower = prompt.toLowerCase();
     final boolean hasReviewIntent =

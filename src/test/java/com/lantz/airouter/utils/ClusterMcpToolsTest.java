@@ -1,18 +1,23 @@
 package com.lantz.airouter.utils;
 
+import static com.lantz.airouter.utils.ClusterMcpTools.arg;
+import static com.lantz.airouter.utils.ClusterMcpTools.textContent;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.config.ExternalMcpConfig;
 import com.lantz.airouter.skills.SkillRegistry;
 import com.lantz.airouter.tools.DeepCodeReviewTool;
 import com.lantz.airouter.tools.GenerateImageTool;
 import com.lantz.airouter.tools.GenerateWithPlanTool;
 import com.lantz.airouter.tools.ReviewDirectoryTool;
 import com.lantz.airouter.tools.ReviewFileTool;
+import com.lantz.airouter.tools.RouterTool;
 import com.lantz.airouter.tools.WebSearchTool;
+import com.lantz.mcpserver.ToolExecutor;
 import com.lantz.mcpserver.pojo.ToolDefinition;
 import com.lantz.mcpserver.pojo.ToolParameter;
 import com.lantz.protocol.interfaces.LocalConfig;
@@ -40,27 +45,96 @@ class ClusterMcpToolsTest {
   @Mock private WebSearchTool webSearchTool;
   @Mock private LocalConfig localConfig;
 
+  // Used for direct predicate-method tests (isCodeReviewRequest is an instance method).
+  private static final DeepCodeReviewTool CODE_REVIEW_CHECKER = new DeepCodeReviewTool(null);
+
   // "skills" base contains only README.md (no SKILL.md) → loads to an EMPTY registry, so the
   // activate_skill tool is NOT registered in the default fixture.
   private final SkillRegistry emptyRegistry = new SkillRegistry("skills");
+  private final ExternalMcpConfig externalMcpConfig = new ExternalMcpConfig();
 
   private ClusterMcpTools mcpTools;
 
   @BeforeEach
   void setUp() {
     when(localConfig.allToolDefinitions()).thenReturn(List.of());
+
+    stubRouterTool(
+        generateImageTool,
+        "generate_image",
+        List.of(new ToolParameter("prompt", "image prompt")),
+        GenerateImageTool::isImageRequest,
+        (args, key) -> generateImageTool.generateImageContent(arg(args, "prompt")));
+
+    stubRouterTool(
+        deepCodeReviewTool,
+        "deep_code_review",
+        List.of(new ToolParameter("code", "source code")),
+        p -> false,
+        (args, key) -> textContent(deepCodeReviewTool.deepCodeReview(arg(args, "code"))));
+
+    stubRouterTool(
+        reviewFileTool,
+        "review_file",
+        List.of(new ToolParameter("path", "file path")),
+        ReviewFileTool::isReviewFileRequest,
+        (args, key) -> textContent(reviewFileTool.reviewFile(arg(args, "path"))));
+
+    stubRouterTool(
+        reviewDirectoryTool,
+        "review_directory",
+        List.of(new ToolParameter("path", "directory path")),
+        ReviewDirectoryTool::isReviewDirectoryRequest,
+        (args, key) -> textContent(reviewDirectoryTool.reviewDirectory(arg(args, "path"))));
+
+    stubRouterTool(
+        generateWithPlanTool,
+        "generate_with_plan",
+        List.of(new ToolParameter("description", "feature description")),
+        GenerateWithPlanTool::isGenerateWithPlanRequest,
+        (args, key) ->
+            textContent(generateWithPlanTool.generateWithPlan(arg(args, "description"))));
+
+    stubRouterTool(
+        webSearchTool,
+        "web_search",
+        List.of(new ToolParameter("query", "search query")),
+        WebSearchTool::isWebSearchRequest,
+        (args, key) -> textContent(webSearchTool.search(arg(args, "query"))));
+
     mcpTools =
         new ClusterMcpTools(
-            generateImageTool,
-            deepCodeReviewTool,
-            reviewFileTool,
-            reviewDirectoryTool,
-            generateWithPlanTool,
-            webSearchTool,
+            List.of(
+                generateImageTool,
+                deepCodeReviewTool,
+                reviewFileTool,
+                reviewDirectoryTool,
+                generateWithPlanTool,
+                webSearchTool),
             emptyRegistry,
-            localConfig);
+            localConfig,
+            externalMcpConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
+  }
+
+  private static void stubRouterTool(
+      RouterTool mock,
+      String name,
+      List<ToolParameter> params,
+      java.util.function.Predicate<String> matcher,
+      ToolExecutor executor) {
+    when(mock.name()).thenReturn(name);
+    when(mock.description()).thenReturn(name + " description");
+    when(mock.parameters()).thenReturn(params);
+    when(mock.matcher()).thenReturn(matcher);
+    when(mock.executor()).thenReturn(executor);
+    // Default interface methods are not called automatically on Mockito mocks; invoke each default
+    // explicitly so that toClusterToolDefinition() builds a real ClusterToolDefinition instance.
+    doCallRealMethod().when(mock).toClusterToolDefinition();
+    doCallRealMethod().when(mock).needsNarration();
+    doCallRealMethod().when(mock).usage();
+    doCallRealMethod().when(mock).source();
   }
 
   @Test
@@ -90,14 +164,16 @@ class ClusterMcpToolsTest {
     when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
     mcpTools =
         new ClusterMcpTools(
-            generateImageTool,
-            deepCodeReviewTool,
-            reviewFileTool,
-            reviewDirectoryTool,
-            generateWithPlanTool,
-            webSearchTool,
+            List.of(
+                generateImageTool,
+                deepCodeReviewTool,
+                reviewFileTool,
+                reviewDirectoryTool,
+                generateWithPlanTool,
+                webSearchTool),
             emptyRegistry,
-            localConfig);
+            localConfig,
+            externalMcpConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
     when(localConfig.buildPromptMessage(any(), any())).thenReturn("external prompt");
@@ -179,14 +255,16 @@ class ClusterMcpToolsTest {
     when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
     mcpTools =
         new ClusterMcpTools(
-            generateImageTool,
-            deepCodeReviewTool,
-            reviewFileTool,
-            reviewDirectoryTool,
-            generateWithPlanTool,
-            webSearchTool,
+            List.of(
+                generateImageTool,
+                deepCodeReviewTool,
+                reviewFileTool,
+                reviewDirectoryTool,
+                generateWithPlanTool,
+                webSearchTool),
             emptyRegistry,
-            localConfig);
+            localConfig,
+            externalMcpConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
     when(localConfig.buildPromptMessage(any(), any())).thenReturn(null);
@@ -353,8 +431,8 @@ class ClusterMcpToolsTest {
   // ── External tool assembly ────────────────────────────────────────────────
 
   @Test
-  @DisplayName("external get_weather_forecast tool gets withNarration(true) applied")
-  void externalWeatherToolMarkedForNarration() {
+  @DisplayName("filterTools sets narration=true for weather, narration=false for other external")
+  void externalToolsWrappedAsClusterToolDefinition() {
     ToolDefinition weather =
         ToolDefinition.of(
             "get_weather_forecast",
@@ -367,29 +445,33 @@ class ClusterMcpToolsTest {
     when(localConfig.allToolDefinitions()).thenReturn(List.of(weather, other));
     ClusterMcpTools tools =
         new ClusterMcpTools(
-            generateImageTool,
-            deepCodeReviewTool,
-            reviewFileTool,
-            reviewDirectoryTool,
-            generateWithPlanTool,
-            webSearchTool,
+            List.of(
+                generateImageTool,
+                deepCodeReviewTool,
+                reviewFileTool,
+                reviewDirectoryTool,
+                generateWithPlanTool,
+                webSearchTool),
             emptyRegistry,
-            localConfig);
+            localConfig,
+            externalMcpConfig);
 
-    ToolDefinition resolvedWeather =
-        tools.toolDefinitions().stream()
-            .filter(t -> t.name().equals("get_weather_forecast"))
-            .findFirst()
-            .orElseThrow();
-    ToolDefinition resolvedOther =
-        tools.toolDefinitions().stream()
-            .filter(t -> t.name().equals("other_external"))
-            .findFirst()
-            .orElseThrow();
     assertAll(
         () -> assertEquals(8, tools.toolDefinitions().size()),
-        () -> assertTrue(resolvedWeather.needsNarration()),
-        () -> assertFalse(resolvedOther.needsNarration()));
+        () ->
+            assertTrue(
+                tools.toolDefinitions().stream()
+                    .filter(t -> t.name().equals("get_weather_forecast"))
+                    .findFirst()
+                    .orElseThrow()
+                    .needsNarration()),
+        () ->
+            assertFalse(
+                tools.toolDefinitions().stream()
+                    .filter(t -> t.name().equals("other_external"))
+                    .findFirst()
+                    .orElseThrow()
+                    .needsNarration()));
   }
 
   // ── Agent Skills: activate_skill tool ─────────────────────────────────────
@@ -409,14 +491,16 @@ class ClusterMcpToolsTest {
     SkillRegistry registry = new SkillRegistry("skills-fixtures");
     ClusterMcpTools tools =
         new ClusterMcpTools(
-            generateImageTool,
-            deepCodeReviewTool,
-            reviewFileTool,
-            reviewDirectoryTool,
-            generateWithPlanTool,
-            webSearchTool,
+            List.of(
+                generateImageTool,
+                deepCodeReviewTool,
+                reviewFileTool,
+                reviewDirectoryTool,
+                generateWithPlanTool,
+                webSearchTool),
             registry,
-            localConfig);
+            localConfig,
+            externalMcpConfig);
 
     ToolDefinition activate =
         tools.toolDefinitions().stream()
@@ -532,37 +616,37 @@ class ClusterMcpToolsTest {
 
     @Test
     void nullReturnsFalse() {
-      assertFalse(DeepCodeReviewTool.isCodeReviewRequest(null));
+      assertFalse(CODE_REVIEW_CHECKER.isCodeReviewRequest(null));
     }
 
     @Test
     void blankReturnsFalse() {
-      assertFalse(DeepCodeReviewTool.isCodeReviewRequest("   "));
+      assertFalse(CODE_REVIEW_CHECKER.isCodeReviewRequest("   "));
     }
 
     @Test
     void reviewWithCodeTrue() {
-      assertTrue(DeepCodeReviewTool.isCodeReviewRequest("review this:\n```java\nint x=1;\n```"));
+      assertTrue(CODE_REVIEW_CHECKER.isCodeReviewRequest("review this:\n```java\nint x=1;\n```"));
     }
 
     @Test
     void critiqueWithCodeTrue() {
-      assertTrue(DeepCodeReviewTool.isCodeReviewRequest("critique:\n```\ncode\n```"));
+      assertTrue(CODE_REVIEW_CHECKER.isCodeReviewRequest("critique:\n```\ncode\n```"));
     }
 
     @Test
     void reviewWithoutCodeFalse() {
-      assertFalse(DeepCodeReviewTool.isCodeReviewRequest("review this function"));
+      assertFalse(CODE_REVIEW_CHECKER.isCodeReviewRequest("review this function"));
     }
 
     @Test
     void codeWithoutReviewFalse() {
-      assertFalse(DeepCodeReviewTool.isCodeReviewRequest("explain ```int x = 1;```"));
+      assertFalse(CODE_REVIEW_CHECKER.isCodeReviewRequest("explain ```int x = 1;```"));
     }
 
     @Test
     void deep_code_reviewTrue() {
-      assertTrue(DeepCodeReviewTool.isCodeReviewRequest("deep_code_review```java\ncode\n```"));
+      assertTrue(CODE_REVIEW_CHECKER.isCodeReviewRequest("deep_code_review```java\ncode\n```"));
     }
   }
 

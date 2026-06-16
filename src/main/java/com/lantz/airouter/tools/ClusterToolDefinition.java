@@ -10,15 +10,16 @@ import java.util.function.Predicate;
 /**
  * Extends {@link ToolDefinition} with cluster-specific metadata.
  *
- * <p>Adds a {@link #needsNarration()} flag, a {@link #usage()} mode, and a {@link #source()} tag.
- * Externally loaded tool definitions (from the MCP protocol) carry none of these; use {@link
- * #from(ToolDefinition, boolean)} to promote them into cluster-aware ones.
+ * <p>Adds a {@link #needsNarration()} flag and a {@link #usage()} mode. {@link #source()} is
+ * inherited from {@link ToolDefinition} and identifies which MCP server or system owns the tool.
+ * Externally loaded tool definitions (from the MCP protocol) already carry a {@code source} value
+ * set by {@code McpClientSupport}; {@link #from(ToolDefinition, boolean)} use to promote them into
+ * cluster-aware ones.
  */
 public final class ClusterToolDefinition extends ToolDefinition {
 
   private final boolean needsNarration;
   private final ToolMode usage;
-  private final String source;
 
   /**
    * Full constructor with all cluster-specific fields.
@@ -30,8 +31,8 @@ public final class ClusterToolDefinition extends ToolDefinition {
    * @param executor implementation that performs the tool's work; must not be {@code null}
    * @param needsNarration {@code true} if the result should be narrated by an LLM before returning
    * @param usage which dispatch paths this tool participates in
-   * @param source tag identifying where this tool came from (e.g. {@code "internal"}, {@code
-   *     "external"})
+   * @param source tag identifying where this tool came from (e.g. {@code "internal"}, a server
+   *     name)
    */
   public ClusterToolDefinition(
       final String name,
@@ -42,10 +43,9 @@ public final class ClusterToolDefinition extends ToolDefinition {
       final boolean needsNarration,
       final ToolMode usage,
       final String source) {
-    super(name, description, parameters, matcher, executor);
+    super(name, description, parameters, matcher, executor, source);
     this.needsNarration = needsNarration;
     this.usage = usage;
-    this.source = source;
   }
 
   /**
@@ -80,11 +80,6 @@ public final class ClusterToolDefinition extends ToolDefinition {
     return usage;
   }
 
-  /** Returns the tag identifying where this tool came from. */
-  public String source() {
-    return source;
-  }
-
   // ── Copy-with-change ──────────────────────────────────────────────────────
 
   /**
@@ -96,29 +91,40 @@ public final class ClusterToolDefinition extends ToolDefinition {
    */
   public ClusterToolDefinition withNarration(final boolean narration) {
     return new ClusterToolDefinition(
-        name(), description(), parameters(), matcher(), executor(), narration, usage, source);
+        name(), description(), parameters(), matcher(), executor(), narration, usage, source());
+  }
+
+  public ClusterToolDefinition withUsage(final ToolMode newUsage) {
+    return new ClusterToolDefinition(
+        name(),
+        description(),
+        parameters(),
+        matcher(),
+        executor(),
+        needsNarration,
+        newUsage,
+        source());
   }
 
   // ── Factory ───────────────────────────────────────────────────────────────
 
   /**
    * Wraps a plain {@link ToolDefinition} as a {@code ClusterToolDefinition} with the given
-   * narration flag. {@code usage} defaults to {@link ToolMode#MCP} and {@code source} to {@code
-   * "internal"}.
+   * narration flag. {@code usage} defaults to {@link ToolMode#MCP}; {@code source} is preserved
+   * from the base definition.
    *
    * @param base the source definition; must not be {@code null}
-   * @param narration the desired narration flag
    * @return a new {@code ClusterToolDefinition} with the same fields as {@code base}
    */
-  public static ClusterToolDefinition from(final ToolDefinition base, final boolean narration) {
+  public static ClusterToolDefinition from(final ToolDefinition base) {
     return new ClusterToolDefinition(
         base.name(),
         base.description(),
         base.parameters(),
         base.matcher(),
         base.executor(),
-        narration,
+        false,
         ToolMode.MCP,
-        "internal");
+        base.source());
   }
 }

@@ -3,8 +3,6 @@ package com.lantz.airouter.agents;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.SystemMessage;
 import dev.langchain4j.service.UserMessage;
-import dev.langchain4j.service.spring.AiService;
-import dev.langchain4j.service.spring.AiServiceWiringMode;
 
 /**
  * LangChain4j AI service for high-complexity general chat.
@@ -15,13 +13,10 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  * <p>Backed by {@code qwen3:30b-a3b} on the Mac Studio M2 Max (10.0.1.247). The MoE architecture
  * delivers 20-30 tok/s while matching or exceeding dense 30B reasoning quality. Thinking mode
  * (chain-of-thought) is available via the {@code /think} system prompt directive when needed.
+ *
+ * <p>Wired programmatically in {@code ClusterConfig} so that the set of LangChain4j-callable tools
+ * can be derived dynamically from {@link com.lantz.airouter.utils.ClusterMcpTools#llmTools()}.
  */
-@AiService(
-    wiringMode = AiServiceWiringMode.EXPLICIT,
-    chatModel = "strongModel",
-    chatMemoryProvider = "strongMemoryProvider",
-    contentRetriever = "generalRetriever",
-    tools = "webSearchTool")
 @SystemMessage(
     """
         You are a highly capable assistant specialising in complex analysis, reasoning, and \

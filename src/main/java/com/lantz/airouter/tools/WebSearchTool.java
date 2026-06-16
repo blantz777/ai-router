@@ -1,7 +1,13 @@
 package com.lantz.airouter.tools;
 
+import static com.lantz.airouter.utils.ClusterMcpTools.arg;
+import static com.lantz.airouter.utils.ClusterMcpTools.textContent;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lantz.airouter.utils.ToolMode;
+import com.lantz.mcpserver.ToolExecutor;
+import com.lantz.mcpserver.pojo.ToolParameter;
 import dev.langchain4j.agent.tool.Tool;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -10,9 +16,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
@@ -23,7 +32,8 @@ import org.springframework.stereotype.Component;
  * #isWebSearchRequest(String)}) for detecting prompts that warrant a live web lookup.
  */
 @Component
-public class WebSearchTool {
+@Order(6)
+public class WebSearchTool implements RouterTool {
 
   private static final Logger log = LoggerFactory.getLogger(WebSearchTool.class);
 
@@ -39,6 +49,41 @@ public class WebSearchTool {
   public WebSearchTool(@Value("${searxng.url}") String searxngUrl) {
     this.searxngUrl = searxngUrl;
     this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+  }
+
+  @Override
+  public String name() {
+    return "web_search";
+  }
+
+  @Override
+  public String description() {
+    return "Use this tool to search the web for current information, recent news, or any "
+        + "topic that may be outside the model's training data or knowledge cutoff. "
+        + "Returns the top 5 results from SearXNG (aggregated from Google, Bing, "
+        + "DuckDuckGo, Wikipedia, and Stack Overflow). "
+        + "Use this when asked to search the web, look something up online, or find "
+        + "current news.";
+  }
+
+  @Override
+  public List<ToolParameter> parameters() {
+    return List.of(new ToolParameter("query", "The search query to look up."));
+  }
+
+  @Override
+  public ToolMode usage() {
+    return ToolMode.LLM;
+  }
+
+  @Override
+  public Predicate<String> matcher() {
+    return WebSearchTool::isWebSearchRequest;
+  }
+
+  @Override
+  public ToolExecutor executor() {
+    return (args, key) -> textContent(search(arg(args, "query")));
   }
 
   /**

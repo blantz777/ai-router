@@ -1,13 +1,21 @@
 package com.lantz.airouter.tools;
 
+import static com.lantz.airouter.utils.ClusterMcpTools.arg;
+import static com.lantz.airouter.utils.ClusterMcpTools.textContent;
+
 import com.lantz.airouter.agents.CoderAgent;
 import com.lantz.airouter.agents.PlannerAgent;
 import com.lantz.airouter.utils.ToolUtils;
+import com.lantz.mcpserver.ToolExecutor;
+import com.lantz.mcpserver.pojo.ToolParameter;
 import com.lantz.protocol.interfaces.ProgressContext;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
@@ -21,7 +29,8 @@ import org.springframework.stereotype.Component;
  * required by this tool.
  */
 @Component
-public class GenerateWithPlanTool {
+@Order(5)
+public class GenerateWithPlanTool implements RouterTool {
 
   private static final Logger log = LoggerFactory.getLogger(GenerateWithPlanTool.class);
 
@@ -41,6 +50,39 @@ public class GenerateWithPlanTool {
     this.plannerAgent = plannerAgent;
     this.coderAgent = coderAgent;
     this.toolUtils = toolUtils;
+  }
+
+  @Override
+  public String name() {
+    return "generate_with_plan";
+  }
+
+  @Override
+  public String description() {
+    return "Use this tool whenever the user asks you to implement, build, or create a "
+        + "software feature, component, or system. "
+        + "Runs a full multi-agent pipeline: Planner decomposes the requirement into a "
+        + "numbered implementation plan, Coder implements each step, then both Critics "
+        + "review the result in parallel. "
+        + "Returns the plan, the generated code, and both review reports.";
+  }
+
+  @Override
+  public List<ToolParameter> parameters() {
+    return List.of(
+        new ToolParameter(
+            "description",
+            "The software feature or task to implement, exactly as the user described it."));
+  }
+
+  @Override
+  public Predicate<String> matcher() {
+    return GenerateWithPlanTool::isGenerateWithPlanRequest;
+  }
+
+  @Override
+  public ToolExecutor executor() {
+    return (args, key) -> textContent(generateWithPlan(arg(args, "description")));
   }
 
   /**

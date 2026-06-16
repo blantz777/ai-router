@@ -1,10 +1,14 @@
 package com.lantz.airouter.tools;
 
+import static com.lantz.airouter.utils.ClusterMcpTools.arg;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.mcpserver.ToolExecutor;
+import com.lantz.mcpserver.pojo.ToolParameter;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -14,12 +18,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
@@ -36,10 +43,46 @@ import org.springframework.stereotype.Component;
  * waits for the first generation to complete rather than launching a duplicate inference.
  */
 @Component
-public class GenerateImageTool {
+@Order(1)
+public class GenerateImageTool implements RouterTool {
 
   /** Spring-managed component — all configuration injected via {@code @Value}. */
   public GenerateImageTool() {}
+
+  @Override
+  public String name() {
+    return "generate_image";
+  }
+
+  @Override
+  public String description() {
+    return "Use this tool whenever the user asks you to generate, create, draw, paint, "
+        + "produce, or visualise any image, picture, photo, illustration, artwork, or "
+        + "other visual content. "
+        + "This is the ONLY way to actually produce an image — do NOT describe what an "
+        + "image would look like instead of calling this tool. "
+        + "Generates a PNG image using a local AI image model and returns it inline. "
+        + "Takes 15–90 seconds to complete.";
+  }
+
+  @Override
+  public List<ToolParameter> parameters() {
+    return List.of(
+        new ToolParameter(
+            "prompt",
+            "A detailed visual description of the image to generate: subject, style, "
+                + "mood, lighting, colours, and composition. More detail produces better results."));
+  }
+
+  @Override
+  public Predicate<String> matcher() {
+    return GenerateImageTool::isImageRequest;
+  }
+
+  @Override
+  public ToolExecutor executor() {
+    return (args, key) -> generateImageContent(arg(args, "prompt"));
+  }
 
   private static final Logger log = LoggerFactory.getLogger(GenerateImageTool.class);
 

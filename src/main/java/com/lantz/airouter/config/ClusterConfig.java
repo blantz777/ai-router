@@ -1,20 +1,24 @@
 package com.lantz.airouter.config;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.lantz.airouter.agents.StrongAgent;
 import com.lantz.airouter.registry.BackendProperties;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendsConfiguration;
+import com.lantz.airouter.utils.ClusterMcpTools;
 import com.lantz.mcpclient.ExternalMcpRegistry;
 import com.lantz.mcpserver.pojo.ToolDefinition;
 import com.lantz.protocol.interfaces.LocalConfig;
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import dev.langchain4j.model.ollama.OllamaStreamingChatModel;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.rag.query.Query;
+import dev.langchain4j.service.AiServices;
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.QdrantGrpcClient;
 import io.qdrant.client.grpc.Points.ScoredPoint;
@@ -433,6 +437,42 @@ public class ClusterConfig implements LocalConfig {
         .numCtx(32768)
         .numPredict(4096)
         .logRequests(true)
+        .build();
+  }
+
+  /**
+   * Builds the {@link StrongAgent} with a dynamically resolved tool list.
+   *
+   * <p>Tools are sourced from {@link ClusterMcpTools#llmTools()}: any {@code RouterTool} whose
+   * {@code usage()} is {@code LLM} or {@code BOTH} is included. This replaces the static {@code
+   * tools = "webSearchTool"} annotation, so the tool set grows automatically as new tools declare
+   * {@code BOTH} or {@code LLM} usage.
+   *
+   * @param strongModel strong-model chat backend (qwen3:30b-a3b on Mac Studio)
+   * @param strongMemoryProvider per-session memory for the strong agent
+   * @param generalRetriever Qdrant-backed retriever shared with the strong agent
+   * @param clusterMcpTools source of {@link ClusterMcpTools#llmTools()}
+   * @return the configured {@link StrongAgent} proxy
+   */
+  @Bean
+  public StrongAgent strongAgent(
+      @org.springframework.beans.factory.annotation.Qualifier("strongModel")
+          OllamaChatModel strongModel,
+      @org.springframework.beans.factory.annotation.Qualifier("strongMemoryProvider")
+          ChatMemoryProvider strongMemoryProvider,
+      @org.springframework.beans.factory.annotation.Qualifier("generalRetriever")
+          ContentRetriever generalRetriever,
+      ClusterMcpTools clusterMcpTools) {
+    final List<Object> tools = clusterMcpTools.llmTools();
+    log.info(
+        "ClusterConfig: strongAgent wired with {} LLM tool(s): {}",
+        tools.size(),
+        tools.stream().map(t -> t.getClass().getSimpleName()).toList());
+    return AiServices.builder(StrongAgent.class)
+        .chatModel(strongModel)
+        .chatMemoryProvider(strongMemoryProvider)
+        .contentRetriever(generalRetriever)
+        .tools(tools)
         .build();
   }
 

@@ -1,6 +1,11 @@
 package com.lantz.airouter.tools;
 
+import static com.lantz.airouter.utils.ClusterMcpTools.arg;
+import static com.lantz.airouter.utils.ClusterMcpTools.textContent;
+
 import com.lantz.airouter.utils.ToolUtils;
+import com.lantz.mcpserver.ToolExecutor;
+import com.lantz.mcpserver.pojo.ToolParameter;
 import com.lantz.protocol.interfaces.ProgressContext;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -11,8 +16,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
@@ -24,7 +31,8 @@ import org.springframework.stereotype.Component;
  * {@link ToolUtils#runReviewPipeline}.
  */
 @Component
-public class ReviewDirectoryTool {
+@Order(4)
+public class ReviewDirectoryTool implements RouterTool {
 
   private static final Logger log = LoggerFactory.getLogger(ReviewDirectoryTool.class);
 
@@ -37,6 +45,42 @@ public class ReviewDirectoryTool {
    */
   public ReviewDirectoryTool(final ToolUtils toolUtils) {
     this.toolUtils = toolUtils;
+  }
+
+  @Override
+  public String name() {
+    return "review_directory";
+  }
+
+  @Override
+  public String description() {
+    return "Use this tool whenever the user asks you to review, audit, or analyse all "
+        + "the source code in a project directory. "
+        + "Walks the given directory on the router machine, groups .java files by package, "
+        + "and runs the full Coder + dual-Critic review pipeline on each package. "
+        + "Returns one report section per package. Expect several minutes for a typical project.";
+  }
+
+  @Override
+  public List<ToolParameter> parameters() {
+    return List.of(
+        new ToolParameter(
+            "path",
+            "Path to the directory to review. Must start with one of: / (absolute), "
+                + "./ (relative to working directory), ~/ (home directory), or pass . alone "
+                + "to review the current working directory. "
+                + "Examples: /home/user/project, ./src/main/java, ~/project, . "
+                + "Pass the path exactly as given by the user without any modification."));
+  }
+
+  @Override
+  public Predicate<String> matcher() {
+    return ReviewDirectoryTool::isReviewDirectoryRequest;
+  }
+
+  @Override
+  public ToolExecutor executor() {
+    return (args, key) -> textContent(reviewDirectory(arg(args, "path")));
   }
 
   /**
