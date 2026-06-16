@@ -5,7 +5,7 @@ import com.lantz.airouter.agents.StrongAgent;
 import com.lantz.airouter.registry.BackendProperties;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendsConfiguration;
-import com.lantz.airouter.tools.RouterTool;
+import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.utils.ClusterMcpTools;
 import com.lantz.mcpclient.ExternalMcpRegistry;
 import com.lantz.mcpserver.pojo.ToolDefinition;
@@ -464,11 +464,11 @@ public class ClusterConfig implements LocalConfig {
       @org.springframework.beans.factory.annotation.Qualifier("generalRetriever")
           ContentRetriever generalRetriever,
       ClusterMcpTools clusterMcpTools) {
-    final List<RouterTool> tools = clusterMcpTools.llmTools();
+    final List<ClusterToolDefinition> tools = clusterMcpTools.llmTools();
     log.info(
         "ClusterConfig: strongAgent wired with {} LLM tool(s): {}",
         tools.size(),
-        tools.stream().map(RouterTool::name).toList());
+        tools.stream().map(ClusterToolDefinition::name).toList());
     return AiServices.builder(StrongAgent.class)
         .chatModel(strongModel)
         .chatMemoryProvider(strongMemoryProvider)

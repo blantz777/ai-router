@@ -42,7 +42,7 @@ public class ClusterMcpTools implements McpToolProvider {
   private static final Logger log = LoggerFactory.getLogger(ClusterMcpTools.class);
 
   @Getter private final List<ClusterToolDefinition> tools;
-  private final List<RouterTool> llmTools;
+  private final List<ClusterToolDefinition> llmTools;
   private final LocalConfig localConfig;
   @Getter private static List<ClusterToolDefinition> externalTools;
 
@@ -66,10 +66,10 @@ public class ClusterMcpTools implements McpToolProvider {
     // ── LLM-callable tools (passed to LangChain4j agents) ─────────────────
     // RouterTool instances whose usage is LLM or BOTH have @Tool-annotated methods and are
     // passed to AiServices.builder so the model can call them via LangChain4j tool-use.
-    final List<RouterTool> llmToolList = new java.util.ArrayList<>();
+    final List<ClusterToolDefinition> llmToolList = new java.util.ArrayList<>();
     routerTools.stream()
         .filter(t -> t.usage() == ToolMode.LLM || t.usage() == ToolMode.BOTH)
-        .forEach(llmToolList::add);
+        .forEach(t -> llmToolList.add(t.toClusterToolDefinition()));
 
     // ── Internal cluster tools ─────────────────────────────────────────────
     final List<ClusterToolDefinition> internal =
@@ -82,10 +82,10 @@ public class ClusterMcpTools implements McpToolProvider {
     // ExternalMcpRegistry scans classpath:/mcp/*.jar, launches each as a
     // subprocess, calls listTools(), and converts the results to ToolDefinitions.
     // New MCP servers just need their JAR dropped in src/main/resources/mcp/.
-    this.externalTools =
+    externalTools =
         localConfig.allToolDefinitions().stream().map(ClusterToolDefinition::from).toList();
 
-    final List<ClusterToolDefinition> external = externalMcpConfig.filterTools(this.externalTools);
+    final List<ClusterToolDefinition> external = externalMcpConfig.filterTools(externalTools);
 
     final List<ClusterToolDefinition> all = new java.util.ArrayList<>(internal);
     // ── Agent Skills ───────────────────────────────────────────────────────
@@ -114,10 +114,10 @@ public class ClusterMcpTools implements McpToolProvider {
         external.stream()
             .filter(t -> t.usage() == ToolMode.MCP || t.usage() == ToolMode.BOTH)
             .toList());
-    //    llmToolList.addAll(
-    //        external.stream()
-    //            .filter(t -> t.usage() == ToolMode.LLM || t.usage() == ToolMode.BOTH)
-    //            .toList());
+    llmToolList.addAll(
+        external.stream()
+            .filter(t -> t.usage() == ToolMode.LLM || t.usage() == ToolMode.BOTH)
+            .toList());
     this.tools = java.util.Collections.unmodifiableList(all);
     this.llmTools = java.util.Collections.unmodifiableList(llmToolList);
 
@@ -131,7 +131,7 @@ public class ClusterMcpTools implements McpToolProvider {
     log.info(
         "LLMTools: tool catalog ready — {} tool(s): {}",
         this.llmTools.size(),
-        this.llmTools.stream().map(RouterTool::name).toList());
+        this.llmTools.stream().map(ClusterToolDefinition::name).toList());
   }
 
   @Override
@@ -149,7 +149,7 @@ public class ClusterMcpTools implements McpToolProvider {
    *
    * @return unmodifiable list of tool bean instances; empty if no tools are configured for LLM use
    */
-  public List<RouterTool> llmTools() {
+  public List<ClusterToolDefinition> llmTools() {
     return llmTools;
   }
 

@@ -7,9 +7,7 @@ import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.utils.ClusterMcpTools;
 import com.lantz.airouter.utils.ToolMode;
 import dev.langchain4j.agent.tool.P;
-import dev.langchain4j.agent.tool.Tool;
 import java.util.*;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Configuration;
@@ -32,8 +30,9 @@ public class ExternalMcpConfig {
   /** Overrides the {@link ToolMode} for specific external tools. {@link ToolMode#NONE} disables. */
   private static final Map<String, ToolMode> TOOL_MODE_MAP =
       Map.of(
-          "hello_world", ToolMode.NONE,
-          "get_weather_forecast", ToolMode.MCP);
+          "hello_world", ToolMode.NONE // ,
+          //          "get_weather_forecast", ToolMode.MCP
+          );
 
   /**
    * Post-processes the assembled list of external {@link ClusterToolDefinition}s.
@@ -69,11 +68,11 @@ public class ExternalMcpConfig {
     return result;
   }
 
-//  @Tool(
-//      "Use this tool whenever the user asks about the weather, temperature, "
-//          + "forecast, or climate conditions for any location. "
-//          + "Returns current conditions plus a 3-day forecast including temperature, "
-//          + "weather description, humidity, and wind speed.")
+  //  @Tool(
+  //      "Use this tool whenever the user asks about the weather, temperature, "
+  //          + "forecast, or climate conditions for any location. "
+  //          + "Returns current conditions plus a 3-day forecast including temperature, "
+  //          + "weather description, humidity, and wind speed.")
   String get_weather_forecast(@P("location") String location) throws Exception {
     log.info("Got here");
     ClusterToolDefinition definition =
