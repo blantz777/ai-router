@@ -72,7 +72,10 @@ public class ClusterMcpTools implements McpToolProvider {
 
     // ── Internal cluster tools ─────────────────────────────────────────────
     final List<ClusterToolDefinition> internal =
-        routerTools.stream().map(RouterTool::toClusterToolDefinition).toList();
+        routerTools.stream()
+            .filter(t -> t.usage() == ToolMode.MCP || t.usage() == ToolMode.BOTH)
+            .map(RouterTool::toClusterToolDefinition)
+            .toList();
 
     // ── External tools from auto-discovered MCP servers ───────────────────
     // ExternalMcpRegistry scans classpath:/mcp/*.jar, launches each as a
