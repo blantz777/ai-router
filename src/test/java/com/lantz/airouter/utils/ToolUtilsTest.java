@@ -5,7 +5,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.lantz.airouter.TestTokenStream;
-import com.lantz.airouter.agents.CoderAgent;
+import com.lantz.airouter.agents.CoderReviewAgent;
 import com.lantz.airouter.agents.Critic1Agent;
 import com.lantz.airouter.agents.Critic2Agent;
 import com.lantz.airouter.agents.FastAgent;
@@ -32,7 +32,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @DisplayName("ClusterTools")
 class ToolUtilsTest {
 
-  @Mock private CoderAgent coderAgent;
+  @Mock private CoderReviewAgent coderAgent;
   @Mock private Critic1Agent critic1Agent;
   @Mock private Critic2Agent critic2Agent;
   @Mock private FastAgent fastAgent;
@@ -74,7 +74,7 @@ class ToolUtilsTest {
     @Test
     @DisplayName("combines coder and critic output into a report")
     void combinesOutput() {
-      when(coderAgent.code(any(), any())).thenReturn(TestTokenStream.of("coder output"));
+      when(coderAgent.review(any(), any())).thenReturn(TestTokenStream.of("coder output"));
       when(critic1Agent.review(any(), any())).thenReturn(TestTokenStream.of("critic1 output"));
       when(critic2Agent.review(any(), any())).thenReturn(TestTokenStream.of("critic2 output"));
 
@@ -89,7 +89,7 @@ class ToolUtilsTest {
     @Test
     @DisplayName("emits 'part N/T' progress when memory key carries a :chunk:N:T segment")
     void chunkProgressWithTotal() {
-      when(coderAgent.code(any(), any())).thenReturn(TestTokenStream.of("coder"));
+      when(coderAgent.review(any(), any())).thenReturn(TestTokenStream.of("coder"));
       when(critic1Agent.review(any(), any())).thenReturn(TestTokenStream.of("c1"));
       when(critic2Agent.review(any(), any())).thenReturn(TestTokenStream.of("c2"));
       List<String> progress = new ArrayList<>();
@@ -100,7 +100,7 @@ class ToolUtilsTest {
     @Test
     @DisplayName("emits legacy 'part N' progress when memory key has :chunk:N without total")
     void chunkProgressLegacy() {
-      when(coderAgent.code(any(), any())).thenReturn(TestTokenStream.of("coder"));
+      when(coderAgent.review(any(), any())).thenReturn(TestTokenStream.of("coder"));
       when(critic1Agent.review(any(), any())).thenReturn(TestTokenStream.of("c1"));
       when(critic2Agent.review(any(), any())).thenReturn(TestTokenStream.of("c2"));
       List<String> progress = new ArrayList<>();
@@ -111,7 +111,7 @@ class ToolUtilsTest {
     @Test
     @DisplayName("coder failure is reported inline without failing the pipeline")
     void coderFailureHandled() {
-      when(coderAgent.code(any(), any())).thenThrow(new RuntimeException("coder down"));
+      when(coderAgent.review(any(), any())).thenThrow(new RuntimeException("coder down"));
       when(critic1Agent.review(any(), any())).thenReturn(TestTokenStream.of("c1"));
       when(critic2Agent.review(any(), any())).thenReturn(TestTokenStream.of("c2"));
       String result = toolUtils.runReviewPipeline("int x = 1;", "key", s -> {});
@@ -124,7 +124,7 @@ class ToolUtilsTest {
     @Test
     @DisplayName("critic failures inside the pipeline are reported inline")
     void criticFailuresHandled() {
-      when(coderAgent.code(any(), any())).thenReturn(TestTokenStream.of("coder"));
+      when(coderAgent.review(any(), any())).thenReturn(TestTokenStream.of("coder"));
       when(critic1Agent.review(any(), any())).thenThrow(new RuntimeException("c1 down"));
       when(critic2Agent.review(any(), any())).thenThrow(new RuntimeException("c2 down"));
       String result = toolUtils.runReviewPipeline("int x = 1;", "key", s -> {});

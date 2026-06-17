@@ -1,6 +1,6 @@
 package com.lantz.airouter.utils;
 
-import com.lantz.airouter.agents.CoderAgent;
+import com.lantz.airouter.agents.CoderReviewAgent;
 import com.lantz.airouter.agents.Critic1Agent;
 import com.lantz.airouter.agents.Critic2Agent;
 import com.lantz.airouter.agents.FastAgent;
@@ -57,7 +57,7 @@ public class ToolUtils {
   public static final int MAX_CHUNK_CHARS = 4_000;
 
   // ── Sub-agents used by the shared review pipelines ────────────────────────
-  private final CoderAgent coderAgent;
+  private final CoderReviewAgent coderAgent;
   private final Critic1Agent critic1Agent;
   private final Critic2Agent critic2Agent;
   private final FastAgent fastAgent;
@@ -65,13 +65,13 @@ public class ToolUtils {
   /**
    * Creates a {@code ToolUtils} with the agents required for the shared review pipelines.
    *
-   * @param coderAgent used for the coder suggestion pass in the review pipeline
+   * @param coderAgent used for the coder suggestion pass in the review pipeline (no RAG)
    * @param critic1Agent correctness reviewer, runs in parallel in {@link #parallelCriticReview}
    * @param critic2Agent design/security reviewer, runs in parallel in {@link #parallelCriticReview}
    * @param fastAgent fast 7b model used for lightweight analysis
    */
   public ToolUtils(
-      CoderAgent coderAgent,
+      CoderReviewAgent coderAgent,
       Critic1Agent critic1Agent,
       Critic2Agent critic2Agent,
       FastAgent fastAgent) {
@@ -154,7 +154,7 @@ public class ToolUtils {
                   log.info("ToolUtils.runReviewPipeline: Coder → start");
                   String result =
                       collectStream(
-                          coderAgent.code(
+                          coderAgent.review(
                               coderKey,
                               "Review the following code. List concrete improvement suggestions as"
                                   + " short bullet points — do NOT rewrite the code, only list"

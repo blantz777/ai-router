@@ -96,12 +96,6 @@ public class ClusterConfig implements LocalConfig {
   @Value("${retriever.planner.min-score:0.72}")
   private double plannerMinScore;
 
-  @Value("${retriever.coder.max-results:5}")
-  private int coderMaxResults;
-
-  @Value("${retriever.coder.min-score:0.75}")
-  private double coderMinScore;
-
   @Value("${retriever.rag.max-results:8}")
   private int ragMaxResults;
 
@@ -549,20 +543,6 @@ public class ClusterConfig implements LocalConfig {
   public ContentRetriever plannerRetriever(
       final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
     return buildRetriever(qdrantClient, embeddingModel, plannerMaxResults, plannerMinScore);
-  }
-
-  /**
-   * Coder retriever — minScore=0.75, maxResults=5.
-   *
-   * @param qdrantClient the shared Qdrant client
-   * @param embeddingModel the embedding model used to vectorise the query when retrieving coder
-   *     context
-   * @return the coder {@link ContentRetriever} bean
-   */
-  @Bean
-  public ContentRetriever coderRetriever(
-      final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
-    return buildRetriever(qdrantClient, embeddingModel, coderMaxResults, coderMinScore);
   }
 
   /**
