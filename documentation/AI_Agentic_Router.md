@@ -1,0 +1,144 @@
+# AI Agentic Router
+
+## Overview
+
+The AI Agentic Router is a self-hosted Spring Boot service that acts as the single AI endpoint for an entire LAN. Clients connect to it exactly as they would connect to OpenAI, Anthropic, Ollama, or Gemini — no client changes required. Behind that single address, the router dispatches requests to a cluster of local Apple Silicon inference nodes, a vector database, a suite of specialist AI agents, and a set of MCP tools that give Claude Code and other agentic clients access to code review, image generation, web search, and git-aware code operations.
+
+The guiding design principle is that **clients stay dumb and the router stays smart.** A chat client, an IDE plugin, and a CLI agent all connect to the same URL with the same API key. The router classifies the request, selects the right agent and model, manages memory and RAG context, and returns results in whatever wire format the client speaks.
+
+The router runs on an M4 Mac Mini (`10.0.1.251:8080`) and is always on. Inference is distributed across a cluster of Apple Silicon Mac Studios; supporting services run on Intel Mac Minis and a Synology NAS. Cloud backends (OpenAI, Anthropic, Gemini) can be added as additional routing targets and are reached through the same proxy layer.
+
+---
+
+## Frontend: Protocol Compatibility & MCP
+
+The router accepts four wire formats simultaneously on the same port. No configuration or routing prefix is needed — the controller layer detects the format from the request path and shape.
+
+| Protocol | Endpoint(s) | Clients |
+|---|---|---|
+| **Anthropic** | `/v1/messages`, `/v1/messages/count_tokens` | Claude Code, custom apps |
+| **OpenAI** | `/v1/chat/completions`, `/v1/models` | Continue.dev, React apps, anything OpenAI-compatible |
+| **Ollama** | `/api/chat`, `/api/tags`, `/ollama/api/*` | OpenWebUI, Ollama CLI |
+| **Gemini** | `/v1beta/models/{model}:generateContent` (sync + SSE) | Gemini clients |
+| **MCP** | `/mcp` (JSON-RPC 2.0) | Claude Code tool calls |
+
+Streaming (`text/event-stream` SSE) is supported on all formats. Claude Code's injected `<system-reminder>` metadata is stripped before prompts reach any model, preventing prompt bloat. A cluster dashboard is served at `/`.
+
+The MCP endpoint exposes the router's full tool suite to any MCP-capable client. Tools are advertised under the server name `private-cluster`; from the client's perspective they appear identically to built-in tools. External MCP servers (such as the git-agent service) are imported at startup and their tools surfaced through the same endpoint, so clients see one unified tool list regardless of where the tool is implemented.
+
+---
+
+## Backend: Models & Services
+
+The router maintains a live registry of all configured backends, discovered at startup and refreshed every five minutes (or on demand via `POST /api/admin/refresh`). Backends can be Ollama nodes, cloud providers, or any OpenAI-compatible endpoint.
+
+**Current cluster nodes:**
+
+| Node | Role | Models |
+|---|---|---|
+| Mac Studio M2 Ultra | Strong inference, planning, coding | `qwen3:235b-a22b` (strong/plan), `qwen2.5-coder:32b` (code) |
+| Mac Studio M2 Max (10.0.1.247) | Code review critics | `qwen2.5:32b` (Critic 1 + Critic 2) |
+| M4 Mac Mini (10.0.1.251) | Router host, fast chat, RAG, image generation | `qwen2.5:7b`, `x/flux2-klein:4b` |
+| Intel Mac Mini #1 (10.0.1.252) | Vision inference, SearXNG, Prometheus, RAG ingest | `moondream2` |
+| Synology NAS (10.0.0.254) | Vector store | Qdrant (gRPC port 6334) |
+
+Failover iterates the ordered candidate list and marks failing backends unhealthy automatically. Cloud backends can be appended to the same registry and are proxied transparently.
+
+---
+
+## Agentic Services & Tools
+
+This is where the router goes beyond a simple proxy. Requests are classified and dispatched to specialist agents, each with its own model, memory, and optionally a RAG retriever. MCP tools extend agent capabilities to code operations, image generation, web search, and git-aware workflows that write results back to branches.
+
+### Routing & Classification
+
+Every request passes through a multi-step routing strategy:
+
+1. **MCP tool detection** — checked first across all protocols. If the prompt matches a registered tool's detection predicate, the router emits a synthetic `tool_use` response so Claude Code calls `/mcp` correctly, even when the underlying model doesn't natively support Anthropic tool-use format.
+2. **Role alias** — nine short names (`strong`, `planner`, `coder`, `critic`, `review`, `rag`, `documents`, `fast`, `auto`) map directly to an agent category.
+3. **Dynamic model lookup** — if the requested model name matches a backend in the registry, it routes there directly.
+4. **Auto-classification** — unmatched requests (including Claude Code's own `claude-*` model strings) go to the `PromptClassifier`, which inspects the prompt and selects the best agent. When `auto-upgrade` is enabled (the default), simple queries go to FastAgent; complex or code-related prompts are upgraded to StrongAgent, CoderAgent, or PlannerAgent automatically.
+
+### Agents
+
+Each agent is a LangChain4j `@AiService` wired to a specific model, memory store, and optional RAG retriever. Per-session memory uses a 30-minute idle eviction window; all agents maintain independent session histories.
+
+**FastAgent** — the always-on workhorse for general chat and quick queries. Runs `qwen2.5:7b` on the M4 Mini. Message-window memory (40 messages). Serves the majority of routine traffic including OpenWebUI sessions. Has a system-prompt catalogue of available Agent Skills and an `activate_skill` tool to load them on demand.
+
+**StrongAgent** — high-capability reasoning for complex questions, analysis, and anything the classifier deems non-trivial. Runs `qwen3:235b-a22b` on the M2 Ultra with `/no_think` directive (fast, direct responses). Token-window memory (16 384 tokens). Also wired to a general-purpose RAG retriever so relevant documentation surfaces automatically.
+
+**PlannerAgent** — architectural planning and multi-step breakdown. Same model as StrongAgent (`qwen3:235b-a22b` on M2 Ultra) but with a `/think` directive, activating extended chain-of-thought reasoning before responding. Outputs numbered implementation plans rather than prose. Wired to a RAG retriever with a lower similarity threshold than other agents to surface broader context.
+
+**CoderAgent** — code generation and implementation. Runs `qwen2.5-coder:32b` on the M2 Ultra (swaps in on demand). 32 k context window; wired to RAG so existing codebase context informs generated code. Used as the Coder stage in all multi-agent pipelines.
+
+**Critic1Agent / Critic2Agent** — parallel code review. Both run `qwen2.5:32b` on the M2 Max. Critic 1 reviews for correctness, logic errors, edge cases, and null risks. Critic 2 reviews for design quality, SOLID/DRY violations, security, and performance. Always invoked in parallel; results are independent.
+
+**RagAgent** — document retrieval and Q&A over the Qdrant vector store. Runs `qwen2.5:7b` with the lowest minimum-score threshold (0.30) and the highest result count (8) of any agent, maximising recall. Invoked when the prompt is explicitly document or knowledge-base oriented.
+
+### MCP Tools
+
+Tools are callable by any MCP client (Claude Code, or any other MCP-capable application). They appear under the `private-cluster` server name. All tool calls bypass the model routing layer — the router handles them directly.
+
+---
+
+#### Code Tools
+
+**`review_file`** — reads a file from the local filesystem (path as input), passes it to CoderAgent for a full revised version, runs the diff through Critic 1 and Critic 2 in parallel, and returns a Markdown report with the diff and both critic assessments. Replaces the need to paste file content manually into a chat session.
+
+**`review_directory`** — same pipeline as `review_file` but walks a directory tree, chunks source files by package, and runs the full Coder + dual-Critic pipeline on each chunk. Returns a consolidated review report across all files.
+
+**`deep_code_review`** — takes raw code text and runs it through CoderAgent for improvement suggestions, then both Critics for parallel review. Lighter-weight than `review_file` — useful when you have code in a chat context rather than a file path.
+
+**`generate_with_plan`** — multi-agent code generation pipeline. Takes a plain-English description, runs it through PlannerAgent to produce a numbered implementation plan, passes the plan to CoderAgent to generate the code, then runs both Critics in parallel. Returns the plan, the generated code, and the critic reports.
+
+---
+
+#### Git-Aware Code Tools *(pending deployment — git-agent service)*
+
+An upgrade to the file-based tools above. These accept a git reference (`repo:branch:filepath`) instead of a local path, check out a real worktree from the local git server, and write results back to proposal branches rather than returning raw text. All tools follow a **propose-don't-commit-to-source** model: changes land on a `git-agent/{tool}/{branch}/{timestamp}` branch that the user merges or discards with a single git command.
+
+**`review_file` (git ref)** — checks out the file from git, produces a revised version via CoderAgent, diffs against the original, runs dual Critics on the diff.
+
+**`add_unit_tests`** — generates a complete JUnit 5 test class for a source file and commits it to a proposal branch.
+
+**`fix_issue`** — applies a described fix to a file (plain-English description as a second parameter) and commits the result to a proposal branch.
+
+**`document_file`** — generates or updates Javadoc for a single file or every `.java` file under a directory, committed as one proposal branch.
+
+**`deep_code_review` (git ref)** — walks a file, directory, or entire repo branch, running the full Coder + dual-Critic pipeline per file. No write-back; returns a comprehensive Markdown report. Scales to whole-project review without context-window chunking limits.
+
+**`generate_with_plan` (git ref)** — full planning + generation pipeline with results committed to a proposal branch. Accepts a target filepath to create or replace.
+
+---
+
+#### Image Tools
+
+**`generate_image`** — generates an image from a text prompt. Before sending to the image model, the prompt is enriched via a Subject-Context-Style (SCS) enhancement pass through FastAgent to produce a detailed, structured description. The enriched prompt is sent to `flux2-klein:4b` on the M4 Mini; the result is saved as a PNG and returned as an HTTP URL (`http://10.0.1.251:8080/images/{uuid}.png`).
+
+**`describe_image`** *(pending implementation)* — accepts an image URL (`http://`, `https://`, or `file://` for files already on the router host) and returns a text description from `moondream2` running on Intel Mini #1. Useful for OCR, screenshot analysis, diagram reading, and sanity-checking generated images.
+
+**`generate_described_image`** *(pending implementation)* — runs `generate_image` followed immediately by `describe_image` in a single tool call. Returns both the image URL and a description of what was generated.
+
+---
+
+#### Search & Information Tools
+
+**`web_search`** — accepts a search query, calls the self-hosted SearXNG instance on Intel Mini #1, and returns the top five results as Markdown with titles, URLs, and snippets. Intentionally does not match weather or forecast prompts — those fall through to the external `get_weather_forecast` tool.
+
+**`get_weather_forecast`** — provided by the bundled `mcpsample` subprocess (launched at router startup over stdio). Returns a structured weather forecast for a given location. Results are passed through a narration step (FastAgent) before being returned, so the output is conversational rather than raw JSON.
+
+**`activate_skill`** — returns the full instruction body of a named Agent Skill loaded from the router's classpath (`src/main/resources/skills/`). Allows Claude Code to load a skill's prompt on demand without it being baked into every system message.
+
+---
+
+### Agent Skills
+
+Agent Skills are instruction bundles (YAML front matter + Markdown body) dropped into `src/main/resources/skills/<name>/SKILL.md`. At startup, the router loads all skills and injects a catalogue (name + description for each) into the FastAgent system prompt, and registers an `activate_skill` MCP tool. When Claude Code (or another client) calls `activate_skill` with a skill name, the full instructions are returned and can be applied to the current session. Skills that don't apply go dormant with no overhead.
+
+---
+
+### RAG Pipeline
+
+PlannerAgent, CoderAgent, StrongAgent, and RagAgent each have a `ContentRetriever` wired at startup. On every call, the prompt is embedded via `AllMiniLmL6V2` (an ONNX model bundled in the router JAR) and used to query the Qdrant vector store on the NAS. Matching document chunks are prepended to the prompt as context. Per-agent minimum similarity scores and result counts are tuned independently to match each agent's retrieval needs.
+
+Document ingestion runs as a separate pipeline on Intel Mini #1 and writes vectors into the `documents` Qdrant collection. The router consumes them read-only.
