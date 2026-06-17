@@ -1,7 +1,7 @@
 # Git Agent MCP Service — Design
 
-**Status:** Implementation complete — all six tools built and verified; pending Mac Studio deployment  
-**Depends on:** Mac Studio M2 Max (see `Mac_Studio_Upgrade_Design.docx`), local git server with SSH access  
+**Status:** Implementation complete — all six tools built and verified; pending M2 Ultra deployment  
+**Depends on:** Mac Studio M2 Ultra (primary inference node), Mac Studio M2 Max (critics at 10.0.1.247), local git server with SSH access  
 **Related:** `Retired_Hardware_Reuse_Design.docx` (Mac Pro code-execution sandbox role)
 
 ---
@@ -37,18 +37,24 @@ problems:
 
 ## 2. Infrastructure
 
-### 2.1 Host: Mac Studio M2 Max (10.0.1.247 / studio.blantz.net)
+### 2.1 Host: Mac Studio M2 Ultra (`<ULTRA_IP>`)
 
-The service runs on the Mac Studio for two reasons:
+The service runs on the M2 Ultra for two reasons:
 
-1. **Ollama co-location** — Coder and Critic calls go to `localhost:11434`. No network hop for
-   large file content; 32b model context fits in unified memory.
-2. **Node utilisation** — when no git-agent tool call is in flight, the Mac Studio continues
-   serving as the `StrongAgent` general-chat backend. The node is never idle.
+1. **Ollama co-location for the heavy calls** — Coder and Planner calls go to `localhost:11434`
+   on the Ultra. These are the most context-intensive steps; keeping them local avoids a network
+   hop and model-swap contention from a remote caller.
+2. **Node utilisation** — when no git-agent tool call is in flight, the Ultra continues serving
+   Strong/Planner/Coder traffic. The node is never idle.
 
-The Mac Studio runs:
-- `qwen2.5-coder:32b` — Coder role (15–20 tok/s, 32 k context)
-- `qwen3:30b-a3b` — Planner / StrongAgent role
+The M2 Ultra runs:
+- `qwen2.5-coder:32b` — Coder role (swaps in on demand alongside the 235b model)
+- `qwen3:235b-a22b` — Planner / StrongAgent role (upgrade from `qwen3:30b-a3b` on M2 Max)
+
+Critic calls go **over the network** to the M2 Max (10.0.1.247), which runs `qwen2.5:32b` for
+the cluster's critic role. This is the only remote hop in the pipeline; Critics are parallel,
+fast relative to Coder, and the 32b upgrade (from the previous 7b) more than offsets the
+negligible LAN latency.
 
 ### 2.2 Git server access
 
@@ -64,7 +70,7 @@ The Mac Studio runs:
 
 ```bash
 # 1. Generate a dedicated key pair for the git-agent service
-ssh-keygen -t ed25519 -f ~/.ssh/id_git_agent -C "git-agent@studio.blantz.net" -N ""
+ssh-keygen -t ed25519 -f ~/.ssh/id_git_agent -C "git-agent@ultra.blantz.net" -N ""
 
 # 2. Add the Host alias to ~/.ssh/config so git resolves 'gitserver' correctly
 cat >> ~/.ssh/config << 'EOF'
@@ -215,12 +221,12 @@ and Critic 2 findings.
    → revised file content
 5. Write revised content to {workDir}/{filepath}
 6. git diff --unified=5 {filepath}          → compact unified diff (within working tree)
-7. Critic 1 (qwen2.5:7b, numCtx=8192)      ─┐
-   Prompt: filepath + original + diff         │ parallel
-   "Review this diff for correctness bugs,    │
-    logic errors, edge cases, null risks"     │
-                                              │
-   Critic 2 (qwen2.5:7b, numCtx=8192)      ─┘
+7. Critic 1 (qwen2.5:32b, numCtx=8192, → M2 Max) ─┐
+   Prompt: filepath + original + diff               │ parallel
+   "Review this diff for correctness bugs,          │
+    logic errors, edge cases, null risks"           │
+                                                    │
+   Critic 2 (qwen2.5:32b, numCtx=8192, → M2 Max) ─┘
    Prompt: filepath + original + diff
    "Review this diff for design quality,
     SOLID/DRY violations, security, performance"
@@ -415,12 +421,12 @@ broad coverage of a directory or whole project.)
    c. Write revised content to {workDir}/{filepath}
    d. git diff --unified=5 {filepath}       → compact unified diff (within working tree)
    e. Restore original file content         ← read-only: no commit, no proposal branch
-   f. Critic 1 (qwen2.5:7b)               ─┐
+   f. Critic 1 (qwen2.5:32b, → M2 Max)    ─┐
       filepath + original + diff             │ parallel
       "Review for correctness bugs,          │
        logic errors, edge cases, null risks" │
                                              │
-      Critic 2 (qwen2.5:7b)               ─┘
+      Critic 2 (qwen2.5:32b, → M2 Max)    ─┘
       "Review for design quality,
        SOLID/DRY violations, security, perf"
 5. git worktree remove --force {workDir}    → delete ephemeral working tree
@@ -470,11 +476,11 @@ Discard: git push origin --delete git-agent/generate-with-plan/{branch}/{timesta
    Prompt: "Implement the following plan step by step: {plan}
             Target file: {filepath}. Output only the file content — no explanation."
    → generated file content
-7. Critic 1 (qwen2.5:7b)                  ─┐
+7. Critic 1 (qwen2.5:32b, → M2 Max)       ─┐
    "Review this generated code for           │ parallel
     correctness bugs, logic errors"          │
                                              │
-   Critic 2 (qwen2.5:7b)                   ─┘
+   Critic 2 (qwen2.5:32b, → M2 Max)        ─┘
    "Review this generated code for design
     quality, SOLID/DRY, security, perf"
 8. Write generated file to working directory (creating path if needed)
@@ -541,15 +547,18 @@ mcp.server.http=true
 mcp.server.name=git-agent
 mcp.server.version=0.0.1
 
-# Ollama endpoint (localhost — co-located on Mac Studio)
+# Ollama — Coder and Planner on localhost (M2 Ultra, co-located)
 ollama.base-url=http://localhost:11434
-ollama.planner-model=qwen3:30b-a3b
+ollama.planner-model=qwen3:235b-a22b
 ollama.planner-num-ctx=32768
 ollama.coder-model=qwen2.5-coder:32b
 ollama.coder-num-ctx=32768
-ollama.critic-model=qwen2.5:7b
-ollama.critic-num-ctx=8192
 ollama.timeout=PT10M
+
+# Ollama — Critics on M2 Max (remote; upgraded from qwen2.5:7b)
+ollama.critic-base-url=http://10.0.1.247:11434
+ollama.critic-model=qwen2.5:32b
+ollama.critic-num-ctx=8192
 
 # Git workspace
 git-agent.workspace=/opt/git-agent
@@ -570,7 +579,7 @@ git-agent.repos.ingest-watcher=git@gitserver:brian/ingest-watcher.git
 ```properties
 # git-agent MCP server — HTTP endpoint mode (mcpclient mcp.http.servers[*] block)
 mcp.http.servers[0].name=git-agent
-mcp.http.servers[0].url=http://10.0.1.247:8082
+mcp.http.servers[0].url=http://<ULTRA_IP>:8082
 mcp.http.servers[0].timeout-seconds=600
 ```
 
@@ -620,7 +629,7 @@ git-agent/
 | 4 | `fix_issue` — write-back, single file + description | ✅ Done |
 | 5 | `deep_code_review` — read-only, file/dir/repo scope | ✅ Done |
 | 6 | `generate_with_plan` — planner → coder → critics → proposal branch | ✅ Done |
-| 7+8 | Remove replaced tools from router **and** deploy git-agent to Mac Studio in the same release — do not deploy one without the other to avoid duplicate tool names under `mcp__private-cluster__`. Steps: (1) remove from router, build+deploy router, (2) deploy git-agent JAR to Mac Studio, start service, (3) add `mcp.http.servers[0]` entry to router `mcp.properties`, redeploy router. | Pending |
+| 7+8 | Remove replaced tools from router **and** deploy git-agent to M2 Ultra in the same release — do not deploy one without the other to avoid duplicate tool names under `mcp__private-cluster__`. Steps: (1) remove from router, build+deploy router, (2) set up `/opt/git-agent/` workspace and SSH key on the Ultra, deploy git-agent JAR, start service, (3) add `mcp.http.servers[0]` entry to router `mcp.properties` pointing at `<ULTRA_IP>:8082`, redeploy router. | Pending |
 | 9 | Build step in fix/test loops (compile + test, Coder retry on failure) | Future — after Phase 8 stable |
 | 10 | Sandboxed test execution via Mac Pro | Future — after Phase 9 stable |
 
