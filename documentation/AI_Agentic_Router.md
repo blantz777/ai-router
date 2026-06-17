@@ -108,7 +108,32 @@ An upgrade to the file-based tools above. These accept a git reference (`repo:br
 
 **`deep_code_review` (git ref)** — walks a file, directory, or entire repo branch, running the full Coder + dual-Critic pipeline per file. No write-back; returns a comprehensive Markdown report. Scales to whole-project review without context-window chunking limits.
 
-**`generate_with_plan` (git ref)** — full planning + generation pipeline with results committed to a proposal branch. Accepts a target filepath to create or replace.
+**`generate_with_plan` (git ref)** — multi-stage planning and generation pipeline with results committed to a proposal branch. Accepts a target filepath to create or replace.
+
+The pipeline runs in four stages: (1) PlannerAgent produces a numbered implementation plan; (2) a plan sanity check verifies the plan fully covers the original request, with one revision pass back to the planner if gaps are found; (3) CoderAgent implements the final plan and both Critics review the diff in parallel; (4) an Acceptance Agent (StrongAgent in reasoning mode) reviews the original description, the plan, the diff, and the critic findings — it classifies critic findings as blockers vs. suggestions and returns a verdict of ACCEPT or REWORK. On REWORK, a synthesised, actionable feedback prompt goes back to the Coder (up to two retries). On ACCEPT, or when retries are exhausted, the best result is committed to the proposal branch.
+
+```
+Description
+    │
+    ▼
+[Stage 1] Planner (/think)
+    │
+    ▼ plan
+[Stage 2] Plan Sanity Check
+    ├── APPROVED  ──────────────────────────────────────────┐
+    └── GAPS FOUND → Planner revision (once) ──────────────┤
+                                                            ▼ final plan
+                                          [Stage 3] Coder  ◄──────────────────────┐
+                                                    │                              │
+                                                    ▼ diff                         │
+                                          Critics (parallel)                       │
+                                                    │                              │ synthesised
+                                                    ▼ findings                     │ feedback
+                                          [Stage 4] Acceptance Agent               │ (max 2 retries)
+                                                    ├── ACCEPT → commit            │
+                                                    └── REWORK ────────────────────┘
+                                                               (on retry exhaustion: commit best + warning)
+```
 
 ---
 
