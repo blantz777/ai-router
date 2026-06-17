@@ -243,16 +243,25 @@ this requires `numCtx=32768` on the 32b model, which fits comfortably in the Mac
 
 ### 4.2 `add_unit_tests`
 
-**Purpose:** Generate a complete unit test class for a source file and commit it to the
-branch.
+**Purpose:** Generate complete JUnit 5 test classes for a source file, a directory, or an
+entire repo branch, and commit them all to a single proposal branch. Skips any source file
+that already has a corresponding test class.
 
 **Input parameters:**
 
 | Parameter | Type | Description |
 |---|---|---|
-| `ref` | string | `repo:branch:filepath` |
+| `ref` | string | `repo:branch:filepath` (single file or directory) or `repo:branch` (whole repo — walks `src/main/java/`) |
 
-**Output:** Proposal branch name, commit SHA, and path to the generated test file.
+**Path resolution:**
+
+| `ref` form | Behaviour |
+|---|---|
+| `repo:branch:path` (`.java` file) | Generate test for that file only |
+| `repo:branch:path` (directory) | Walk recursively; generate tests for every `.java` file found |
+| `repo:branch` (no path) | Walk entire `src/main/java/`; generate tests for all source files |
+
+**Output:** Proposal branch name, commit SHA, and list of generated test file paths. Files skipped (existing tests) are noted separately.
 
 ```
 Proposal branch: git-agent/add-unit-tests/{branch}/{timestamp}
@@ -268,20 +277,28 @@ Discard: git push origin --delete git-agent/add-unit-tests/{branch}/{timestamp}
 2. git checkout -b git-agent/add-unit-tests/{branch}/{timestamp} {branch}
                                             → create proposal branch from source
 3. Checkout proposal branch into local working directory
-4. git show {branch}:filepath               → source file content
-5. Coder (qwen2.5-coder:32b)
-   Prompt: "Generate a complete, compilable unit test class for this file.
-            Use JUnit 5 and Mockito. Output only the Java source — no explanation."
-   → test class source
-6. Derive test file path from source path
-   (e.g. src/main/java/com/lantz/Foo.java → src/test/java/com/lantz/FooTest.java)
-7. Write test file to working directory
-8. git add {test file path}
-9. git commit -m "Add unit tests for {ClassName} [git-agent]"
-10. git push origin git-agent/add-unit-tests/{branch}/{timestamp}
-11. Delete local working directory          ← source branch untouched
-12. Return: proposal branch name + commit SHA + test file path
+4. FileWalker.resolveJavaFiles(workDir, path)
+   → list of .java source files (skips src/test/; skips files whose FooTest.java
+     already exists in src/test/)
+5. For each source file:
+   a. Read {workDir}/{filepath}             → source file content
+   b. Coder (qwen2.5-coder:32b)
+      Prompt: "Generate a complete, compilable unit test class for this file.
+               Use JUnit 5 and Mockito. Output only the Java source — no explanation."
+      → test class source
+   c. Derive test file path from source path
+      (e.g. src/main/java/com/lantz/Foo.java → src/test/java/com/lantz/FooTest.java)
+   d. Write test file to working directory
+   e. git add {test file path}
+6. git commit -m "Add unit tests [{n} files] [git-agent]"
+7. git push origin git-agent/add-unit-tests/{branch}/{timestamp}
+8. Delete local working directory           ← source branch untouched
+9. Return: proposal branch name + commit SHA + list of generated test paths + list of skipped paths
 ```
+
+**Note:** For large repos the commit bundles all generated test files together. If only a
+subset of files need tests, prefer a directory-scoped ref rather than the whole-repo form to
+keep the proposal branch focused.
 
 ---
 
@@ -606,7 +623,7 @@ git-agent/
     │   └── GitRunner.java           ProcessBuilder wrapper; injects GIT_SSH_COMMAND + commit identity env vars
     ├── tools/
     │   ├── ReviewFileTool.java          review_file — read-only, single file
-    │   ├── AddUnitTestsTool.java        add_unit_tests — write-back, file/dir scope, skips existing tests
+    │   ├── AddUnitTestsTool.java        add_unit_tests — write-back, file/dir/repo scope, skips existing tests
     │   ├── FixIssueTool.java            fix_issue — write-back, single file, takes ref + description
     │   ├── DocumentFileTool.java        document_file — write-back, file/dir scope
     │   ├── DeepCodeReviewTool.java      deep_code_review — read-only, file/dir/repo scope
@@ -625,7 +642,7 @@ git-agent/
 |---|---|---|
 | 1 | Service scaffold, SSH git access, `review_file` (worktree checkout, 32b coder) | ✅ Done |
 | 2 | `document_file` — write-back, file/dir scope via FileWalker | ✅ Done |
-| 3 | `add_unit_tests` — write-back, file/dir scope, skip existing tests | ✅ Done |
+| 3 | `add_unit_tests` — write-back, file/dir/repo scope, skip existing tests | ✅ Done |
 | 4 | `fix_issue` — write-back, single file + description | ✅ Done |
 | 5 | `deep_code_review` — read-only, file/dir/repo scope | ✅ Done |
 | 6 | `generate_with_plan` — planner → coder → critics → proposal branch | ✅ Done |
@@ -641,23 +658,23 @@ git-agent/
 |---|---|---|
 | `review_file` (router) | `ClusterMcpTools.java` in Ai-Router | **Replaced** by git-agent `review_file`. Router version passes raw pasted content; git-agent version checks out a worktree so Coder and Critics have proper file context. Remove from router after Phase 8 smoke-test passes. |
 | `deep_code_review` (router) | `ClusterMcpTools.java` in Ai-Router | **Replaced** by git-agent `deep_code_review` (Section 4.5). Router version fails on large inputs due to paste-based context limits; git-agent version processes files individually from a worktree and scales to directory or full-repo scope. Remove from router after Phase 8 smoke-test passes. |
-| `review_directory` | `ClusterMcpTools.java` in Ai-Router | **Kept** — walks local filesystem path; complementary to git-agent's ref-based scope. No changes needed. |
+| `review_directory` | `ClusterMcpTools.java` in Ai-Router | **Replaced** by git-agent `deep_code_review` (Section 4.5), which handles file, directory, and whole-repo scope via git ref. Remove from router after Phase 8 smoke-test passes. |
 | `generate_with_plan` (router) | `ClusterMcpTools.java` in Ai-Router | **Replaced** by git-agent `generate_with_plan` (Section 4.6). Router version returns plain text; git-agent version commits output to a proposal branch. Remove from router after Phase 8 smoke-test passes. |
 
 ### Removing the replaced tools from the router (Phase 7)
 
 In `ClusterMcpTools.java` (`src/main/java/com/lantz/airouter/utils/ClusterMcpTools.java`):
 
-1. Delete the three `ToolDefinition.of(...)` blocks for `review_file`, `deep_code_review`,
-   and `generate_with_plan` from the `internal` list in the constructor.
-2. Delete the three corresponding `case` arms from the `dispatch()` switch statement that
+1. Delete the four `ToolDefinition.of(...)` blocks for `review_file`, `review_directory`,
+   `deep_code_review`, and `generate_with_plan` from the `internal` list in the constructor.
+2. Delete the four corresponding `case` arms from the `dispatch()` switch statement that
    builds a keyword string for prompt detection (`"Please review file: ..."`, etc.).
-3. Delete the now-unused `ReviewFileTool`, `DeepCodeReviewTool`, and `GenerateWithPlanTool`
-   classes from `src/main/java/com/lantz/airouter/tools/`.
+3. Delete the now-unused `ReviewFileTool`, `ReviewDirectoryTool`, `DeepCodeReviewTool`, and
+   `GenerateWithPlanTool` classes from `src/main/java/com/lantz/airouter/tools/`.
 4. Remove any unused imports from `ClusterMcpTools.java`.
 5. Build and verify: `./gradlew build -x test`
 
-`review_directory` and `generate_image` are unaffected — leave them in place.
+`generate_image` and `web_search` are unaffected — leave them in place.
 
 The router's `PromptClassifier` requires no changes. Git-agent tool calls arrive as MCP
 `tools/call` requests after Claude Code matches the tool description — the classifier is

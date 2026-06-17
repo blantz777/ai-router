@@ -1,4 +1,5 @@
 # AI Agentic Router
+*As of June 17, 2026*
 
 ## Overview
 
@@ -85,7 +86,7 @@ Tools are callable by any MCP client (Claude Code, or any other MCP-capable appl
 
 **`review_file`** — reads a file from the local filesystem (path as input), passes it to CoderAgent for a full revised version, runs the diff through Critic 1 and Critic 2 in parallel, and returns a Markdown report with the diff and both critic assessments. Replaces the need to paste file content manually into a chat session.
 
-**`review_directory`** — same pipeline as `review_file` but walks a directory tree, chunks source files by package, and runs the full Coder + dual-Critic pipeline on each chunk. Returns a consolidated review report across all files.
+**`review_directory`** *(pending git-agent deployment)* — same pipeline as `review_file` but walks a directory tree, chunks source files by package, and runs the full Coder + dual-Critic pipeline on each chunk. Returns a consolidated review report across all files. Will be superseded by the git-agent `deep_code_review` tool, which operates on a git ref (file, directory, or whole repo) rather than a local filesystem path.
 
 **`deep_code_review`** — takes raw code text and runs it through CoderAgent for improvement suggestions, then both Critics for parallel review. Lighter-weight than `review_file` — useful when you have code in a chat context rather than a file path.
 
@@ -99,7 +100,7 @@ An upgrade to the file-based tools above. These accept a git reference (`repo:br
 
 **`review_file` (git ref)** — checks out the file from git, produces a revised version via CoderAgent, diffs against the original, runs dual Critics on the diff.
 
-**`add_unit_tests`** — generates a complete JUnit 5 test class for a source file and commits it to a proposal branch.
+**`add_unit_tests`** — generates complete JUnit 5 test classes and commits them to a proposal branch. Accepts a git ref pointing to a single `.java` file, a directory (tests generated for all source files found), or a whole repo (`repo:branch` with no path, which walks `src/main/java/`). Skips files that already have a corresponding test class.
 
 **`fix_issue`** — applies a described fix to a file (plain-English description as a second parameter) and commits the result to a proposal branch.
 
