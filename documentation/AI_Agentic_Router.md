@@ -40,7 +40,7 @@ The router maintains a live registry of all configured backends, discovered at s
 | Mac Studio M2 Ultra | Strong inference, planning, coding | `qwen3:235b-a22b` (strong/plan), `qwen2.5-coder:32b` (code) |
 | Mac Studio M2 Max (10.0.1.247) | Code review critics | `qwen2.5:32b` (Critic 1 + Critic 2) |
 | M4 Mac Mini (10.0.1.251) | Router host, fast chat, RAG, image generation | `qwen2.5:7b`, `x/flux2-klein:4b` |
-| Intel Mac Mini #1 (10.0.1.252) | Vision inference, SearXNG, Prometheus, RAG ingest | `moondream2` |
+| Intel Mac Mini #1 (10.0.1.252) | Vision inference, SearXNG, Prometheus, RAG ingest, TEI reranker | `moondream2`, `bge-reranker-v2-m3` (TEI) |
 | Synology NAS (10.0.0.254) | Vector store | Qdrant (gRPC port 6334) |
 
 Failover iterates the ordered candidate list and marks failing backends unhealthy automatically. Cloud backends can be appended to the same registry and are proxied transparently.
@@ -74,7 +74,7 @@ Each agent is a LangChain4j `@AiService` wired to a specific model, memory store
 
 **Critic1Agent / Critic2Agent** — parallel code review. Both run `qwen2.5:32b` on the M2 Max. Critic 1 reviews for correctness, logic errors, edge cases, and null risks. Critic 2 reviews for design quality, SOLID/DRY violations, security, and performance. Always invoked in parallel; results are independent.
 
-**RagAgent** — document retrieval and Q&A over the Qdrant vector store. Runs `qwen2.5:7b` with the lowest minimum-score threshold (0.30) and the highest result count (8) of any agent, maximising recall. Invoked when the prompt is explicitly document or knowledge-base oriented.
+**RagAgent** — document retrieval and Q&A over the Qdrant vector store. Runs `qwen2.5:7b` with the lowest Qdrant minimum-score threshold (0.30) and a result count of 20 (the highest of any agent), maximising recall before the cross-encoder reranker filters for true relevance. Invoked when the prompt is explicitly document or knowledge-base oriented.
 
 ### MCP Tools
 
@@ -165,6 +165,21 @@ Agent Skills are instruction bundles (YAML front matter + Markdown body) dropped
 
 ### RAG Pipeline
 
-PlannerAgent, CoderAgent, StrongAgent, and RagAgent each have a `ContentRetriever` wired at startup. On every call, the prompt is embedded via `AllMiniLmL6V2` (an ONNX model bundled in the router JAR) and used to query the Qdrant vector store on the NAS. Matching document chunks are prepended to the prompt as context. Per-agent minimum similarity scores and result counts are tuned independently to match each agent's retrieval needs.
+PlannerAgent, CoderAgent, StrongAgent, and RagAgent each have a `ContentRetriever` wired at startup. Retrieval runs in two stages:
 
-Document ingestion runs as a separate pipeline on Intel Mini #1 and writes vectors into the `documents` Qdrant collection. The router consumes them read-only.
+**Stage 1 — Bi-encoder (Qdrant):** the current user message is embedded with `AllMiniLmL6V2` (384-dim ONNX model bundled in the router JAR) and used to search the Qdrant vector store on the NAS. Up to 20 candidate chunks that exceed a per-agent cosine similarity threshold are returned. This is fast but imprecise — a collection dominated by a few topics can return plausible-looking chunks that are topically wrong.
+
+**Stage 2 — Cross-encoder reranker (TEI):** the 20 candidates are passed to `bge-reranker-v2-m3` running via Text Embeddings Inference (TEI) on Intel Mini #1 (`10.0.1.252:8090`). Unlike a bi-encoder, the cross-encoder scores each query–chunk pair jointly, producing true relevance probabilities rather than geometric proximity. Chunks scoring below 0.5 are dropped. When all chunks are filtered out, the agent receives no RAG context at all and answers from its training weights — correct behaviour when the collection holds nothing relevant to the query (e.g. "Flash TV series" against a collection that only contains Star Trek and Star Wars content).
+
+The two-stage design keeps Qdrant search fast while adding a precise relevance gate that eliminates the false-positive injection that a bi-encoder alone cannot prevent.
+
+Per-agent minimum similarity scores and result counts are tuned independently:
+
+| Agent | Qdrant minScore | maxResults | Reranker minScore |
+|-------|-----------------|------------|-------------------|
+| PlannerAgent | 0.40 | 20 | 0.5 |
+| CoderAgent   | 0.40 | 20 | 0.5 |
+| RagAgent     | 0.30 | 20 | 0.5 |
+| StrongAgent  | 0.25 | 20 | 0.5 |
+
+Document ingestion runs as a separate pipeline on Intel Mini #1 and writes vectors into the `documents` Qdrant collection. The router consumes them read-only. The TEI reranker service runs alongside ingest on the same host (`docker compose up -d tei-reranker`); it can be disabled without a code change via `cluster.reranker.enabled=false` in `application.properties`.

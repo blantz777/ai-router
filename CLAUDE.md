@@ -286,18 +286,44 @@ the `activate_skill` tool only works for tool-capable MCP clients (e.g. Claude C
 
 ## RAG pipeline
 
-Planner, Coder, and RagAgent have `EmbeddingStoreContentRetriever` wired. On every call,
-LangChain4j queries Qdrant with the user prompt (embedded via AllMiniLmL6V2EmbeddingModel)
-and prepends matching document chunks as context.
+The retrieval pipeline has two stages:
 
-Tuned via `retriever.*` properties in `application.properties` (current values shown; the
-`@Value` defaults in `ClusterConfig` are higher — 0.72/0.75/0.65):
+**Stage 1 — Bi-encoder (Qdrant):** `QdrantDirectRetriever` embeds the current user message with
+`AllMiniLmL6V2EmbeddingModel` (384-dim cosine) and fetches the top-`maxResults` candidates from
+Qdrant that exceed `minScore`. `QdrantDirectRetriever` is an inner class in `ClusterConfig` that
+adds `withVectors=true` to every search — a flag LangChain4j's built-in store omits, causing
+cosine scoring to fail.
 
-| Agent | Retriever | minScore | maxResults |
-|-------|-----------|----------|------------|
-| PlannerAgent | plannerRetriever | 0.40 | 5 |
-| CoderAgent   | coderRetriever   | 0.40 | 5 |
-| RagAgent     | ragRetriever     | 0.30 | 8 |
+**Stage 2 — Cross-encoder reranker (TEI):** `TeiScoringModel` (`com.lantz.airouter.rag`) calls
+`POST /rerank` on TEI (Text Embeddings Inference, `bge-reranker-v2-m3`) running on Intel Mini #1
+(`10.0.1.252:8090`). The cross-encoder sees the full query + each chunk together, producing true
+relevance probabilities in [0, 1]. Any chunk scoring below `cluster.reranker.min-score` (default
+0.5) is dropped before the agent sees it. When all chunks are dropped, the agent receives no RAG
+context and answers from its weights — correct behaviour when the collection has no relevant
+content.
+
+This two-stage approach fixes bi-encoder false positives (e.g. "Flash TV series" retrieving Star
+Wars chunks from a Star Trek/Star Wars-dominated collection) by adding a second filter that scores
+query-chunk pairs jointly.
+
+Tuned via `retriever.*` and `cluster.reranker.*` properties in `application.properties`:
+
+| Agent | Retriever | Qdrant minScore | maxResults | Reranker minScore |
+|-------|-----------|-----------------|------------|-------------------|
+| PlannerAgent | plannerRetriever | 0.40 | 20 | 0.5 |
+| CoderAgent   | coderRetriever   | 0.40 | 20 | 0.5 |
+| RagAgent     | ragRetriever     | 0.30 | 20 | 0.5 |
+| StrongAgent  | generalRetriever | 0.25 | 20 | 0.5 |
+
+`maxResults` is 20 (up from 5–8) to give the reranker enough candidates to find the 1–3 truly
+relevant chunks. Reranking 20 chunks takes ~200–250 ms on the Intel Mini CPU — acceptable for
+chat and async MCP tool calls.
+
+**TEI service** (`bge-reranker-v2-m3`, 568 M params, ~1.5 GB RAM):
+- Docker: `docker compose up -d tei-reranker` on Mini #1 (`~/ingest/docker-compose.yml`)
+- Health: `curl http://10.0.1.252:8090/health`
+- Config: `cluster.reranker.enabled=true/false` (false bypasses reranking without a code change)
+- Design doc: `documentation/Reranker_TEI_Design.md`
 
 Qdrant runs on the NAS at `10.0.0.254:6334` (gRPC port — **not** 6333 which is REST).
 Requires API key set in `application.properties` (`qdrant.api-key`).
@@ -377,9 +403,12 @@ src/main/java/
 │   ├── classifier/
 │   │   └── PromptClassifier.java     heuristic complexity/category classifier (auto routing)
 │   ├── config/
-│   │   ├── ClusterConfig.java        OllamaChatModel beans, QdrantClient, retrievers;
+│   │   ├── ClusterConfig.java        OllamaChatModel beans, QdrantClient, retriever beans;
+│   │   │                             inner QdrantDirectRetriever (Qdrant stage 1 + reranker stage 2);
 │   │   │                             implements LocalConfig
 │   │   └── RequestLoggingFilter.java inbound request logging filter
+│   ├── rag/
+│   │   └── TeiScoringModel.java      cross-encoder reranker; calls TEI /rerank on Mini #1
 │   ├── controller/
 │   │   ├── AdminController.java            POST /api/admin/refresh (registry refresh)
 │   │   ├── DashboardStatusController.java  GET /api/status health proxy
@@ -450,13 +479,13 @@ five `OllamaChatModel` beans. Without EXPLICIT, LangChain4j throws an ambiguity 
 
 | Interface    | chatModel     | chatMemoryProvider    | contentRetriever  | Notes |
 |--------------|---------------|-----------------------|-------------------|-------|
-| PlannerAgent | plannerModel  | plannerMemoryProvider | plannerRetriever  | minScore=0.40, maxResults=5 |
-| CoderAgent   | coderModel    | coderMemoryProvider   | coderRetriever    | minScore=0.40, maxResults=5 |
+| PlannerAgent | plannerModel  | plannerMemoryProvider | plannerRetriever  | minScore=0.40, maxResults=20, reranker |
+| CoderAgent   | coderModel    | coderMemoryProvider   | coderRetriever    | minScore=0.40, maxResults=20, reranker |
 | Critic1Agent | critic1Model  | critic1MemoryProvider | —                 | qwen2.5:7b — correctness/bugs |
 | Critic2Agent | critic2Model  | critic2MemoryProvider | —                 | qwen2.5:7b — design/security |
-| RagAgent     | fastModel     | ragMemoryProvider     | ragRetriever      | minScore=0.30, maxResults=8 |
+| RagAgent     | fastModel     | ragMemoryProvider     | ragRetriever      | minScore=0.30, maxResults=20, reranker |
 | FastAgent    | fastModel     | fastMemoryProvider    | —                 | qwen2.5:7b |
-| StrongAgent  | strongModel   | strongMemoryProvider  | generalRetriever  | qwen3:30b-a3b on Mac Studio (10.0.1.247)   |
+| StrongAgent  | strongModel   | strongMemoryProvider  | generalRetriever  | minScore=0.25, maxResults=20, reranker; wired programmatically in ClusterConfig |
 
 No `@Tool` annotations or `tools = {…}` wiring on the agents — tool invocations go through the MCP
 path. (This is why the `activate_skill` tool does not work on the local chat path — see "Agent

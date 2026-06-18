@@ -2,6 +2,7 @@ package com.lantz.airouter.config;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lantz.airouter.agents.StrongAgent;
+import com.lantz.airouter.rag.TeiScoringModel;
 import com.lantz.airouter.registry.BackendProperties;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendsConfiguration;
@@ -107,6 +108,15 @@ public class ClusterConfig implements LocalConfig {
 
   @Value("${retriever.general.min-score:0.45}")
   private double generalMinScore;
+
+  @Value("${cluster.reranker.base-url:}")
+  private String rerankerBaseUrl;
+
+  @Value("${cluster.reranker.min-score:0.5}")
+  private double rerankerMinScore;
+
+  @Value("${cluster.reranker.enabled:false}")
+  private boolean rerankerEnabled;
 
   // ── LocalConfig ───────────────────────────────────────────────────────────
 
@@ -542,7 +552,8 @@ public class ClusterConfig implements LocalConfig {
   @Bean
   public ContentRetriever plannerRetriever(
       final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
-    return buildRetriever(qdrantClient, embeddingModel, plannerMaxResults, plannerMinScore);
+    return buildRetriever(
+        qdrantClient, embeddingModel, plannerMaxResults, plannerMinScore, buildScoringModel());
   }
 
   /**
@@ -556,7 +567,8 @@ public class ClusterConfig implements LocalConfig {
   @Bean
   public ContentRetriever ragRetriever(
       final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
-    return buildRetriever(qdrantClient, embeddingModel, ragMaxResults, ragMinScore);
+    return buildRetriever(
+        qdrantClient, embeddingModel, ragMaxResults, ragMinScore, buildScoringModel());
   }
 
   /**
@@ -574,7 +586,8 @@ public class ClusterConfig implements LocalConfig {
         "ClusterConfig: generalRetriever created minScore={} maxResults={}",
         generalMinScore,
         generalMaxResults);
-    return buildRetriever(qdrantClient, embeddingModel, generalMaxResults, generalMinScore);
+    return buildRetriever(
+        qdrantClient, embeddingModel, generalMaxResults, generalMinScore, buildScoringModel());
   }
 
   // ── Private helpers ───────────────────────────────────────────────────────
@@ -589,13 +602,32 @@ public class ClusterConfig implements LocalConfig {
                     "No backend with role='fast' configured in backends[*].*"));
   }
 
+  /** Returns a {@link TeiScoringModel} when reranking is enabled, or {@code null} otherwise. */
+  private TeiScoringModel buildScoringModel() {
+    if (rerankerEnabled && rerankerBaseUrl != null && !rerankerBaseUrl.isBlank()) {
+      log.info(
+          "ClusterConfig: TEI reranker enabled — {}, minScore={}",
+          rerankerBaseUrl,
+          rerankerMinScore);
+      return new TeiScoringModel(rerankerBaseUrl);
+    }
+    return null;
+  }
+
   private ContentRetriever buildRetriever(
       final QdrantClient qdrantClient,
       final AllMiniLmL6V2EmbeddingModel embeddingModel,
       final int maxResults,
-      final double minScore) {
+      final double minScore,
+      final TeiScoringModel scoringModel) {
     return new QdrantDirectRetriever(
-        qdrantClient, embeddingModel, qdrantCollection, maxResults, (float) minScore);
+        qdrantClient,
+        embeddingModel,
+        qdrantCollection,
+        maxResults,
+        (float) minScore,
+        scoringModel,
+        rerankerMinScore);
   }
 
   /**
@@ -610,18 +642,24 @@ public class ClusterConfig implements LocalConfig {
     private final String collectionName;
     private final int maxResults;
     private final float minScore;
+    private final TeiScoringModel scoringModel;
+    private final double rerankerMinScore;
 
     QdrantDirectRetriever(
         final QdrantClient qdrantClient,
         final AllMiniLmL6V2EmbeddingModel embeddingModel,
         final String collectionName,
         final int maxResults,
-        final float minScore) {
+        final float minScore,
+        final TeiScoringModel scoringModel,
+        final double rerankerMinScore) {
       this.qdrantClient = qdrantClient;
       this.embeddingModel = embeddingModel;
       this.collectionName = collectionName;
       this.maxResults = maxResults;
       this.minScore = minScore;
+      this.scoringModel = scoringModel;
+      this.rerankerMinScore = rerankerMinScore;
     }
 
     @Override
@@ -674,7 +712,7 @@ public class ClusterConfig implements LocalConfig {
               });
           contents.add(Content.from(TextSegment.from(text, metadata)));
         }
-        return contents;
+        return applyReranking(contents, query.text());
       } catch (Exception e) {
         log.warn(
             "Qdrant retrieval failed for collection '{}' — proceeding without context",
@@ -682,6 +720,26 @@ public class ClusterConfig implements LocalConfig {
             e);
         return Collections.emptyList();
       }
+    }
+
+    List<Content> applyReranking(final List<Content> contents, final String queryText) {
+      if (scoringModel == null || contents.isEmpty()) {
+        return contents;
+      }
+      List<TextSegment> segments = contents.stream().map(Content::textSegment).toList();
+      List<Double> scores = scoringModel.scoreAll(segments, queryText);
+      List<Content> filtered = new ArrayList<>();
+      for (int i = 0; i < contents.size(); i++) {
+        if (scores.get(i) >= rerankerMinScore) {
+          filtered.add(contents.get(i));
+        }
+      }
+      log.info(
+          "Reranker: {}/{} chunks survived minScore={}",
+          filtered.size(),
+          contents.size(),
+          rerankerMinScore);
+      return filtered;
     }
   }
 

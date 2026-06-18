@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.util.concurrent.Futures;
+import com.lantz.airouter.rag.TeiScoringModel;
 import com.lantz.airouter.registry.BackendProperties;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendsConfiguration;
@@ -313,6 +314,50 @@ class ClusterConfigTest {
     }
   }
 
+  // ── buildScoringModel ─────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("buildScoringModel")
+  class BuildScoringModelTests {
+
+    private TeiScoringModel invoke() throws Exception {
+      Method m = ClusterConfig.class.getDeclaredMethod("buildScoringModel");
+      m.setAccessible(true);
+      return (TeiScoringModel) m.invoke(config);
+    }
+
+    @Test
+    @DisplayName("returns null when reranker is disabled")
+    void disabledReturnsNull() throws Exception {
+      ReflectionTestUtils.setField(config, "rerankerEnabled", false);
+      assertNull(invoke());
+    }
+
+    @Test
+    @DisplayName("returns null when reranker is enabled but base URL is null")
+    void enabledNullUrlReturnsNull() throws Exception {
+      ReflectionTestUtils.setField(config, "rerankerEnabled", true);
+      ReflectionTestUtils.setField(config, "rerankerBaseUrl", null);
+      assertNull(invoke());
+    }
+
+    @Test
+    @DisplayName("returns null when reranker is enabled but base URL is blank")
+    void enabledBlankUrlReturnsNull() throws Exception {
+      ReflectionTestUtils.setField(config, "rerankerEnabled", true);
+      ReflectionTestUtils.setField(config, "rerankerBaseUrl", "   ");
+      assertNull(invoke());
+    }
+
+    @Test
+    @DisplayName("returns a TeiScoringModel when reranker is enabled with a valid URL")
+    void enabledWithValidUrlReturnsScoringModel() throws Exception {
+      ReflectionTestUtils.setField(config, "rerankerEnabled", true);
+      ReflectionTestUtils.setField(config, "rerankerBaseUrl", "http://10.0.1.252:8090");
+      assertNotNull(invoke());
+    }
+  }
+
   // ── QdrantDirectRetriever ─────────────────────────────────────────────────
 
   @Nested
@@ -325,6 +370,13 @@ class ClusterConfigTest {
 
     @SuppressWarnings("unchecked")
     private ContentRetriever newRetriever(int maxResults, float minScore) throws Exception {
+      return newRetriever(maxResults, minScore, null, 0.5);
+    }
+
+    @SuppressWarnings("unchecked")
+    private ContentRetriever newRetriever(
+        int maxResults, float minScore, TeiScoringModel scoringModel, double rerankerMinScore)
+        throws Exception {
       Class<?> cls = Class.forName("com.lantz.airouter.config.ClusterConfig$QdrantDirectRetriever");
       Constructor<?> ctor =
           cls.getDeclaredConstructor(
@@ -332,10 +384,19 @@ class ClusterConfigTest {
               AllMiniLmL6V2EmbeddingModel.class,
               String.class,
               int.class,
-              float.class);
+              float.class,
+              TeiScoringModel.class,
+              double.class);
       ctor.setAccessible(true);
       return (ContentRetriever)
-          ctor.newInstance(qdrantClient, embeddingModel, "documents", maxResults, minScore);
+          ctor.newInstance(
+              qdrantClient,
+              embeddingModel,
+              "documents",
+              maxResults,
+              minScore,
+              scoringModel,
+              rerankerMinScore);
     }
 
     @SuppressWarnings("unchecked")
@@ -454,6 +515,66 @@ class ClusterConfigTest {
       List<Content> result = retriever.retrieve(Query.from("query"));
 
       assertTrue(result.isEmpty());
+    }
+
+    // ── applyReranking ────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("applyReranking is a no-op when no scoring model is configured")
+    void rerankingSkippedWithNullModel() throws Exception {
+      stubEmbedding();
+      stubSearch(List.of(structPoint("alpha", 0.9f), structPoint("beta", 0.7f)));
+
+      ContentRetriever retriever = newRetriever(5, 0.65f, null, 0.5);
+      List<Content> result = retriever.retrieve(Query.from("query"));
+
+      assertEquals(2, result.size(), "all chunks returned without reranking");
+    }
+
+    @Test
+    @DisplayName("applyReranking is a no-op when Qdrant returns no results")
+    void rerankingSkippedOnEmptyResults() throws Exception {
+      stubEmbedding();
+      stubSearch(List.of());
+      TeiScoringModel neverCalled = mock(TeiScoringModel.class);
+
+      ContentRetriever retriever = newRetriever(5, 0.65f, neverCalled, 0.5);
+      List<Content> result = retriever.retrieve(Query.from("query"));
+
+      assertTrue(result.isEmpty());
+      verify(neverCalled, never()).scoreAll(any(), any());
+    }
+
+    @Test
+    @DisplayName("applyReranking keeps chunks that meet or exceed minScore")
+    void rerankingKeepsHighScoredChunks() throws Exception {
+      stubEmbedding();
+      stubSearch(List.of(structPoint("relevant", 0.9f), structPoint("irrelevant", 0.8f)));
+
+      TeiScoringModel scorer = mock(TeiScoringModel.class);
+      when(scorer.scoreAll(any(), any())).thenReturn(List.of(0.85, 0.03));
+
+      ContentRetriever retriever = newRetriever(5, 0.65f, scorer, 0.5);
+      List<Content> result = retriever.retrieve(Query.from("query"));
+
+      assertAll(
+          () -> assertEquals(1, result.size()),
+          () -> assertTrue(result.get(0).textSegment().text().contains("relevant")));
+    }
+
+    @Test
+    @DisplayName("applyReranking drops all chunks when every score is below minScore")
+    void rerankingDropsAllWhenAllScoresLow() throws Exception {
+      stubEmbedding();
+      stubSearch(List.of(structPoint("wrong topic A", 0.8f), structPoint("wrong topic B", 0.7f)));
+
+      TeiScoringModel scorer = mock(TeiScoringModel.class);
+      when(scorer.scoreAll(any(), any())).thenReturn(List.of(0.02, 0.01));
+
+      ContentRetriever retriever = newRetriever(5, 0.65f, scorer, 0.5);
+      List<Content> result = retriever.retrieve(Query.from("Flash TV series"));
+
+      assertTrue(result.isEmpty(), "all chunks below minScore must be dropped");
     }
   }
 }
