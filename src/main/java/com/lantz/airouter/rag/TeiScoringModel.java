@@ -69,7 +69,7 @@ public class TeiScoringModel {
               .uri(URI.create(baseUrl + "/rerank"))
               .header("Content-Type", "application/json")
               .POST(HttpRequest.BodyPublishers.ofString(body))
-              .timeout(Duration.ofSeconds(30))
+              .timeout(Duration.ofSeconds(5))
               .build();
       HttpResponse<String> response =
           httpClient.send(request, HttpResponse.BodyHandlers.ofString());
