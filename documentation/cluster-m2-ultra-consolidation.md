@@ -1,16 +1,18 @@
-# Cluster Architecture Note: M2 Ultra 128GB Consolidation
+# Cluster Architecture Note: M1 Ultra 64GB Consolidation
 
 **Status:** Implemented — updated June 2026
 **Scope:** AI-router personal inference cluster
-**Context:** Mac Studio M2 Max 32GB in service (10.0.1.247); Mac Studio M2 Ultra 128GB in service
+**Context:** Mac Studio M2 Max 32GB in service (10.0.1.247); Mac Studio M1 Ultra 64GB in service
 
 -----
 
 ## Summary
 
-Adding a Mac Studio M2 Ultra (128GB unified memory, ~800 GB/s bandwidth) to the cluster changes the design intent rather than simply adding capacity. The current topology is distributed **out of necessity** — no single node can hold `llama3:70b`, so the Planner role lives on the 2013 Mac Pro and work fans out from there. A 128GB node removes that constraint and shifts the architecture from *distribute-because-required* to *consolidate-onto-capable-nodes*.
+Adding a Mac Studio M1 Ultra (64GB unified memory, ~800 GB/s bandwidth) to the cluster changes the design intent rather than simply adding capacity. The current topology is distributed **out of necessity** — no single node can hold `llama3:70b`, so the Planner role lives on the 2013 Mac Pro and work fans out from there. A 64GB node removes that constraint and shifts the architecture from *distribute-because-required* to *consolidate-onto-capable-nodes*.
 
-The result is a smaller, faster, lower-power cluster: the Ultra runs a single large MoE model (`qwen3:235b-a22b`) that serves both the StrongAgent (primary day-to-day traffic) and PlannerAgent via a thinking-mode toggle, the M2 Max 32GB becomes the parallel/support node (upgraded Critics + RAG), and the legacy Intel hardware retires. Exo / memory pooling is explicitly ruled out — see section 4.
+The result is a smaller, faster, lower-power cluster: the Ultra runs `qwen3:72b` (Q4_K_M, ~45 GB) serving both the StrongAgent (primary day-to-day traffic) and PlannerAgent via a thinking-mode toggle, the M2 Max 32GB becomes the parallel/support node (upgraded Critics + RAG), and the legacy Intel hardware retires. Exo / memory pooling is explicitly ruled out — see section 4.
+
+**Note on model choice:** The original plan targeted `qwen3:235b-a22b` (Q3_K_M, ~103 GB) for the M2 Ultra 128GB. The M1 Ultra 64GB cannot fit that model at any reasonable quantization (Q2_K_M would be ~75+ GB). The best fit is `qwen3:72b` at Q4_K_M (~45 GB), leaving ~17 GB headroom for OS and KV cache. Quality impact is real on complex multi-step planning tasks; for general chat, RAG, and code generation it is negligible.
 
 -----
 
@@ -46,33 +48,32 @@ Network: `255.255.0.0` subnet; macOS nodes on `launchd`, Linux nodes on `systemd
 
 -----
 
-## What the M2 Ultra 128GB changes
+## What the M1 Ultra 64GB changes
 
 ### 1. It becomes the primary inference node and retires the weakest link
 
-128GB at ~800 GB/s enables models the 2013 Mac Pro cannot approach in either size or throughput. The Ultra takes over the StrongAgent and Planner roles outright, which:
+64GB at ~800 GB/s enables models the 2013 Mac Pro cannot approach in either size or throughput. The Ultra takes over the StrongAgent and Planner roles outright, which:
 
 - Removes the current bottleneck (large models on Intel hardware).
 - Eliminates the original motivation for the distributed/RPC design.
 - Frees the 2013 Mac Pro and the Intel Minis to retire — fewer nodes, fewer failure points, lower power and noise.
 
-### 2. Model selection: Qwen3-235B-A22B replaces llama3:70b
+### 2. Model selection: qwen3:72b replaces llama3:70b
 
-`llama3:70b` was the Planner model because it was the largest that could fit anywhere in the old cluster. The Ultra opens the door to significantly better options. The chosen model is **`qwen3:235b-a22b` at Q3_K_M quantization**:
+`llama3:70b` was the Planner model because it was the largest that could fit anywhere in the old cluster. The Ultra opens the door to significantly better options within its 64GB. The chosen model is **`qwen3:72b` at Q4_K_M quantization**:
 
 | Property | Value |
 |---|---|
-| Total parameters | 235B (MoE architecture) |
-| Active parameters per forward pass | ~22B |
-| Memory footprint at Q3_K_M | ~103 GB |
-| Remaining headroom in 128GB | ~25 GB (OS + KV cache) |
-| Approximate throughput on M2 Ultra | ~35–40 tok/s |
+| Total parameters | 72B (dense architecture) |
+| Memory footprint at Q4_K_M | ~45 GB |
+| Remaining headroom in 64GB | ~17 GB (OS + KV cache) |
+| Approximate throughput on M1 Ultra | ~15–20 tok/s |
 
-Because only 22B parameters are active per token, throughput is closer to a 22B dense model than a 235B one — fast enough for interactive use while the total parameter count delivers reasoning quality well above what 70B or 72B models can provide.
+The dense 72B architecture delivers strong reasoning and instruction-following quality well above `llama3:70b` or `qwen3:30b-a3b`. For the small fraction of workload where planning tasks require reasoning over many simultaneous constraints, a 235B MoE model would outperform it — but for general chat, RAG Q&A, and code-generation pipelines, the gap is negligible.
 
 ### 3. Strong + Planner share one model via thinking-mode toggle
 
-**StrongAgent is the primary workhorse** for day-to-day general queries. Since it handles the majority of cluster traffic, it belongs on the Ultra — not the M2 Max. The most efficient arrangement is a single `qwen3:235b-a22b` endpoint serving both roles with different system prompts:
+**StrongAgent is the primary workhorse** for day-to-day general queries. Since it handles the majority of cluster traffic, it belongs on the Ultra — not the M2 Max. The most efficient arrangement is a single `qwen3:72b` endpoint serving both roles with different system prompts:
 
 - **StrongAgent** — system message opens with `/no_think`. Responses are direct and fast; the model does not emit a chain-of-thought block.
 - **PlannerAgent** — system message opens with `/think`. The model performs extended reasoning before responding, appropriate for architectural planning and complex multi-step problems.
@@ -81,7 +82,7 @@ Same Ollama endpoint, same model, same memory footprint. No additional VRAM cost
 
 ### 4. Coder swaps in on demand — acceptable given sequential pipeline
 
-`qwen2.5-coder:32b` at Q4_K_M is ~20GB. It cannot sit alongside the 235B model simultaneously (103 + 20 = 123GB, within range but leaves almost no headroom for KV cache). In practice this is not a problem: the pipeline is **Strong → Plan → Code → Critic — sequential**. When the Coder stage begins, the Ultra swaps the 235B model out and loads the 32B coder. Swap time is 3–5 seconds, which is negligible against actual inference time.
+`qwen2.5-coder:32b` at Q4_K_M is ~20GB. It cannot sit alongside the 72B model simultaneously (45 + 20 = 65GB, over the 64GB limit). In practice this is not a problem: the pipeline is **Strong → Plan → Code → Critic — sequential**. When the Coder stage begins, the Ultra swaps the 72B model out and loads the 32B coder. Swap time is 2–4 seconds, which is negligible against actual inference time.
 
 Strong queries (the majority of traffic) never touch the Coder model, so the swap is infrequent.
 
@@ -99,19 +100,19 @@ Keeping the Critics off the Ultra preserves real concurrency: the Ultra handles 
 
 **Decision: exo is not used in this cluster.**
 
-Distributed memory pooling only earns its keep when no single node can hold the target model. The Ultra holds `qwen3:235b-a22b` at Q3_K_M within its 128GB, so there is no model that requires pooling.
+Distributed memory pooling only earns its keep when no single node can hold the target model. The Ultra holds `qwen3:72b` at Q4_K_M well within its 64GB, so there is no model that requires pooling.
 
-Additionally, exo’s headline performance gains (tensor parallelism, near-linear scaling) depend on **RDMA over Thunderbolt 5 with macOS 26.2**. All M2-generation Mac Studios are **Thunderbolt 4**, so RDMA is unavailable on this hardware regardless. Pooling the M2 Max onto the Ultra over TB4 would introduce synchronization overhead and reduce the Ultra’s effective throughput. Two independent Ollama endpoints behind the router outperform any exo configuration achievable on these machines.
+Additionally, exo's headline performance gains depend on **RDMA over Thunderbolt 5 with macOS 26.2**. The M1 Ultra Mac Studio is **Thunderbolt 4**, so RDMA is unavailable on this hardware regardless. Pooling the M2 Max onto the Ultra over TB4 would introduce synchronization overhead and reduce effective throughput. Two independent Ollama endpoints behind the router outperform any exo configuration achievable on these machines.
 
 -----
 
-## Target topology (M2 Ultra consolidation)
+## Target topology (M1 Ultra consolidation)
 
 |Role|Node|Model(s) / Function|Memory used|
 |---|---|---|---|
 |Router / head|M4 Mac Mini|LangChain4j `RoutingChatModel`, model alias registry, MCP, FastAgent (`qwen2.5:7b`), image gen|~5 GB|
-|**Strong + Planner**|**M2 Ultra 128GB**|`qwen3:235b-a22b` Q3_K_M — Strong uses `/no_think`, Planner uses `/think`|~103 GB|
-|Coder (on demand)|M2 Ultra 128GB|`qwen2.5-coder:32b` — swaps in for code generation stage|~20 GB|
+|**Strong + Planner**|**M1 Ultra 64GB**|`qwen3:72b` Q4_K_M — Strong uses `/no_think`, Planner uses `/think`|~45 GB|
+|Coder (on demand)|M1 Ultra 64GB|`qwen2.5-coder:32b` — swaps in for code generation stage|~20 GB|
 |Critics (parallel)|M2 Max 32GB|`qwen2.5:32b` — Critic A (correctness) + Critic B (design/security), parallel passes|~20 GB|
 |RAG embedding|M2 Max 32GB|AllMiniLmL6V2 for Qdrant ingest; fallback Coder if Ultra offline|—|
 |RAG store|Synology DS423+|Qdrant (`/volume1/docker/qdrant`) — unchanged|—|
@@ -124,7 +125,7 @@ This collapses a six-machine spread into a three-node Apple Silicon cluster. The
 
 ## Routing implications (LangChain4j)
 
-- **StrongAgent and PlannerAgent** both point at the Ultra's Ollama endpoint with `model=qwen3:235b-a22b`. Their `@SystemMessage` annotations differ by the `/no_think` vs `/think` directive — no other code change.
+- **StrongAgent and PlannerAgent** both point at the Ultra's Ollama endpoint with `model=qwen3:72b`. Their `@SystemMessage` annotations differ by the `/no_think` vs `/think` directive — no other code change.
 - **CoderAgent** points at the same Ultra host, `model=qwen2.5-coder:32b`. Ollama manages the model swap transparently.
 - **Critic1Agent and Critic2Agent** both point at the M2 Max host, `model=qwen2.5:32b`. Two beans, same endpoint, same model — differentiated only by system prompt.
 - Per-agent RAG `ContentRetriever` injection and per-agent `minScore` thresholds are unaffected.
@@ -135,20 +136,21 @@ This collapses a six-machine spread into a three-node Apple Silicon cluster. The
 
 ## Considerations and trade-offs
 
-- **Cost:** Both the M2 Max and M2 Ultra are now in service. Capital expenditure is complete.
-- **Power/thermals:** Two Mac Studios drawing power concurrently — still modest and quiet for Apple Silicon, well below the legacy six-machine footprint.
-- **Coder model swap:** The 3–5 second swap between `qwen3:235b-a22b` and `qwen2.5-coder:32b` on the Ultra is only felt on plan→code pipeline runs, not on Strong queries (the majority). Acceptable trade-off for the quality of the 235B model.
-- **KV cache headroom:** At Q3_K_M the 235B model occupies ~103GB, leaving ~25GB for OS and KV cache. Long-context planning sessions with large system prompts could approach this limit. Monitor and reduce context window if needed (`memory.token-limit.planner` in `application.properties`).
+- **Cost:** Both the M2 Max and M1 Ultra are now in service. Capital expenditure is complete.
+- **Power/thermals:** Two Mac Studios drawing power concurrently — still modest and quiet for Apple Silicon, well below the legacy six-machine footprint. The M1 Ultra Mac Studio sustains full memory bandwidth indefinitely under load.
+- **Model quality:** `qwen3:72b` is a capable dense model. The quality gap vs. a 235B MoE is most noticeable on complex multi-constraint planning tasks; for the majority of traffic (general chat, RAG Q&A, code generation) it is negligible.
+- **Coder model swap:** The 2–4 second swap between `qwen3:72b` and `qwen2.5-coder:32b` on the Ultra is only felt on plan→code pipeline runs, not on Strong queries (the majority). Acceptable trade-off.
+- **KV cache headroom:** At Q4_K_M the 72B model occupies ~45GB, leaving ~17GB for OS and KV cache. Comfortable for typical session lengths.
 - **Single-node dependency:** The Ultra carries Strong + Plan + Code. Keep the 2018 Mac Mini configured as a cold Coder fallback until the Ultra has run stable for a sustained period.
-- **Concurrency:** If a future workload requires Strong and Coder generating simultaneously, they would contend for the Ultra’s bandwidth and should be split across nodes at that point.
-- **Bandwidth is the design driver:** The Ultra’s 800 GB/s handles the large model. The M2 Max’s 400 GB/s is appropriate for `qwen2.5:32b` critics where throughput is less critical than quality.
+- **Concurrency:** If a future workload requires Strong and Coder generating simultaneously, they would contend for the Ultra's memory and should be split across nodes at that point.
+- **Bandwidth is the design driver:** The Ultra's 800 GB/s handles the 72B model at ~15–20 tok/s. The M2 Max's 400 GB/s is appropriate for `qwen2.5:32b` critics where throughput is less critical than quality.
 
 -----
 
 ## Migration path
 
 1. ~~**Stand up M2 Max 32GB.** Pull `qwen2.5:32b`. Repoint Critic A and Critic B beans at the M2 Max host. Validate parallel critic passes against the router. Retire the Intel Minis.~~ **Done** — M2 Max in service at 10.0.1.247.
-2. **Stand up M2 Ultra 128GB.** Pull `qwen3:235b-a22b` (Q3_K_M) and `qwen2.5-coder:32b`. Set `OLLAMA_KEEP_ALIVE=-1` on the Ultra. **In service** — see Phase 2 below for setup details.
+2. **Stand up M1 Ultra 64GB.** Pull `qwen3:72b` (Q4_K_M) and `qwen2.5-coder:32b`. Set `OLLAMA_KEEP_ALIVE=-1` on the Ultra. **In service** — see Phase 2 below for setup details.
 3. **Update agent system messages.** Add `/no_think` to StrongAgent's `@SystemMessage`; add `/think` to PlannerAgent's `@SystemMessage`.
 4. **Repoint router beans.** In `application.properties`, update Strong, Planner, and Coder backend entries to the Ultra host. Critic entries already point at M2 Max from step 1.
 5. **Verify end-to-end flow.** Test: Strong query → direct response. Plan query → thinking-mode response. Full pipeline: Plan → Code → dual Critic.
@@ -173,11 +175,11 @@ No router changes yet — the critics remain on the M4 Mini until Phase 3.
 
 ---
 
-### Phase 2 — M2 Ultra: initial setup
+### Phase 2 — M1 Ultra: initial setup
 
 **Assign a static IP** for the Ultra via your router's DHCP reservation. Replace `<ULTRA_IP>` with the assigned address throughout.
 
-**On the M2 Ultra:**
+**On the M1 Ultra:**
 ```bash
 # Install Ollama (download from ollama.ai, or via brew)
 brew install ollama
@@ -187,19 +189,17 @@ launchctl setenv OLLAMA_KEEP_ALIVE -1
 # Restart Ollama after setting this
 
 # Pull both models
-# Note: verify the exact Q3_K_M tag at ollama.com/library/qwen3 when the Ultra arrives.
-# The tag format is typically: qwen3:235b-a22b:q3_k_m or qwen3:235b-a22b (default quant)
-ollama pull qwen3:235b-a22b:q3_k_m   # ~103 GB — allow 60-90 min on a fast LAN
-ollama pull qwen2.5-coder:32b         # ~20 GB
+ollama pull qwen3:72b          # ~45 GB — allow 30-45 min on a fast LAN
+ollama pull qwen2.5-coder:32b  # ~20 GB
 
 # Verify both are listed
 ollama list
 ```
 
-**Confirm the 235B model fits and responds:**
+**Confirm the 72b model fits and responds:**
 ```bash
 curl http://<ULTRA_IP>:11434/api/generate -d '{
-  "model": "qwen3:235b-a22b:q3_k_m",
+  "model": "qwen3:72b",
   "prompt": "Say hello in one sentence.",
   "stream": false
 }' | python3 -m json.tool | grep response
@@ -251,25 +251,25 @@ Also update the Javadoc in both files to reference the new model and host.
 Replace the current `backends[*]` block with the following. The Ultra takes indices 0–2 (highest priority for plan/code/strong). The M2 Max takes indices 3–4 (review). Mac Pro and 2018 Mini are demoted to commented-out fallbacks.
 
 ```properties
-# ── M2 Ultra <ULTRA_IP> — primary inference ──────────────────────────────────
+# ── M1 Ultra <ULTRA_IP> — primary inference ──────────────────────────────────
 backends[0].id=ultra-strong
 backends[0].url=http://<ULTRA_IP>:11434
 backends[0].role=strong
-backends[0].label=Strong - qwen3:235b-a22b - M2 Ultra
-backends[0].default-model=qwen3:235b-a22b:q3_k_m
+backends[0].label=Strong - qwen3:72b - M1 Ultra
+backends[0].default-model=qwen3:72b
 backends[0].timeout=300s
 
 backends[1].id=ultra-plan
 backends[1].url=http://<ULTRA_IP>:11434
 backends[1].role=plan
-backends[1].label=Planner - qwen3:235b-a22b - M2 Ultra
-backends[1].default-model=qwen3:235b-a22b:q3_k_m
+backends[1].label=Planner - qwen3:72b - M1 Ultra
+backends[1].default-model=qwen3:72b
 backends[1].timeout=300s
 
 backends[2].id=ultra-code
 backends[2].url=http://<ULTRA_IP>:11434
 backends[2].role=code
-backends[2].label=Coder - qwen2.5-coder:32b - M2 Ultra
+backends[2].label=Coder - qwen2.5-coder:32b - M1 Ultra
 backends[2].default-model=qwen2.5-coder:32b
 backends[2].timeout=300s
 
@@ -342,7 +342,7 @@ curl -s http://10.0.1.251:8080/v1/chat/completions \
   -d '{"model":"strong","messages":[{"role":"user","content":"What is the capital of France?"}]}' \
   | python3 -m json.tool | grep content
 ```
-Check the router log — should show `strongModel → qwen3:235b-a22b:q3_k_m @ http://<ULTRA_IP>:11434`.
+Check the router log — should show `strongModel → qwen3:72b @ http://<ULTRA_IP>:11434`.
 
 **Plan path (thinking mode):**
 ```bash
@@ -352,7 +352,7 @@ curl -s http://10.0.1.251:8080/v1/chat/completions \
   -d '{"model":"planner","messages":[{"role":"user","content":"Plan adding pagination to a REST API."}]}' \
   | python3 -m json.tool | grep content
 ```
-Response should be a numbered plan, not prose. Log should confirm `plannerModel → qwen3:235b-a22b:q3_k_m @ http://<ULTRA_IP>:11434`.
+Response should be a numbered plan, not prose. Log should confirm `plannerModel → qwen3:72b @ http://<ULTRA_IP>:11434`.
 
 **Code path:**
 ```bash
@@ -395,11 +395,12 @@ After the Ultra and M2 Max have run clean for 24–48 hours:
 
 | Topic | Decision |
 |---|---|
-| Primary day-to-day model | `qwen3:235b-a22b` Q3_K_M on M2 Ultra (StrongAgent) |
+| Primary day-to-day model | `qwen3:72b` Q4_K_M on M1 Ultra (StrongAgent) |
 | Planner model | Same — `/think` directive in system message |
-| Coder model | `qwen2.5-coder:32b` on M2 Ultra, swaps on demand |
+| Coder model | `qwen2.5-coder:32b` on M1 Ultra, swaps on demand |
 | Critic model | `qwen2.5:32b` on M2 Max (replaces dual 7B on Intel) |
-| Exo / memory pooling | **Ruled out.** TB4 precludes RDMA; no model exceeds 128GB |
+| Exo / memory pooling | **Ruled out.** TB4 precludes RDMA; 72B fits on one node |
 | Intel Mini disposition | Retire; repurpose for Prometheus + SearXNG (see Intel_Mini_Roles_Design.docx) |
 | RAG embedding | M2 Max hosts embedding ingest alongside Critics |
-| Future consolidation | Deferred — this document covers the M2 Ultra step only |
+| Future consolidation | Deferred — this document covers the M1 Ultra step only |
+| Why not qwen3:235b-a22b | Requires ~103 GB at Q3_K_M; exceeds 64 GB at any reasonable quantization |
