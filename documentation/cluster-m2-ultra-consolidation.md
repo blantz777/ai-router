@@ -1,8 +1,8 @@
 # Cluster Architecture Note: M1 Ultra 64GB Consolidation
 
-**Status:** Implemented — updated June 2026
+**Status:** Decision record — updated June 2026
 **Scope:** AI-router personal inference cluster
-**Context:** Mac Studio M2 Max 32GB in service (10.0.1.247); Mac Studio M1 Ultra 64GB in service
+**Context:** Mac Studio M2 Max 32GB in service (10.0.1.247); Mac Studio M1 Ultra 64GB on order
 
 -----
 
@@ -150,7 +150,7 @@ This collapses a six-machine spread into a three-node Apple Silicon cluster. The
 ## Migration path
 
 1. ~~**Stand up M2 Max 32GB.** Pull `qwen2.5:32b`. Repoint Critic A and Critic B beans at the M2 Max host. Validate parallel critic passes against the router. Retire the Intel Minis.~~ **Done** — M2 Max in service at 10.0.1.247.
-2. **Stand up M1 Ultra 64GB.** Pull `qwen3:72b` (Q4_K_M) and `qwen2.5-coder:32b`. Set `OLLAMA_KEEP_ALIVE=-1` on the Ultra. **In service** — see Phase 2 below for setup details.
+2. **Stand up M1 Ultra 64GB.** Pull `qwen3:72b` (Q4_K_M) and `qwen2.5-coder:32b`. Set `OLLAMA_KEEP_ALIVE=-1` on the Ultra. **Pending — see Phase 2 below for setup details.**
 3. **Update agent system messages.** Add `/no_think` to StrongAgent's `@SystemMessage`; add `/think` to PlannerAgent's `@SystemMessage`.
 4. **Repoint router beans.** In `application.properties`, update Strong, Planner, and Coder backend entries to the Ultra host. Critic entries already point at M2 Max from step 1.
 5. **Verify end-to-end flow.** Test: Strong query → direct response. Plan query → thinking-mode response. Full pipeline: Plan → Code → dual Critic.
@@ -391,6 +391,48 @@ After the Ultra and M2 Max have run clean for 24–48 hours:
 
 ---
 
+### Phase 8 — Migrate TEI reranker to a faster host
+
+**Background:** The TEI cross-encoder (`bge-reranker-v2-m3`) currently runs on Intel Mac Mini #1 (10.0.1.252). With real wiki-length chunks (~512 tokens each), the Intel CPU takes ~800–900ms per query-chunk pair — 88–99s total for 20 candidates. This is too slow for interactive use. The ingest pipeline on that host also competes for CPU during bulk ingest runs, making latency worse.
+
+**Target host:** M4 Mac Mini (10.0.1.251) or M2 Max Mac Studio (10.0.1.247). Either has CPU cores fast enough to bring 20-chunk reranking down to 2–4s.
+
+**Steps:**
+
+1. **Stop TEI on Intel Mini #1:**
+   ```bash
+   ssh brian@10.0.1.252 'cd ~/ingest && docker compose stop tei-reranker'
+   ```
+
+2. **Copy the Docker Compose config to the new host** (adjust `<NEW_HOST_IP>` and path as needed):
+   ```bash
+   scp brian@10.0.1.252:~/ingest/docker-compose.yml /tmp/tei-docker-compose.yml
+   scp /tmp/tei-docker-compose.yml brian@<NEW_HOST_IP>:~/docker/tei/docker-compose.yml
+   ```
+
+3. **Start TEI on the new host:**
+   ```bash
+   ssh brian@<NEW_HOST_IP> 'cd ~/docker/tei && docker compose up -d tei-reranker'
+   ```
+
+4. **Verify health:**
+   ```bash
+   curl http://<NEW_HOST_IP>:8090/health
+   ```
+
+5. **Update `application.properties` on the router** — change `cluster.reranker.base-url`:
+   ```properties
+   cluster.reranker.base-url=http://<NEW_HOST_IP>:8090
+   ```
+
+6. **Rebuild and redeploy the router**, then confirm reranking latency in the logs drops to 2–5s per 20-chunk batch.
+
+7. **Update `CLAUDE.md`** — TEI reranker host entry in the cluster nodes table.
+
+**Note on maxResults:** Once TEI is on faster hardware, increasing `maxResults` from 20 to 40 becomes viable. This widens the bi-encoder candidate pool, improving recall for queries where the relevant content scores slightly below the top 20 at the bi-encoder stage (e.g. DS9 content being outranked by Lower Decks content for a generic "Star Trek" query). Validate latency at 40 candidates before committing.
+
+---
+
 ## Decisions made
 
 | Topic | Decision |
@@ -402,5 +444,6 @@ After the Ultra and M2 Max have run clean for 24–48 hours:
 | Exo / memory pooling | **Ruled out.** TB4 precludes RDMA; 72B fits on one node |
 | Intel Mini disposition | Retire; repurpose for Prometheus + SearXNG (see Intel_Mini_Roles_Design.docx) |
 | RAG embedding | M2 Max hosts embedding ingest alongside Critics |
+| TEI reranker host | Intel Mini #1 (current); migrate to M4 Mini or M2 Max — see Phase 8 |
 | Future consolidation | Deferred — this document covers the M1 Ultra step only |
 | Why not qwen3:235b-a22b | Requires ~103 GB at Q3_K_M; exceeds 64 GB at any reasonable quantization |
