@@ -10,7 +10,7 @@ import com.lantz.airouter.TestTokenStream;
 import com.lantz.airouter.agents.*;
 import com.lantz.airouter.classifier.PromptClassifier;
 import com.lantz.airouter.provider.ProxyService;
-import com.lantz.airouter.registry.BackendConfig;
+import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendType;
 import com.lantz.mcpserver.config.McpToolProvider;
@@ -87,13 +87,13 @@ class ClusterServiceTest {
         true);
   }
 
-  private static BackendConfig ollamaBackend(String id, String defaultModel, String role) {
-    return new BackendConfig(
+  private static BackendEntry ollamaBackend(String id, String defaultModel, String role) {
+    return new BackendEntry(
         id, "http://host:11434", BackendType.OLLAMA, role, "", id, defaultModel, "120s");
   }
 
-  private static BackendConfig cloudBackend(String id, BackendType type) {
-    return new BackendConfig(id, "http://host", type, "fast", "key", id, "cloud-model", "120s");
+  private static BackendEntry cloudBackend(String id, BackendType type) {
+    return new BackendEntry(id, "http://host", type, "fast", "key", id, "cloud-model", "120s");
   }
 
   // ── dispatch ──────────────────────────────────────────────────────────────
@@ -469,7 +469,7 @@ class ClusterServiceTest {
     @Test
     @DisplayName("primary Ollama model routes through the backend's specialist agent")
     void ollamaPrimaryModelUsesAgent() {
-      BackendConfig backend = ollamaBackend("coder-node", "qwen2.5-coder:7b", "code");
+      BackendEntry backend = ollamaBackend("coder-node", "qwen2.5-coder:7b", "code");
       when(backendRegistry.resolve("qwen2.5-coder:7b")).thenReturn(List.of(backend));
       when(coderAgent.code("sess-b1", "build it")).thenReturn(TestTokenStream.of("agent code out"));
 
@@ -483,7 +483,7 @@ class ClusterServiceTest {
     @Test
     @DisplayName("secondary Ollama model forwards via ProxyService")
     void ollamaSecondaryModelForwards() {
-      BackendConfig backend = ollamaBackend("img-node", "qwen2.5:7b", "fast");
+      BackendEntry backend = ollamaBackend("img-node", "qwen2.5:7b", "fast");
       when(backendRegistry.resolve("x/flux2-klein:4b")).thenReturn(List.of(backend));
       when(proxyService.forward(eq("make art"), eq(backend), eq("x/flux2-klein:4b"), eq("sess-b2")))
           .thenReturn("proxied");
@@ -495,7 +495,7 @@ class ClusterServiceTest {
     @Test
     @DisplayName("cloud backend forwards via ProxyService")
     void cloudBackendForwards() {
-      BackendConfig backend = cloudBackend("groq", BackendType.OPENAI);
+      BackendEntry backend = cloudBackend("groq", BackendType.OPENAI);
       when(backendRegistry.resolve("cloud-model")).thenReturn(List.of(backend));
       when(proxyService.forward(eq("hi"), eq(backend), eq("cloud-model"), eq("sess-b3")))
           .thenReturn("cloud reply");
@@ -507,8 +507,8 @@ class ClusterServiceTest {
     @Test
     @DisplayName("failed backend is marked unhealthy and the next candidate is tried")
     void failoverToNextBackend() {
-      BackendConfig bad = cloudBackend("bad", BackendType.OPENAI);
-      BackendConfig good = cloudBackend("good", BackendType.OPENAI);
+      BackendEntry bad = cloudBackend("bad", BackendType.OPENAI);
+      BackendEntry good = cloudBackend("good", BackendType.OPENAI);
       when(backendRegistry.resolve("cloud-model")).thenReturn(List.of(bad, good));
       when(proxyService.forward(any(), eq(bad), any(), any()))
           .thenThrow(new RuntimeException("network error"));
@@ -523,7 +523,7 @@ class ClusterServiceTest {
     @Test
     @DisplayName("all backends failing falls back to FastAgent")
     void allBackendsFailFallbackFast() {
-      BackendConfig bad = cloudBackend("bad", BackendType.OPENAI);
+      BackendEntry bad = cloudBackend("bad", BackendType.OPENAI);
       when(backendRegistry.resolve("cloud-model")).thenReturn(List.of(bad));
       when(proxyService.forward(any(), any(), any(), any()))
           .thenThrow(new RuntimeException("down"));
@@ -539,7 +539,7 @@ class ClusterServiceTest {
     @Test
     @DisplayName("image-only model error appends an explanatory note to the FastAgent reply")
     void imageOnlyErrorAppendsNote() {
-      BackendConfig backend = ollamaBackend("img", "qwen2.5:7b", "fast");
+      BackendEntry backend = ollamaBackend("img", "qwen2.5:7b", "fast");
       when(backendRegistry.resolve("flux-image")).thenReturn(List.of(backend));
       // modelHint != defaultModel → forwards via proxy, which raises the image-only error.
       when(proxyService.forward(any(), eq(backend), eq("flux-image"), any()))
@@ -557,7 +557,7 @@ class ClusterServiceTest {
     @Test
     @DisplayName("backend failure with null exception message is treated as a normal failure")
     void nullMessageExceptionNotImageOnly() {
-      BackendConfig backend = cloudBackend("nullmsg", BackendType.OPENAI);
+      BackendEntry backend = cloudBackend("nullmsg", BackendType.OPENAI);
       when(backendRegistry.resolve("cloud-model")).thenReturn(List.of(backend));
       // Exception with a null message → isImageOnlyError must return false (msg == null branch).
       when(proxyService.forward(any(), any(), any(), any()))

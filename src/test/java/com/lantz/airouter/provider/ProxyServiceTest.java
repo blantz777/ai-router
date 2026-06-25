@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import com.lantz.airouter.registry.BackendConfig;
+import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,8 +34,8 @@ class ProxyServiceTest {
     wireMock.stop();
   }
 
-  private BackendConfig backend(BackendType type, String timeout) {
-    return new BackendConfig(
+  private BackendEntry backend(BackendType type, String timeout) {
+    return new BackendEntry(
         "be", baseUrl, type, "fast", "key123", "Backend", "default-model", timeout);
   }
 
@@ -78,8 +78,8 @@ class ProxyServiceTest {
   @Test
   @DisplayName("OpenAI forward wraps IO failure (unreachable backend)")
   void openAiIoFailure() {
-    BackendConfig dead =
-        new BackendConfig(
+    BackendEntry dead =
+        new BackendEntry(
             "dead", "http://localhost:1", BackendType.OPENAI, "fast", "k", "Dead", "m", "2s");
     RuntimeException ex =
         assertThrows(RuntimeException.class, () -> service.forward("hi", dead, "gpt-4", "s"));
@@ -124,8 +124,8 @@ class ProxyServiceTest {
   @Test
   @DisplayName("Anthropic forward wraps IO failure")
   void anthropicIoFailure() {
-    BackendConfig dead =
-        new BackendConfig(
+    BackendEntry dead =
+        new BackendEntry(
             "dead", "http://localhost:1", BackendType.ANTHROPIC, "fast", "k", "Dead", "m", "2s");
     RuntimeException ex =
         assertThrows(RuntimeException.class, () -> service.forward("hi", dead, "claude-3", "s"));
@@ -166,8 +166,8 @@ class ProxyServiceTest {
   @Test
   @DisplayName("Ollama forward wraps IO failure")
   void ollamaIoFailure() {
-    BackendConfig dead =
-        new BackendConfig(
+    BackendEntry dead =
+        new BackendEntry(
             "dead", "http://localhost:1", BackendType.OLLAMA, "fast", "", "Dead", "m", "2s");
     RuntimeException ex =
         assertThrows(RuntimeException.class, () -> service.forward("hi", dead, "llama3.2", "s"));

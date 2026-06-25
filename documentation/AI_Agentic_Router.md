@@ -1,5 +1,5 @@
 # AI Agentic Router
-*As of June 17, 2026*
+*As of June 24, 2026*
 
 ## Overview
 
@@ -37,10 +37,10 @@ The router maintains a live registry of all configured backends, discovered at s
 
 | Node | Role | Models |
 |---|---|---|
-| Mac Studio M2 Ultra | Strong inference, planning, coding | `qwen3:235b-a22b` (strong/plan), `qwen2.5-coder:32b` (code) |
+| Mac Studio M1 Ultra 64GB (10.0.1.246) | Strong inference, planning, coding | `qwen3:32b` (strong/plan), `qwen2.5-coder:32b` (code) |
 | Mac Studio M2 Max (10.0.1.247) | Code review critics | `qwen2.5:32b` (Critic 1 + Critic 2) |
 | M4 Mac Mini (10.0.1.251) | Router host, fast chat, RAG, image generation | `qwen2.5:7b`, `x/flux2-klein:4b` |
-| Intel Mac Mini #1 (10.0.1.252) | Vision inference, SearXNG, Prometheus, RAG ingest, TEI reranker | `moondream2`, `bge-reranker-v2-m3` (TEI) |
+| Intel Mac Mini #1 (10.0.1.252) | RAG ingest, TEI reranker, SearXNG | `bge-reranker-v2-m3` (TEI :8090), SearXNG (:8888) |
 | Synology NAS (10.0.0.254) | Vector store | Qdrant (gRPC port 6334) |
 
 Failover iterates the ordered candidate list and marks failing backends unhealthy automatically. Cloud backends can be appended to the same registry and are proxied transparently.
@@ -66,9 +66,9 @@ Each agent is a LangChain4j `@AiService` wired to a specific model, memory store
 
 **FastAgent** — the always-on workhorse for general chat and quick queries. Runs `qwen2.5:7b` on the M4 Mini. Message-window memory (40 messages). Serves the majority of routine traffic including OpenWebUI sessions. Has a system-prompt catalogue of available Agent Skills and an `activate_skill` tool to load them on demand.
 
-**StrongAgent** — high-capability reasoning for complex questions, analysis, and anything the classifier deems non-trivial. Runs `qwen3:235b-a22b` on the M2 Ultra with `/no_think` directive (fast, direct responses). Token-window memory (16 384 tokens). Also wired to a general-purpose RAG retriever so relevant documentation surfaces automatically.
+**StrongAgent** — high-capability reasoning for complex questions, analysis, and anything the classifier deems non-trivial. Runs `qwen3:32b` on the M2 Ultra with `/no_think` directive (fast, direct responses). Token-window memory (16 384 tokens). Also wired to a general-purpose RAG retriever so relevant documentation surfaces automatically.
 
-**PlannerAgent** — architectural planning and multi-step breakdown. Same model as StrongAgent (`qwen3:235b-a22b` on M2 Ultra) but with a `/think` directive, activating extended chain-of-thought reasoning before responding. Outputs numbered implementation plans rather than prose. Wired to a RAG retriever with a lower similarity threshold than other agents to surface broader context.
+**PlannerAgent** — architectural planning and multi-step breakdown. Same model as StrongAgent (`qwen3:32b` on M2 Ultra) but with a `/think` directive, activating extended chain-of-thought reasoning before responding. Outputs numbered implementation plans rather than prose. Wired to a RAG retriever with a lower similarity threshold than other agents to surface broader context.
 
 **CoderAgent** — code generation and implementation. Runs `qwen2.5-coder:32b` on the M2 Ultra (swaps in on demand). 32 k context window; wired to RAG so existing codebase context informs generated code. Used as the Coder stage in all multi-agent pipelines.
 
@@ -177,9 +177,9 @@ Per-agent minimum similarity scores and result counts are tuned independently:
 
 | Agent | Qdrant minScore | maxResults | Reranker minScore |
 |-------|-----------------|------------|-------------------|
-| PlannerAgent | 0.40 | 20 | 0.5 |
-| CoderAgent   | 0.40 | 20 | 0.5 |
-| RagAgent     | 0.30 | 20 | 0.5 |
-| StrongAgent  | 0.25 | 20 | 0.5 |
+| PlannerAgent | 0.40 | 20 | 0.7 |
+| CoderAgent   | 0.40 | 20 | 0.7 |
+| RagAgent     | 0.30 | 20 | 0.7 |
+| StrongAgent  | 0.25 | 20 | 0.7 |
 
 Document ingestion runs as a separate pipeline on Intel Mini #1 and writes vectors into the `documents` Qdrant collection. The router consumes them read-only. The TEI reranker service runs alongside ingest on the same host (`docker compose up -d tei-reranker`); it can be disabled without a code change via `cluster.reranker.enabled=false` in `application.properties`.

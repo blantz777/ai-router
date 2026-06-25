@@ -108,14 +108,20 @@ curl -s http://10.0.1.252:8090/rerank \
 
 `bge-reranker-v2-m3` is a 568 M-parameter cross-encoder. On Intel CPU:
 
-| Batch size | Latency |
-|---|---|
-| 5 chunks | ~100 ms |
-| 20 chunks | ~250 ms |
-| 50 chunks | ~500 ms |
+| Batch size | Latency (idle) | Latency (under ingest load) |
+|---|---|---|
+| 5 chunks | ~100 ms | — |
+| 20 chunks | ~800–900 ms/pair → **88–99s total** | up to 37s+ |
 
-With `max-results=20` for the initial Qdrant retrieval (see section 6), expect 200–300 ms
-total reranking latency per query. Acceptable for async MCP tool calls and chat responses.
+**Note:** Initial design estimates (250 ms for 20 chunks) were based on lighter wiki chunks.
+Real production wiki chunks average ~512 tokens each — the Intel CPU takes ~800–900ms per
+query-chunk pair, producing 88–99s end-to-end reranking at idle. Under concurrent ingest CPU
+load it improves slightly (ingest pipeline pauses briefly) but is still too slow for interactive
+use. **Phase 8** of `cluster-m2-ultra-consolidation.md` tracks migration of TEI to the M4 Mini
+or M2 Max (target: 2–4s for 20 chunks).
+
+**Temporary workaround:** `TeiScoringModel` request timeout is set to 120s while TEI runs on
+Intel Mini #1. Reduce to ~10s after Phase 8 migration.
 
 ---
 
@@ -249,7 +255,7 @@ subsequent unrelated query in the same session.
 ```properties
 # ── Reranker (TEI on Intel Mini #1) ──────────────────────────────────────────
 cluster.reranker.base-url=http://10.0.1.252:8090
-cluster.reranker.min-score=0.5
+cluster.reranker.min-score=0.7
 cluster.reranker.enabled=true
 
 # ── Increase initial Qdrant candidate count to give reranker more to work with
@@ -270,8 +276,11 @@ retriever.rag.max-results=20
 | 0.2 – 0.5 | Weak match — likely tangential |
 | 0.0 – 0.2 | Not relevant — drop |
 
-Start with `min-score=0.5`. If relevant chunks are being dropped for narrow/technical queries,
-lower to `0.4`. If wrong-topic content still leaks through, raise to `0.6`.
+Current setting is `min-score=0.7`, raised from 0.5 after observing Star Trek DS9 queries
+returning Lower Decks chunks (bi-encoder false positives that scored 0.5–0.6 at the reranker).
+If relevant chunks are being dropped for narrow/technical queries, lower toward `0.5`. The
+0.7 threshold is appropriate for large wiki-sourced collections where off-topic content is
+plentiful.
 
 ---
 

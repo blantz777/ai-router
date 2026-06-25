@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.agents.*;
 import com.lantz.airouter.classifier.PromptClassifier;
 import com.lantz.airouter.provider.ProxyService;
-import com.lantz.airouter.registry.BackendConfig;
+import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.utils.ToolUtils;
 import com.lantz.mcpserver.config.McpToolProvider;
@@ -224,9 +224,9 @@ public class ClusterService implements DispatchService {
   }
 
   private String dispatchByRegistry(final String modelHint, final String prompt, final String sid) {
-    final List<BackendConfig> candidates = backendRegistry.resolve(modelHint);
+    final List<BackendEntry> candidates = backendRegistry.resolve(modelHint);
     String imageOnlyNote = null;
-    for (final BackendConfig backend : candidates) {
+    for (final BackendEntry backend : candidates) {
       try {
         log.info(
             "Dispatch: model='{}' → backend='{}' (role={}) session={}",
@@ -314,7 +314,7 @@ public class ClusterService implements DispatchService {
    * same machine) are not incorrectly routed through an unrelated specialist agent.
    */
   private String dispatchToBackend(
-      final BackendConfig backend, final String prompt, final String sid, final String modelHint) {
+      final BackendEntry backend, final String prompt, final String sid, final String modelHint) {
     if (backend.type() != com.lantz.airouter.registry.BackendType.OLLAMA) {
       return proxyService.forward(prompt, backend, modelHint, sid);
     }

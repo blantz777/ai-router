@@ -1,0 +1,54 @@
+package com.lantz.airouter.config;
+
+import lombok.Getter;
+import lombok.Setter;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * Spring {@code @ConfigurationProperties} binding for all {@code retriever.*} entries in {@code
+ * application.properties}.
+ *
+ * <p>Each nested static class maps to one agent's Qdrant retrieval thresholds.
+ */
+@Configuration
+@ConfigurationProperties(prefix = "retriever")
+public class RetrieverConfig {
+
+  @Getter @Setter private Planner planner = new Planner();
+  @Getter @Setter private Coder coder = new Coder();
+  @Getter @Setter private RagSettings rag = new RagSettings();
+  @Getter @Setter private General general = new General();
+
+  /** Retrieval settings for {@code PlannerAgent}. */
+  @Getter
+  @Setter
+  public static class Planner {
+    private int maxResults = 5;
+    private double minScore = 0.72;
+  }
+
+  /** Retrieval settings for {@code CoderAgent}. */
+  @Getter
+  @Setter
+  public static class Coder {
+    private int maxResults = 5;
+    private double minScore = 0.40;
+  }
+
+  /** Retrieval settings for {@code RagAgent}. */
+  @Getter
+  @Setter
+  public static class RagSettings {
+    private int maxResults = 8;
+    private double minScore = 0.65;
+  }
+
+  /** Retrieval settings for the general-purpose ({@code StrongAgent}) retriever. */
+  @Getter
+  @Setter
+  public static class General {
+    private int maxResults = 5;
+    private double minScore = 0.45;
+  }
+}

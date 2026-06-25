@@ -376,7 +376,7 @@ Log should show both critic calls routing to `http://10.0.1.247:11434` with `qwe
 ```bash
 curl -s http://10.0.1.251:8080/v1/models | python3 -m json.tool | grep '"id"'
 ```
-Should list `claude-strong`, `claude-planner`, `claude-coder`, `claude-review`, `claude-fast`, and `claude-auto`.
+Should list real Ollama model IDs discovered from each backend (e.g. `qwen3:32b`, `qwen2.5-coder:32b`, `qwen2.5:32b`, `qwen2.5:7b`) plus the routing aliases: `strong`, `planner`, `coder`, `critic`, `review`, `rag`, `fast`, `auto`, `documents`.
 
 ---
 

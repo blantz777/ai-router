@@ -1,0 +1,132 @@
+package com.lantz.airouter.config;
+
+import com.lantz.airouter.registry.BackendEntry;
+import com.lantz.airouter.registry.BackendType;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import lombok.Getter;
+import lombok.Setter;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * Spring {@code @Configuration} and {@code @ConfigurationProperties} container for all {@code
+ * backends[*].*} entries in {@code application.properties}.
+ *
+ * <p>Each list entry corresponds to one configured backend source (Ollama node, cloud API, etc.).
+ * Declaration order is the failover-priority order used by {@link
+ * com.lantz.airouter.registry.BackendRegistry#resolve}.
+ *
+ * <p>Example block in {@code application.properties}:
+ *
+ * <pre>
+ * backends[0].id=ultra-strong
+ * backends[0].url=http://10.0.1.246:11434
+ * backends[0].type=ollama
+ * backends[0].role=strong
+ * backends[0].label=Strong - qwen3:32b - M1 Ultra
+ * backends[0].default-model=qwen3:32b
+ * backends[0].timeout=300s
+ * </pre>
+ */
+@Configuration
+@ConfigurationProperties
+public class BackendConfig {
+
+  @Getter @Setter private List<Entry> backends = new ArrayList<>();
+
+  // ── Convenience finders ───────────────────────────────────────────────────
+
+  /**
+   * Returns the first backend with the given {@code id}, if present.
+   *
+   * @param id backend identifier (e.g. {@code "ultra-strong"}, {@code "m4"})
+   * @return the matching entry, or empty if none found
+   */
+  public Optional<Entry> findById(final String id) {
+    return backends.stream().filter(b -> id.equals(b.getId())).findFirst();
+  }
+
+  /**
+   * Returns the first backend with the given {@code role}, if present.
+   *
+   * @param role one of {@code "plan"}, {@code "code"}, {@code "review"}, {@code "rag"}, {@code
+   *     "fast"}, {@code "strong"}
+   * @return the first entry with that role, or empty if none found
+   */
+  public Optional<Entry> findByRole(final String role) {
+    return backends.stream().filter(b -> role.equals(b.getRole())).findFirst();
+  }
+
+  /**
+   * Returns all backends whose {@code type} matches the given value, in declaration order.
+   *
+   * @param type backend type string (e.g. {@code "ollama"})
+   * @return all matching entries, in declaration order
+   */
+  public List<Entry> findByType(final String type) {
+    return backends.stream().filter(b -> type.equalsIgnoreCase(b.getType())).toList();
+  }
+
+  // ── Binding POJO ─────────────────────────────────────────────────────────
+
+  /**
+   * Mutable POJO that Spring's {@code @ConfigurationProperties} binds a single {@code
+   * backends[N].*} block into. Call {@link #toEntry()} to obtain an immutable {@link BackendEntry}
+   * for runtime use.
+   */
+  @Getter
+  @Setter
+  public static class Entry {
+
+    private String id;
+    private String url;
+    private String type = "ollama";
+    private String role = "fast";
+    private String apiKey = "";
+    private String label;
+    private String defaultModel = "";
+    private String timeout = "120s";
+
+    /**
+     * Returns the display label; falls back to the {@code id} when not explicitly configured.
+     *
+     * @return the label, or the id when no label was set
+     */
+    public String getLabel() {
+      return label != null ? label : id;
+    }
+
+    /**
+     * Converts this mutable binding object to an immutable {@link BackendEntry} for runtime use.
+     *
+     * @return an immutable snapshot of this entry
+     * @throws IllegalArgumentException if {@code type} does not match a {@link BackendType} name
+     */
+    public BackendEntry toEntry() {
+      return new BackendEntry(
+          id,
+          url,
+          BackendType.valueOf(type.toUpperCase()),
+          role != null ? role : "fast",
+          apiKey != null ? apiKey : "",
+          getLabel(),
+          defaultModel != null ? defaultModel : "",
+          timeout != null ? timeout : "120s");
+    }
+
+    @Override
+    public String toString() {
+      return "BackendConfig.Entry{id='"
+          + id
+          + "', url='"
+          + url
+          + "', type='"
+          + type
+          + "', role='"
+          + role
+          + "'}";
+    }
+  }
+}

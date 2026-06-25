@@ -3,7 +3,7 @@ package com.lantz.airouter.warmup;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.lantz.airouter.registry.BackendConfig;
+import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
@@ -75,7 +75,7 @@ public class ModelWarmupService {
     log.info("ModelWarmup: starting parallel warmup of all cluster nodes");
     long start = System.currentTimeMillis();
 
-    List<BackendConfig> ollama = backendRegistry.ollamaBackends();
+    List<BackendEntry> ollama = backendRegistry.ollamaBackends();
     // +2 for ONNX thread and image model thread
     ExecutorService executor = Executors.newFixedThreadPool(ollama.size() + 2);
 
@@ -100,7 +100,7 @@ public class ModelWarmupService {
 
     // Warm up each Ollama backend's default model in parallel
     List<CompletableFuture<Void>> modelFutures = new ArrayList<>();
-    for (BackendConfig backend : ollama) {
+    for (BackendEntry backend : ollama) {
       if (backend.defaultModel().isBlank()) {
         log.debug("ModelWarmup: skipping backend '{}' — no default-model configured", backend.id());
         continue;

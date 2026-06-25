@@ -2,6 +2,7 @@ package com.lantz.airouter.registry;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lantz.airouter.config.BackendConfig;
 import jakarta.annotation.PostConstruct;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -56,10 +57,10 @@ public class BackendRegistry {
   // ── Immutable configuration ───────────────────────────────────────────────
 
   /** Ordered list of all configured backends (declaration order = failover priority). */
-  private final List<BackendConfig> backends;
+  private final List<BackendEntry> backends;
 
   /** Fast lookup by backend ID — written once at construction. */
-  private final Map<String, BackendConfig> backendById;
+  private final Map<String, BackendEntry> backendById;
 
   // ── Mutable state — see class-level Javadoc for thread-safety guarantees ─
 
@@ -94,12 +95,12 @@ public class BackendRegistry {
    *
    * @param config the bound {@code @ConfigurationProperties} containing all backend definitions
    */
-  public BackendRegistry(BackendsConfiguration config) {
-    this.backends = config.getBackends().stream().map(BackendProperties::toConfig).toList();
+  public BackendRegistry(BackendConfig config) {
+    this.backends = config.getBackends().stream().map(BackendConfig.Entry::toEntry).toList();
 
     this.backendById =
         backends.stream()
-            .collect(Collectors.toUnmodifiableMap(BackendConfig::id, Function.identity()));
+            .collect(Collectors.toUnmodifiableMap(BackendEntry::id, Function.identity()));
 
     // Pre-populate health map: all backends start healthy.
     // The map structure never changes after this point.
@@ -140,7 +141,7 @@ public class BackendRegistry {
     // Build into a local map first; only swap after all backends are queried.
     Map<String, List<String>> newIndex = new LinkedHashMap<>();
 
-    for (BackendConfig backend : backends) {
+    for (BackendEntry backend : backends) {
       try {
         List<String> models = discoverModels(backend);
         for (String model : models) {
@@ -189,7 +190,7 @@ public class BackendRegistry {
    * @return ordered list of healthy backends; empty if model is unknown or all backends that have
    *     it are currently unhealthy
    */
-  public List<BackendConfig> resolve(String modelName) {
+  public List<BackendEntry> resolve(String modelName) {
     // One volatile read — consistent snapshot for this entire call.
     Map<String, List<String>> idx = modelIndex;
     List<String> ids = idx.get(modelName);
@@ -255,12 +256,12 @@ public class BackendRegistry {
                   e.getValue().stream()
                       .filter(
                           id -> {
-                            BackendConfig b = backendById.get(id);
+                            BackendEntry b = backendById.get(id);
                             return b != null && modelName.equals(b.defaultModel());
                           })
                       .findFirst()
                       .orElse(e.getValue().getFirst());
-              BackendConfig b = backendById.get(primaryId);
+              BackendEntry b = backendById.get(primaryId);
               String label = (b != null) ? b.label() : primaryId;
               return new String[] {modelName, label};
             })
@@ -273,7 +274,7 @@ public class BackendRegistry {
    *
    * @return ordered list of Ollama backends
    */
-  public List<BackendConfig> ollamaBackends() {
+  public List<BackendEntry> ollamaBackends() {
     return backends.stream().filter(b -> b.type() == BackendType.OLLAMA).toList();
   }
 
@@ -282,7 +283,7 @@ public class BackendRegistry {
    *
    * @return all configured backends
    */
-  public List<BackendConfig> allBackends() {
+  public List<BackendEntry> allBackends() {
     return backends;
   }
 
@@ -299,7 +300,7 @@ public class BackendRegistry {
 
   // ── Model discovery ───────────────────────────────────────────────────────
 
-  private List<String> discoverModels(BackendConfig backend) throws Exception {
+  private List<String> discoverModels(BackendEntry backend) throws Exception {
     return switch (backend.type()) {
       case OLLAMA -> discoverOllamaModels(backend);
       case OPENAI -> discoverOpenAiModels(backend);
@@ -309,7 +310,7 @@ public class BackendRegistry {
   }
 
   /** Ollama: {@code GET /api/tags} → {@code {"models":[{"name":"llama3.2",...}]}} */
-  private List<String> discoverOllamaModels(BackendConfig backend) throws Exception {
+  private List<String> discoverOllamaModels(BackendEntry backend) throws Exception {
     HttpRequest req =
         HttpRequest.newBuilder()
             .uri(URI.create(backend.url() + "/api/tags"))
@@ -335,7 +336,7 @@ public class BackendRegistry {
    * OpenAI / Anthropic: {@code GET /v1/models} → {@code {"data":[{"id":"..."}]}} Anthropic uses the
    * same response shape as OpenAI for model listing.
    */
-  private List<String> discoverOpenAiModels(BackendConfig backend) throws Exception {
+  private List<String> discoverOpenAiModels(BackendEntry backend) throws Exception {
     HttpRequest.Builder builder =
         HttpRequest.newBuilder()
             .uri(URI.create(backend.url() + "/v1/models"))
@@ -369,7 +370,7 @@ public class BackendRegistry {
    * {"models":[{"name":"models/gemini-2.0-flash",...}]}} The {@code models/} prefix is stripped
    * from each name.
    */
-  private List<String> discoverGeminiModels(BackendConfig backend) throws Exception {
+  private List<String> discoverGeminiModels(BackendEntry backend) throws Exception {
     String url = backend.url() + "/v1beta/models";
     if (!backend.apiKey().isBlank()) {
       url += "?key=" + backend.apiKey();

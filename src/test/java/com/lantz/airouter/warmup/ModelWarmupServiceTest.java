@@ -6,7 +6,7 @@ import static org.mockito.Mockito.when;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import com.lantz.airouter.registry.BackendConfig;
+import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendType;
 import java.util.List;
@@ -41,11 +41,11 @@ class ModelWarmupServiceTest {
   }
 
   private ModelWarmupService buildService(boolean chatOk, boolean generateOk) {
-    List<BackendConfig> backends =
+    List<BackendEntry> backends =
         List.of(
-            new BackendConfig(
+            new BackendEntry(
                 "fast", baseUrl, BackendType.OLLAMA, "fast", "", "Fast", "fast-model", "60s"),
-            new BackendConfig(
+            new BackendEntry(
                 "macpro",
                 baseUrl,
                 BackendType.OLLAMA,
@@ -54,11 +54,11 @@ class ModelWarmupServiceTest {
                 "Mac Pro",
                 "macpro-model",
                 "180s"),
-            new BackendConfig(
+            new BackendEntry(
                 "mini1", baseUrl, BackendType.OLLAMA, "code", "", "Mini 1", "mini1-model", "180s"),
-            new BackendConfig(
+            new BackendEntry(
                 "mini2", baseUrl, BackendType.OLLAMA, "review", "", "Mini 2", "mini2-model", "60s"),
-            new BackendConfig(
+            new BackendEntry(
                 "mini3",
                 baseUrl,
                 BackendType.OLLAMA,
@@ -137,7 +137,7 @@ class ModelWarmupServiceTest {
         .thenReturn(
             List.of(
                 // blank default-model → hits the skip branch (continue) and is never warmed
-                new BackendConfig(
+                new BackendEntry(
                     "nomodel", baseUrl, BackendType.OLLAMA, "fast", "", "No Model", "", "60s")));
     wireMock.stubFor(
         post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(200).withBody("{}")));
@@ -164,7 +164,7 @@ class ModelWarmupServiceTest {
     when(backendRegistry.ollamaBackends())
         .thenReturn(
             List.of(
-                new BackendConfig(
+                new BackendEntry(
                     "dead", deadUrl, BackendType.OLLAMA, "fast", "", "Dead", "dead-model", "5s")));
 
     ModelWarmupService svc = new ModelWarmupService(backendRegistry);

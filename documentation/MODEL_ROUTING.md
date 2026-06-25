@@ -4,10 +4,11 @@
 
 | Node | IP | Ollama port | Role |
 |---|---|---|---|
-| M4 Mini | 10.0.1.251 | :11434 | Fast, Strong, RAG, Critic 1 & 2, image generation |
-| Mac Pro | 10.0.1.250 | :11434 | Planner (llama3:70b) |
-| 2018 Mac Mini | 10.0.1.248 | :11434 | Coder (qwen2.5-coder:7b) |
-| NAS | 10.0.0.254 | :6334 | Qdrant (gRPC) |
+| Mac Studio M1 Ultra 64GB | 10.0.1.246 | :11434 | Strong, Planner, Coder (primary inference) |
+| Mac Studio M2 Max | 10.0.1.247 | :11434 | Critic 1 + Critic 2 (code review) |
+| M4 Mac Mini | 10.0.1.251 | :11434 | Fast/RAG, image generation (router host) |
+| Intel Mac Mini #1 | 10.0.1.252 | — | Ingest pipeline, TEI reranker (:8090), SearXNG (:8888) |
+| Synology NAS | 10.0.0.254 | :6334 | Qdrant vector store (gRPC) |
 
 Router runs on M4 Mini at **10.0.1.251:8080**.
 
@@ -23,34 +24,36 @@ Router runs on M4 Mini at **10.0.1.251:8080**.
 - **Activate:** model hint `fast`, `auto` → fast path, or any unrecognised model hint that classifies as simple
 
 ### StrongAgent
-- **Model:** qwen2.5:7b — M4 Mini *(temporary; will be qwen3:32b on Mac Studio when available)*
-- **Purpose:** Complex analysis, deep reasoning, multi-step explanations, comparisons, trade-off discussions — cases where the 7b model produces shallow answers
-- **RAG:** `generalRetriever` (minScore=0.25, maxResults=5)
-- **Memory:** MessageWindow — 40 messages (shared with FastAgent during temporary wiring)
-- **Activate:** model hint `strong`, `auto` → strong path, or any model that falls through to FastAgent but classifies as complex
+- **Model:** qwen3:32b — Mac Studio M1 Ultra 64GB (10.0.1.246:11434)
+- **Directive:** `/no_think` — direct, fast responses without chain-of-thought output
+- **Purpose:** Complex analysis, deep reasoning, multi-step explanations, comparisons, trade-off discussions
+- **RAG:** `generalRetriever` (minScore=0.25, maxResults=20)
+- **Memory:** MessageWindow — 40 messages
+- **Activate:** model hint `strong`, `auto` → strong path, or any model that classifies as complex
 
 ### PlannerAgent
-- **Model:** llama3:70b — Mac Pro (10.0.1.250:11434)
+- **Model:** qwen3:32b — Mac Studio M1 Ultra 64GB (10.0.1.246:11434)
+- **Directive:** `/think` — activates extended chain-of-thought reasoning before responding
 - **Purpose:** High-level task decomposition, software architecture, numbered implementation plans. Does not write code — produces a plan only.
-- **RAG:** `plannerRetriever` (minScore=0.40, maxResults=5)
+- **RAG:** `plannerRetriever` (minScore=0.40, maxResults=20)
 - **Memory:** TokenWindow — 16,384 tokens
-- **Activate:** model hint `planner`, `plani`, or `auto` → plan path
+- **Activate:** model hint `planner` or `auto` → plan path
 
 ### CoderAgent
-- **Model:** qwen2.5-coder:7b — 2018 Mac Mini (10.0.1.248:11434) — **streaming**
+- **Model:** qwen2.5-coder:32b — Mac Studio M1 Ultra 64GB (10.0.1.246:11434)
 - **Purpose:** Code generation, refactoring, debugging, implementation. Follows Java 21 / SOLID idioms by default; adapts to other languages on request.
-- **RAG:** `coderRetriever` (minScore=0.40, maxResults=5) — highest precision threshold to avoid near-miss chunks producing wrong code
+- **RAG:** `coderRetriever` (minScore=0.40, maxResults=20)
 - **Memory:** TokenWindow — 16,384 tokens
 - **Activate:** model hint `coder`, `code`, or `auto` → code path
 
 ### Critic1Agent (Correctness)
-- **Model:** qwen2.5:7b — M4 Mini (10.0.1.251:11434) — **streaming, parallel**
+- **Model:** qwen2.5:32b — Mac Studio M2 Max (10.0.1.247:11434) — **parallel**
 - **Purpose:** Logic bugs, edge cases, null-pointer risks, incorrect input assumptions. Each issue rated critical / major / minor with a suggested fix.
 - **Memory:** TokenWindow — 16,384 tokens
 - **Activate:** model hint `review`, `critic`, or `auto` → review path (always runs in parallel with Critic2)
 
 ### Critic2Agent (Design & Security)
-- **Model:** qwen2.5:7b — M4 Mini (10.0.1.251:11434) — **streaming, parallel**
+- **Model:** qwen2.5:32b — Mac Studio M2 Max (10.0.1.247:11434) — **parallel**
 - **Purpose:** SOLID/DRY/KISS violations, design patterns, security vulnerabilities (injection, XXE, etc.), performance, testability. Each issue rated critical / major / minor.
 - **Memory:** TokenWindow — 16,384 tokens
 - **Activate:** always paired with Critic1; both run concurrently, results merged into one response
@@ -153,10 +156,12 @@ All retrievers query Qdrant at `10.0.0.254:6334` (gRPC), collection `documents` 
 
 | Retriever | Used by | minScore | maxResults | Rationale |
 |---|---|---|---|---|
-| `plannerRetriever` | PlannerAgent | 0.40 | 5 | Broad context for architectural decisions |
-| `coderRetriever` | CoderAgent | 0.40 | 5 | High precision — near-misses produce wrong code |
-| `ragRetriever` | RagAgent | 0.30 | 8 | Widest net — synthesises multi-chunk answers |
-| `generalRetriever` | FastAgent, StrongAgent | 0.25 | 5 | Loose — adds context without forcing relevance |
+| `plannerRetriever` | PlannerAgent | 0.40 | 20 | Broad context for architectural decisions |
+| `coderRetriever` | CoderAgent | 0.40 | 20 | High precision — near-misses produce wrong code |
+| `ragRetriever` | RagAgent | 0.30 | 20 | Widest net — synthesises multi-chunk answers |
+| `generalRetriever` | FastAgent, StrongAgent | 0.25 | 20 | Loose — adds context without forcing relevance |
+
+All retrievers feed candidates to the TEI cross-encoder reranker (`bge-reranker-v2-m3` on Intel Mini #1, `10.0.1.252:8090`). Chunks scoring below `cluster.reranker.min-score=0.7` are dropped before the model sees them.
 
 ---
 
@@ -170,7 +175,7 @@ All retrievers query Qdrant at `10.0.0.254:6334` (gRPC), collection `documents` 
 | Critic2Agent | TokenWindow | 16,384 tokens |
 | RagAgent | TokenWindow | 16,384 tokens |
 | FastAgent | MessageWindow | 40 messages (20 exchanges) |
-| StrongAgent | MessageWindow | 40 messages (shared with Fast — temporary) |
+| StrongAgent | MessageWindow | 40 messages |
 
 Sessions expire after **30 minutes** of idle time.
 

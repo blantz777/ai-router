@@ -6,9 +6,7 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.util.concurrent.Futures;
 import com.lantz.airouter.rag.TeiScoringModel;
-import com.lantz.airouter.registry.BackendProperties;
 import com.lantz.airouter.registry.BackendRegistry;
-import com.lantz.airouter.registry.BackendsConfiguration;
 import com.lantz.airouter.skills.SkillRegistry;
 import com.lantz.mcpclient.ExternalMcpRegistry;
 import com.lantz.mcpserver.pojo.ToolDefinition;
@@ -41,7 +39,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 @DisplayName("ClusterConfig")
 class ClusterConfigTest {
 
-  @Mock private BackendsConfiguration backendsConfig;
+  @Mock private BackendConfig backendConfig;
   @Mock private BackendRegistry backendRegistry;
   @Mock private ExternalMcpRegistry externalMcpRegistry;
 
@@ -50,17 +48,23 @@ class ClusterConfigTest {
   @BeforeEach
   void setUp() {
     config = new ClusterConfig();
-    ReflectionTestUtils.setField(config, "backendsConfig", backendsConfig);
+    ReflectionTestUtils.setField(config, "backendConfig", backendConfig);
     ReflectionTestUtils.setField(config, "backendRegistry", backendRegistry);
     ReflectionTestUtils.setField(config, "externalMcpRegistry", externalMcpRegistry);
-    ReflectionTestUtils.setField(config, "qdrantCollection", "documents");
+    QdrantConfig qdrantConfig = new QdrantConfig();
+    qdrantConfig.setHost("localhost");
+    qdrantConfig.setPort(6334);
+    qdrantConfig.setCollection("documents");
+    ReflectionTestUtils.setField(config, "qdrantConfig", qdrantConfig);
+    ReflectionTestUtils.setField(config, "rerankerConfig", new RerankerConfig());
+    ReflectionTestUtils.setField(config, "retrieverConfig", new RetrieverConfig());
     // "skills" base holds only README.md (no SKILL.md) → empty registry, so getSystemMessage()
     // appends an empty catalogue by default. Tests that need a catalogue override this field.
     ReflectionTestUtils.setField(config, "skillRegistry", new SkillRegistry("skills"));
   }
 
-  private static BackendProperties backend(String url, String model, String timeout) {
-    BackendProperties b = new BackendProperties();
+  private static BackendConfig.Entry backend(String url, String model, String timeout) {
+    BackendConfig.Entry b = new BackendConfig.Entry();
     b.setUrl(url);
     b.setDefaultModel(model);
     b.setTimeout(timeout);
@@ -113,7 +117,7 @@ class ClusterConfigTest {
   @Test
   @DisplayName("getDefaultModelUrl/Name/Timeout read from the fast backend")
   void defaultModelCoordinates() {
-    when(backendsConfig.findByRole("fast"))
+    when(backendConfig.findByRole("fast"))
         .thenReturn(Optional.of(backend("http://fast:11434", "qwen2.5:7b", "180s")));
 
     assertAll(
@@ -160,7 +164,7 @@ class ClusterConfigTest {
   @Test
   @DisplayName("plannerModel builds an OllamaChatModel from the plan backend")
   void plannerModelHappy() {
-    when(backendsConfig.findByRole("plan"))
+    when(backendConfig.findByRole("plan"))
         .thenReturn(Optional.of(backend("http://plan:11434", "llama3.2", "60s")));
     assertNotNull(config.plannerModel());
   }
@@ -168,78 +172,80 @@ class ClusterConfigTest {
   @Test
   @DisplayName("plannerModel throws when no plan backend is configured")
   void plannerModelMissing() {
-    when(backendsConfig.findByRole("plan")).thenReturn(Optional.empty());
+    when(backendConfig.findByRole("plan")).thenReturn(Optional.empty());
     assertThrows(IllegalStateException.class, () -> config.plannerModel());
   }
 
   @Test
   @DisplayName("coderModel throws when no code backend is configured")
   void coderModelMissing() {
-    when(backendsConfig.findByRole("code")).thenReturn(Optional.empty());
+    when(backendConfig.findByRole("code")).thenReturn(Optional.empty());
     assertThrows(IllegalStateException.class, () -> config.coderModel());
   }
 
   @Test
   @DisplayName("coderStreamingModel throws when no code backend is configured")
   void coderStreamingModelMissing() {
-    when(backendsConfig.findByRole("code")).thenReturn(Optional.empty());
+    when(backendConfig.findByRole("code")).thenReturn(Optional.empty());
     assertThrows(IllegalStateException.class, () -> config.coderStreamingModel());
   }
 
   @Test
   @DisplayName("critic1Model throws when no review backend is configured")
   void critic1ModelMissing() {
-    when(backendsConfig.findByRole("review")).thenReturn(Optional.empty());
+    when(backendConfig.findByRole("review")).thenReturn(Optional.empty());
     assertThrows(IllegalStateException.class, () -> config.critic1Model());
   }
 
   @Test
   @DisplayName("critic1StreamingModel throws when no review backend is configured")
   void critic1StreamingModelMissing() {
-    when(backendsConfig.findByRole("review")).thenReturn(Optional.empty());
+    when(backendConfig.findByRole("review")).thenReturn(Optional.empty());
     assertThrows(IllegalStateException.class, () -> config.critic1StreamingModel());
   }
 
   @Test
   @DisplayName("critic2Model throws when fewer than two review backends exist")
   void critic2ModelMissing() {
-    when(backendsConfig.findByType("ollama")).thenReturn(List.of());
+    when(backendConfig.findByType("ollama")).thenReturn(List.of());
     assertThrows(IllegalStateException.class, () -> config.critic2Model());
   }
 
   @Test
   @DisplayName("critic2StreamingModel throws when fewer than two review backends exist")
   void critic2StreamingModelMissing() {
-    when(backendsConfig.findByType("ollama")).thenReturn(List.of());
+    when(backendConfig.findByType("ollama")).thenReturn(List.of());
     assertThrows(IllegalStateException.class, () -> config.critic2StreamingModel());
   }
 
   @Test
   @DisplayName("critic2Model picks the second review backend when two exist")
   void critic2ModelHappy() {
-    BackendProperties review1 = backend("http://r1:11434", "qwen2.5:7b", "60s");
+    BackendConfig.Entry review1 = backend("http://r1:11434", "qwen2.5:7b", "60s");
     review1.setRole("review");
     review1.setType("ollama");
-    BackendProperties review2 = backend("http://r2:11434", "qwen2.5:7b", "60s");
+    BackendConfig.Entry review2 = backend("http://r2:11434", "qwen2.5:7b", "60s");
     review2.setRole("review");
     review2.setType("ollama");
-    when(backendsConfig.findByType("ollama")).thenReturn(List.of(review1, review2));
+    when(backendConfig.findByType("ollama")).thenReturn(List.of(review1, review2));
     assertNotNull(config.critic2Model());
   }
 
   @Test
   @DisplayName("fastModel throws when no fast backend is configured")
   void fastModelMissing() {
-    when(backendsConfig.findByRole("fast")).thenReturn(Optional.empty());
+    when(backendConfig.findByRole("fast")).thenReturn(Optional.empty());
     assertThrows(IllegalStateException.class, () -> config.fastModel());
   }
 
   @Test
   @DisplayName("qdrantClient skips the API key when none is configured (blank-key branch)")
   void qdrantClientWithoutApiKey() {
-    ReflectionTestUtils.setField(config, "qdrantHost", "localhost");
-    ReflectionTestUtils.setField(config, "qdrantPort", 6334);
-    ReflectionTestUtils.setField(config, "qdrantApiKey", "");
+    QdrantConfig qc = new QdrantConfig();
+    qc.setHost("localhost");
+    qc.setPort(6334);
+    qc.setApiKey("");
+    ReflectionTestUtils.setField(config, "qdrantConfig", qc);
     // The gRPC client is built lazily (no connection until a call is made), so this is safe.
     QdrantClient client = config.qdrantClient();
     try {
@@ -252,9 +258,11 @@ class ClusterConfigTest {
   @Test
   @DisplayName("qdrantClient skips the API key when it is null (null-key short-circuit branch)")
   void qdrantClientWithNullApiKey() {
-    ReflectionTestUtils.setField(config, "qdrantHost", "localhost");
-    ReflectionTestUtils.setField(config, "qdrantPort", 6334);
-    ReflectionTestUtils.setField(config, "qdrantApiKey", null);
+    QdrantConfig qc = new QdrantConfig();
+    qc.setHost("localhost");
+    qc.setPort(6334);
+    qc.setApiKey(null);
+    ReflectionTestUtils.setField(config, "qdrantConfig", qc);
     QdrantClient client = config.qdrantClient();
     try {
       assertNotNull(client);
@@ -266,9 +274,11 @@ class ClusterConfigTest {
   @Test
   @DisplayName("qdrantClient applies the API key when one is configured (non-blank-key branch)")
   void qdrantClientWithApiKey() {
-    ReflectionTestUtils.setField(config, "qdrantHost", "localhost");
-    ReflectionTestUtils.setField(config, "qdrantPort", 6334);
-    ReflectionTestUtils.setField(config, "qdrantApiKey", "secret-key");
+    QdrantConfig qc = new QdrantConfig();
+    qc.setHost("localhost");
+    qc.setPort(6334);
+    qc.setApiKey("secret-key");
+    ReflectionTestUtils.setField(config, "qdrantConfig", qc);
     QdrantClient client = config.qdrantClient();
     try {
       assertNotNull(client);
@@ -326,34 +336,39 @@ class ClusterConfigTest {
       return (TeiScoringModel) m.invoke(config);
     }
 
+    private RerankerConfig rerankerCfg(boolean enabled, String baseUrl) {
+      RerankerConfig rc = new RerankerConfig();
+      rc.setEnabled(enabled);
+      rc.setBaseUrl(baseUrl != null ? baseUrl : "");
+      return rc;
+    }
+
     @Test
     @DisplayName("returns null when reranker is disabled")
     void disabledReturnsNull() throws Exception {
-      ReflectionTestUtils.setField(config, "rerankerEnabled", false);
+      ReflectionTestUtils.setField(config, "rerankerConfig", rerankerCfg(false, ""));
       assertNull(invoke());
     }
 
     @Test
     @DisplayName("returns null when reranker is enabled but base URL is null")
     void enabledNullUrlReturnsNull() throws Exception {
-      ReflectionTestUtils.setField(config, "rerankerEnabled", true);
-      ReflectionTestUtils.setField(config, "rerankerBaseUrl", null);
+      ReflectionTestUtils.setField(config, "rerankerConfig", rerankerCfg(true, null));
       assertNull(invoke());
     }
 
     @Test
     @DisplayName("returns null when reranker is enabled but base URL is blank")
     void enabledBlankUrlReturnsNull() throws Exception {
-      ReflectionTestUtils.setField(config, "rerankerEnabled", true);
-      ReflectionTestUtils.setField(config, "rerankerBaseUrl", "   ");
+      ReflectionTestUtils.setField(config, "rerankerConfig", rerankerCfg(true, "   "));
       assertNull(invoke());
     }
 
     @Test
     @DisplayName("returns a TeiScoringModel when reranker is enabled with a valid URL")
     void enabledWithValidUrlReturnsScoringModel() throws Exception {
-      ReflectionTestUtils.setField(config, "rerankerEnabled", true);
-      ReflectionTestUtils.setField(config, "rerankerBaseUrl", "http://10.0.1.252:8090");
+      ReflectionTestUtils.setField(
+          config, "rerankerConfig", rerankerCfg(true, "http://10.0.1.252:8090"));
       assertNotNull(invoke());
     }
   }

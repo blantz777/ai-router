@@ -3,9 +3,7 @@ package com.lantz.airouter.config;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lantz.airouter.agents.StrongAgent;
 import com.lantz.airouter.rag.TeiScoringModel;
-import com.lantz.airouter.registry.BackendProperties;
 import com.lantz.airouter.registry.BackendRegistry;
-import com.lantz.airouter.registry.BackendsConfiguration;
 import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.utils.ClusterMcpTools;
 import com.lantz.mcpclient.ExternalMcpRegistry;
@@ -44,11 +42,11 @@ import org.springframework.context.annotation.Configuration;
  *
  * <p>Provides all infrastructure beans required by the five LangChain4j agents. All backend
  * coordinates (URL, model name, timeout) are read from the {@code backends[*].*} property block via
- * {@link BackendsConfiguration} — no per-node {@code @Value} fields remain.
+ * {@link BackendConfig} — no per-node {@code @Value} fields remain.
  *
  * <ul>
  *   <li>{@code OllamaChatModel} beans — one per agent, each derived from the matching backend entry
- *       in {@link BackendsConfiguration}.
+ *       in {@link BackendConfig}.
  *   <li>{@code ContentRetriever} beans — Qdrant-backed embedding retrievers.
  *   <li>{@code QdrantClient} — single shared gRPC connection.
  * </ul>
@@ -70,52 +68,13 @@ public class ClusterConfig implements LocalConfig {
 
   private static final String REVIEW = "review";
 
-  @Autowired private BackendsConfiguration backendsConfig;
+  @Autowired private BackendConfig backendConfig;
   @Autowired private BackendRegistry backendRegistry;
   @Autowired private ExternalMcpRegistry externalMcpRegistry;
   @Autowired private com.lantz.airouter.skills.SkillRegistry skillRegistry;
-
-  @Value("${qdrant.host}")
-  private String qdrantHost;
-
-  @Value("${qdrant.port}")
-  private int qdrantPort;
-
-  @Value("${qdrant.api-key:}")
-  private String qdrantApiKey;
-
-  @Value("${qdrant.timeout-seconds:30}")
-  private int qdrantTimeoutSeconds;
-
-  @Value("${qdrant.collection}")
-  private String qdrantCollection;
-
-  @Value("${retriever.planner.max-results:5}")
-  private int plannerMaxResults;
-
-  @Value("${retriever.planner.min-score:0.72}")
-  private double plannerMinScore;
-
-  @Value("${retriever.rag.max-results:8}")
-  private int ragMaxResults;
-
-  @Value("${retriever.rag.min-score:0.65}")
-  private double ragMinScore;
-
-  @Value("${retriever.general.max-results:5}")
-  private int generalMaxResults;
-
-  @Value("${retriever.general.min-score:0.45}")
-  private double generalMinScore;
-
-  @Value("${cluster.reranker.base-url:}")
-  private String rerankerBaseUrl;
-
-  @Value("${cluster.reranker.min-score:0.5}")
-  private double rerankerMinScore;
-
-  @Value("${cluster.reranker.enabled:false}")
-  private boolean rerankerEnabled;
+  @Autowired private QdrantConfig qdrantConfig;
+  @Autowired private RerankerConfig rerankerConfig;
+  @Autowired private RetrieverConfig retrieverConfig;
 
   // ── LocalConfig ───────────────────────────────────────────────────────────
 
@@ -220,8 +179,8 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaChatModel plannerModel() {
-    final BackendProperties backend =
-        backendsConfig
+    final BackendConfig.Entry backend =
+        backendConfig
             .findByRole("plan")
             .orElseThrow(
                 () ->
@@ -243,8 +202,8 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaChatModel coderModel() {
-    final BackendProperties backend =
-        backendsConfig
+    final BackendConfig.Entry backend =
+        backendConfig
             .findByRole("code")
             .orElseThrow(
                 () ->
@@ -274,8 +233,8 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaStreamingChatModel coderStreamingModel() {
-    final BackendProperties backend =
-        backendsConfig
+    final BackendConfig.Entry backend =
+        backendConfig
             .findByRole("code")
             .orElseThrow(
                 () ->
@@ -303,8 +262,8 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaChatModel critic1Model() {
-    final BackendProperties backend =
-        backendsConfig
+    final BackendConfig.Entry backend =
+        backendConfig
             .findByRole(REVIEW)
             .orElseThrow(
                 () ->
@@ -332,8 +291,8 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaStreamingChatModel critic1StreamingModel() {
-    final BackendProperties backend =
-        backendsConfig
+    final BackendConfig.Entry backend =
+        backendConfig
             .findByRole(REVIEW)
             .orElseThrow(
                 () ->
@@ -361,15 +320,15 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaChatModel critic2Model() {
-    final List<BackendProperties> reviewBackends =
-        backendsConfig.findByType("ollama").stream()
+    final List<BackendConfig.Entry> reviewBackends =
+        backendConfig.findByType("ollama").stream()
             .filter(backend -> REVIEW.equals(backend.getRole()))
             .toList();
     if (reviewBackends.size() < REQUIRED_REVIEW_BACKENDS) {
       throw new IllegalStateException(
           "critic2Model requires at least two backends with role='review' in backends[*].*");
     }
-    final BackendProperties backend = reviewBackends.get(1);
+    final BackendConfig.Entry backend = reviewBackends.get(1);
     log.info("ClusterConfig: critic2Model → {} @ {}", backend.getDefaultModel(), backend.getUrl());
     return OllamaChatModel.builder()
         .baseUrl(backend.getUrl())
@@ -392,15 +351,15 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaStreamingChatModel critic2StreamingModel() {
-    final List<BackendProperties> reviewBackends =
-        backendsConfig.findByType("ollama").stream()
+    final List<BackendConfig.Entry> reviewBackends =
+        backendConfig.findByType("ollama").stream()
             .filter(backend -> REVIEW.equals(backend.getRole()))
             .toList();
     if (reviewBackends.size() < REQUIRED_REVIEW_BACKENDS) {
       throw new IllegalStateException(
           "critic2StreamingModel requires at least two backends with role='review' in backends[*].*");
     }
-    final BackendProperties backend = reviewBackends.get(1);
+    final BackendConfig.Entry backend = reviewBackends.get(1);
     log.info(
         "ClusterConfig: critic2StreamingModel → {} @ {}",
         backend.getDefaultModel(),
@@ -426,8 +385,8 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaChatModel strongModel() {
-    final BackendProperties backend =
-        backendsConfig
+    final BackendConfig.Entry backend =
+        backendConfig
             .findByRole("strong")
             .orElseThrow(
                 () ->
@@ -490,7 +449,7 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaChatModel fastModel() {
-    final BackendProperties backend = fastBackend();
+    final BackendConfig.Entry backend = fastBackend();
     log.info("ClusterConfig: fastModel → {} @ {}", backend.getDefaultModel(), backend.getUrl());
     return OllamaChatModel.builder()
         .baseUrl(backend.getUrl())
@@ -532,11 +491,12 @@ public class ClusterConfig implements LocalConfig {
   @Bean
   public QdrantClient qdrantClient() {
     final QdrantGrpcClient.Builder builder =
-        QdrantGrpcClient.newBuilder(qdrantHost, qdrantPort, false, false);
-    if (qdrantApiKey != null && !qdrantApiKey.isBlank()) {
-      builder.withApiKey(qdrantApiKey);
+        QdrantGrpcClient.newBuilder(qdrantConfig.getHost(), qdrantConfig.getPort(), false, false);
+    final String apiKey = qdrantConfig.getApiKey();
+    if (apiKey != null && !apiKey.isBlank()) {
+      builder.withApiKey(apiKey);
     }
-    builder.withTimeout(Duration.ofSeconds(qdrantTimeoutSeconds));
+    builder.withTimeout(Duration.ofSeconds(qdrantConfig.getTimeoutSeconds()));
     return new QdrantClient(builder.build());
   }
 
@@ -552,7 +512,11 @@ public class ClusterConfig implements LocalConfig {
   public ContentRetriever plannerRetriever(
       final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
     return buildRetriever(
-        qdrantClient, embeddingModel, plannerMaxResults, plannerMinScore, buildScoringModel());
+        qdrantClient,
+        embeddingModel,
+        retrieverConfig.getPlanner().getMaxResults(),
+        retrieverConfig.getPlanner().getMinScore(),
+        buildScoringModel());
   }
 
   /**
@@ -567,7 +531,11 @@ public class ClusterConfig implements LocalConfig {
   public ContentRetriever ragRetriever(
       final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
     return buildRetriever(
-        qdrantClient, embeddingModel, ragMaxResults, ragMinScore, buildScoringModel());
+        qdrantClient,
+        embeddingModel,
+        retrieverConfig.getRag().getMaxResults(),
+        retrieverConfig.getRag().getMinScore(),
+        buildScoringModel());
   }
 
   /**
@@ -583,17 +551,21 @@ public class ClusterConfig implements LocalConfig {
       final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
     log.info(
         "ClusterConfig: generalRetriever created minScore={} maxResults={}",
-        generalMinScore,
-        generalMaxResults);
+        retrieverConfig.getGeneral().getMinScore(),
+        retrieverConfig.getGeneral().getMaxResults());
     return buildRetriever(
-        qdrantClient, embeddingModel, generalMaxResults, generalMinScore, buildScoringModel());
+        qdrantClient,
+        embeddingModel,
+        retrieverConfig.getGeneral().getMaxResults(),
+        retrieverConfig.getGeneral().getMinScore(),
+        buildScoringModel());
   }
 
   // ── Private helpers ───────────────────────────────────────────────────────
 
   /** Returns the first backend configured with {@code role=fast}. */
-  private BackendProperties fastBackend() {
-    return backendsConfig
+  private BackendConfig.Entry fastBackend() {
+    return backendConfig
         .findByRole("fast")
         .orElseThrow(
             () ->
@@ -603,12 +575,13 @@ public class ClusterConfig implements LocalConfig {
 
   /** Returns a {@link TeiScoringModel} when reranking is enabled, or {@code null} otherwise. */
   private TeiScoringModel buildScoringModel() {
-    if (rerankerEnabled && rerankerBaseUrl != null && !rerankerBaseUrl.isBlank()) {
+    final String baseUrl = rerankerConfig.getBaseUrl();
+    if (rerankerConfig.isEnabled() && baseUrl != null && !baseUrl.isBlank()) {
       log.info(
           "ClusterConfig: TEI reranker enabled — {}, minScore={}",
-          rerankerBaseUrl,
-          rerankerMinScore);
-      return new TeiScoringModel(rerankerBaseUrl);
+          baseUrl,
+          rerankerConfig.getMinScore());
+      return new TeiScoringModel(baseUrl);
     }
     return null;
   }
@@ -622,11 +595,11 @@ public class ClusterConfig implements LocalConfig {
     return new QdrantDirectRetriever(
         qdrantClient,
         embeddingModel,
-        qdrantCollection,
+        qdrantConfig.getCollection(),
         maxResults,
         (float) minScore,
         scoringModel,
-        rerankerMinScore);
+        rerankerConfig.getMinScore());
   }
 
   /**

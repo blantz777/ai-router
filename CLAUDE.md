@@ -40,27 +40,18 @@ entry per backend, in failover-priority order). `BackendRegistry` discovers each
 models at startup and re-discovers every `backends.refresh-interval-ms` (default 5 min), or
 immediately via `POST /api/admin/refresh`. Current entries:
 
-| id | Agent role | default-model        | Node              | url                |
-|----|------------|----------------------|-------------------|--------------------|
-| macstudio-plan   | plan   | qwen3:30b-a3b         | Mac Studio M2 Max | 10.0.1.247:11434   |
-| macstudio-code   | code   | qwen2.5-coder:32b     | Mac Studio M2 Max | 10.0.1.247:11434   |
-| macstudio-strong | strong | qwen3:30b-a3b         | Mac Studio M2 Max | 10.0.1.247:11434   |
-| macpro  | plan   | llama3.2              | Mac Pro (fallback)| 10.0.1.250:11434   |
-| mini3   | code   | qwen2.5-coder:7b      | 2018 Mini (fallback)| 10.0.1.248:11434 |
-| mini1   | review | qwen2.5:7b (Critic 1) | M4 Mini           | 10.0.1.251:11434   |
-| mini2   | review | qwen2.5:7b (Critic 2) | M4 Mini           | 10.0.1.251:11434   |
-| m4      | fast   | qwen2.5:7b (Fast/RAG) | M4 Mini           | 10.0.1.251:11434   |
-
-Mac Pro and 2018 Mini are kept at lower priority as automatic failbacks during the transition
-period. Remove their entries after 24-48 hours of stable Mac Studio operation.
+| id                | Agent role | default-model       | Node                       | url              |
+|-------------------|------------|---------------------|----------------------------|------------------|
+| ultra-strong      | strong     | qwen3:32b           | Mac Studio M1 Ultra 64GB   | 10.0.1.246:11434 |
+| ultra-plan        | plan       | qwen3:32b           | Mac Studio M1 Ultra 64GB   | 10.0.1.246:11434 |
+| ultra-code        | code       | qwen2.5-coder:32b   | Mac Studio M1 Ultra 64GB   | 10.0.1.246:11434 |
+| macstudio-critic1 | review     | qwen2.5:32b         | Mac Studio M2 Max          | 10.0.1.247:11434 |
+| macstudio-critic2 | review     | qwen2.5:32b         | Mac Studio M2 Max          | 10.0.1.247:11434 |
+| m4                | fast       | qwen2.5:7b          | M4 Mac Mini (router host)  | 10.0.1.251:11434 |
 
 Image generation uses `x/flux2-klein:4b` on the M4 Mini's native Ollama (`cluster.image.*`).
 Cloud backends (OpenAI/Anthropic/Gemini) can be appended as additional `backends[*]` entries and
 are reached via `ProxyService`. The router itself runs on the M4 Mini at **10.0.1.251:8080**.
-
-**Important:** FastAgent and RagAgent must use native Ollama (`:11434`), not Exo (`:52415`).
-Exo passes raw Llama tool-call tokens through as text; native Ollama converts them to structured
-`tool_calls` JSON that LangChain4j can intercept and execute.
 
 ## API endpoints
 
@@ -113,8 +104,8 @@ specialist (code/plan/review/rag); otherwise FastAgent handles it.
 Routing categories: `plan` → PlannerAgent, `code` → CoderAgent, `review` → Critic 1 + Critic 2 in
 parallel, `rag` → RagAgent, `strong` → StrongAgent, anything else → FastAgent.
 
-> **`StrongAgent` is wired to `strongModel` (`qwen3:30b-a3b` on Mac Studio M2 Max, 10.0.1.247).**
-> The MoE architecture delivers 20-30 tok/s with reasoning quality well above qwen2.5:7b.
+> **`StrongAgent` is wired to `strongModel` (`qwen3:32b` on Mac Studio M1 Ultra 64GB, 10.0.1.246).**
+> Uses `/no_think` directive for direct, fast responses without chain-of-thought output.
 
 `auto` is the recommended OpenWebUI/default model — it lets the `PromptClassifier` choose the route
 rather than always using FastAgent.

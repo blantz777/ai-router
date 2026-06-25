@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.config.BackendConfig;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
@@ -33,9 +34,9 @@ class BackendRegistryTest {
     wireMock.stop();
   }
 
-  private BackendProperties prop(
+  private BackendConfig.Entry prop(
       String id, String url, String type, String apiKey, String defaultModel) {
-    BackendProperties p = new BackendProperties();
+    BackendConfig.Entry p = new BackendConfig.Entry();
     p.setId(id);
     p.setUrl(url);
     p.setType(type);
@@ -45,8 +46,8 @@ class BackendRegistryTest {
     return p;
   }
 
-  private BackendRegistry registry(BackendProperties... props) {
-    BackendsConfiguration cfg = new BackendsConfiguration();
+  private BackendRegistry registry(BackendConfig.Entry... props) {
+    BackendConfig cfg = new BackendConfig();
     cfg.setBackends(List.of(props));
     return new BackendRegistry(cfg);
   }
@@ -69,7 +70,7 @@ class BackendRegistryTest {
 
     assertTrue(reg.healthSnapshot().get("mini"));
     // blank name is skipped → 2 models
-    List<BackendConfig> resolved = reg.resolve("llama3.2");
+    List<BackendEntry> resolved = reg.resolve("llama3.2");
     assertEquals(1, resolved.size());
     assertEquals("mini", resolved.get(0).id());
     assertTrue(reg.resolve("").isEmpty());
@@ -336,7 +337,7 @@ class BackendRegistryTest {
             prop("b2", baseUrl, "ollama", "", "shared-model"));
     reg.refresh();
 
-    List<BackendConfig> resolved = reg.resolve("shared-model");
+    List<BackendEntry> resolved = reg.resolve("shared-model");
     assertEquals(2, resolved.size());
     assertEquals("b2", resolved.get(0).id()); // primary first
     assertEquals("b1", resolved.get(1).id());
@@ -356,7 +357,7 @@ class BackendRegistryTest {
             prop("b1", baseUrl, "ollama", "", "def1"), prop("b2", baseUrl, "ollama", "", "def2"));
     reg.refresh();
 
-    List<BackendConfig> resolved = reg.resolve("shared");
+    List<BackendEntry> resolved = reg.resolve("shared");
     assertEquals(2, resolved.size());
     assertEquals("b1", resolved.get(0).id());
     assertEquals("b2", resolved.get(1).id());
@@ -370,9 +371,9 @@ class BackendRegistryTest {
             .willReturn(
                 aResponse().withStatus(200).withBody("{\"models\":[{\"name\":\"shared\"}]}")));
 
-    BackendProperties b1 = prop("b1", baseUrl, "ollama", "", "def1");
+    BackendConfig.Entry b1 = prop("b1", baseUrl, "ollama", "", "def1");
     b1.setLabel("First Label");
-    BackendProperties b2 = prop("b2", baseUrl, "ollama", "", "def2");
+    BackendConfig.Entry b2 = prop("b2", baseUrl, "ollama", "", "def2");
     b2.setLabel("Second Label");
     BackendRegistry reg = registry(b1, b2);
     reg.refresh();
@@ -415,8 +416,8 @@ class BackendRegistryTest {
             .willReturn(
                 aResponse().withStatus(200).withBody("{\"models\":[{\"name\":\"shared\"}]}")));
 
-    BackendProperties b1 = prop("b1", baseUrl, "ollama", "", "other");
-    BackendProperties b2 = prop("b2", baseUrl, "ollama", "", "shared");
+    BackendConfig.Entry b1 = prop("b1", baseUrl, "ollama", "", "other");
+    BackendConfig.Entry b2 = prop("b2", baseUrl, "ollama", "", "shared");
     b2.setLabel("Primary B2");
     BackendRegistry reg = registry(b1, b2);
     reg.refresh();
@@ -434,7 +435,7 @@ class BackendRegistryTest {
             prop("o1", baseUrl, "ollama", "", "m1"),
             prop("g", baseUrl, "openai", "k", "m2"),
             prop("o2", baseUrl, "ollama", "", "m3"));
-    List<BackendConfig> ollama = reg.ollamaBackends();
+    List<BackendEntry> ollama = reg.ollamaBackends();
     assertEquals(2, ollama.size());
     assertEquals("o1", ollama.get(0).id());
     assertEquals("o2", ollama.get(1).id());
@@ -445,7 +446,7 @@ class BackendRegistryTest {
   void allBackendsOrder() {
     BackendRegistry reg =
         registry(prop("a", baseUrl, "ollama", "", "m"), prop("b", baseUrl, "openai", "k", "m2"));
-    List<BackendConfig> all = reg.allBackends();
+    List<BackendEntry> all = reg.allBackends();
     assertEquals(2, all.size());
     assertEquals("a", all.get(0).id());
     assertEquals("b", all.get(1).id());

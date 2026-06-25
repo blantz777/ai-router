@@ -4,36 +4,39 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.lantz.airouter.config.BackendConfig;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-@DisplayName("BackendsConfiguration")
+@DisplayName("BackendConfig")
 class BackendsConfigurationTest {
 
-  private BackendProperties prop(String id, String type, String role) {
-    BackendProperties p = new BackendProperties();
-    p.setId(id);
-    p.setUrl("http://" + id);
-    p.setType(type);
-    p.setRole(role);
-    return p;
+  private BackendConfig.Entry entry(String id, String type, String role) {
+    BackendConfig.Entry e = new BackendConfig.Entry();
+    e.setId(id);
+    e.setUrl("http://" + id);
+    e.setType(type);
+    e.setRole(role);
+    return e;
   }
 
-  private BackendsConfiguration build() {
-    BackendsConfiguration cfg = new BackendsConfiguration();
+  private BackendConfig build() {
+    BackendConfig cfg = new BackendConfig();
     cfg.setBackends(
-        List.of(
-            prop("macpro", "ollama", "plan"),
-            prop("groq", "openai", "fast"),
-            prop("mini", "ollama", "fast")));
+        new ArrayList<>(
+            List.of(
+                entry("macpro", "ollama", "plan"),
+                entry("groq", "openai", "fast"),
+                entry("mini", "ollama", "fast"))));
     return cfg;
   }
 
   @Test
   @DisplayName("getBackends returns the set list")
   void getSetBackends() {
-    BackendsConfiguration cfg = build();
+    BackendConfig cfg = build();
     assertEquals(3, cfg.getBackends().size());
   }
 
@@ -65,7 +68,7 @@ class BackendsConfigurationTest {
   @Test
   @DisplayName("findByType matches case-insensitively and in declaration order")
   void findByTypeHit() {
-    List<BackendProperties> ollama = build().findByType("OLLAMA");
+    List<BackendConfig.Entry> ollama = build().findByType("OLLAMA");
     assertEquals(2, ollama.size());
     assertEquals("macpro", ollama.get(0).getId());
     assertEquals("mini", ollama.get(1).getId());

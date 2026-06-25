@@ -1,7 +1,7 @@
 package com.lantz.airouter.provider;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.lantz.airouter.registry.BackendConfig;
+import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendType;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -58,7 +58,7 @@ public class ProxyService {
    * @throws RuntimeException if the backend returns a non-200 response or the response cannot be
    *     parsed
    */
-  public String forward(String prompt, BackendConfig backend, String modelName, String sessionId) {
+  public String forward(String prompt, BackendEntry backend, String modelName, String sessionId) {
     log.info(
         "ProxyService: forwarding to backend='{}' model='{}' session={}",
         backend.id(),
@@ -86,7 +86,7 @@ public class ProxyService {
 
   // ── OpenAI-compatible (Groq, DeepSeek, Together AI, real OpenAI, …) ──────
 
-  private String forwardOpenAi(String prompt, BackendConfig backend, String modelName) {
+  private String forwardOpenAi(String prompt, BackendEntry backend, String modelName) {
     try {
       String body =
           mapper.writeValueAsString(
@@ -128,7 +128,7 @@ public class ProxyService {
 
   // ── Anthropic ─────────────────────────────────────────────────────────────
 
-  private String forwardAnthropic(String prompt, BackendConfig backend, String modelName) {
+  private String forwardAnthropic(String prompt, BackendEntry backend, String modelName) {
     try {
       String body =
           mapper.writeValueAsString(
@@ -172,7 +172,7 @@ public class ProxyService {
 
   // ── Ollama ────────────────────────────────────────────────────────────────
 
-  private String forwardOllama(String prompt, BackendConfig backend, String modelName) {
+  private String forwardOllama(String prompt, BackendEntry backend, String modelName) {
     try {
       String body =
           mapper.writeValueAsString(
