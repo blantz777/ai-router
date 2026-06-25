@@ -10,15 +10,15 @@ import dev.langchain4j.service.UserMessage;
  * <p>Intended for prompts that require deep reasoning, multi-step analysis, or broad knowledge —
  * cases where {@link FastAgent} (7b) would produce shallow or incomplete answers.
  *
- * <p>Backed by {@code qwen3:30b-a3b} on the Mac Studio M2 Max (10.0.1.247). The MoE architecture
- * delivers 20-30 tok/s while matching or exceeding dense 30B reasoning quality. Thinking mode
- * (chain-of-thought) is available via the {@code /think} system prompt directive when needed.
+ * <p>Backed by {@code qwen3:72b} on the Mac Studio M1 Ultra (64GB). Uses the {@code /no_think}
+ * directive for direct, fast responses without chain-of-thought output.
  *
  * <p>Wired programmatically in {@code ClusterConfig} so that the set of LangChain4j-callable tools
  * can be derived dynamically from {@link com.lantz.airouter.utils.ClusterMcpTools#llmTools()}.
  */
 @SystemMessage(
     """
+        /no_think
         You are a highly capable assistant specialising in complex analysis, reasoning, and \
         detailed explanations. Answer thoroughly and precisely.
 
