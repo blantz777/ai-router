@@ -13,7 +13,7 @@ import java.util.function.Predicate;
  * <p>Adds a {@link #needsNarration()} flag and a {@link #usage()} mode. {@link #source()} is
  * inherited from {@link ToolDefinition} and identifies which MCP server or system owns the tool.
  * Externally loaded tool definitions (from the MCP protocol) already carry a {@code source} value
- * set by {@code McpClientSupport}; {@link #from(ToolDefinition, boolean)} use to promote them into
+ * set by {@code McpClientSupport}; {@link #from(ToolDefinition)} is used to promote them into
  * cluster-aware ones.
  */
 public final class ClusterToolDefinition extends ToolDefinition {
@@ -75,7 +75,11 @@ public final class ClusterToolDefinition extends ToolDefinition {
     return needsNarration;
   }
 
-  /** Returns which dispatch paths this tool participates in. */
+  /**
+   * Returns which dispatch paths this tool participates in.
+   *
+   * @return the {@link ToolMode} set at construction time
+   */
   public ToolMode usage() {
     return usage;
   }
@@ -94,6 +98,13 @@ public final class ClusterToolDefinition extends ToolDefinition {
         name(), description(), parameters(), matcher(), executor(), narration, usage, source());
   }
 
+  /**
+   * Returns a copy of this definition with {@code usage} set to the given value. All other fields
+   * are unchanged.
+   *
+   * @param newUsage the desired dispatch mode
+   * @return a new {@code ClusterToolDefinition} identical to this one except for the usage mode
+   */
   public ClusterToolDefinition withUsage(final ToolMode newUsage) {
     return new ClusterToolDefinition(
         name(),

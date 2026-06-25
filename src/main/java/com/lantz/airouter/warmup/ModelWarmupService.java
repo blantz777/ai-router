@@ -86,7 +86,7 @@ public class ModelWarmupService {
     CompletableFuture<Void> onnxFuture =
         CompletableFuture.runAsync(
             () -> {
-              log.info("ModelWarmup: pre-initialising ONNX embedding model (AllMiniLmL6V2)");
+              log.info("ModelWarmup: pre-initializing ONNX embedding model (AllMiniLmL6V2)");
               try {
                 long t = System.currentTimeMillis();
                 AllMiniLmL6V2EmbeddingModel model = new AllMiniLmL6V2EmbeddingModel();

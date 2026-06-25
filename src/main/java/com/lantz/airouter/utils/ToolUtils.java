@@ -328,7 +328,7 @@ public class ToolUtils {
    * com.lantz.airouter.tools.ReviewDirectoryTool}.
    *
    * @param files ordered list of source files to chunk
-   * @param root base path used to relativise file headers
+   * @param root base path used to relativize file headers
    * @return list of content strings, each within the character limit
    */
   public List<String> buildChunks(List<Path> files, Path root) {
@@ -373,7 +373,7 @@ public class ToolUtils {
    * Runs a fast lightweight analysis of the given code using the FastAgent. Uses the current
    * thread's {@link ProgressContext} for progress messages.
    *
-   * @param code source code to analyse
+   * @param code source code to analyze
    * @param memoryKey LangChain4j memory key
    * @param label optional label for the progress message (may be {@code null})
    * @return formatted analysis output
@@ -386,7 +386,7 @@ public class ToolUtils {
    * Runs a fast lightweight analysis of the given code using the FastAgent. Used for quick
    * single-pass analysis where the full Coder + Critics pipeline is not needed.
    *
-   * @param code source code to analyse
+   * @param code source code to analyze
    * @param memoryKey LangChain4j memory key
    * @param label optional label for the progress message (may be {@code null})
    * @param progress progress sink captured on the calling thread

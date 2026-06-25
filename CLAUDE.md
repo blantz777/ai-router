@@ -350,7 +350,7 @@ eviction is `memory.session-timeout-minutes` (30).
 `ModelWarmupService` fires on `ApplicationReadyEvent` and sends a `keep_alive: -1` request
 to every Ollama node in parallel. This pre-loads all models into GPU memory before the first
 user request and keeps them resident indefinitely (overriding Ollama's 5-minute idle eviction).
-The ONNX embedding model is also pre-initialised on startup.
+The ONNX embedding model is also pre-initialized on startup.
 
 Set `OLLAMA_KEEP_ALIVE=-1` on the M4 Mini to prevent LangChain4j's real inference calls from
 resetting the keep-alive timer back to 5 minutes:

@@ -33,10 +33,10 @@ import org.springframework.stereotype.Component;
 @Component
 public class PromptClassifier {
 
-  private static final Logger log = LoggerFactory.getLogger(PromptClassifier.class);
-
-  /** Creates the heuristic prompt classifier; it holds no injected collaborators. */
+  /** Required by Spring. */
   public PromptClassifier() {}
+
+  private static final Logger log = LoggerFactory.getLogger(PromptClassifier.class);
 
   // ── Code signals ──────────────────────────────────────────────────────────
 

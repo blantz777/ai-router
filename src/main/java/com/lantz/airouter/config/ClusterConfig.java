@@ -62,19 +62,18 @@ import org.springframework.context.annotation.Configuration;
 @SuppressWarnings("PMD.TooManyFields")
 public class ClusterConfig implements LocalConfig {
 
-  /** Creates a {@code ClusterConfig}; all fields are injected by Spring. */
+  /** Required by Spring for {@code @Autowired} field injection. */
   public ClusterConfig() {}
 
   private static final Logger log = LoggerFactory.getLogger(ClusterConfig.class);
   private static final int REQUIRED_REVIEW_BACKENDS = 2;
 
+  private static final String REVIEW = "review";
+
   @Autowired private BackendsConfiguration backendsConfig;
   @Autowired private BackendRegistry backendRegistry;
   @Autowired private ExternalMcpRegistry externalMcpRegistry;
   @Autowired private com.lantz.airouter.skills.SkillRegistry skillRegistry;
-
-  @Value("${mcp.server.name:private-cluster}")
-  private String serverName;
 
   @Value("${qdrant.host}")
   private String qdrantHost;
@@ -136,7 +135,7 @@ public class ClusterConfig implements LocalConfig {
     models.add(new String[] {"planner", "Shortcut → Planner agent (plan role)"});
     models.add(new String[] {"coder", "Shortcut → Coder agent (code role)"});
     models.add(new String[] {"critic", "Shortcut → parallel Critic (review role)"});
-    models.add(new String[] {"review", "Shortcut → parallel Critic (review role)"});
+    models.add(new String[] {REVIEW, "Shortcut → parallel Critic (review role)"});
     models.add(new String[] {"rag", "Shortcut → RAG agent (rag role)"});
     models.add(new String[] {"documents", "Shortcut → RAG agent (rag role)"});
     models.add(new String[] {"fast", "Shortcut → FastAgent"});
@@ -306,7 +305,7 @@ public class ClusterConfig implements LocalConfig {
   public OllamaChatModel critic1Model() {
     final BackendProperties backend =
         backendsConfig
-            .findByRole("review")
+            .findByRole(REVIEW)
             .orElseThrow(
                 () ->
                     new IllegalStateException(
@@ -335,7 +334,7 @@ public class ClusterConfig implements LocalConfig {
   public OllamaStreamingChatModel critic1StreamingModel() {
     final BackendProperties backend =
         backendsConfig
-            .findByRole("review")
+            .findByRole(REVIEW)
             .orElseThrow(
                 () ->
                     new IllegalStateException(
@@ -364,7 +363,7 @@ public class ClusterConfig implements LocalConfig {
   public OllamaChatModel critic2Model() {
     final List<BackendProperties> reviewBackends =
         backendsConfig.findByType("ollama").stream()
-            .filter(backend -> "review".equals(backend.getRole()))
+            .filter(backend -> REVIEW.equals(backend.getRole()))
             .toList();
     if (reviewBackends.size() < REQUIRED_REVIEW_BACKENDS) {
       throw new IllegalStateException(
@@ -395,7 +394,7 @@ public class ClusterConfig implements LocalConfig {
   public OllamaStreamingChatModel critic2StreamingModel() {
     final List<BackendProperties> reviewBackends =
         backendsConfig.findByType("ollama").stream()
-            .filter(backend -> "review".equals(backend.getRole()))
+            .filter(backend -> REVIEW.equals(backend.getRole()))
             .toList();
     if (reviewBackends.size() < REQUIRED_REVIEW_BACKENDS) {
       throw new IllegalStateException(
@@ -506,14 +505,14 @@ public class ClusterConfig implements LocalConfig {
   // ── Qdrant ────────────────────────────────────────────────────────────────
 
   /**
-   * Single shared AllMiniLmL6V2 ONNX embedding model (384-dim cosine vectors). Pre-initialised here
+   * Single shared AllMiniLmL6V2 ONNX embedding model (384-dim cosine vectors). Pre-initialized here
    * with a warmup embedding so the first real request does not pay the model load cost.
    *
    * @return the shared {@link AllMiniLmL6V2EmbeddingModel} bean
    */
   @Bean
   public AllMiniLmL6V2EmbeddingModel embeddingModel() {
-    log.info("ClusterConfig: initialising AllMiniLmL6V2 embedding model");
+    log.info("ClusterConfig: initializing AllMiniLmL6V2 embedding model");
     long t = System.currentTimeMillis();
     AllMiniLmL6V2EmbeddingModel model = new AllMiniLmL6V2EmbeddingModel();
     float[] test = model.embed("warmup").content().vector();
@@ -753,6 +752,7 @@ public class ClusterConfig implements LocalConfig {
       try {
         result = Duration.ofSeconds(Long.parseLong(value.substring(0, value.length() - 1)));
       } catch (NumberFormatException ignored) {
+        // return default
       }
     }
     return result;

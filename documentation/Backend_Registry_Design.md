@@ -129,7 +129,7 @@ chosen deliberately:
 │  final Map<String, BackendConfig>  (backend ID → immutable config)   │
 │                                                                       │
 │  Written once at construction, never modified.                        │
-│  Safe to read from any thread without synchronisation.                │
+│  Safe to read from any thread without synchronization.                │
 └───────────────────────────────────────────────────────────────────────┘
 ```
 

@@ -13,7 +13,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  * FastAgent} but with a dedicated memory provider and content retriever.
  *
  * <p>The {@code ragRetriever} uses the broadest settings ({@code minScore=0.65}, {@code
- * maxResults=8}) so the model can synthesise answers from multiple document chunks. Qdrant is
+ * maxResults=8}) so the model can synthezise answers from multiple document chunks. Qdrant is
  * queried via gRPC on port 6334 at {@code 10.0.0.254}.
  *
  * <p>The system message restricts the model to citing only injected documents — it must not answer

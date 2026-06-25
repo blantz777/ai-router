@@ -28,12 +28,25 @@ public class ListToolsRunner implements CommandLineRunner {
   private final ApplicationContext applicationContext;
   final PrintStream out;
 
+  /**
+   * Creates a runner that prints to {@code System.out}.
+   *
+   * @param clusterMcpTools the MCP tool provider
+   * @param applicationContext the Spring application context (used for clean exit)
+   */
   @Autowired
   public ListToolsRunner(
       final ClusterMcpTools clusterMcpTools, final ApplicationContext applicationContext) {
     this(clusterMcpTools, applicationContext, System.out);
   }
 
+  /**
+   * Test constructor — allows injecting a custom {@link PrintStream} instead of {@code System.out}.
+   *
+   * @param clusterMcpTools the MCP tool provider
+   * @param applicationContext the Spring application context (used for clean exit)
+   * @param out the output stream to print the tool list to
+   */
   ListToolsRunner(
       final ClusterMcpTools clusterMcpTools,
       final ApplicationContext applicationContext,

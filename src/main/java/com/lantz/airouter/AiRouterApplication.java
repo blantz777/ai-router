@@ -7,7 +7,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 /**
  * Spring Boot entry point for the AI Router application.
  *
- * <p>Starts the embedded Tomcat server and initialises the full Spring context, including agent
+ * <p>Starts the embedded Tomcat server and initializes the full Spring context, including agent
  * beans, memory providers, MCP tool registry, and all protocol controllers (Anthropic, OpenAI,
  * Ollama, Gemini).
  *
@@ -18,7 +18,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @SuppressWarnings("PMD.UseUtilityClass")
 public class AiRouterApplication {
 
-  /** Not instantiated directly; Spring Boot bootstraps the context via {@link #main}. */
+  /** Required by Spring Boot. */
   public AiRouterApplication() {}
 
   /**

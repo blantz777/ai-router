@@ -4,12 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.lantz.airouter.tools.ClusterToolDefinition;
-import com.lantz.airouter.utils.ClusterMcpTools;
 import com.lantz.airouter.utils.ToolMode;
 import dev.langchain4j.agent.tool.P;
 import java.util.*;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Configuration;
 
 /**
@@ -22,7 +19,8 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class ExternalMcpConfig {
 
-  private static final Logger log = LoggerFactory.getLogger(ExternalMcpConfig.class);
+  /** Required by Spring. */
+  public ExternalMcpConfig() {}
 
   /** Tool names whose results should be narrated by an LLM before being returned to the client. */
   private static final Set<String> NARRATION_TOOLS_LIST = Set.of("get_weather_forecast");
@@ -34,6 +32,8 @@ public class ExternalMcpConfig {
           //          "get_weather_forecast", ToolMode.MCP
           );
 
+  private List<ClusterToolDefinition> externalTools;
+
   /**
    * Post-processes the assembled list of external {@link ClusterToolDefinition}s.
    *
@@ -43,7 +43,7 @@ public class ExternalMcpConfig {
    *   <li>Tools whose final {@code usage} is {@link ToolMode#NONE} are removed.
    *   <li>Future usage: The description may be replaced here, or appended, if matching not working
    *       as desired
-   *   <li>Also Future: A tool may have it's name rewritten if conflicts are found with multiple
+   *   <li>Also Future: A tool may have its name rewritten if conflicts are found with multiple
    *       servers
    * </ul>
    *
@@ -51,6 +51,7 @@ public class ExternalMcpConfig {
    * @return the processed list
    */
   public List<ClusterToolDefinition> filterTools(final List<ClusterToolDefinition> tools) {
+    externalTools = tools;
     final List<ClusterToolDefinition> result = new ArrayList<>();
     for (ClusterToolDefinition tool : tools) {
       ClusterToolDefinition current = tool;
@@ -74,15 +75,14 @@ public class ExternalMcpConfig {
   //          + "Returns current conditions plus a 3-day forecast including temperature, "
   //          + "weather description, humidity, and wind speed.")
   String getWeatherForecast(@P("location") String location) throws Exception {
-    log.info("Got here");
-    ClusterToolDefinition definition =
-        ClusterMcpTools.getExternalTools().stream()
-            .filter(t -> "get_weather_forecast".equals(t.name()))
-            .findFirst()
-            .get();
-    final JsonNodeFactory factory = JsonNodeFactory.instance;
-    JsonNode args = factory.objectNode().put("location", location);
-    ArrayNode result = definition.executor().execute(args, null);
-    return result.get(0).path("text").asText();
+    Optional<ClusterToolDefinition> definition =
+        externalTools.stream().filter(t -> "get_weather_forecast".equals(t.name())).findFirst();
+    if (definition.isPresent()) {
+      final JsonNodeFactory factory = JsonNodeFactory.instance;
+      JsonNode args = factory.objectNode().put("location", location);
+      ArrayNode result = definition.get().executor().execute(args, null);
+      return result.get(0).path("text").asText();
+    }
+    return ("Weather Forecast not available, missing configuration");
   }
 }

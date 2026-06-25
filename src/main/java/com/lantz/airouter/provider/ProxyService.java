@@ -32,10 +32,16 @@ public class ProxyService {
 
   private static final Logger log = LoggerFactory.getLogger(ProxyService.class);
 
+  private static final String MODEL = "model";
+  private static final String MESSAGES = "messages";
+  private static final String CONTENT = "content";
+  private static final String CONTENT_TYPE = "Content-Type";
+  private static final String APPLICATION_JSON = "application/json";
+
   private final HttpClient http;
   private final ObjectMapper mapper = new ObjectMapper();
 
-  /** Creates a {@code ProxyService} and initialises the shared HTTP client. */
+  /** Creates a {@code ProxyService} and initializes the shared HTTP client. */
   public ProxyService() {
     this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
   }
@@ -84,16 +90,12 @@ public class ProxyService {
     try {
       String body =
           mapper.writeValueAsString(
-              Map.of(
-                  "model",
-                  modelName,
-                  "messages",
-                  List.of(Map.of("role", "user", "content", prompt))));
+              Map.of(MODEL, modelName, MESSAGES, List.of(Map.of("role", "user", CONTENT, prompt))));
 
       HttpRequest req =
           HttpRequest.newBuilder()
               .uri(URI.create(backend.url() + "/chat/completions"))
-              .header("Content-Type", "application/json")
+              .header(CONTENT_TYPE, APPLICATION_JSON)
               .header("Authorization", "Bearer " + backend.apiKey())
               .timeout(parseDuration(backend.timeout()))
               .POST(HttpRequest.BodyPublishers.ofString(body))
@@ -113,7 +115,7 @@ public class ProxyService {
           .path("choices")
           .path(0)
           .path("message")
-          .path("content")
+          .path(CONTENT)
           .asText();
 
     } catch (RuntimeException e) {
@@ -131,17 +133,17 @@ public class ProxyService {
       String body =
           mapper.writeValueAsString(
               Map.of(
-                  "model",
+                  MODEL,
                   modelName,
                   "max_tokens",
                   4096,
-                  "messages",
-                  List.of(Map.of("role", "user", "content", prompt))));
+                  MESSAGES,
+                  List.of(Map.of("role", "user", CONTENT, prompt))));
 
       HttpRequest req =
           HttpRequest.newBuilder()
               .uri(URI.create(backend.url() + "/v1/messages"))
-              .header("Content-Type", "application/json")
+              .header(CONTENT_TYPE, APPLICATION_JSON)
               .header("x-api-key", backend.apiKey())
               .header("anthropic-version", "2023-06-01")
               .timeout(parseDuration(backend.timeout()))
@@ -158,7 +160,7 @@ public class ProxyService {
       }
 
       // Anthropic response: {"content":[{"type":"text","text":"..."}],...}
-      return mapper.readTree(resp.body()).path("content").path(0).path("text").asText();
+      return mapper.readTree(resp.body()).path(CONTENT).path(0).path("text").asText();
 
     } catch (RuntimeException e) {
       throw e;
@@ -175,17 +177,17 @@ public class ProxyService {
       String body =
           mapper.writeValueAsString(
               Map.of(
-                  "model",
+                  MODEL,
                   modelName,
-                  "messages",
-                  List.of(Map.of("role", "user", "content", prompt)),
+                  MESSAGES,
+                  List.of(Map.of("role", "user", CONTENT, prompt)),
                   "stream",
                   false));
 
       HttpRequest req =
           HttpRequest.newBuilder()
               .uri(URI.create(backend.url() + "/api/chat"))
-              .header("Content-Type", "application/json")
+              .header(CONTENT_TYPE, APPLICATION_JSON)
               .timeout(parseDuration(backend.timeout()))
               .POST(HttpRequest.BodyPublishers.ofString(body))
               .build();
@@ -199,7 +201,7 @@ public class ProxyService {
                 + resp.body().substring(0, Math.min(300, resp.body().length())));
       }
 
-      return mapper.readTree(resp.body()).path("message").path("content").asText();
+      return mapper.readTree(resp.body()).path("message").path(CONTENT).asText();
 
     } catch (RuntimeException e) {
       throw e;
@@ -216,6 +218,7 @@ public class ProxyService {
       try {
         return Duration.ofSeconds(Long.parseLong(value.substring(0, value.length() - 1)));
       } catch (NumberFormatException ignored) {
+        // falls thru to default
       }
     }
     return Duration.ofSeconds(120);

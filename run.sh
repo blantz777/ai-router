@@ -37,7 +37,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # ── Remote debug flag (-d [port]) ────────────────────────────────────────────
 # -d enables JDWP remote debugging.  The JVM suspends at startup and waits for
 # a debugger to attach before running any application code — useful for catching
-# issues that occur during Spring context initialisation.
+# issues that occur during Spring context initialization.
 # Default port: 5005 (the IntelliJ / VS Code default).
 DEBUG_FLAGS=()
 if [[ "${1:-}" == "-d" ]]; then

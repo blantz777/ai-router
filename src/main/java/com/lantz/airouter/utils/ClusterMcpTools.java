@@ -45,8 +45,6 @@ public class ClusterMcpTools implements McpToolProvider {
   private final List<ClusterToolDefinition> llmTools;
   private final LocalConfig localConfig;
 
-  @Getter private static List<ClusterToolDefinition> externalTools;
-
   /**
    * Constructs McpTools combining the cluster's own tools with any external tools discovered by
    * {@code ExternalMcpRegistry} from bundled MCP server JARs.
@@ -84,7 +82,7 @@ public class ClusterMcpTools implements McpToolProvider {
     // ExternalMcpRegistry scans classpath:/mcp/*.jar, launches each as a
     // subprocess, calls listTools(), and converts the results to ToolDefinitions.
     // New MCP servers just need their JAR dropped in src/main/resources/mcp/.
-    externalTools =
+    List<ClusterToolDefinition> externalTools =
         localConfig.allToolDefinitions().stream().map(ClusterToolDefinition::from).toList();
 
     final List<ClusterToolDefinition> external = externalMcpConfig.filterTools(externalTools);
@@ -231,12 +229,26 @@ public class ClusterMcpTools implements McpToolProvider {
 
   // ── Private helpers ───────────────────────────────────────────────────────
 
+  /**
+   * Extracts a required string argument from a tool-call argument node.
+   *
+   * @param arguments the JSON object containing the tool's arguments
+   * @param name the argument name to extract
+   * @return the argument value, stripped of leading/trailing whitespace
+   * @throws IllegalArgumentException if the argument is absent or blank
+   */
   public static String arg(final JsonNode arguments, final String name) {
     final String value = arguments.path(name).asText("").strip();
     if (value.isEmpty()) throw new IllegalArgumentException("'" + name + "' argument is required");
     return value;
   }
 
+  /**
+   * Wraps a plain text string in a single-element MCP content array.
+   *
+   * @param text the text to wrap
+   * @return an {@link ArrayNode} containing one {@code {type:"text", text:…}} object
+   */
   public static ArrayNode textContent(final String text) {
     return JsonNodeFactory.instance
         .arrayNode()

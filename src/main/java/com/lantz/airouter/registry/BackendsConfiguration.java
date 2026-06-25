@@ -3,6 +3,8 @@ package com.lantz.airouter.registry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import lombok.Getter;
+import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
@@ -21,30 +23,10 @@ import org.springframework.stereotype.Component;
 @ConfigurationProperties
 public class BackendsConfiguration {
 
-  /** Creates a {@code BackendsConfiguration} with an empty backend list. */
+  /** Required by Spring {@code @ConfigurationProperties} binding. */
   public BackendsConfiguration() {}
 
-  private List<BackendProperties> backends = new ArrayList<>();
-
-  // ── Getter / setter for @ConfigurationProperties binding ─────────────────
-
-  /**
-   * Returns the mutable list of configured backends.
-   *
-   * @return the backend list
-   */
-  public List<BackendProperties> getBackends() {
-    return backends;
-  }
-
-  /**
-   * Sets the backend list (called by Spring's {@code @ConfigurationProperties} binder).
-   *
-   * @param backends the new backend list
-   */
-  public void setBackends(final List<BackendProperties> backends) {
-    this.backends = backends;
-  }
+  @Getter @Setter private List<BackendProperties> backends = new ArrayList<>();
 
   // ── Convenience finders ───────────────────────────────────────────────────
 

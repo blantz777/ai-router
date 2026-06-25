@@ -39,15 +39,19 @@ import org.springframework.stereotype.Component;
  * <p>Prompt enhancement uses the Subject-Context-Style framework via qwen2.5:7b (fastModel) before
  * dispatching to the image model. Controlled by {@code cluster.image.enhance-prompt}.
  *
- * <p>Concurrent duplicate requests (same normalised prompt) are deduplicated — the second caller
+ * <p>Concurrent duplicate requests (same normalized prompt) are deduplicated — the second caller
  * waits for the first generation to complete rather than launching a duplicate inference.
  */
 @Component
 @Order(1)
 public class GenerateImageTool implements RouterTool {
 
-  /** Spring-managed component — all configuration injected via {@code @Value}. */
+  /** Required by Spring for {@code @Value} injection. */
   public GenerateImageTool() {}
+
+  private static final String PROMPT = "prompt";
+  private static final String CONTENT = "content";
+  private static final String IMAGE = "image";
 
   @Override
   public String name() {
@@ -69,7 +73,7 @@ public class GenerateImageTool implements RouterTool {
   public List<ToolParameter> parameters() {
     return List.of(
         new ToolParameter(
-            "prompt",
+            PROMPT,
             "A detailed visual description of the image to generate: subject, style, "
                 + "mood, lighting, colours, and composition. More detail produces better results."));
   }
@@ -81,7 +85,7 @@ public class GenerateImageTool implements RouterTool {
 
   @Override
   public ToolExecutor executor() {
-    return (args, key) -> generateImageContent(arg(args, "prompt"));
+    return (args, key) -> generateImageContent(arg(args, PROMPT));
   }
 
   private static final Logger log = LoggerFactory.getLogger(GenerateImageTool.class);
@@ -184,104 +188,15 @@ public class GenerateImageTool implements RouterTool {
     CompletableFuture<String> future = new CompletableFuture<>();
     inProgressImages.put(key, future);
 
-    String enhancedPrompt;
-    if (enhancePrompt) {
-      log.info("GenerateImageTool.generateImage: enhancing prompt — original='{}'", prompt);
-      enhancedPrompt = enhanceImagePrompt(prompt);
-      log.info("GenerateImageTool.generateImage: enhanced prompt — result='{}'", enhancedPrompt);
-      log.info(
-          "GenerateImageTool.generateImage: sending to model='{}' ({})",
-          imageModel,
-          enhancedPrompt.equals(prompt) ? "unchanged" : "enhanced");
-    } else {
-      log.info(
-          "GenerateImageTool.generateImage: model='{}' prompt='{}' (enhancement disabled)",
-          imageModel,
-          prompt);
-      enhancedPrompt = prompt;
-    }
-
-    ObjectNode requestBody = mapper.createObjectNode();
-    requestBody.put("model", imageModel);
-    requestBody.put("prompt", enhancedPrompt);
-    requestBody.put("stream", false);
-
-    if (imageWidth > 0 || imageHeight > 0) {
-      ObjectNode options = mapper.createObjectNode();
-      if (imageWidth > 0) options.put("width", imageWidth);
-      if (imageHeight > 0) options.put("height", imageHeight);
-      requestBody.set("options", options);
-    }
-
-    long timeoutSecs = 300;
-    if (imageTimeout != null && imageTimeout.endsWith("s")) {
-      try {
-        timeoutSecs = Long.parseLong(imageTimeout.substring(0, imageTimeout.length() - 1));
-      } catch (NumberFormatException ignored) {
-      }
-    }
-
-    HttpClient client =
-        HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10))
-            .version(java.net.http.HttpClient.Version.HTTP_1_1)
-            .build();
     try {
-      String requestJson = mapper.writeValueAsString(requestBody);
-      HttpRequest request =
-          HttpRequest.newBuilder()
-              .uri(URI.create(imageUrl + "/api/generate"))
-              .header("Content-Type", "application/json; charset=utf-8")
-              .timeout(Duration.ofSeconds(timeoutSecs))
-              .POST(
-                  HttpRequest.BodyPublishers.ofString(
-                      requestJson, java.nio.charset.StandardCharsets.UTF_8))
-              .build();
+      final String enhancedPrompt = preparePrompt(prompt);
+      final String generatedUrl =
+          callOllamaAndSavePng(buildImageRequestBody(enhancedPrompt), parseTimeoutSeconds());
 
-      HttpResponse<String> httpResponse =
-          client.send(request, HttpResponse.BodyHandlers.ofString());
-
-      if (httpResponse.statusCode() != 200) {
-        throw new IllegalStateException(
-            "Ollama returned HTTP " + httpResponse.statusCode() + ": " + httpResponse.body());
-      }
-
-      JsonNode responseJson = mapper.readTree(httpResponse.body());
-
-      // Image-generation models return base64 data in the "image" field.
-      // Text-completion models use "response". Check "image" first.
-      String base64Data = responseJson.path("image").asText("").strip();
-      if (base64Data.isEmpty()) {
-        base64Data = responseJson.path("response").asText("").strip();
-      }
-
-      if (base64Data.isEmpty()) {
-        throw new IllegalStateException(
-            "Ollama returned no image data in the 'image' or 'response' field. Ensure '"
-                + imageModel
-                + "' is an image-generation model: ollama pull "
-                + imageModel);
-      }
-
-      if (base64Data.contains(",")) {
-        base64Data = base64Data.substring(base64Data.indexOf(',') + 1);
-      }
-
-      Files.createDirectories(IMAGE_DIR);
-      String filename = "generated_" + UUID.randomUUID() + ".png";
-      Path outPath = IMAGE_DIR.resolve(filename);
-      Files.write(outPath, Base64.getDecoder().decode(base64Data));
-
-      String imageUrl2 = routerBaseUrl.stripTrailing() + "/images/" + filename;
-      log.info(
-          "GenerateImageTool.generateImage: saved {} bytes → {}",
-          outPath.toFile().length(),
-          imageUrl2);
-
-      String result =
+      final String result =
           "Image generated successfully.\n"
               + "URL:    "
-              + imageUrl2
+              + generatedUrl
               + "\n"
               + "Model:  "
               + imageModel
@@ -303,6 +218,98 @@ public class GenerateImageTool implements RouterTool {
     }
   }
 
+  private String preparePrompt(final String prompt) {
+    if (!enhancePrompt) {
+      log.info(
+          "GenerateImageTool.generateImage: model='{}' prompt='{}' (enhancement disabled)",
+          imageModel,
+          prompt);
+      return prompt;
+    }
+    log.info("GenerateImageTool.generateImage: enhancing prompt — original='{}'", prompt);
+    final String enhanced = enhanceImagePrompt(prompt);
+    log.info("GenerateImageTool.generateImage: enhanced prompt — result='{}'", enhanced);
+    log.info(
+        "GenerateImageTool.generateImage: sending to model='{}' ({})",
+        imageModel,
+        enhanced.equals(prompt) ? "unchanged" : "enhanced");
+    return enhanced;
+  }
+
+  private ObjectNode buildImageRequestBody(final String prompt) {
+    final ObjectNode body = mapper.createObjectNode();
+    body.put("model", imageModel);
+    body.put(PROMPT, prompt);
+    body.put("stream", false);
+    if (imageWidth > 0 || imageHeight > 0) {
+      final ObjectNode options = body.putObject("options");
+      if (imageWidth > 0) options.put("width", imageWidth);
+      if (imageHeight > 0) options.put("height", imageHeight);
+    }
+    return body;
+  }
+
+  private long parseTimeoutSeconds() {
+    if (imageTimeout != null && imageTimeout.endsWith("s")) {
+      try {
+        return Long.parseLong(imageTimeout.substring(0, imageTimeout.length() - 1));
+      } catch (NumberFormatException ignored) {
+        // then use default
+      }
+    }
+    return 300;
+  }
+
+  private String callOllamaAndSavePng(final ObjectNode requestBody, final long timeoutSecs)
+      throws IOException, InterruptedException {
+    final HttpClient client =
+        HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .version(java.net.http.HttpClient.Version.HTTP_1_1)
+            .build();
+    final HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(URI.create(imageUrl + "/api/generate"))
+            .header("Content-Type", "application/json; charset=utf-8")
+            .timeout(Duration.ofSeconds(timeoutSecs))
+            .POST(
+                HttpRequest.BodyPublishers.ofString(
+                    mapper.writeValueAsString(requestBody),
+                    java.nio.charset.StandardCharsets.UTF_8))
+            .build();
+
+    final HttpResponse<String> httpResponse =
+        client.send(request, HttpResponse.BodyHandlers.ofString());
+    if (httpResponse.statusCode() != 200) {
+      throw new IllegalStateException(
+          "Ollama returned HTTP " + httpResponse.statusCode() + ": " + httpResponse.body());
+    }
+
+    final JsonNode responseJson = mapper.readTree(httpResponse.body());
+    // Image-generation models return base64 data in the "image" field.
+    // Text-completion models use "response". Check "image" first.
+    String base64Data = responseJson.path(IMAGE).asText("").strip();
+    if (base64Data.isEmpty()) base64Data = responseJson.path("response").asText("").strip();
+    if (base64Data.isEmpty()) {
+      throw new IllegalStateException(
+          "Ollama returned no image data in the 'image' or 'response' field. Ensure '"
+              + imageModel
+              + "' is an image-generation model: ollama pull "
+              + imageModel);
+    }
+    if (base64Data.contains(",")) base64Data = base64Data.substring(base64Data.indexOf(',') + 1);
+
+    Files.createDirectories(IMAGE_DIR);
+    final String filename = "generated_" + UUID.randomUUID() + ".png";
+    final Path outPath = IMAGE_DIR.resolve(filename);
+    Files.write(outPath, Base64.getDecoder().decode(base64Data));
+
+    final String url = routerBaseUrl.stripTrailing() + "/images/" + filename;
+    log.info(
+        "GenerateImageTool.generateImage: saved {} bytes → {}", outPath.toFile().length(), url);
+    return url;
+  }
+
   /**
    * Enhances a bare image prompt using the Subject-Context-Style framework via qwen2.5:7b
    * (fastModel). Returns the original prompt unchanged on any failure.
@@ -310,8 +317,8 @@ public class GenerateImageTool implements RouterTool {
   private String enhanceImagePrompt(String rawPrompt) {
     try {
       ObjectNode sysMsg =
-          mapper.createObjectNode().put("role", "system").put("content", IMAGE_ENHANCE_SYSTEM);
-      ObjectNode userMsg = mapper.createObjectNode().put("role", "user").put("content", rawPrompt);
+          mapper.createObjectNode().put("role", "system").put(CONTENT, IMAGE_ENHANCE_SYSTEM);
+      ObjectNode userMsg = mapper.createObjectNode().put("role", "user").put(CONTENT, rawPrompt);
       ObjectNode body = mapper.createObjectNode();
       body.put("model", fastModelName);
       body.set("messages", mapper.createArrayNode().add(sysMsg).add(userMsg));
@@ -336,7 +343,7 @@ public class GenerateImageTool implements RouterTool {
       }
 
       String enhanced =
-          mapper.readTree(response.body()).path("message").path("content").asText("").strip();
+          mapper.readTree(response.body()).path("message").path(CONTENT).asText("").strip();
       return enhanced.isEmpty() ? rawPrompt : enhanced;
 
     } catch (Exception e) {
@@ -361,10 +368,10 @@ public class GenerateImageTool implements RouterTool {
   public ArrayNode generateImageContent(final String prompt) throws Exception {
     final String result = generateImage(prompt);
 
-    String imageUrl = "";
+    String imageUrl2 = "";
     for (final String line : result.split("\n")) {
       if (line.startsWith("URL:")) {
-        imageUrl = line.substring(4).strip();
+        imageUrl2 = line.substring(4).strip();
         break;
       }
     }
@@ -373,13 +380,13 @@ public class GenerateImageTool implements RouterTool {
     final ArrayNode content = f.arrayNode();
     content.add(f.objectNode().put("type", "text").put("text", result));
 
-    if (!imageUrl.isBlank()) {
-      final String filename = imageUrl.substring(imageUrl.lastIndexOf('/') + 1);
+    if (!imageUrl2.isBlank()) {
+      final String filename = imageUrl2.substring(imageUrl2.lastIndexOf('/') + 1);
       final Path imagePath = IMAGE_DIR.resolve(filename);
       if (Files.exists(imagePath)) {
         final String base64 = Base64.getEncoder().encodeToString(Files.readAllBytes(imagePath));
         content.add(
-            f.objectNode().put("type", "image").put("data", base64).put("mimeType", "image/png"));
+            f.objectNode().put("type", IMAGE).put("data", base64).put("mimeType", "image/png"));
       }
     }
     return content;
@@ -404,7 +411,7 @@ public class GenerateImageTool implements RouterTool {
             || lower.contains("render")
             || lower.contains("produce");
     final boolean hasNoun =
-        lower.contains("image")
+        lower.contains(IMAGE)
             || lower.contains("picture")
             || lower.contains("photo")
             || lower.contains("photograph")

@@ -65,7 +65,7 @@ public final class Skills {
   public String formatAvailableSkills() {
     final StringBuilder sb = new StringBuilder();
     for (final Skill skill : skillList) {
-      if (sb.length() > 0) {
+      if (!sb.isEmpty()) {
         sb.append('\n');
       }
       sb.append("- ").append(skill.name()).append(": ").append(skill.description());

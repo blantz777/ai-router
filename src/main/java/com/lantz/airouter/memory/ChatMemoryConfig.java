@@ -38,7 +38,7 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class ChatMemoryConfig {
 
-  /** Creates a {@code ChatMemoryConfig}; bean properties are injected by Spring. */
+  /** Required by Spring for {@code @Value} injection. */
   public ChatMemoryConfig() {}
 
   @Value("${memory.token-limit.planner:16384}")

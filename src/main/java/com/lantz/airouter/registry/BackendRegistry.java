@@ -35,7 +35,7 @@ import org.springframework.stereotype.Component;
  * operations are atomic.
  *
  * <p><b>Backend-by-id index</b> — {@code final Map<String, BackendConfig>}.<br>
- * Written once at construction, read-only thereafter; no synchronisation needed.
+ * Written once at construction, read-only thereafter; no synchronization needed.
  *
  * <h2>Refresh lifecycle</h2>
  *
@@ -61,7 +61,7 @@ public class BackendRegistry {
   /** Fast lookup by backend ID — written once at construction. */
   private final Map<String, BackendConfig> backendById;
 
-  // ── Mutable state — see class-level javadoc for thread-safety guarantees ─
+  // ── Mutable state — see class-level Javadoc for thread-safety guarantees ─
 
   /**
    * Model name → ordered list of backend IDs that have that model. Declaration-order is preserved,
@@ -108,13 +108,13 @@ public class BackendRegistry {
 
     this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
-    log.info("BackendRegistry: initialised with {} backends", backends.size());
+    log.info("BackendRegistry: initialized with {} backends", backends.size());
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   /**
-   * Blocking startup refresh — called during Spring context initialisation so the model index is
+   * Blocking startup refresh — called during Spring context initialization so the model index is
    * populated before the first request arrives.
    */
   @PostConstruct
@@ -259,7 +259,7 @@ public class BackendRegistry {
                             return b != null && modelName.equals(b.defaultModel());
                           })
                       .findFirst()
-                      .orElse(e.getValue().get(0));
+                      .orElse(e.getValue().getFirst());
               BackendConfig b = backendById.get(primaryId);
               String label = (b != null) ? b.label() : primaryId;
               return new String[] {modelName, label};

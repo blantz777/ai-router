@@ -3,7 +3,7 @@ package com.lantz.airouter.registry;
 /**
  * Immutable runtime view of a configured backend source.
  *
- * <p>Produced by {@link BackendProperties#toConfig()} during Spring context initialisation. All
+ * <p>Produced by {@link BackendProperties#toConfig()} during Spring context initialization. All
  * fields are non-null after construction.
  *
  * @param id unique backend identifier used as the key in the health map (e.g. {@code "macpro"},

@@ -14,8 +14,10 @@ import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.protocol.utils.ProtocolUtils;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import lombok.Getter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -49,17 +51,17 @@ public class ClusterService implements DispatchService {
    * Static role-alias map. These seven entries are the only hard-coded model name mappings in the
    * system. Every other model name is resolved dynamically by {@link BackendRegistry}.
    */
-  private static final Map<String, String> SHORT_ALIASES =
+  private static final Map<String, Role> SHORT_ALIASES =
       Map.of(
-          "planner", "plan",
-          "coder", "code",
-          "critic", "review",
-          "review", "review",
-          "rag", "rag",
-          "documents", "rag",
-          "strong", "strong",
-          "fast", "fast",
-          "auto", "auto");
+          "planner", Role.PLAN,
+          "coder", Role.CODE,
+          "critic", Role.REVIEW,
+          "review", Role.REVIEW,
+          "rag", Role.RAG,
+          "documents", Role.RAG,
+          "strong", Role.STRONG,
+          "fast", Role.FAST,
+          "auto", Role.AUTO);
 
   // ── Agents ────────────────────────────────────────────────────────────────
   private final PlannerAgent plannerAgent;
@@ -76,7 +78,7 @@ public class ClusterService implements DispatchService {
   private final LocalConfig localConfig;
   private final ProtocolUtils protocolUtils;
   private final ObjectMapper objectMapper;
-  private final BackendRegistry backendRegistry;
+  @Getter private final BackendRegistry backendRegistry;
   private final ProxyService proxyService;
   private final boolean autoUpgrade;
 
@@ -150,105 +152,121 @@ public class ClusterService implements DispatchService {
     final String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
 
     // ── Step 0: MCP tool detection ────────────────────────────────────────
-    // Checked before model routing so all protocols benefit from tool handling.
     // Scorer sessions (Gemini complexity rubric) are excluded to avoid false positives.
-    final String toolName = sid.endsWith(":scorer") ? null : mcpTools.findMcpTool(prompt);
-    if (toolName != null) {
-      log.info("Dispatch: MCP tool='{}' session={}", toolName, sid);
-      try {
-        final ObjectNode args =
-            protocolUtils.buildToolArguments(objectMapper, mcpTools, toolName, prompt);
-        final var result = mcpTools.dispatchToolCall(toolName, args, sid);
-        final String toolText = protocolUtils.extractTextFromToolResult(result);
-        if (toolText.contains("Image generated successfully")) {
-          String url = "";
-          for (final String line : toolText.split("\n"))
-            if (line.startsWith("URL:")) {
-              url = line.substring(4).strip();
-              break;
-            }
-          return url.isBlank() ? toolText : "Image generated successfully.\nView it at: " + url;
-        }
-        final String narration =
-            "The following information was retrieved:\n\n"
-                + toolText
-                + "\n\nPlease provide a concise, conversational response based on this data.";
-        return fastAgent.chat(sid, narration);
-      } catch (Exception e) {
-        log.error("Dispatch: MCP tool='{}' failed: {}", toolName, e.getMessage(), e);
-        // fall through to normal routing
+    if (!sid.endsWith(":scorer")) {
+      final String toolName = mcpTools.findMcpTool(prompt);
+      if (toolName != null) {
+        final Optional<String> toolResult = dispatchMcpTool(toolName, prompt, sid);
+        if (toolResult.isPresent()) return toolResult.get();
       }
     }
 
     // ── Step 1: Short role aliases ────────────────────────────────────────
     if (modelHint != null) {
-      final String role = SHORT_ALIASES.get(modelHint.toLowerCase());
-      if ("auto".equals(role)) {
-        // PromptClassifier determines the best route for unspecified model hints
-        final String category = promptClassifier.classify(prompt);
-        log.info("Dispatch: auto → classifier='{}' session={}", category, sid);
-        return routeByCategory(category, sid, prompt);
-      }
-      if (role != null && !"fast".equals(role)) {
-        log.info("Dispatch: alias '{}' → category='{}' session={}", modelHint, role, sid);
-        return routeByCategory(role, sid, prompt);
-      }
-      // "fast" alias → fall through; registry won't find it anyway
+      final Optional<String> aliasResult = dispatchByAlias(modelHint, prompt, sid);
+      if (aliasResult.isPresent()) return aliasResult.get();
     }
 
-    // ── Step 2: Dynamic backend registry ─────────────────────────────────
+    // ── Step 2: Dynamic backend registry (includes FastAgent fallback) ───
     if (modelHint != null) {
-      final List<BackendConfig> candidates = backendRegistry.resolve(modelHint);
-      String imageOnlyNote = null;
-      for (final BackendConfig backend : candidates) {
-        try {
-          log.info(
-              "Dispatch: model='{}' → backend='{}' (role={}) session={}",
-              modelHint,
-              backend.id(),
-              backend.role(),
-              sid);
-          return dispatchToBackend(backend, prompt, sid, modelHint);
-        } catch (Exception e) {
-          if (isImageOnlyError(e)) {
-            // The model exists but doesn't support chat (e.g. x/flux2-klein:4b).
-            // This is a user error, not a backend failure — don't mark unhealthy
-            // and don't bother trying other backends that will return the same 400.
-            log.warn(
-                "Dispatch: model='{}' does not support chat — falling back to FastAgent with note",
-                modelHint);
-            imageOnlyNote =
-                "\n\n---\n_Note: `"
-                    + modelHint
-                    + "` is an image-generation model"
-                    + " and does not support chat. Please select a text model for conversation._";
-            break;
-          }
-          log.warn(
-              "Dispatch: backend='{}' failed for model='{}', trying next: {}",
-              backend.id(),
-              modelHint,
-              e.getMessage());
-          backendRegistry.markUnhealthy(backend.id());
-        }
-      }
-      if (imageOnlyNote == null && !candidates.isEmpty()) {
-        log.warn(
-            "Dispatch: all backends for model='{}' failed — falling back to FastAgent", modelHint);
-      } else if (imageOnlyNote == null) {
-        log.debug(
-            "Dispatch: model='{}' not in registry — routing to FastAgent session={}",
-            modelHint,
-            sid);
-      }
-
-      // ── Step 3: Default ───────────────────────────────────────────────
-      final String response = dispatchToFastOrStrong(sid, prompt);
-      return imageOnlyNote != null ? response + imageOnlyNote : response;
+      return dispatchByRegistry(modelHint, prompt, sid);
     }
 
     // ── Step 3: Default (no model hint) ──────────────────────────────────
     return dispatchToFastOrStrong(sid, prompt);
+  }
+
+  // ── Dispatch sub-steps ───────────────────────────────────────────────────
+
+  private Optional<String> dispatchMcpTool(
+      final String toolName, final String prompt, final String sid) {
+    log.info("Dispatch: MCP tool='{}' session={}", toolName, sid);
+    try {
+      final ObjectNode args =
+          protocolUtils.buildToolArguments(objectMapper, mcpTools, toolName, prompt);
+      final var result = mcpTools.dispatchToolCall(toolName, args, sid);
+      final String toolText = protocolUtils.extractTextFromToolResult(result);
+      if (toolText.contains("Image generated successfully")) {
+        String url = "";
+        for (final String line : toolText.split("\n"))
+          if (line.startsWith("URL:")) {
+            url = line.substring(4).strip();
+            break;
+          }
+        return Optional.of(
+            url.isBlank() ? toolText : "Image generated successfully.\nView it at: " + url);
+      }
+      final String narration =
+          "The following information was retrieved:\n\n"
+              + toolText
+              + "\n\nPlease provide a concise, conversational response based on this data.";
+      return Optional.of(fastAgent.chat(sid, narration));
+    } catch (Exception e) {
+      log.error("Dispatch: MCP tool='{}' failed: {}", toolName, e.getMessage(), e);
+      return Optional.empty(); // fall through to normal routing
+    }
+  }
+
+  private Optional<String> dispatchByAlias(
+      final String modelHint, final String prompt, final String sid) {
+    final Role role = SHORT_ALIASES.get(modelHint.toLowerCase());
+    if (role == Role.AUTO) {
+      final String category = promptClassifier.classify(prompt);
+      log.info("Dispatch: auto → classifier='{}' session={}", category, sid);
+      return Optional.of(routeByCategory(category, sid, prompt));
+    }
+    if (role != null && role != Role.FAST) {
+      log.info("Dispatch: alias '{}' → category='{}' session={}", modelHint, role.key(), sid);
+      return Optional.of(routeByCategory(role.key(), sid, prompt));
+    }
+    // FAST alias or no alias → fall through to registry
+    return Optional.empty();
+  }
+
+  private String dispatchByRegistry(final String modelHint, final String prompt, final String sid) {
+    final List<BackendConfig> candidates = backendRegistry.resolve(modelHint);
+    String imageOnlyNote = null;
+    for (final BackendConfig backend : candidates) {
+      try {
+        log.info(
+            "Dispatch: model='{}' → backend='{}' (role={}) session={}",
+            modelHint,
+            backend.id(),
+            backend.role(),
+            sid);
+        return dispatchToBackend(backend, prompt, sid, modelHint);
+      } catch (Exception e) {
+        if (isImageOnlyError(e)) {
+          // The model exists but doesn't support chat (e.g. x/flux2-klein:4b).
+          // This is a user error, not a backend failure — don't mark unhealthy
+          // and don't bother trying other backends that will return the same 400.
+          log.warn(
+              "Dispatch: model='{}' does not support chat — falling back to FastAgent with note",
+              modelHint);
+          imageOnlyNote =
+              "\n\n---\n_Note: `"
+                  + modelHint
+                  + "` is an image-generation model"
+                  + " and does not support chat. Please select a text model for conversation._";
+          break;
+        }
+        log.warn(
+            "Dispatch: backend='{}' failed for model='{}', trying next: {}",
+            backend.id(),
+            modelHint,
+            e.getMessage());
+        backendRegistry.markUnhealthy(backend.id());
+      }
+    }
+    if (imageOnlyNote == null && !candidates.isEmpty()) {
+      log.warn(
+          "Dispatch: all backends for model='{}' failed — falling back to FastAgent", modelHint);
+    } else if (imageOnlyNote == null) {
+      log.debug(
+          "Dispatch: model='{}' not in registry — routing to FastAgent session={}", modelHint, sid);
+    }
+    final String response = dispatchToFastOrStrong(sid, prompt);
+    return imageOnlyNote != null ? response + imageOnlyNote : response;
   }
 
   // ── Cluster-specific routing ──────────────────────────────────────────────
@@ -361,12 +379,12 @@ public class ClusterService implements DispatchService {
   @Override
   public String resolveSpecialistCategory(final String modelHint) {
     if (modelHint == null) return null;
-    final String role = SHORT_ALIASES.get(modelHint.toLowerCase());
-    if (role == null || "fast".equals(role)) return null;
-    // "auto" triggers classifier at dispatch time — treat as non-specialist here
+    final Role role = SHORT_ALIASES.get(modelHint.toLowerCase());
+    if (role == null || role == Role.FAST) return null;
+    // AUTO triggers classifier at dispatch time — treat as non-specialist here
     // so the streaming path falls through to the Ollama fast stream correctly.
-    if ("auto".equals(role)) return null;
-    return role;
+    if (role == Role.AUTO) return null;
+    return role.key();
   }
 
   /**
@@ -374,17 +392,8 @@ public class ClusterService implements DispatchService {
    *
    * @return map of model-name alias → routing role
    */
-  public Map<String, String> getShortAliases() {
+  public Map<String, Role> getShortAliases() {
     return SHORT_ALIASES;
-  }
-
-  /**
-   * Returns the {@link BackendRegistry} for inspection or admin use.
-   *
-   * @return the backend registry
-   */
-  public BackendRegistry getBackendRegistry() {
-    return backendRegistry;
   }
 
   /**

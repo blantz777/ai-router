@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.annotation.Order;
@@ -83,6 +84,8 @@ public class ReviewDirectoryTool implements RouterTool {
     return (args, key) -> textContent(reviewDirectory(arg(args, "path")));
   }
 
+  private record ReviewChunk(String heading, String code) {}
+
   /**
    * Reviews all {@code .java} files under the given directory.
    *
@@ -90,37 +93,48 @@ public class ReviewDirectoryTool implements RouterTool {
    * @return one structured report section per package chunk
    * @throws IllegalArgumentException if {@code path} is blank or not a directory
    */
-  public String reviewDirectory(String path) {
-    if (path == null || path.isBlank()) {
-      throw new IllegalArgumentException("'path' is required.");
-    }
+  public String reviewDirectory(final String path) {
+    if (path == null || path.isBlank()) throw new IllegalArgumentException("'path' is required.");
+    final Path root = Path.of(path);
+    if (!Files.isDirectory(root)) throw new IllegalArgumentException("Not a directory: " + path);
 
-    Path root = Path.of(path);
-    if (!Files.isDirectory(root)) {
-      throw new IllegalArgumentException("Not a directory: " + path);
-    }
+    final List<Path> files = collectJavaFiles(root);
+    if (files.isEmpty()) return "No .java files found under: " + path;
 
-    // Use walkFileTree throughout — it calls visitFileFailed() on AccessDeniedException
-    // instead of propagating UncheckedIOException, so system dirs (e.g. /usr/sbin on macOS)
-    // are silently skipped rather than aborting the entire walk.
-    List<Path> allFiles = new ArrayList<>();
+    final List<ReviewChunk> chunks = buildReviewChunks(files, root);
+    final String baseMemoryKey = "tool:dir:" + UUID.randomUUID();
+    log.info(
+        "ReviewDirectoryTool.reviewDirectory: {} files, {} chunks — path={}",
+        files.size(),
+        chunks.size(),
+        path);
+
+    return buildReportHeader(path, root, files, chunks.size())
+        + reviewChunks(chunks, baseMemoryKey, ProgressContext.get());
+  }
+
+  private List<Path> collectJavaFiles(final Path root) {
+    // walkFileTree calls visitFileFailed() on AccessDeniedException instead of propagating
+    // UncheckedIOException, so system dirs (e.g. /usr/sbin on macOS) are silently skipped.
+    final List<Path> files = new ArrayList<>();
     try {
       Files.walkFileTree(
           root,
           new java.nio.file.SimpleFileVisitor<>() {
             @Override
-            public java.nio.file.FileVisitResult visitFile(
-                Path file, java.nio.file.attribute.BasicFileAttributes attrs) {
-              if (file.getFileName() != null && file.getFileName().toString().endsWith(".java")) {
-                allFiles.add(file);
-              }
+            public java.nio.file.@NonNull FileVisitResult visitFile(
+                final @NonNull Path file,
+                final java.nio.file.attribute.@NonNull BasicFileAttributes attrs) {
+              if (file.getFileName() != null && file.getFileName().toString().endsWith(".java"))
+                files.add(file);
               return java.nio.file.FileVisitResult.CONTINUE;
             }
 
             @Override
-            public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException exc) {
+            public java.nio.file.@NonNull FileVisitResult visitFileFailed(
+                final @NonNull Path file, final @NonNull IOException exc) {
               log.warn(
-                  "ReviewDirectoryTool.reviewDirectory: skipping inaccessible path {} — {}",
+                  "ReviewDirectoryTool: skipping inaccessible path {} — {}",
                   file,
                   exc.getMessage());
               return java.nio.file.FileVisitResult.CONTINUE;
@@ -129,57 +143,51 @@ public class ReviewDirectoryTool implements RouterTool {
     } catch (IOException e) {
       throw new RuntimeException("Failed to walk directory: " + e.getMessage(), e);
     }
-    allFiles.sort(null);
+    files.sort(null);
+    return files;
+  }
 
-    if (allFiles.isEmpty()) {
-      return "No .java files found under: " + path;
-    }
-
-    Map<Path, List<Path>> byPackage = new LinkedHashMap<>();
-    for (Path file : allFiles) {
+  private List<ReviewChunk> buildReviewChunks(final List<Path> files, final Path root) {
+    final Map<Path, List<Path>> byPackage = new LinkedHashMap<>();
+    for (final Path file : files)
       byPackage.computeIfAbsent(file.getParent(), k -> new ArrayList<>()).add(file);
-    }
 
-    record ReviewChunk(String heading, String code) {}
-
-    List<ReviewChunk> chunks = new ArrayList<>();
-    for (Map.Entry<Path, List<Path>> entry : byPackage.entrySet()) {
+    final List<ReviewChunk> chunks = new ArrayList<>();
+    for (final Map.Entry<Path, List<Path>> entry : byPackage.entrySet()) {
       String pkgLabel = root.relativize(entry.getKey()).toString();
       if (pkgLabel.isEmpty()) pkgLabel = "(root)";
-      List<String> pkgChunks = toolUtils.buildChunks(entry.getValue(), root);
+      final List<String> pkgChunks = toolUtils.buildChunks(entry.getValue(), root);
       for (int ci = 0; ci < pkgChunks.size(); ci++) {
-        String heading =
+        final String heading =
             pkgChunks.size() > 1
                 ? "Package `" + pkgLabel + "` — part " + (ci + 1) + " of " + pkgChunks.size()
                 : "Package `" + pkgLabel + "`";
         chunks.add(new ReviewChunk(heading, pkgChunks.get(ci)));
       }
     }
+    return chunks;
+  }
 
-    String baseMemoryKey = "tool:dir:" + UUID.randomUUID();
-    log.info(
-        "ReviewDirectoryTool.reviewDirectory: {} files, {} packages, {} chunks — path={}",
-        allFiles.size(),
-        byPackage.size(),
-        chunks.size(),
-        path);
+  private String buildReportHeader(
+      final String path, final Path root, final List<Path> files, final int chunkCount) {
+    final long packageCount = files.stream().map(Path::getParent).distinct().count();
+    final StringBuilder sb = new StringBuilder();
+    sb.append("# Project Directory Review\n\n");
+    sb.append("**Path:** `").append(path).append("`  \n");
+    sb.append("**Packages:** ").append(packageCount);
+    sb.append("  |  **Review chunks:** ").append(chunkCount);
+    sb.append("  |  **Files:** ").append(files.size()).append("\n\n");
+    sb.append("**Files reviewed:**\n");
+    for (final Path file : files) sb.append("- `").append(root.relativize(file)).append("`\n");
+    sb.append("\n");
+    return sb.toString();
+  }
 
-    StringBuilder report = new StringBuilder();
-    report.append("# Project Directory Review\n\n");
-    report.append("**Path:** `").append(path).append("`  \n");
-    report.append("**Packages:** ").append(byPackage.size());
-    report.append("  |  **Review chunks:** ").append(chunks.size());
-    report.append("  |  **Files:** ").append(allFiles.size()).append("\n\n");
-    report.append("**Files reviewed:**\n");
-    for (Path file : allFiles) {
-      report.append("- `").append(root.relativize(file)).append("`\n");
-    }
-    report.append("\n");
-
-    // Capture the progress sink on this thread before any sub-calls that may run on other threads.
-    Consumer<String> progress = ProgressContext.get();
+  private String reviewChunks(
+      final List<ReviewChunk> chunks, final String baseMemoryKey, final Consumer<String> progress) {
+    final StringBuilder sb = new StringBuilder();
     for (int i = 0; i < chunks.size(); i++) {
-      ReviewChunk chunk = chunks.get(i);
+      final ReviewChunk chunk = chunks.get(i);
       log.info(
           "ReviewDirectoryTool.reviewDirectory: chunk {}/{} — {}",
           i + 1,
@@ -187,14 +195,11 @@ public class ReviewDirectoryTool implements RouterTool {
           chunk.heading());
       progress.accept(
           "⏳ Reviewing chunk " + (i + 1) + " of " + chunks.size() + ": " + chunk.heading() + "…");
-      String chunkMemoryKey = baseMemoryKey + ":chunk:" + (i + 1) + ":" + chunks.size();
-      String review = toolUtils.runReviewPipeline(chunk.code(), chunkMemoryKey, progress);
-      report.append("---\n\n");
-      report.append("## ").append(chunk.heading()).append("\n\n");
-      report.append(review).append("\n\n");
+      final String chunkMemoryKey = baseMemoryKey + ":chunk:" + (i + 1) + ":" + chunks.size();
+      final String review = toolUtils.runReviewPipeline(chunk.code(), chunkMemoryKey, progress);
+      sb.append("---\n\n## ").append(chunk.heading()).append("\n\n").append(review).append("\n\n");
     }
-
-    return report.toString();
+    return sb.toString();
   }
 
   /**

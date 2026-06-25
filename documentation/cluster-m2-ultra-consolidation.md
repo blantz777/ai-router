@@ -177,7 +177,7 @@ No router changes yet — the critics remain on the M4 Mini until Phase 3.
 
 ### Phase 2 — M1 Ultra: initial setup
 
-**Assign a static IP** for the Ultra via your router's DHCP reservation. Replace `<ULTRA_IP>` with the assigned address throughout.
+**Static IP:** `10.0.1.246` (DHCP reservation assigned).
 
 **On the M1 Ultra:**
 ```bash
@@ -198,7 +198,7 @@ ollama list
 
 **Confirm the 32b model responds:**
 ```bash
-curl http://<ULTRA_IP>:11434/api/generate -d '{
+curl http://10.0.1.246:11434/api/generate -d '{
   "model": "qwen3:32b",
   "prompt": "Say hello in one sentence.",
   "stream": false
@@ -251,23 +251,23 @@ Also update the Javadoc in both files to reference the new model and host.
 Replace the current `backends[*]` block with the following. The Ultra takes indices 0–2 (highest priority for plan/code/strong). The M2 Max takes indices 3–4 (review). Mac Pro and 2018 Mini are demoted to commented-out fallbacks.
 
 ```properties
-# ── M1 Ultra <ULTRA_IP> — primary inference ──────────────────────────────────
+# ── M1 Ultra 10.0.1.246 — primary inference ──────────────────────────────────
 backends[0].id=ultra-strong
-backends[0].url=http://<ULTRA_IP>:11434
+backends[0].url=http://10.0.1.246:11434
 backends[0].role=strong
 backends[0].label=Strong - qwen3:32b - M1 Ultra
 backends[0].default-model=qwen3:32b
 backends[0].timeout=300s
 
 backends[1].id=ultra-plan
-backends[1].url=http://<ULTRA_IP>:11434
+backends[1].url=http://10.0.1.246:11434
 backends[1].role=plan
 backends[1].label=Planner - qwen3:32b - M1 Ultra
 backends[1].default-model=qwen3:32b
 backends[1].timeout=300s
 
 backends[2].id=ultra-code
-backends[2].url=http://<ULTRA_IP>:11434
+backends[2].url=http://10.0.1.246:11434
 backends[2].role=code
 backends[2].label=Coder - qwen2.5-coder:32b - M1 Ultra
 backends[2].default-model=qwen2.5-coder:32b
@@ -342,7 +342,7 @@ curl -s http://10.0.1.251:8080/v1/chat/completions \
   -d '{"model":"strong","messages":[{"role":"user","content":"What is the capital of France?"}]}' \
   | python3 -m json.tool | grep content
 ```
-Check the router log — should show `strongModel → qwen3:32b @ http://<ULTRA_IP>:11434`.
+Check the router log — should show `strongModel → qwen3:32b @ http://10.0.1.246:11434`.
 
 **Plan path (thinking mode):**
 ```bash
@@ -352,7 +352,7 @@ curl -s http://10.0.1.251:8080/v1/chat/completions \
   -d '{"model":"planner","messages":[{"role":"user","content":"Plan adding pagination to a REST API."}]}' \
   | python3 -m json.tool | grep content
 ```
-Response should be a numbered plan, not prose. Log should confirm `plannerModel → qwen3:32b @ http://<ULTRA_IP>:11434`.
+Response should be a numbered plan, not prose. Log should confirm `plannerModel → qwen3:32b @ http://10.0.1.246:11434`.
 
 **Code path:**
 ```bash
@@ -362,7 +362,7 @@ curl -s http://10.0.1.251:8080/v1/chat/completions \
   -d '{"model":"coder","messages":[{"role":"user","content":"Write a Java method to reverse a string."}]}' \
   | python3 -m json.tool | grep content
 ```
-Log should show `coderModel → qwen2.5-coder:32b @ http://<ULTRA_IP>:11434`.
+Log should show `coderModel → qwen2.5-coder:32b @ http://10.0.1.246:11434`.
 
 **Critic path (both in parallel):**
 ```bash

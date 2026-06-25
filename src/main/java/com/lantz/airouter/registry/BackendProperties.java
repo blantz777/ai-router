@@ -29,7 +29,7 @@ import lombok.Setter;
 @Setter
 public class BackendProperties {
 
-  /** Creates a {@code BackendProperties} with default values. */
+  /** Required by Spring {@code @ConfigurationProperties} binding. */
   public BackendProperties() {}
 
   private String id;

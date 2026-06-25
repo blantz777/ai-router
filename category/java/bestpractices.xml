@@ -501,7 +501,7 @@ public class Foo {
           class="net.sourceforge.pmd.lang.rule.xpath.XPathRule"
           externalInfoUrl="https://docs.pmd-code.org/pmd-doc-7.3.0/pmd_rules_java_bestpractices.html#doublebraceinitialization">
         <description>
-            Double brace initialisation is a pattern to initialise eg collections concisely. But it implicitly
+            Double brace initialization is a pattern to initialize eg collections concisely. But it implicitly
             generates a new .class file, and the object holds a strong reference to the enclosing object. For those
             reasons, it is preferable to initialize the object normally, even though it's verbose.
 

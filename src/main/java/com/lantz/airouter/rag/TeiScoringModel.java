@@ -34,7 +34,11 @@ public class TeiScoringModel {
   private final String baseUrl;
   private final HttpClient httpClient;
 
-  /** Creates a model pointing at {@code baseUrl} (e.g. {@code http://10.0.1.252:8090}). */
+  /**
+   * Creates a model pointing at the given TEI service URL.
+   *
+   * @param baseUrl base URL of the TEI reranker service (e.g. {@code http://10.0.1.252:8090})
+   */
   public TeiScoringModel(String baseUrl) {
     this.baseUrl = baseUrl;
     this.httpClient =
@@ -44,7 +48,12 @@ public class TeiScoringModel {
             .build();
   }
 
-  /** Test constructor — injects a pre-built {@link HttpClient}. */
+  /**
+   * Test constructor — injects a pre-built {@link HttpClient}.
+   *
+   * @param baseUrl base URL of the TEI reranker service
+   * @param httpClient pre-configured HTTP client to use instead of building one
+   */
   TeiScoringModel(String baseUrl, HttpClient httpClient) {
     this.baseUrl = baseUrl;
     this.httpClient = httpClient;

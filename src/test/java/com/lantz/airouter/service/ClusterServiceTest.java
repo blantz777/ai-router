@@ -332,16 +332,16 @@ class ClusterServiceTest {
     @Test
     @DisplayName("getShortAliases returns the static alias map")
     void getShortAliases() {
-      Map<String, String> aliases = service.getShortAliases();
+      Map<String, Role> aliases = service.getShortAliases();
       assertAll(
-          () -> assertEquals("plan", aliases.get("planner")),
-          () -> assertEquals("code", aliases.get("coder")),
-          () -> assertEquals("review", aliases.get("critic")),
-          () -> assertEquals("review", aliases.get("review")),
-          () -> assertEquals("rag", aliases.get("rag")),
-          () -> assertEquals("rag", aliases.get("documents")),
-          () -> assertEquals("fast", aliases.get("fast")),
-          () -> assertEquals("auto", aliases.get("auto")));
+          () -> assertEquals(Role.PLAN, aliases.get("planner")),
+          () -> assertEquals(Role.CODE, aliases.get("coder")),
+          () -> assertEquals(Role.REVIEW, aliases.get("critic")),
+          () -> assertEquals(Role.REVIEW, aliases.get("review")),
+          () -> assertEquals(Role.RAG, aliases.get("rag")),
+          () -> assertEquals(Role.RAG, aliases.get("documents")),
+          () -> assertEquals(Role.FAST, aliases.get("fast")),
+          () -> assertEquals(Role.AUTO, aliases.get("auto")));
     }
 
     @Test

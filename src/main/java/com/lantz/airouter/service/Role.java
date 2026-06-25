@@ -1,0 +1,37 @@
+package com.lantz.airouter.service;
+
+/** Routing roles that the cluster can dispatch to. */
+public enum Role {
+  /** Routes to {@link com.lantz.airouter.agents.PlannerAgent}. */
+  PLAN("plan"),
+  /** Routes to {@link com.lantz.airouter.agents.CoderAgent}. */
+  CODE("code"),
+  /**
+   * Routes to parallel {@link com.lantz.airouter.agents.Critic1Agent} and {@link
+   * com.lantz.airouter.agents.Critic2Agent}.
+   */
+  REVIEW("review"),
+  /** Routes to {@link com.lantz.airouter.agents.RagAgent}. */
+  RAG("rag"),
+  /** Routes to {@link com.lantz.airouter.agents.StrongAgent}. */
+  STRONG("strong"),
+  /** Falls through to {@link com.lantz.airouter.agents.FastAgent}. */
+  FAST("fast"),
+  /** Defers routing to {@link com.lantz.airouter.classifier.PromptClassifier} at dispatch time. */
+  AUTO("auto");
+
+  private final String key;
+
+  Role(final String key) {
+    this.key = key;
+  }
+
+  /**
+   * Returns the routing category string used by {@link ClusterService#routeByCategory}.
+   *
+   * @return the lowercase routing key (e.g. {@code "plan"}, {@code "code"})
+   */
+  public String key() {
+    return key;
+  }
+}
