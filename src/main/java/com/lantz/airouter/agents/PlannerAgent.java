@@ -9,7 +9,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for high-level planning and task decomposition.
  *
- * <p>Backed by {@code qwen3:72b} on the Mac Studio M1 Ultra (64GB) — same model as StrongAgent,
+ * <p>Backed by {@code qwen3:32b} on the Mac Studio M1 Ultra (64GB) — same model as StrongAgent,
  * differentiated by the {@code /think} directive which activates extended chain-of-thought
  * reasoning before the response.
  *

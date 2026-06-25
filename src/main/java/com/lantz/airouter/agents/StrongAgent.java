@@ -10,7 +10,7 @@ import dev.langchain4j.service.UserMessage;
  * <p>Intended for prompts that require deep reasoning, multi-step analysis, or broad knowledge —
  * cases where {@link FastAgent} (7b) would produce shallow or incomplete answers.
  *
- * <p>Backed by {@code qwen3:72b} on the Mac Studio M1 Ultra (64GB). Uses the {@code /no_think}
+ * <p>Backed by {@code qwen3:32b} on the Mac Studio M1 Ultra (64GB). Uses the {@code /no_think}
  * directive for direct, fast responses without chain-of-thought output.
  *
  * <p>Wired programmatically in {@code ClusterConfig} so that the set of LangChain4j-callable tools
