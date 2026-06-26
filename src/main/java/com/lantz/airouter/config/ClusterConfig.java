@@ -599,7 +599,8 @@ public class ClusterConfig implements LocalConfig {
         maxResults,
         (float) minScore,
         scoringModel,
-        rerankerConfig.getMinScore());
+        rerankerConfig.getMinScore(),
+        rerankerConfig.getMaxSurvivors());
   }
 
   /**
@@ -616,6 +617,7 @@ public class ClusterConfig implements LocalConfig {
     private final float minScore;
     private final TeiScoringModel scoringModel;
     private final double rerankerMinScore;
+    private final int maxSurvivors;
 
     QdrantDirectRetriever(
         final QdrantClient qdrantClient,
@@ -624,7 +626,8 @@ public class ClusterConfig implements LocalConfig {
         final int maxResults,
         final float minScore,
         final TeiScoringModel scoringModel,
-        final double rerankerMinScore) {
+        final double rerankerMinScore,
+        final int maxSurvivors) {
       this.qdrantClient = qdrantClient;
       this.embeddingModel = embeddingModel;
       this.collectionName = collectionName;
@@ -632,6 +635,7 @@ public class ClusterConfig implements LocalConfig {
       this.minScore = minScore;
       this.scoringModel = scoringModel;
       this.rerankerMinScore = rerankerMinScore;
+      this.maxSurvivors = maxSurvivors;
     }
 
     @Override
@@ -700,18 +704,24 @@ public class ClusterConfig implements LocalConfig {
       }
       List<TextSegment> segments = contents.stream().map(Content::textSegment).toList();
       List<Double> scores = scoringModel.scoreAll(segments, queryText);
-      List<Content> filtered = new ArrayList<>();
+      record Scored(Content content, double score) {}
+      List<Scored> filtered = new ArrayList<>();
       for (int i = 0; i < contents.size(); i++) {
         if (scores.get(i) >= rerankerMinScore) {
-          filtered.add(contents.get(i));
+          filtered.add(new Scored(contents.get(i), scores.get(i)));
         }
       }
+      filtered.sort((a, b) -> Double.compare(b.score(), a.score()));
+      if (maxSurvivors > 0 && filtered.size() > maxSurvivors) {
+        filtered = filtered.subList(0, maxSurvivors);
+      }
       log.info(
-          "Reranker: {}/{} chunks survived minScore={}",
+          "Reranker: {}/{} chunks survived minScore={} (cap={})",
           filtered.size(),
           contents.size(),
-          rerankerMinScore);
-      return filtered;
+          rerankerMinScore,
+          maxSurvivors > 0 ? maxSurvivors : "none");
+      return filtered.stream().map(Scored::content).toList();
     }
   }
 

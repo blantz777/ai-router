@@ -22,6 +22,12 @@ public class RerankerConfig {
   @Getter @Setter private double minScore = 0.5;
 
   /**
+   * Maximum chunks passed to the LLM after reranking, sorted by score descending. Caps context size
+   * when many chunks exceed minScore (e.g. topic-rich collections). Set to 0 to pass all survivors.
+   */
+  @Getter @Setter private int maxSurvivors = 5;
+
+  /**
    * Whether reranking is active. Set to {@code false} to bypass the cross-encoder without a code
    * change.
    */
