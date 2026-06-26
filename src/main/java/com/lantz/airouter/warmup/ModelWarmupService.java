@@ -13,7 +13,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -98,11 +100,21 @@ public class ModelWarmupService {
             },
             executor);
 
-    // Warm up each Ollama backend's default model in parallel
+    // Warm up each unique (url, model) pair — skip duplicates from backends sharing a host+model
     List<CompletableFuture<Void>> modelFutures = new ArrayList<>();
+    Set<String> seen = new LinkedHashSet<>();
     for (BackendEntry backend : ollama) {
       if (backend.defaultModel().isBlank()) {
         log.debug("ModelWarmup: skipping backend '{}' — no default-model configured", backend.id());
+        continue;
+      }
+      String dedupKey = backend.url() + "|" + backend.defaultModel();
+      if (!seen.add(dedupKey)) {
+        log.debug(
+            "ModelWarmup: skipping backend '{}' — {} already warming up on {}",
+            backend.id(),
+            backend.defaultModel(),
+            backend.url());
         continue;
       }
       String label = backend.label() + " (" + backend.defaultModel() + ")";
