@@ -5,3 +5,7 @@ javadoc/
 .DS_Store
 .idea/
 
+# Mealie frontend
+src/main/frontend/mealie/node_modules/
+src/main/resources/static/mealie/
+

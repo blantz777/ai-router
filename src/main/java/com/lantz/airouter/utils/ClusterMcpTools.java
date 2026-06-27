@@ -197,12 +197,6 @@ public class ClusterMcpTools implements McpToolProvider {
       final ToolDefinition tool, final com.fasterxml.jackson.databind.JsonNode args) {
     return switch (tool.name()) {
       case "generate_image" -> "Please generate an image: " + args.path("prompt").asText();
-      case "deep_code_review" ->
-          "Please review this code:\n```\n" + args.path("code").asText() + "\n```";
-      case "generate_with_plan" ->
-          "Please generate with a plan: " + args.path("description").asText();
-      case "review_file" -> "Please review file: " + args.path("path").asText();
-      case "review_directory" -> "Please review directory: " + args.path("path").asText();
       case "web_search" -> "Please search the web for: " + args.path("query").asText();
       default -> {
         final String external = localConfig.buildPromptMessage(tool, args);

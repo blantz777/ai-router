@@ -201,3 +201,61 @@ tasks.register('expandJavadoc', Copy) {
 tasks.named('javadocJar') { finalizedBy expandJavadoc }
 
 clean.dependsOn tasks.named('cleanJavadocDir')
+
+// ── Mealie frontend dev server ────────────────────────────────────────────────
+// Runs `npm install && npm run dev` in the mealie frontend source tree.
+// The Vite dev server proxies /mealie/api to localhost:8080 (the Spring Boot backend).
+//
+// Usage:
+//   Terminal 1: ./gradlew bootRun          (Spring Boot backend)
+//   Terminal 2: ./gradlew mealieDevFrontend (Vite dev server on port 5173)
+//
+// Or both together (Ctrl-C kills both):
+//   ./gradlew mealieDev
+//
+def mealieFrontendDir = file("${projectDir}/src/main/frontend/mealie")
+
+tasks.register('mealieInstall', Exec) {
+    description = 'Install mealie frontend npm dependencies'
+    workingDir mealieFrontendDir
+    commandLine 'npm', 'install'
+}
+
+tasks.register('mealieDevFrontend', Exec) {
+    description = 'Start the Vite dev server for the mealie frontend (port 5173)'
+    dependsOn 'mealieInstall'
+    workingDir mealieFrontendDir
+    commandLine 'npm', 'run', 'dev'
+}
+
+tasks.register('mealieBuildFrontend', Exec) {
+    description = 'Build the mealie frontend into src/main/resources/static/mealie'
+    dependsOn 'mealieInstall'
+    workingDir mealieFrontendDir
+    commandLine 'npm', 'run', 'build'
+}
+
+// Runs Spring Boot backend + Vite dev server together.
+// The npm subprocess inherits stdio so both servers log to the same terminal.
+// Ctrl-C sends SIGINT to the JVM; the shutdown hook destroys the npm child process.
+tasks.register('mealieDev') {
+    description = 'Start Spring Boot backend and Vite frontend dev server together'
+    dependsOn 'mealieInstall', 'classes'
+    doLast {
+        def npmProc = new ProcessBuilder('npm', 'run', 'dev')
+                .directory(mealieFrontendDir)
+                .inheritIO()
+                .start()
+
+        Runtime.runtime.addShutdownHook(new Thread({ npmProc.destroyForcibly() }))
+
+        // javaexec blocks until the JVM exits (Ctrl-C), then the hook kills npm.
+        project.javaexec {
+            classpath = sourceSets.main.runtimeClasspath
+            mainClass = 'com.lantz.airouter.AiRouterApplication'
+            jvmArgs = jvmFlags
+        }
+
+        npmProc.waitFor()
+    }
+}
