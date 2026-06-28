@@ -701,22 +701,50 @@ class ClusterServiceTest {
     }
 
     @Test
-    @DisplayName("non-VERIFIED verdict appends caveat to response")
-    void caveatAppended() {
+    @DisplayName("non-VERIFIED verdict triggers correction pass and returns corrected response")
+    void correctionApplied() {
       ClusterService svc = verifiedService();
       when(promptClassifier.classify("explain quantum tunneling")).thenReturn("strong");
       when(strongAgent.chat("s2", "explain quantum tunneling")).thenReturn("Tunneling happens.");
       when(critic1Agent.verify(eq("s2:verify"), anyString()))
           .thenReturn("The probability formula cited may be inaccurate.");
+      when(critic1Agent.correct(eq("s2:verify:correct"), anyString()))
+          .thenReturn(
+              "Tunneling happens, though the exact probability formula should be verified.");
 
       String result = svc.dispatch("explain quantum tunneling", null, "s2");
       assertAll(
-          () -> assertTrue(result.startsWith("Tunneling happens.")),
-          () -> assertTrue(result.contains("The probability formula cited may be inaccurate.")));
+          () -> assertTrue(result.contains("Tunneling happens")),
+          () -> verify(critic1Agent).correct(eq("s2:verify:correct"), anyString()));
     }
 
     @Test
-    @DisplayName("verifier exception returns original response without caveat")
+    @DisplayName("correction pass returning empty falls back to original response")
+    void correctionEmptyFallsBack() {
+      ClusterService svc = verifiedService();
+      when(promptClassifier.classify("explain quantum tunneling")).thenReturn("strong");
+      when(strongAgent.chat("s2b", "explain quantum tunneling")).thenReturn("original");
+      when(critic1Agent.verify(eq("s2b:verify"), anyString())).thenReturn("bad claim");
+      when(critic1Agent.correct(eq("s2b:verify:correct"), anyString())).thenReturn("");
+
+      assertEquals("original", svc.dispatch("explain quantum tunneling", null, "s2b"));
+    }
+
+    @Test
+    @DisplayName("correction pass exception falls back to original response")
+    void correctionExceptionFallsBack() {
+      ClusterService svc = verifiedService();
+      when(promptClassifier.classify("explain quantum tunneling")).thenReturn("strong");
+      when(strongAgent.chat("s2c", "explain quantum tunneling")).thenReturn("original");
+      when(critic1Agent.verify(eq("s2c:verify"), anyString())).thenReturn("bad claim");
+      when(critic1Agent.correct(eq("s2c:verify:correct"), anyString()))
+          .thenThrow(new RuntimeException("correction down"));
+
+      assertEquals("original", svc.dispatch("explain quantum tunneling", null, "s2c"));
+    }
+
+    @Test
+    @DisplayName("verifier exception returns original response")
     void verifierExceptionReturnsOriginal() {
       ClusterService svc = verifiedService();
       when(promptClassifier.classify("risky question")).thenReturn("strong");

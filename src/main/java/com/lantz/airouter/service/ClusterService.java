@@ -469,6 +469,7 @@ public class ClusterService implements DispatchService {
       return response;
     }
     final String verifySid = sid + ":verify";
+    log.info("Verification: starting critic1 pass session={}", sid);
     final String verifyPrompt =
         "Question asked:\n" + prompt + "\n\nResponse to verify:\n" + response;
     try {
@@ -477,12 +478,28 @@ public class ClusterService implements DispatchService {
         log.info("Verification: VERIFIED session={}", sid);
         return response;
       }
-      log.info("Verification: caveats found session={} — {}", sid, verdict);
-      return response
-          + "\n\n---\n> **Note:** Some claims in this response should be verified:\n> "
-          + verdict.strip().replace("\n", "\n> ");
+      log.info("Verification: flagged claims session={} — correcting via critic1", sid);
+      final String correctionPrompt =
+          "Original question:\n"
+              + prompt
+              + "\n\nOriginal response:\n"
+              + response
+              + "\n\nFlagged claims to fix or qualify:\n"
+              + verdict.strip();
+      try {
+        final String corrected = critic1Agent.correct(verifySid + ":correct", correctionPrompt);
+        if (corrected == null || corrected.isBlank()) {
+          log.warn("Verification: correction returned empty — using original session={}", sid);
+          return response;
+        }
+        log.info("Verification: correction applied session={}", sid);
+        return corrected;
+      } catch (Exception ce) {
+        log.warn("Verification: correction failed session={} — using original", sid, ce);
+        return response;
+      }
     } catch (Exception e) {
-      log.warn("Verification pass failed for session={} — returning original response", sid, e);
+      log.warn("Verification: verify pass failed session={} — returning original", sid, e);
       return response;
     }
   }

@@ -82,4 +82,29 @@ public interface Critic1Agent {
           - Do not explain your reasoning. Do not add preamble. Just the verdict or the list.
           """)
   String verify(@MemoryId String sessionId, @UserMessage String verificationPrompt);
+
+  /**
+   * Rewrites a response to fix specific flagged claims. Keeps the structure and tone of the
+   * original response intact, correcting only the problematic claims identified by the verifier.
+   * Where a claim cannot be confirmed, it is rewritten to express appropriate uncertainty.
+   *
+   * @param sessionId isolated session ID (should end with {@code :correct})
+   * @param correctionPrompt the original question, response, and flagged claims, pre-formatted
+   * @return the corrected full response
+   */
+  @SystemMessage(
+      """
+          You are a response editor. You will be given an original question, a response that
+          contains one or more questionable factual claims, and a list of those specific claims.
+
+          Your job:
+          - Rewrite the response to fix or qualify each flagged claim.
+          - If you can confirm the correct fact, replace the wrong claim with the right one.
+          - If you cannot confirm the correct fact, rewrite the claim to express uncertainty
+            (e.g. "I believe", "typically", "you may want to verify this").
+          - Do not change anything that was not flagged. Keep the tone, structure, and length
+            of the original response as close as possible.
+          - Return only the corrected response. No preamble, no commentary.
+          """)
+  String correct(@MemoryId String sessionId, @UserMessage String correctionPrompt);
 }
