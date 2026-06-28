@@ -477,7 +477,7 @@ five `OllamaChatModel` beans. Without EXPLICIT, LangChain4j throws an ambiguity 
 | Critic1Agent | critic1Model  | critic1MemoryProvider | —                 | qwen2.5:7b — correctness/bugs |
 | Critic2Agent | critic2Model  | critic2MemoryProvider | —                 | qwen2.5:7b — design/security |
 | RagAgent     | fastModel     | ragMemoryProvider     | ragRetriever      | minScore=0.30, maxResults=20, reranker |
-| FastAgent    | fastModel     | fastMemoryProvider    | —                 | qwen2.5:7b |
+| FastAgent    | fastModel     | fastMemoryProvider    | —                 | qwen2.5:7b; no retriever — RAG goes through RagAgent |
 | StrongAgent  | strongModel   | strongMemoryProvider  | generalRetriever  | minScore=0.25, maxResults=20, reranker; wired programmatically in ClusterConfig |
 
 No `@Tool` annotations or `tools = {…}` wiring on the agents — tool invocations go through the MCP
