@@ -43,14 +43,16 @@ public class DashboardStatusController {
   private static final String INGEST_STATUS_URL = "http://10.0.1.252:8081/ingest/status";
 
   private static final Map<String, String> ENDPOINTS =
-      Map.of(
-          "qdrant", "http://10.0.0.254:6333/healthz",
-          "actuator", "http://10.0.1.251:8080/actuator/health",
-          "ingest_watcher", "http://10.0.1.252:8081/actuator/health",
-          "searxng", "http://10.0.1.252:8888",
-          "ollama_m4", "http://10.0.1.251:11434/api/tags",
-          "ollama_pro", "http://10.0.1.250:11434/api/tags",
-          "ollama_mini", "http://10.0.1.248:11434/api/tags");
+      Map.ofEntries(
+          Map.entry("actuator", "http://10.0.1.251:8080/actuator/health"),
+          Map.entry("ollama_m4", "http://10.0.1.251:11434/api/tags"),
+          Map.entry("ollama_ultra", "http://10.0.1.246:11434/api/tags"),
+          Map.entry("ollama_m2max", "http://10.0.1.247:11434/api/tags"),
+          Map.entry("tei_reranker", "http://10.0.1.247:8090/health"),
+          Map.entry("whisper", "http://10.0.1.247:9000/health"),
+          Map.entry("qdrant", "http://10.0.0.254:6333/healthz"),
+          Map.entry("ingest_watcher", "http://10.0.1.252:8081/actuator/health"),
+          Map.entry("searxng", "http://10.0.1.252:8888"));
 
   private final HttpClient http;
   private final ExternalMcpRegistry mcpRegistry;

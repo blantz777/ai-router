@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 @ConditionalOnProperty(name = "mealie.enabled", havingValue = "true")
 public class RecipeAnthropicService {
 
+  @SuppressWarnings("PMD.ImmutableField")
   private String anthropicUrl = "https://api.anthropic.com/v1/messages";
 
   private static final String SYSTEM_PROMPT =

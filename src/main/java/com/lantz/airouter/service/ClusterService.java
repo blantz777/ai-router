@@ -482,7 +482,7 @@ public class ClusterService implements DispatchService {
             + response;
     try {
       final String verdict = fastAgent.chat(verifySid, verifyPrompt);
-      if (verdict == null || verdict.isBlank() || verdict.strip().equalsIgnoreCase("VERIFIED")) {
+      if (verdict == null || verdict.isBlank() || "VERIFIED".equalsIgnoreCase(verdict.strip())) {
         log.info("Verification: VERIFIED session={}", sid);
         return response;
       }

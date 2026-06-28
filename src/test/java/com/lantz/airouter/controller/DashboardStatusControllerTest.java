@@ -41,11 +41,15 @@ class DashboardStatusControllerTest {
 
     assertAll(
         () -> assertNotNull(result),
-        () -> assertTrue(result.containsKey("qdrant")),
         () -> assertTrue(result.containsKey("actuator")),
         () -> assertTrue(result.containsKey("ollama_m4")),
-        () -> assertTrue(result.containsKey("ollama_pro")),
-        () -> assertTrue(result.containsKey("ollama_mini")));
+        () -> assertTrue(result.containsKey("ollama_ultra")),
+        () -> assertTrue(result.containsKey("ollama_m2max")),
+        () -> assertTrue(result.containsKey("tei_reranker")),
+        () -> assertTrue(result.containsKey("whisper")),
+        () -> assertTrue(result.containsKey("qdrant")),
+        () -> assertTrue(result.containsKey("ingest_watcher")),
+        () -> assertTrue(result.containsKey("searxng")));
   }
 
   @Test
