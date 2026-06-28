@@ -55,4 +55,31 @@ public interface Critic1Agent {
    * @return structured review listing bugs and issues with severity and suggested fixes
    */
   String reviewBlocking(@MemoryId String sessionId, @UserMessage String code);
+
+  /**
+   * Verifies a response for factual accuracy. Uses a different system message than the code-review
+   * methods so it functions as a general-purpose fact-checker rather than a code reviewer.
+   *
+   * @param sessionId isolated session ID (should end with {@code :verify} to avoid memory
+   *     cross-contamination with the original conversation)
+   * @param verificationPrompt the question + response to verify, pre-formatted by the caller
+   * @return {@code VERIFIED} if all claims appear accurate, or a concise list of suspicious claims
+   */
+  @SystemMessage(
+      """
+          You are a critical fact-checker. Your job is to identify claims in a response that are
+          likely wrong, outdated, invented, or unverifiable.
+
+          Rules:
+          - Be skeptical by default. A confident tone is not evidence of accuracy.
+          - Flag any specific claim (name, date, version, statistic, URL, fact) you cannot
+            independently confirm from your training knowledge.
+          - If you are uncertain whether a claim is correct, flag it — do not give it the benefit
+            of the doubt.
+          - Reply with ONLY:
+            - The single word VERIFIED if every specific claim appears accurate and well-grounded
+            - Or a short bulleted list of the specific claims that should be double-checked
+          - Do not explain your reasoning. Do not add preamble. Just the verdict or the list.
+          """)
+  String verify(@MemoryId String sessionId, @UserMessage String verificationPrompt);
 }

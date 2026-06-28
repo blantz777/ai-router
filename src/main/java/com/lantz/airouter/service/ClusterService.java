@@ -470,24 +470,17 @@ public class ClusterService implements DispatchService {
     }
     final String verifySid = sid + ":verify";
     final String verifyPrompt =
-        "A response was generated for the following question. "
-            + "Identify any specific factual claims in the response that may be incorrect or "
-            + "unverifiable from general knowledge. "
-            + "Reply ONLY with:\n"
-            + "- The single word VERIFIED if all claims appear accurate and well-grounded\n"
-            + "- Or a brief, specific list of claims that should be double-checked\n\n"
-            + "Question: "
-            + prompt
-            + "\n\nResponse:\n"
-            + response;
+        "Question asked:\n" + prompt + "\n\nResponse to verify:\n" + response;
     try {
-      final String verdict = fastAgent.chat(verifySid, verifyPrompt);
+      final String verdict = critic1Agent.verify(verifySid, verifyPrompt);
       if (verdict == null || verdict.isBlank() || "VERIFIED".equalsIgnoreCase(verdict.strip())) {
         log.info("Verification: VERIFIED session={}", sid);
         return response;
       }
       log.info("Verification: caveats found session={} — {}", sid, verdict);
-      return response + "\n\n---\n> **Note:** " + verdict.strip();
+      return response
+          + "\n\n---\n> **Note:** Some claims in this response should be verified:\n> "
+          + verdict.strip().replace("\n", "\n> ");
     } catch (Exception e) {
       log.warn("Verification pass failed for session={} — returning original response", sid, e);
       return response;

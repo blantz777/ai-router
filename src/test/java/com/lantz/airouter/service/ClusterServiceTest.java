@@ -692,12 +692,12 @@ class ClusterServiceTest {
       ClusterService svc = verifiedService();
       when(promptClassifier.classify("what is entropy")).thenReturn("strong");
       when(strongAgent.chat("s1", "what is entropy")).thenReturn("Entropy is disorder.");
-      when(fastAgent.chat(eq("s1:verify"), anyString())).thenReturn("VERIFIED");
+      when(critic1Agent.verify(eq("s1:verify"), anyString())).thenReturn("VERIFIED");
 
       String result = svc.dispatch("what is entropy", null, "s1");
       assertAll(
           () -> assertEquals("Entropy is disorder.", result),
-          () -> verify(fastAgent).chat(eq("s1:verify"), anyString()));
+          () -> verify(critic1Agent).verify(eq("s1:verify"), anyString()));
     }
 
     @Test
@@ -706,7 +706,7 @@ class ClusterServiceTest {
       ClusterService svc = verifiedService();
       when(promptClassifier.classify("explain quantum tunneling")).thenReturn("strong");
       when(strongAgent.chat("s2", "explain quantum tunneling")).thenReturn("Tunneling happens.");
-      when(fastAgent.chat(eq("s2:verify"), anyString()))
+      when(critic1Agent.verify(eq("s2:verify"), anyString()))
           .thenReturn("The probability formula cited may be inaccurate.");
 
       String result = svc.dispatch("explain quantum tunneling", null, "s2");
@@ -721,7 +721,7 @@ class ClusterServiceTest {
       ClusterService svc = verifiedService();
       when(promptClassifier.classify("risky question")).thenReturn("strong");
       when(strongAgent.chat("s3", "risky question")).thenReturn("original answer");
-      when(fastAgent.chat(eq("s3:verify"), anyString()))
+      when(critic1Agent.verify(eq("s3:verify"), anyString()))
           .thenThrow(new RuntimeException("verifier down"));
 
       String result = svc.dispatch("risky question", null, "s3");
@@ -738,7 +738,7 @@ class ClusterServiceTest {
       String result = svc.dispatch("simple question", null, "s4");
       assertAll(
           () -> assertEquals("direct answer", result),
-          () -> verify(fastAgent, never()).chat(eq("s4:verify"), anyString()));
+          () -> verify(critic1Agent, never()).verify(eq("s4:verify"), anyString()));
     }
   }
 }
