@@ -81,6 +81,7 @@ public class ClusterService implements DispatchService {
   @Getter private final BackendRegistry backendRegistry;
   private final ProxyService proxyService;
   private final boolean autoUpgrade;
+  private final boolean verifyStrong;
 
   /**
    * Creates a {@code ClusterService} with all required agents and services injected by Spring.
@@ -102,6 +103,9 @@ public class ClusterService implements DispatchService {
    * @param autoUpgrade when {@code true} ({@code cluster.routing.auto-upgrade}, default {@code
    *     true}), the default/{@code auto} route consults the {@link PromptClassifier} and upgrades
    *     to {@code StrongAgent} or another specialist instead of always using FastAgent
+   * @param verifyStrong when {@code true} ({@code cluster.routing.verify-strong}, default {@code
+   *     true}), StrongAgent responses are passed to a fast verification pass that flags uncertain
+   *     claims and appends a caveat when any are found
    */
   public ClusterService(
       final PlannerAgent plannerAgent,
@@ -118,7 +122,8 @@ public class ClusterService implements DispatchService {
       final BackendRegistry backendRegistry,
       final ProxyService proxyService,
       final PromptClassifier promptClassifier,
-      @Value("${cluster.routing.auto-upgrade:true}") final boolean autoUpgrade) {
+      @Value("${cluster.routing.auto-upgrade:true}") final boolean autoUpgrade,
+      @Value("${cluster.routing.verify-strong:true}") final boolean verifyStrong) {
     this.plannerAgent = plannerAgent;
     this.coderAgent = coderAgent;
     this.critic1Agent = critic1Agent;
@@ -134,6 +139,7 @@ public class ClusterService implements DispatchService {
     this.proxyService = proxyService;
     this.promptClassifier = promptClassifier;
     this.autoUpgrade = autoUpgrade;
+    this.verifyStrong = verifyStrong;
   }
 
   // ── DispatchService ───────────────────────────────────────────────────────
@@ -293,7 +299,7 @@ public class ClusterService implements DispatchService {
           case "plan" -> plannerAgent.plan(sid, prompt);
           case "review" -> parallelCriticReview(sid, prompt);
           case "rag" -> ragAgent.answer(sid, prompt);
-          case "strong" -> strongAgent.chat(sid, prompt);
+          case "strong" -> applyVerification(sid, prompt, strongAgent.chat(sid, prompt));
           default -> fastAgent.chat(sid, prompt);
         };
     log.info(
@@ -440,7 +446,7 @@ public class ClusterService implements DispatchService {
       final String category = promptClassifier.classify(prompt);
       if ("strong".equals(category)) {
         log.info("Dispatch: auto-upgrade → StrongAgent (classifier='strong') session={}", sid);
-        return strongAgent.chat(sid, prompt);
+        return applyVerification(sid, prompt, strongAgent.chat(sid, prompt));
       }
       if (!"fast".equals(category)) {
         // classifier picked a specialist (code/plan/review/rag) — honour it
@@ -450,6 +456,42 @@ public class ClusterService implements DispatchService {
     }
     log.info("Dispatch: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
     return fastAgent.chat(sid, prompt);
+  }
+
+  /**
+   * Runs a lightweight verification pass on a StrongAgent response when {@code verifyStrong} is
+   * enabled. Calls FastAgent on an isolated session so the verification prompt never pollutes the
+   * user's conversation memory. If the verifier finds no issues it returns "VERIFIED" and the
+   * original response is returned unchanged; otherwise a brief caveat is appended.
+   */
+  private String applyVerification(final String sid, final String prompt, final String response) {
+    if (!verifyStrong) {
+      return response;
+    }
+    final String verifySid = sid + ":verify";
+    final String verifyPrompt =
+        "A response was generated for the following question. "
+            + "Identify any specific factual claims in the response that may be incorrect or "
+            + "unverifiable from general knowledge. "
+            + "Reply ONLY with:\n"
+            + "- The single word VERIFIED if all claims appear accurate and well-grounded\n"
+            + "- Or a brief, specific list of claims that should be double-checked\n\n"
+            + "Question: "
+            + prompt
+            + "\n\nResponse:\n"
+            + response;
+    try {
+      final String verdict = fastAgent.chat(verifySid, verifyPrompt);
+      if (verdict == null || verdict.isBlank() || verdict.strip().equalsIgnoreCase("VERIFIED")) {
+        log.info("Verification: VERIFIED session={}", sid);
+        return response;
+      }
+      log.info("Verification: caveats found session={} — {}", sid, verdict);
+      return response + "\n\n---\n> **Note:** " + verdict.strip();
+    } catch (Exception e) {
+      log.warn("Verification pass failed for session={} — returning original response", sid, e);
+      return response;
+    }
   }
 
   private static boolean isImageOnlyError(final Exception e) {

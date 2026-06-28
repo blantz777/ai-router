@@ -385,12 +385,23 @@ class ClusterConfigTest {
 
     @SuppressWarnings("unchecked")
     private ContentRetriever newRetriever(int maxResults, float minScore) throws Exception {
-      return newRetriever(maxResults, minScore, null, 0.5);
+      return newRetriever(maxResults, minScore, null, 0.5, 0);
     }
 
     @SuppressWarnings("unchecked")
     private ContentRetriever newRetriever(
         int maxResults, float minScore, TeiScoringModel scoringModel, double rerankerMinScore)
+        throws Exception {
+      return newRetriever(maxResults, minScore, scoringModel, rerankerMinScore, 0);
+    }
+
+    @SuppressWarnings("unchecked")
+    private ContentRetriever newRetriever(
+        int maxResults,
+        float minScore,
+        TeiScoringModel scoringModel,
+        double rerankerMinScore,
+        int maxSurvivors)
         throws Exception {
       Class<?> cls = Class.forName("com.lantz.airouter.config.ClusterConfig$QdrantDirectRetriever");
       Constructor<?> ctor =
@@ -401,7 +412,8 @@ class ClusterConfigTest {
               int.class,
               float.class,
               TeiScoringModel.class,
-              double.class);
+              double.class,
+              int.class);
       ctor.setAccessible(true);
       return (ContentRetriever)
           ctor.newInstance(
@@ -411,7 +423,8 @@ class ClusterConfigTest {
               maxResults,
               minScore,
               scoringModel,
-              rerankerMinScore);
+              rerankerMinScore,
+              maxSurvivors);
     }
 
     @SuppressWarnings("unchecked")
@@ -590,6 +603,48 @@ class ClusterConfigTest {
       List<Content> result = retriever.retrieve(Query.from("Flash TV series"));
 
       assertTrue(result.isEmpty(), "all chunks below minScore must be dropped");
+    }
+
+    @Test
+    @DisplayName("applyReranking returns survivors sorted by score descending")
+    void rerankingSortsByScoreDescending() throws Exception {
+      stubEmbedding();
+      stubSearch(
+          List.of(
+              structPoint("alpha", 0.9f), structPoint("beta", 0.8f), structPoint("gamma", 0.7f)));
+
+      TeiScoringModel scorer = mock(TeiScoringModel.class);
+      when(scorer.scoreAll(any(), any())).thenReturn(List.of(0.6, 0.9, 0.8));
+
+      ContentRetriever retriever = newRetriever(5, 0.65f, scorer, 0.5, 0);
+      List<Content> result = retriever.retrieve(Query.from("query"));
+
+      assertAll(
+          () -> assertEquals(3, result.size()),
+          () -> assertTrue(result.get(0).textSegment().text().contains("beta")),
+          () -> assertTrue(result.get(1).textSegment().text().contains("gamma")),
+          () -> assertTrue(result.get(2).textSegment().text().contains("alpha")));
+    }
+
+    @Test
+    @DisplayName("applyReranking caps survivors at maxSurvivors when set")
+    void rerankingCapsAtMaxSurvivors() throws Exception {
+      stubEmbedding();
+      stubSearch(
+          List.of(
+              structPoint("a", 0.9f),
+              structPoint("b", 0.85f),
+              structPoint("c", 0.8f),
+              structPoint("d", 0.75f),
+              structPoint("e", 0.7f)));
+
+      TeiScoringModel scorer = mock(TeiScoringModel.class);
+      when(scorer.scoreAll(any(), any())).thenReturn(List.of(0.9, 0.8, 0.7, 0.85, 0.75));
+
+      ContentRetriever retriever = newRetriever(5, 0.65f, scorer, 0.5, 2);
+      List<Content> result = retriever.retrieve(Query.from("query"));
+
+      assertEquals(2, result.size(), "maxSurvivors=2 must cap the result to 2 chunks");
     }
   }
 }

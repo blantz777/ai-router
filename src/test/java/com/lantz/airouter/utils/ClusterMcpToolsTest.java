@@ -10,11 +10,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.config.ExternalMcpConfig;
 import com.lantz.airouter.skills.SkillRegistry;
-import com.lantz.airouter.tools.DeepCodeReviewTool;
 import com.lantz.airouter.tools.GenerateImageTool;
-import com.lantz.airouter.tools.GenerateWithPlanTool;
-import com.lantz.airouter.tools.ReviewDirectoryTool;
-import com.lantz.airouter.tools.ReviewFileTool;
 import com.lantz.airouter.tools.RouterTool;
 import com.lantz.airouter.tools.WebSearchTool;
 import com.lantz.mcpserver.ToolExecutor;
@@ -38,18 +34,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 class ClusterMcpToolsTest {
 
   @Mock private GenerateImageTool generateImageTool;
-  @Mock private DeepCodeReviewTool deepCodeReviewTool;
-  @Mock private ReviewFileTool reviewFileTool;
-  @Mock private ReviewDirectoryTool reviewDirectoryTool;
-  @Mock private GenerateWithPlanTool generateWithPlanTool;
   @Mock private WebSearchTool webSearchTool;
   @Mock private LocalConfig localConfig;
 
-  // Used for direct predicate-method tests (isCodeReviewRequest is an instance method).
-  private static final DeepCodeReviewTool CODE_REVIEW_CHECKER = new DeepCodeReviewTool(null);
-
-  // "skills" base contains only README.md (no SKILL.md) → loads to an EMPTY registry, so the
-  // activate_skill tool is NOT registered in the default fixture.
   private final SkillRegistry emptyRegistry = new SkillRegistry("skills");
   private final ExternalMcpConfig externalMcpConfig = new ExternalMcpConfig();
 
@@ -67,35 +54,6 @@ class ClusterMcpToolsTest {
         (args, key) -> generateImageTool.generateImageContent(arg(args, "prompt")));
 
     stubRouterTool(
-        deepCodeReviewTool,
-        "deep_code_review",
-        List.of(new ToolParameter("code", "source code")),
-        p -> false,
-        (args, key) -> textContent(deepCodeReviewTool.deepCodeReview(arg(args, "code"))));
-
-    stubRouterTool(
-        reviewFileTool,
-        "review_file",
-        List.of(new ToolParameter("path", "file path")),
-        ReviewFileTool::isReviewFileRequest,
-        (args, key) -> textContent(reviewFileTool.reviewFile(arg(args, "path"))));
-
-    stubRouterTool(
-        reviewDirectoryTool,
-        "review_directory",
-        List.of(new ToolParameter("path", "directory path")),
-        ReviewDirectoryTool::isReviewDirectoryRequest,
-        (args, key) -> textContent(reviewDirectoryTool.reviewDirectory(arg(args, "path"))));
-
-    stubRouterTool(
-        generateWithPlanTool,
-        "generate_with_plan",
-        List.of(new ToolParameter("description", "feature description")),
-        GenerateWithPlanTool::isGenerateWithPlanRequest,
-        (args, key) ->
-            textContent(generateWithPlanTool.generateWithPlan(arg(args, "description"))));
-
-    stubRouterTool(
         webSearchTool,
         "web_search",
         List.of(new ToolParameter("query", "search query")),
@@ -104,13 +62,7 @@ class ClusterMcpToolsTest {
 
     mcpTools =
         new ClusterMcpTools(
-            List.of(
-                generateImageTool,
-                deepCodeReviewTool,
-                reviewFileTool,
-                reviewDirectoryTool,
-                generateWithPlanTool,
-                webSearchTool),
+            List.of(generateImageTool, webSearchTool),
             emptyRegistry,
             localConfig,
             externalMcpConfig);
@@ -129,8 +81,6 @@ class ClusterMcpToolsTest {
     when(mock.parameters()).thenReturn(params);
     when(mock.matcher()).thenReturn(matcher);
     when(mock.executor()).thenReturn(executor);
-    // Default interface methods are not called automatically on Mockito mocks; invoke each default
-    // explicitly so that toClusterToolDefinition() builds a real ClusterToolDefinition instance.
     doCallRealMethod().when(mock).toClusterToolDefinition();
     doCallRealMethod().when(mock).needsNarration();
     doCallRealMethod().when(mock).usage();
@@ -139,10 +89,10 @@ class ClusterMcpToolsTest {
 
   @Test
   @DisplayName(
-      "toolDefinitions returns 5 internal tools when no external tools (web_search is LLM-only)")
+      "toolDefinitions returns 1 internal tool when no external tools (web_search is LLM-only)")
   void toolDefinitions() {
     List<ToolDefinition> tools = mcpTools.toolDefinitions();
-    assertEquals(5, tools.size());
+    assertEquals(1, tools.size());
   }
 
   @Test
@@ -165,13 +115,7 @@ class ClusterMcpToolsTest {
     when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
     mcpTools =
         new ClusterMcpTools(
-            List.of(
-                generateImageTool,
-                deepCodeReviewTool,
-                reviewFileTool,
-                reviewDirectoryTool,
-                generateWithPlanTool,
-                webSearchTool),
+            List.of(generateImageTool, webSearchTool),
             emptyRegistry,
             localConfig,
             externalMcpConfig);
@@ -196,59 +140,6 @@ class ClusterMcpToolsTest {
   }
 
   @Test
-  @DisplayName("buildPromptMessage for deep_code_review wraps code in block")
-  void buildPromptMessageCodeReview() {
-    ObjectNode args = new ObjectMapper().createObjectNode().put("code", "int x = 1;");
-    ToolDefinition tool =
-        mcpTools.toolDefinitions().stream()
-            .filter(t -> t.name().equals("deep_code_review"))
-            .findFirst()
-            .orElseThrow();
-    String result = mcpTools.buildPromptMessage(tool, args);
-    assertAll(
-        () -> assertTrue(result.contains("int x = 1;")), () -> assertTrue(result.contains("```")));
-  }
-
-  @Test
-  @DisplayName("buildPromptMessage for generate_with_plan includes description")
-  void buildPromptMessageGenerateWithPlan() {
-    ObjectNode args = new ObjectMapper().createObjectNode().put("description", "a REST API");
-    ToolDefinition tool =
-        mcpTools.toolDefinitions().stream()
-            .filter(t -> t.name().equals("generate_with_plan"))
-            .findFirst()
-            .orElseThrow();
-    String result = mcpTools.buildPromptMessage(tool, args);
-    assertTrue(result.contains("a REST API"));
-  }
-
-  @Test
-  @DisplayName("buildPromptMessage for review_directory includes path")
-  void buildPromptMessageReviewDirectory() {
-    ObjectNode args = new ObjectMapper().createObjectNode().put("path", "/tmp/project");
-    ToolDefinition tool =
-        mcpTools.toolDefinitions().stream()
-            .filter(t -> t.name().equals("review_directory"))
-            .findFirst()
-            .orElseThrow();
-    String result = mcpTools.buildPromptMessage(tool, args);
-    assertTrue(result.contains("/tmp/project"));
-  }
-
-  @Test
-  @DisplayName("buildPromptMessage for review_file includes path")
-  void buildPromptMessageReviewFile() {
-    ObjectNode args = new ObjectMapper().createObjectNode().put("path", "/tmp/Foo.java");
-    ToolDefinition tool =
-        mcpTools.toolDefinitions().stream()
-            .filter(t -> t.name().equals("review_file"))
-            .findFirst()
-            .orElseThrow();
-    String result = mcpTools.buildPromptMessage(tool, args);
-    assertTrue(result.contains("/tmp/Foo.java"));
-  }
-
-  @Test
   @DisplayName("buildPromptMessage external tool falls back to super when localConfig returns null")
   void buildPromptMessageExternalFallback() {
     ToolDefinition extTool =
@@ -256,13 +147,7 @@ class ClusterMcpToolsTest {
     when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
     mcpTools =
         new ClusterMcpTools(
-            List.of(
-                generateImageTool,
-                deepCodeReviewTool,
-                reviewFileTool,
-                reviewDirectoryTool,
-                generateWithPlanTool,
-                webSearchTool),
+            List.of(generateImageTool, webSearchTool),
             emptyRegistry,
             localConfig,
             externalMcpConfig);
@@ -301,61 +186,11 @@ class ClusterMcpToolsTest {
   }
 
   @Test
-  @DisplayName("deep_code_review execute lambda delegates to deepCodeReviewTool.deepCodeReview")
-  void deepCodeReviewExecute() throws Exception {
-    when(deepCodeReviewTool.deepCodeReview(any())).thenReturn("review output");
-    ToolDefinition tool =
-        mcpTools.toolDefinitions().stream()
-            .filter(t -> t.name().equals("deep_code_review"))
-            .findFirst()
-            .orElseThrow();
-    ObjectNode args = new ObjectMapper().createObjectNode().put("code", "int x = 1;");
-    ArrayNode result = tool.executeTool(args, "sess1");
-    assertAll(
-        () -> assertNotNull(result),
-        () -> assertTrue(result.get(0).path("text").asText().contains("review output")),
-        () -> verify(deepCodeReviewTool).deepCodeReview("int x = 1;"));
-  }
-
-  @Test
-  @DisplayName("review_directory execute lambda delegates to reviewDirectoryTool.reviewDirectory")
-  void reviewDirectoryExecute() throws Exception {
-    when(reviewDirectoryTool.reviewDirectory(any())).thenReturn("directory review");
-    ToolDefinition tool =
-        mcpTools.toolDefinitions().stream()
-            .filter(t -> t.name().equals("review_directory"))
-            .findFirst()
-            .orElseThrow();
-    ObjectNode args = new ObjectMapper().createObjectNode().put("path", "/tmp/project");
-    ArrayNode result = tool.executeTool(args, "sess1");
-    assertAll(
-        () -> assertNotNull(result),
-        () -> verify(reviewDirectoryTool).reviewDirectory("/tmp/project"));
-  }
-
-  @Test
-  @DisplayName(
-      "generate_with_plan execute lambda delegates to generateWithPlanTool.generateWithPlan")
-  void generateWithPlanExecute() throws Exception {
-    when(generateWithPlanTool.generateWithPlan(any())).thenReturn("planned output");
-    ToolDefinition tool =
-        mcpTools.toolDefinitions().stream()
-            .filter(t -> t.name().equals("generate_with_plan"))
-            .findFirst()
-            .orElseThrow();
-    ObjectNode args = new ObjectMapper().createObjectNode().put("description", "a REST API");
-    ArrayNode result = tool.executeTool(args, "sess1");
-    assertAll(
-        () -> assertNotNull(result),
-        () -> verify(generateWithPlanTool).generateWithPlan("a REST API"));
-  }
-
-  @Test
   @DisplayName("arg throws when required argument is missing")
   void argMissingThrows() {
     ToolDefinition tool =
         mcpTools.toolDefinitions().stream()
-            .filter(t -> t.name().equals("deep_code_review"))
+            .filter(t -> t.name().equals("generate_image"))
             .findFirst()
             .orElseThrow();
     ObjectNode args = new ObjectMapper().createObjectNode();
@@ -383,27 +218,9 @@ class ClusterMcpToolsTest {
   }
 
   @Test
-  @DisplayName("review_file execute lambda delegates to reviewFileTool.reviewFile")
-  void reviewFileExecute() throws Exception {
-    when(reviewFileTool.reviewFile(any())).thenReturn("file review");
-    ToolDefinition tool =
-        mcpTools.toolDefinitions().stream()
-            .filter(t -> t.name().equals("review_file"))
-            .findFirst()
-            .orElseThrow();
-    ObjectNode args = new ObjectMapper().createObjectNode().put("path", "/tmp/Foo.java");
-    ArrayNode result = tool.executeTool(args, "sess1");
-    assertAll(
-        () -> assertNotNull(result),
-        () -> assertTrue(result.get(0).path("text").asText().contains("file review")),
-        () -> verify(reviewFileTool).reviewFile("/tmp/Foo.java"));
-  }
-
-  @Test
   @DisplayName("web_search execute lambda delegates to webSearchTool.search")
   void webSearchExecute() throws Exception {
     when(webSearchTool.search(any())).thenReturn("search results");
-    // web_search is ToolMode.LLM so it lives in llmTools(), not toolDefinitions()
     ToolDefinition tool =
         mcpTools.llmTools().stream()
             .filter(t -> t.name().equals("web_search"))
@@ -421,7 +238,6 @@ class ClusterMcpToolsTest {
   @DisplayName("buildPromptMessage for web_search includes the query")
   void buildPromptMessageWebSearch() {
     ObjectNode args = new ObjectMapper().createObjectNode().put("query", "spring boot 3.5");
-    // web_search is ToolMode.LLM so it lives in llmTools(), not toolDefinitions()
     ToolDefinition tool =
         mcpTools.llmTools().stream()
             .filter(t -> t.name().equals("web_search"))
@@ -448,19 +264,13 @@ class ClusterMcpToolsTest {
     when(localConfig.allToolDefinitions()).thenReturn(List.of(weather, other));
     ClusterMcpTools tools =
         new ClusterMcpTools(
-            List.of(
-                generateImageTool,
-                deepCodeReviewTool,
-                reviewFileTool,
-                reviewDirectoryTool,
-                generateWithPlanTool,
-                webSearchTool),
+            List.of(generateImageTool, webSearchTool),
             emptyRegistry,
             localConfig,
             externalMcpConfig);
 
     assertAll(
-        () -> assertEquals(7, tools.toolDefinitions().size()),
+        () -> assertEquals(3, tools.toolDefinitions().size()),
         () ->
             assertTrue(
                 tools.toolDefinitions().stream()
@@ -503,16 +313,7 @@ class ClusterMcpToolsTest {
         };
     ClusterMcpTools tools =
         new ClusterMcpTools(
-            List.of(
-                generateImageTool,
-                deepCodeReviewTool,
-                reviewFileTool,
-                reviewDirectoryTool,
-                generateWithPlanTool,
-                webSearchTool),
-            emptyRegistry,
-            localConfig,
-            llmConfig);
+            List.of(generateImageTool, webSearchTool), emptyRegistry, localConfig, llmConfig);
     assertAll(
         () -> assertTrue(tools.llmTools().stream().anyMatch(t -> t.name().equals("external_llm"))),
         () ->
@@ -525,7 +326,6 @@ class ClusterMcpToolsTest {
   @Test
   @DisplayName("activate_skill is NOT registered when the skill registry is empty")
   void activateSkillAbsentWhenRegistryEmpty() {
-    // setUp() wires emptyRegistry ("skills" base → no SKILL.md → empty).
     boolean present =
         mcpTools.toolDefinitions().stream().anyMatch(t -> t.name().equals("activate_skill"));
     assertFalse(present);
@@ -537,16 +337,7 @@ class ClusterMcpToolsTest {
     SkillRegistry registry = new SkillRegistry("skills-fixtures");
     ClusterMcpTools tools =
         new ClusterMcpTools(
-            List.of(
-                generateImageTool,
-                deepCodeReviewTool,
-                reviewFileTool,
-                reviewDirectoryTool,
-                generateWithPlanTool,
-                webSearchTool),
-            registry,
-            localConfig,
-            externalMcpConfig);
+            List.of(generateImageTool, webSearchTool), registry, localConfig, externalMcpConfig);
 
     ToolDefinition activate =
         tools.toolDefinitions().stream()
@@ -571,13 +362,16 @@ class ClusterMcpToolsTest {
   @DisplayName("dispatchToolCall installs a log sink when no progress context is set")
   void dispatchToolCallInstallsLogSink() throws Exception {
     ProgressContext.clear();
-    when(deepCodeReviewTool.deepCodeReview(any())).thenReturn("reviewed");
-    ObjectNode args = new ObjectMapper().createObjectNode().put("code", "int x = 1;");
-    ArrayNode result = mcpTools.dispatchToolCall("deep_code_review", args, "memkey");
+    ArrayNode fakeContent =
+        new ObjectMapper()
+            .createArrayNode()
+            .add(new ObjectMapper().createObjectNode().put("type", "text").put("text", "done"));
+    when(generateImageTool.generateImageContent(any())).thenReturn(fakeContent);
+    ObjectNode args = new ObjectMapper().createObjectNode().put("prompt", "a sunset");
+    ArrayNode result = mcpTools.dispatchToolCall("generate_image", args, "memkey");
     assertAll(
         () -> assertNotNull(result),
-        () -> verify(deepCodeReviewTool).deepCodeReview("int x = 1;"),
-        // log sink was installed for the call and cleared afterwards
+        () -> verify(generateImageTool).generateImageContent("a sunset"),
         () -> assertFalse(ProgressContext.isSet()));
   }
 
@@ -587,10 +381,13 @@ class ClusterMcpToolsTest {
     AtomicReference<String> captured = new AtomicReference<>();
     ProgressContext.set(captured::set);
     try {
-      when(deepCodeReviewTool.deepCodeReview(any())).thenReturn("reviewed");
-      ObjectNode args = new ObjectMapper().createObjectNode().put("code", "int y = 2;");
-      mcpTools.dispatchToolCall("deep_code_review", args, "memkey");
-      // The pre-existing sink must survive the call (installedLogSink branch == false).
+      ArrayNode fakeContent =
+          new ObjectMapper()
+              .createArrayNode()
+              .add(new ObjectMapper().createObjectNode().put("type", "text").put("text", "done"));
+      when(generateImageTool.generateImageContent(any())).thenReturn(fakeContent);
+      ObjectNode args = new ObjectMapper().createObjectNode().put("prompt", "a sunset");
+      mcpTools.dispatchToolCall("generate_image", args, "memkey");
       assertTrue(ProgressContext.isSet());
     } finally {
       ProgressContext.clear();
@@ -653,222 +450,6 @@ class ClusterMcpToolsTest {
     @Test
     void verbWithoutNounFalse() {
       assertFalse(GenerateImageTool.isImageRequest("generate a poem"));
-    }
-  }
-
-  @Nested
-  @DisplayName("isCodeReviewRequest")
-  class IsCodeReviewRequest {
-
-    @Test
-    void nullReturnsFalse() {
-      assertFalse(CODE_REVIEW_CHECKER.isCodeReviewRequest(null));
-    }
-
-    @Test
-    void blankReturnsFalse() {
-      assertFalse(CODE_REVIEW_CHECKER.isCodeReviewRequest("   "));
-    }
-
-    @Test
-    void reviewWithCodeTrue() {
-      assertTrue(CODE_REVIEW_CHECKER.isCodeReviewRequest("review this:\n```java\nint x=1;\n```"));
-    }
-
-    @Test
-    void critiqueWithCodeTrue() {
-      assertTrue(CODE_REVIEW_CHECKER.isCodeReviewRequest("critique:\n```\ncode\n```"));
-    }
-
-    @Test
-    void reviewWithoutCodeFalse() {
-      assertFalse(CODE_REVIEW_CHECKER.isCodeReviewRequest("review this function"));
-    }
-
-    @Test
-    void codeWithoutReviewFalse() {
-      assertFalse(CODE_REVIEW_CHECKER.isCodeReviewRequest("explain ```int x = 1;```"));
-    }
-
-    @Test
-    void deep_code_reviewTrue() {
-      assertTrue(CODE_REVIEW_CHECKER.isCodeReviewRequest("deep_code_review```java\ncode\n```"));
-    }
-  }
-
-  @Nested
-  @DisplayName("isGenerateWithPlanRequest")
-  class IsGenerateWithPlanRequest {
-
-    @Test
-    void nullReturnsFalse() {
-      assertFalse(GenerateWithPlanTool.isGenerateWithPlanRequest(null));
-    }
-
-    @Test
-    void blankReturnsFalse() {
-      assertFalse(GenerateWithPlanTool.isGenerateWithPlanRequest("   "));
-    }
-
-    @Test
-    void generateWithPlanTrue() {
-      assertTrue(GenerateWithPlanTool.isGenerateWithPlanRequest("generate_with_plan a REST API"));
-    }
-
-    @Test
-    void implementWithPlanTrue() {
-      assertTrue(GenerateWithPlanTool.isGenerateWithPlanRequest("implement with a plan"));
-    }
-
-    @Test
-    void buildWithPlanTrue() {
-      assertTrue(GenerateWithPlanTool.isGenerateWithPlanRequest("build with a plan"));
-    }
-
-    @Test
-    void createWithPlanTrue() {
-      assertTrue(GenerateWithPlanTool.isGenerateWithPlanRequest("create with a plan"));
-    }
-
-    @Test
-    void generateWithoutPlanFalse() {
-      assertFalse(GenerateWithPlanTool.isGenerateWithPlanRequest("generate a service"));
-    }
-  }
-
-  @Nested
-  @DisplayName("isReviewDirectoryRequest")
-  class IsReviewDirectoryRequest {
-
-    @Test
-    void nullReturnsFalse() {
-      assertFalse(ReviewDirectoryTool.isReviewDirectoryRequest(null));
-    }
-
-    @Test
-    void blankReturnsFalse() {
-      assertFalse(ReviewDirectoryTool.isReviewDirectoryRequest("   "));
-    }
-
-    @Test
-    void reviewDirectoryTrue() {
-      assertTrue(
-          ReviewDirectoryTool.isReviewDirectoryRequest("review directory /home/user/project"));
-    }
-
-    @Test
-    void reviewFolderTrue() {
-      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("review folder ~/git/code"));
-    }
-
-    @Test
-    void auditWithPathTrue() {
-      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("audit ~/git/myapp"));
-    }
-
-    @Test
-    void analyzeWithPathTrue() {
-      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("analyze /usr/src/app"));
-    }
-
-    @Test
-    void reviewDirectorySymbolTrue() {
-      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("review_directory /tmp/project"));
-    }
-
-    @Test
-    void reviewWithoutPathFalse() {
-      assertFalse(ReviewDirectoryTool.isReviewDirectoryRequest("review my code please"));
-    }
-
-    @Test
-    void auditWithoutPathFalse() {
-      assertFalse(ReviewDirectoryTool.isReviewDirectoryRequest("audit the security"));
-    }
-
-    @Test
-    @DisplayName("'review the directory' is the deciding verb (distinct from 'review directory')")
-    void reviewTheDirectoryTrue() {
-      // Contains "review the directory" but NOT the substring "review directory" — forces the
-      // dedicated OR-operand to be the deciding true branch.
-      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("review the directory ~/proj"));
-    }
-
-    @Test
-    @DisplayName("'review the project' is the deciding verb")
-    void reviewTheProjectTrue() {
-      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("review the project /home/me/app"));
-    }
-
-    @Test
-    @DisplayName("British 'analyse' is the deciding verb")
-    void analyseBritishTrue() {
-      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("analyse /usr/src/app"));
-    }
-
-    @Test
-    @DisplayName("bare '.' current-directory token satisfies the second hasPath alternative")
-    void bareDotPathTrue() {
-      // No slash-based path, so the first path regex fails; the trailing " ." matches the
-      // (\\s|:)\\.(\\s|$) alternative — exercising the second hasPath OR-branch.
-      assertTrue(ReviewDirectoryTool.isReviewDirectoryRequest("audit ."));
-    }
-  }
-
-  @Nested
-  @DisplayName("isReviewFileRequest")
-  class IsReviewFileRequest {
-
-    @Test
-    void nullReturnsFalse() {
-      assertFalse(ReviewFileTool.isReviewFileRequest(null));
-    }
-
-    @Test
-    void blankReturnsFalse() {
-      assertFalse(ReviewFileTool.isReviewFileRequest("   "));
-    }
-
-    @Test
-    void reviewFileTrue() {
-      assertTrue(ReviewFileTool.isReviewFileRequest("review file /home/user/Foo.java"));
-    }
-
-    @Test
-    void reviewFileSymbolTrue() {
-      assertTrue(ReviewFileTool.isReviewFileRequest("review_file ~/git/Ai-router/src/Foo.java"));
-    }
-
-    @Test
-    void reviewThisFileTrue() {
-      assertTrue(ReviewFileTool.isReviewFileRequest("review this file /tmp/Bar.java"));
-    }
-
-    @Test
-    void analyzeFileTrue() {
-      assertTrue(ReviewFileTool.isReviewFileRequest("analyze file /src/main/Baz.java"));
-    }
-
-    @Test
-    void checkFileTrue() {
-      assertTrue(ReviewFileTool.isReviewFileRequest("check file /usr/src/app/Main.java"));
-    }
-
-    @Test
-    void reviewWithoutPathFalse() {
-      assertFalse(ReviewFileTool.isReviewFileRequest("review this file please"));
-    }
-
-    @Test
-    void reviewDirectoryNotFile() {
-      assertFalse(ReviewFileTool.isReviewFileRequest("review directory /home/user/project"));
-    }
-
-    @Test
-    @DisplayName("British 'analyse file' is the deciding verb")
-    void analyseFileBritishTrue() {
-      // Covers the "analyse file" OR-operand specifically (distinct from "analyze file").
-      assertTrue(ReviewFileTool.isReviewFileRequest("analyse file /src/main/Baz.java"));
     }
   }
 }

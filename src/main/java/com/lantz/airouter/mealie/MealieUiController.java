@@ -8,8 +8,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 @ConditionalOnProperty(name = "mealie.enabled", havingValue = "true")
 public class MealieUiController {
 
-    @GetMapping({"/mealie", "/mealie/"})
-    public String mealieIndex() {
-        return "forward:/mealie/index.html";
-    }
+  @GetMapping({"/mealie", "/mealie/"})
+  public String mealieIndex() {
+    return "forward:/mealie/index.html";
+  }
 }

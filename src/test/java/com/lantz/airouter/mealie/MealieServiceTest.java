@@ -1,0 +1,108 @@
+package com.lantz.airouter.mealie;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+@DisplayName("MealieService")
+class MealieServiceTest {
+
+  private WireMockServer wireMock;
+  private MealieService service;
+
+  @BeforeEach
+  void setUp() {
+    wireMock = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    wireMock.start();
+
+    MealieProperties props = new MealieProperties();
+    props.setBaseUrl("http://localhost:" + wireMock.port());
+    props.setToken("test-token");
+
+    service = new MealieService(props, new ObjectMapper());
+  }
+
+  @AfterEach
+  void tearDown() {
+    wireMock.stop();
+  }
+
+  @Test
+  @DisplayName("importFromUrl success returns slug with quotes stripped")
+  void importFromUrlSuccess() throws Exception {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/recipes/create-url"))
+            .willReturn(aResponse().withStatus(200).withBody("\"my-pasta\"")));
+
+    String slug = service.importFromUrl("https://example.com/recipe");
+    assertEquals("my-pasta", slug);
+  }
+
+  @Test
+  @DisplayName("importFromUrl non-2xx throws RuntimeException")
+  void importFromUrlNon2xx() {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/recipes/create-url"))
+            .willReturn(aResponse().withStatus(400).withBody("bad request")));
+
+    assertThrows(RuntimeException.class, () -> service.importFromUrl("https://example.com/r"));
+  }
+
+  @Test
+  @DisplayName("saveRecipe success returns slug from create step")
+  void saveRecipeSuccess() throws Exception {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/recipes"))
+            .willReturn(aResponse().withStatus(201).withBody("\"pasta-carbonara\"")));
+    wireMock.stubFor(
+        patch(urlEqualTo("/api/recipes/pasta-carbonara"))
+            .willReturn(aResponse().withStatus(200).withBody("{}")));
+
+    String slug = service.saveRecipe("{\"name\":\"Pasta Carbonara\",\"description\":\"Creamy\"}");
+    assertEquals("pasta-carbonara", slug);
+  }
+
+  @Test
+  @DisplayName("saveRecipe create step non-2xx throws RuntimeException")
+  void saveRecipeCreateNon2xx() {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/recipes"))
+            .willReturn(aResponse().withStatus(500).withBody("server error")));
+
+    assertThrows(RuntimeException.class, () -> service.saveRecipe("{\"name\":\"Pasta\"}"));
+  }
+
+  @Test
+  @DisplayName("saveRecipe patch step non-2xx throws RuntimeException")
+  void saveRecipePatchNon2xx() {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/recipes"))
+            .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
+    wireMock.stubFor(
+        patch(urlEqualTo("/api/recipes/pasta"))
+            .willReturn(aResponse().withStatus(422).withBody("unprocessable")));
+
+    assertThrows(RuntimeException.class, () -> service.saveRecipe("{\"name\":\"Pasta\"}"));
+  }
+
+  @Test
+  @DisplayName("saveRecipe with missing name throws IllegalArgumentException")
+  void saveRecipeMissingName() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> service.saveRecipe("{\"description\":\"no name here\"}"));
+  }
+
+  @Test
+  @DisplayName("saveRecipe with blank name throws IllegalArgumentException")
+  void saveRecipeBlankName() {
+    assertThrows(IllegalArgumentException.class, () -> service.saveRecipe("{\"name\":\"   \"}"));
+  }
+}

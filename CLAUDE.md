@@ -105,7 +105,9 @@ Routing categories: `plan` → PlannerAgent, `code` → CoderAgent, `review` →
 parallel, `rag` → RagAgent, `strong` → StrongAgent, anything else → FastAgent.
 
 > **`StrongAgent` is wired to `strongModel` (`qwen3:32b` on Mac Studio M1 Ultra 64GB, 10.0.1.246).**
-> Uses `/no_think` directive for direct, fast responses without chain-of-thought output.
+> Chain-of-thought reasoning is enabled (no `/no_think` directive). Uncertain claims are
+> self-qualified in the response, and a lightweight verification pass via FastAgent runs after
+> each StrongAgent response (controlled by `cluster.routing.verify-strong`, default `true`).
 
 `auto` is the recommended OpenWebUI/default model — it lets the `PromptClassifier` choose the route
 rather than always using FastAgent.
@@ -304,7 +306,7 @@ Tuned via `retriever.*` and `cluster.reranker.*` properties in `application.prop
 | PlannerAgent | plannerRetriever | 0.40 | 20 | 0.5 |
 | CoderAgent   | coderRetriever   | 0.40 | 20 | 0.5 |
 | RagAgent     | ragRetriever     | 0.30 | 20 | 0.5 |
-| StrongAgent  | generalRetriever | 0.25 | 20 | 0.5 |
+| StrongAgent / FastAgent | generalRetriever | 0.40 | 20 | 0.5 |
 
 `maxResults` is 20 (up from 5–8) to give the reranker enough candidates to find the 1–3 truly
 relevant chunks. Reranking 20 chunks takes ~200–250 ms on the Intel Mini CPU — acceptable for

@@ -87,6 +87,15 @@ class ChatMemoryConfigTest {
   }
 
   @Test
+  @DisplayName("strongMemoryProvider creates a TokenWindowChatMemory per session")
+  void strongMemoryProvider() {
+    ChatMemoryProvider provider = config.strongMemoryProvider(store);
+    assertAll(
+        () -> assertNotNull(provider),
+        () -> assertInstanceOf(TokenWindowChatMemory.class, provider.get("session-7")));
+  }
+
+  @Test
   @DisplayName("memory providers return independent memories per session id")
   void independentSessionMemories() {
     ChatMemoryProvider provider = config.plannerMemoryProvider(store);

@@ -158,6 +158,50 @@ class ModelWarmupServiceTest {
   }
 
   @Test
+  @DisplayName("warmUp sends only one /api/chat request per unique url+model pair (dedup)")
+  void warmUpDeduplicatesSameUrlAndModel() {
+    when(backendRegistry.ollamaBackends())
+        .thenReturn(
+            List.of(
+                new BackendEntry(
+                    "node1",
+                    baseUrl,
+                    BackendType.OLLAMA,
+                    "fast",
+                    "",
+                    "Node 1",
+                    "shared-model",
+                    "60s"),
+                new BackendEntry(
+                    "node2",
+                    baseUrl,
+                    BackendType.OLLAMA,
+                    "plan",
+                    "",
+                    "Node 2",
+                    "shared-model",
+                    "60s")));
+    wireMock.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(
+                aResponse().withStatus(200).withBody("{\"message\":{\"content\":\"hi\"}}")));
+    wireMock.stubFor(
+        post(urlEqualTo("/api/generate"))
+            .willReturn(aResponse().withStatus(200).withBody("{\"response\":\"ok\"}")));
+
+    ModelWarmupService svc = new ModelWarmupService(backendRegistry);
+    ReflectionTestUtils.setField(svc, "imageUrl", baseUrl);
+    ReflectionTestUtils.setField(svc, "imageModel", "image-model");
+
+    assertDoesNotThrow(
+        () -> {
+          svc.warmUp();
+          Thread.sleep(2000);
+        });
+    wireMock.verify(1, postRequestedFor(urlEqualTo("/api/chat")));
+  }
+
+  @Test
   @DisplayName("warmUp handles connection refused gracefully (exception path)")
   void warmUpConnectionRefused() {
     String deadUrl = "http://localhost:1";

@@ -64,6 +64,7 @@ class ClusterServiceTest {
             backendRegistry,
             proxyService,
             promptClassifier,
+            false,
             false);
   }
 
@@ -84,6 +85,28 @@ class ClusterServiceTest {
         backendRegistry,
         proxyService,
         promptClassifier,
+        true,
+        false);
+  }
+
+  /** Builds a service instance with both auto-upgrade and strong verification enabled. */
+  private ClusterService verifiedService() {
+    return new ClusterService(
+        plannerAgent,
+        coderAgent,
+        critic1Agent,
+        critic2Agent,
+        ragAgent,
+        fastAgent,
+        strongAgent,
+        mcpTools,
+        localConfig,
+        protocolUtils,
+        new ObjectMapper(),
+        backendRegistry,
+        proxyService,
+        promptClassifier,
+        true,
         true);
   }
 
@@ -649,6 +672,73 @@ class ClusterServiceTest {
     void strongCategory() {
       when(strongAgent.chat("sid", "deep question")).thenReturn("strong out");
       assertEquals("strong out", service.routeByCategory("strong", "sid", "deep question"));
+    }
+  }
+
+  // ── verify-strong ─────────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("verify-strong")
+  class VerifyStrong {
+
+    @BeforeEach
+    void noTool() {
+      when(mcpTools.findMcpTool(anyString())).thenReturn(null);
+    }
+
+    @Test
+    @DisplayName("VERIFIED verdict returns original response unchanged")
+    void verifiedReturnsOriginal() {
+      ClusterService svc = verifiedService();
+      when(promptClassifier.classify("what is entropy")).thenReturn("strong");
+      when(strongAgent.chat("s1", "what is entropy")).thenReturn("Entropy is disorder.");
+      when(fastAgent.chat(eq("s1:verify"), anyString())).thenReturn("VERIFIED");
+
+      String result = svc.dispatch("what is entropy", null, "s1");
+      assertAll(
+          () -> assertEquals("Entropy is disorder.", result),
+          () -> verify(fastAgent).chat(eq("s1:verify"), anyString()));
+    }
+
+    @Test
+    @DisplayName("non-VERIFIED verdict appends caveat to response")
+    void caveatAppended() {
+      ClusterService svc = verifiedService();
+      when(promptClassifier.classify("explain quantum tunneling")).thenReturn("strong");
+      when(strongAgent.chat("s2", "explain quantum tunneling")).thenReturn("Tunneling happens.");
+      when(fastAgent.chat(eq("s2:verify"), anyString()))
+          .thenReturn("The probability formula cited may be inaccurate.");
+
+      String result = svc.dispatch("explain quantum tunneling", null, "s2");
+      assertAll(
+          () -> assertTrue(result.startsWith("Tunneling happens.")),
+          () -> assertTrue(result.contains("The probability formula cited may be inaccurate.")));
+    }
+
+    @Test
+    @DisplayName("verifier exception returns original response without caveat")
+    void verifierExceptionReturnsOriginal() {
+      ClusterService svc = verifiedService();
+      when(promptClassifier.classify("risky question")).thenReturn("strong");
+      when(strongAgent.chat("s3", "risky question")).thenReturn("original answer");
+      when(fastAgent.chat(eq("s3:verify"), anyString()))
+          .thenThrow(new RuntimeException("verifier down"));
+
+      String result = svc.dispatch("risky question", null, "s3");
+      assertEquals("original answer", result);
+    }
+
+    @Test
+    @DisplayName("verify-strong=false skips verification entirely")
+    void disabledSkipsVerification() {
+      ClusterService svc = autoUpgradeService();
+      when(promptClassifier.classify("simple question")).thenReturn("strong");
+      when(strongAgent.chat("s4", "simple question")).thenReturn("direct answer");
+
+      String result = svc.dispatch("simple question", null, "s4");
+      assertAll(
+          () -> assertEquals("direct answer", result),
+          () -> verify(fastAgent, never()).chat(eq("s4:verify"), anyString()));
     }
   }
 }
