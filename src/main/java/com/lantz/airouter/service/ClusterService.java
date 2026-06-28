@@ -82,6 +82,7 @@ public class ClusterService implements DispatchService {
   private final ProxyService proxyService;
   private final boolean autoUpgrade;
   private final boolean verifyStrong;
+  private final GroqVerifierService groqVerifier;
 
   /**
    * Creates a {@code ClusterService} with all required agents and services injected by Spring.
@@ -122,6 +123,7 @@ public class ClusterService implements DispatchService {
       final BackendRegistry backendRegistry,
       final ProxyService proxyService,
       final PromptClassifier promptClassifier,
+      final GroqVerifierService groqVerifier,
       @Value("${cluster.routing.auto-upgrade:true}") final boolean autoUpgrade,
       @Value("${cluster.routing.verify-strong:true}") final boolean verifyStrong) {
     this.plannerAgent = plannerAgent;
@@ -138,6 +140,7 @@ public class ClusterService implements DispatchService {
     this.backendRegistry = backendRegistry;
     this.proxyService = proxyService;
     this.promptClassifier = promptClassifier;
+    this.groqVerifier = groqVerifier;
     this.autoUpgrade = autoUpgrade;
     this.verifyStrong = verifyStrong;
   }
@@ -469,16 +472,23 @@ public class ClusterService implements DispatchService {
       return response;
     }
     final String verifySid = sid + ":verify";
-    log.info("Verification: starting critic1 pass session={}", sid);
+    final boolean useGroq = groqVerifier != null && groqVerifier.isEnabled();
+    log.info("Verification: starting {} pass session={}", useGroq ? "Groq" : "critic1", sid);
     final String verifyPrompt =
         "Question asked:\n" + prompt + "\n\nResponse to verify:\n" + response;
     try {
-      final String verdict = critic1Agent.verify(verifySid, verifyPrompt);
+      final String verdict =
+          useGroq
+              ? groqVerifier.verify(verifyPrompt)
+              : critic1Agent.verify(verifySid, verifyPrompt);
       if (verdict == null || verdict.isBlank() || "VERIFIED".equalsIgnoreCase(verdict.strip())) {
         log.info("Verification: VERIFIED session={}", sid);
         return response;
       }
-      log.info("Verification: flagged claims session={} — correcting via critic1", sid);
+      log.info(
+          "Verification: flagged claims session={} — correcting via {}",
+          sid,
+          useGroq ? "Groq" : "critic1");
       final String correctionPrompt =
           "Original question:\n"
               + prompt
@@ -487,7 +497,10 @@ public class ClusterService implements DispatchService {
               + "\n\nFlagged claims to fix or qualify:\n"
               + verdict.strip();
       try {
-        final String corrected = critic1Agent.correct(verifySid + ":correct", correctionPrompt);
+        final String corrected =
+            useGroq
+                ? groqVerifier.correct(correctionPrompt)
+                : critic1Agent.correct(verifySid + ":correct", correctionPrompt);
         if (corrected == null || corrected.isBlank()) {
           log.warn("Verification: correction returned empty — using original session={}", sid);
           return response;

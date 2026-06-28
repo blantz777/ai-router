@@ -43,71 +43,50 @@ class ClusterServiceTest {
   @Mock private BackendRegistry backendRegistry;
   @Mock private ProxyService proxyService;
   @Mock private PromptClassifier promptClassifier;
+  @Mock private GroqVerifierService groqVerifier;
 
   private ClusterService service;
 
   @BeforeEach
   void setUp() {
-    service =
-        new ClusterService(
-            plannerAgent,
-            coderAgent,
-            critic1Agent,
-            critic2Agent,
-            ragAgent,
-            fastAgent,
-            strongAgent,
-            mcpTools,
-            localConfig,
-            protocolUtils,
-            new ObjectMapper(),
-            backendRegistry,
-            proxyService,
-            promptClassifier,
-            false,
-            false);
+    service = build(false, false, null);
+  }
+
+  private ClusterService build(boolean autoUpgrade, boolean verifyStrong, GroqVerifierService gv) {
+    return new ClusterService(
+        plannerAgent,
+        coderAgent,
+        critic1Agent,
+        critic2Agent,
+        ragAgent,
+        fastAgent,
+        strongAgent,
+        mcpTools,
+        localConfig,
+        protocolUtils,
+        new ObjectMapper(),
+        backendRegistry,
+        proxyService,
+        promptClassifier,
+        gv,
+        autoUpgrade,
+        verifyStrong);
   }
 
   /** Builds a service instance with {@code cluster.routing.auto-upgrade=true}. */
   private ClusterService autoUpgradeService() {
-    return new ClusterService(
-        plannerAgent,
-        coderAgent,
-        critic1Agent,
-        critic2Agent,
-        ragAgent,
-        fastAgent,
-        strongAgent,
-        mcpTools,
-        localConfig,
-        protocolUtils,
-        new ObjectMapper(),
-        backendRegistry,
-        proxyService,
-        promptClassifier,
-        true,
-        false);
+    return build(true, false, null);
   }
 
-  /** Builds a service instance with both auto-upgrade and strong verification enabled. */
+  /** Builds a service instance with both auto-upgrade and strong verification enabled (critic1). */
   private ClusterService verifiedService() {
-    return new ClusterService(
-        plannerAgent,
-        coderAgent,
-        critic1Agent,
-        critic2Agent,
-        ragAgent,
-        fastAgent,
-        strongAgent,
-        mcpTools,
-        localConfig,
-        protocolUtils,
-        new ObjectMapper(),
-        backendRegistry,
-        proxyService,
-        promptClassifier,
-        true,
-        true);
+    return build(true, true, null);
+  }
+
+  /** Builds a service instance with auto-upgrade, verification, and Groq enabled. */
+  private ClusterService verifiedGroqService() {
+    when(groqVerifier.isEnabled()).thenReturn(true);
+    return build(true, true, groqVerifier);
   }
 
   private static BackendEntry ollamaBackend(String id, String defaultModel, String role) {
@@ -767,6 +746,51 @@ class ClusterServiceTest {
       assertAll(
           () -> assertEquals("direct answer", result),
           () -> verify(critic1Agent, never()).verify(eq("s4:verify"), anyString()));
+    }
+
+    @Test
+    @DisplayName("Groq VERIFIED returns original response unchanged")
+    void groqVerifiedReturnsOriginal() {
+      ClusterService svc = verifiedGroqService();
+      when(promptClassifier.classify("what is entropy")).thenReturn("strong");
+      when(strongAgent.chat("g1", "what is entropy")).thenReturn("Entropy is disorder.");
+      when(groqVerifier.verify(anyString())).thenReturn("VERIFIED");
+
+      String result = svc.dispatch("what is entropy", null, "g1");
+      assertAll(
+          () -> assertEquals("Entropy is disorder.", result),
+          () -> verify(groqVerifier).verify(anyString()),
+          () -> verifyNoInteractions(critic1Agent));
+    }
+
+    @Test
+    @DisplayName("Groq flags claims and triggers Groq correction pass")
+    void groqFlagsAndCorrects() {
+      ClusterService svc = verifiedGroqService();
+      when(promptClassifier.classify("explain tunneling")).thenReturn("strong");
+      when(strongAgent.chat("g2", "explain tunneling")).thenReturn("Tunneling happens.");
+      when(groqVerifier.verify(anyString())).thenReturn("Formula cited may be wrong.");
+      when(groqVerifier.correct(anyString())).thenReturn("Tunneling happens (formula unverified).");
+
+      String result = svc.dispatch("explain tunneling", null, "g2");
+      assertAll(
+          () -> assertTrue(result.contains("Tunneling happens")),
+          () -> verify(groqVerifier).correct(anyString()),
+          () -> verifyNoInteractions(critic1Agent));
+    }
+
+    @Test
+    @DisplayName("null Groq (not configured) falls back to critic1 verifier")
+    void nullGroqFallsBackToCritic1() {
+      ClusterService svc = verifiedService(); // groqVerifier=null
+      when(promptClassifier.classify("what is entropy")).thenReturn("strong");
+      when(strongAgent.chat("g3", "what is entropy")).thenReturn("Entropy is disorder.");
+      when(critic1Agent.verify(eq("g3:verify"), anyString())).thenReturn("VERIFIED");
+
+      String result = svc.dispatch("what is entropy", null, "g3");
+      assertAll(
+          () -> assertEquals("Entropy is disorder.", result),
+          () -> verify(critic1Agent).verify(eq("g3:verify"), anyString()));
     }
   }
 }
