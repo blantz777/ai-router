@@ -42,7 +42,7 @@ immediately via `POST /api/admin/refresh`. Current entries:
 
 | id                | Agent role | default-model       | Node                       | url              |
 |-------------------|------------|---------------------|----------------------------|------------------|
-| ultra-strong      | strong     | qwen3:32b           | Mac Studio M1 Ultra 64GB   | 10.0.1.246:11434 |
+| ultra-strong      | brainiac   | qwen3:32b           | Mac Studio M1 Ultra 64GB   | 10.0.1.246:11434 |
 | ultra-plan        | plan       | qwen3:32b           | Mac Studio M1 Ultra 64GB   | 10.0.1.246:11434 |
 | ultra-code        | code       | qwen2.5-coder:32b   | Mac Studio M1 Ultra 64GB   | 10.0.1.246:11434 |
 | macstudio-critic1 | review     | qwen2.5:32b         | Mac Studio M2 Max          | 10.0.1.247:11434 |
@@ -87,7 +87,7 @@ so tool invocations are handled before any model routing. Scorer sessions (`:sco
 are excluded.
 
 **Step 1 — Short role aliases.** A static map (`SHORT_ALIASES`) of nine names —
-`planner`/`coder`/`critic`/`review`/`rag`/`documents`/`strong`/`fast`/`auto` — maps a model hint
+`planner`/`coder`/`critic`/`review`/`rag`/`documents`/`brainiac`/`fast`/`auto` — maps a model hint
 directly to a routing category. `auto` invokes the `PromptClassifier` to pick the route.
 
 **Step 2 — Dynamic backend registry.** `BackendRegistry` holds the live set of models discovered
@@ -102,7 +102,7 @@ with a note.
 specialist (code/plan/review/rag); otherwise FastAgent handles it.
 
 Routing categories: `plan` → PlannerAgent, `code` → CoderAgent, `review` → Critic 1 + Critic 2 in
-parallel, `rag` → RagAgent, `strong` → StrongAgent, anything else → FastAgent.
+parallel, `rag` → RagAgent, `brainiac` → StrongAgent, anything else → FastAgent.
 
 > **`StrongAgent` is wired to `strongModel` (`qwen3:32b` on Mac Studio M1 Ultra 64GB, 10.0.1.246).**
 > Chain-of-thought reasoning is enabled (no `/no_think` directive). Uncertain claims are

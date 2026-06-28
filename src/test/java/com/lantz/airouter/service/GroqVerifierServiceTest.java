@@ -101,6 +101,17 @@ class GroqVerifierServiceTest {
   }
 
   @Test
+  @DisplayName("generate returns full response from Groq")
+  void generateReturnsResponse() {
+    stubCompletion("A thorough answer to the question.");
+    String result = service.generate("What is entropy?");
+    assertEquals("A thorough answer to the question.", result);
+    wireMock.verify(
+        postRequestedFor(urlEqualTo("/openai/v1/chat/completions"))
+            .withHeader("Authorization", equalTo("Bearer test-key")));
+  }
+
+  @Test
   @DisplayName("non-200 response throws RuntimeException")
   void non200Throws() {
     wireMock.stubFor(

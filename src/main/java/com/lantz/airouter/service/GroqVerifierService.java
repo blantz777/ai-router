@@ -30,6 +30,26 @@ public class GroqVerifierService {
 
   private static final Logger log = LoggerFactory.getLogger(GroqVerifierService.class);
 
+  private static final String GENERATE_SYSTEM =
+      """
+          You are a highly capable assistant specialising in complex analysis, reasoning, and \
+          detailed explanations. Answer thoroughly and precisely.
+
+          Rules:
+          - Respond with your actual answer only. Never include phrases like "Here's an example of \
+          how you could respond" or any meta-commentary about your response.
+          - Do not show example responses or hypothetical responses — just give your real answer.
+          - Do not describe what you are about to do; just do it.
+          - Do not mention that you are an AI or a language model unless directly asked.
+          - For technical questions, be specific: include relevant details, trade-offs, and caveats.
+          - Never invent specific facts: do not fabricate names, dates, version numbers, URLs, \
+          statistics, or technical details you are not certain of. If you do not know something \
+          with confidence, say so directly rather than guessing.
+          - For any factual claim you are not fully certain of, qualify it explicitly — use phrases \
+          like "I believe", "typically", or "you may want to verify this" rather than stating \
+          uncertain facts as definitive truth.
+          """;
+
   private static final String VERIFY_SYSTEM =
       """
           You are a critical fact-checker. Your job is to identify claims in a response that are
@@ -145,6 +165,18 @@ public class GroqVerifierService {
   public String correct(String correctionPrompt) {
     log.debug("GroqVerifierService.correct: calling {} model={}", baseUrl, model);
     return chat(CORRECT_SYSTEM, correctionPrompt, 4096);
+  }
+
+  /**
+   * Generates a full response to the user's prompt using Groq (Llama). Used as the primary
+   * StrongAgent replacement when a Groq API key is configured.
+   *
+   * @param prompt the user's message
+   * @return Groq's response
+   */
+  public String generate(String prompt) {
+    log.debug("GroqVerifierService.generate: calling {} model={}", baseUrl, model);
+    return chat(GENERATE_SYSTEM, prompt, 4096);
   }
 
   private String chat(String systemMessage, String userMessage, int maxTokens) {

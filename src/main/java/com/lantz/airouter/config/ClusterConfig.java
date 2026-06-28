@@ -98,7 +98,7 @@ public class ClusterConfig implements LocalConfig {
     models.add(new String[] {"rag", "Shortcut → RAG agent (rag role)"});
     models.add(new String[] {"documents", "Shortcut → RAG agent (rag role)"});
     models.add(new String[] {"fast", "Shortcut → FastAgent"});
-    models.add(new String[] {"strong", "Shortcut → StrongAgent (high-capability)"});
+    models.add(new String[] {"brainiac", "Shortcut → StrongAgent (high-capability)"});
     models.add(new String[] {"auto", "Default — PromptClassifier selects route"});
 
     return models.toArray(new String[0][]);
@@ -398,11 +398,11 @@ public class ClusterConfig implements LocalConfig {
   public OllamaChatModel strongModel() {
     final BackendConfig.Entry backend =
         backendConfig
-            .findByRole("strong")
+            .findByRole("brainiac")
             .orElseThrow(
                 () ->
                     new IllegalStateException(
-                        "No backend with role='strong' configured in backends[*].*"));
+                        "No backend with role='brainiac' configured in backends[*].*"));
     log.info("ClusterConfig: strongModel → {} @ {}", backend.getDefaultModel(), backend.getUrl());
     return OllamaChatModel.builder()
         .baseUrl(backend.getUrl())

@@ -91,7 +91,7 @@ class ClusterConfigTest {
         () -> assertTrue(ids.contains("rag")),
         () -> assertTrue(ids.contains("documents")),
         () -> assertTrue(ids.contains("fast")),
-        () -> assertTrue(ids.contains("strong")),
+        () -> assertTrue(ids.contains("brainiac")),
         () -> assertTrue(ids.contains("auto")),
         // 1 live + 9 shortcuts
         () -> assertEquals(10, models.length));

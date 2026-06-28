@@ -231,7 +231,7 @@ class PromptClassifierTest {
         })
     @DisplayName("STRONG_SIGNALS keywords route to strong")
     void strongKeywords(String prompt) {
-      assertEquals("strong", classifier.classify(prompt));
+      assertEquals("brainiac", classifier.classify(prompt));
     }
 
     @Test
@@ -239,7 +239,7 @@ class PromptClassifierTest {
     void longPromptIsStrong() {
       // No code/plan/review/rag/strong keyword, but length alone pushes it to strong.
       String filler = "lorem ipsum dolor sit amet ".repeat(15); // > 300 chars
-      assertEquals("strong", classifier.classify(filler));
+      assertEquals("brainiac", classifier.classify(filler));
     }
   }
 
@@ -294,7 +294,7 @@ class PromptClassifierTest {
     @DisplayName("medium-length prompt with no keyword → strong")
     void noSignalDefault(String prompt) {
       // >= 30 chars, matches no code/plan/review/rag/strong/fast keyword, <= 300 chars.
-      assertEquals("strong", classifier.classify(prompt));
+      assertEquals("brainiac", classifier.classify(prompt));
     }
   }
 

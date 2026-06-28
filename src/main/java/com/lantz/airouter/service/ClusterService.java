@@ -59,7 +59,7 @@ public class ClusterService implements DispatchService {
           "review", Role.REVIEW,
           "rag", Role.RAG,
           "documents", Role.RAG,
-          "strong", Role.STRONG,
+          "brainiac", Role.STRONG,
           "fast", Role.FAST,
           "auto", Role.AUTO);
 
@@ -302,7 +302,7 @@ public class ClusterService implements DispatchService {
           case "plan" -> plannerAgent.plan(sid, prompt);
           case "review" -> parallelCriticReview(sid, prompt);
           case "rag" -> ragAgent.answer(sid, prompt);
-          case "strong" -> applyVerification(sid, prompt, strongAgent.chat(sid, prompt));
+          case "brainiac" -> strongGenerate(sid, prompt);
           default -> fastAgent.chat(sid, prompt);
         };
     log.info(
@@ -447,9 +447,9 @@ public class ClusterService implements DispatchService {
   private String dispatchToFastOrStrong(final String sid, final String prompt) {
     if (autoUpgrade) {
       final String category = promptClassifier.classify(prompt);
-      if ("strong".equals(category)) {
-        log.info("Dispatch: auto-upgrade → StrongAgent (classifier='strong') session={}", sid);
-        return applyVerification(sid, prompt, strongAgent.chat(sid, prompt));
+      if ("brainiac".equals(category)) {
+        log.info("Dispatch: auto-upgrade → StrongAgent (classifier='brainiac') session={}", sid);
+        return strongGenerate(sid, prompt);
       }
       if (!"fast".equals(category)) {
         // classifier picked a specialist (code/plan/review/rag) — honour it
@@ -459,6 +459,24 @@ public class ClusterService implements DispatchService {
     }
     log.info("Dispatch: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
     return fastAgent.chat(sid, prompt);
+  }
+
+  /**
+   * Generates a strong response. When Groq is enabled, delegates directly to Groq (Llama 3.3 70B) —
+   * no local verification pass needed since Llama has better factual grounding than Qwen. Falls
+   * back to the local StrongAgent + verification pipeline when Groq is unavailable.
+   */
+  private String strongGenerate(final String sid, final String prompt) {
+    if (groqVerifier != null && groqVerifier.isEnabled()) {
+      log.info("StrongGenerate: using Groq session={}", sid);
+      try {
+        return groqVerifier.generate(prompt);
+      } catch (Exception e) {
+        log.warn(
+            "StrongGenerate: Groq failed session={} — falling back to local StrongAgent", sid, e);
+      }
+    }
+    return applyVerification(sid, prompt, strongAgent.chat(sid, prompt));
   }
 
   /**
@@ -528,7 +546,7 @@ public class ClusterService implements DispatchService {
       case "code" -> "CoderAgent";
       case "review" -> "Critic1+2 (parallel)";
       case "rag" -> "RagAgent";
-      case "strong" -> "StrongAgent";
+      case "brainiac" -> "StrongAgent";
       default -> "FastAgent";
     };
   }

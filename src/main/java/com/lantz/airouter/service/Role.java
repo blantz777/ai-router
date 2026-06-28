@@ -14,7 +14,7 @@ public enum Role {
   /** Routes to {@link com.lantz.airouter.agents.RagAgent}. */
   RAG("rag"),
   /** Routes to {@link com.lantz.airouter.agents.StrongAgent}. */
-  STRONG("strong"),
+  STRONG("brainiac"),
   /** Falls through to {@link com.lantz.airouter.agents.FastAgent}. */
   FAST("fast"),
   /** Defers routing to {@link com.lantz.airouter.classifier.PromptClassifier} at dispatch time. */

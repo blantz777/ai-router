@@ -10,14 +10,14 @@ import org.springframework.stereotype.Component;
  * <p>Uses ordered heuristic rules. The vast majority of prompts are unambiguous (a prompt
  * containing "write a unit test for" is clearly {@code code}; "what is the capital of France" is
  * clearly {@code fast}). The heuristics cover these obvious cases with zero latency. Ambiguous
- * prompts that match no rule fall back to {@code strong} — a deliberate conservative default that
+ * prompts that match no rule fall back to {@code brainiac} — a deliberate conservative default that
  * routes to the most capable available model rather than the cheapest.
  *
  * <h2>Categories</h2>
  *
  * <ul>
  *   <li>{@code fast} — simple conversational, factual lookups, creative, image generation
- *   <li>{@code strong} — complex reasoning, analysis, architecture discussion, comparison
+ *   <li>{@code brainiac} — complex reasoning, analysis, architecture discussion, comparison
  *   <li>{@code code} — programming, debugging, refactoring, code generation
  *   <li>{@code plan} — software design, task decomposition, implementation planning
  *   <li>{@code review} — code review, critique, verification of existing code
@@ -162,13 +162,13 @@ public class PromptClassifier {
   /**
    * Classifies a prompt into a routing category using heuristic rules.
    *
-   * <p>Evaluation order: code → plan → review → rag → strong → fast → fast (default). Strong is the
-   * fallback for ambiguous prompts; fast is the final default for short, clearly conversational
+   * <p>Evaluation order: code → plan → review → rag → brainiac → fast → fast (default). Strong is
+   * the fallback for ambiguous prompts; fast is the final default for short, clearly conversational
    * prompts that match no strong signal.
    *
    * @param prompt the user prompt (should already be stripped of system-reminder noise)
-   * @return one of {@code fast}, {@code strong}, {@code code}, {@code plan}, {@code review}, {@code
-   *     rag}
+   * @return one of {@code fast}, {@code brainiac}, {@code code}, {@code plan}, {@code review},
+   *     {@code rag}
    */
   public String classify(final String prompt) {
     if (prompt == null || prompt.isBlank()) {
@@ -211,8 +211,8 @@ public class PromptClassifier {
 
     // ── Strong (complex general) ──────────────────────────────────────────
     if (containsAny(lower, STRONG_SIGNALS) || len > 300) {
-      log.info("PromptClassifier: strong signal (len={}) → strong", len);
-      return "strong";
+      log.info("PromptClassifier: brainiac signal (len={}) → brainiac", len);
+      return "brainiac";
     }
 
     // ── Fast image / simple factual ───────────────────────────────────────
@@ -222,8 +222,8 @@ public class PromptClassifier {
     }
 
     // ── Default: strong (conservative — unknown prompts get the better model) ──
-    log.info("PromptClassifier: no signal matched (len={}) → strong (default)", len);
-    return "strong";
+    log.info("PromptClassifier: no signal matched (len={}) → brainiac (default)", len);
+    return "brainiac";
   }
 
   // ── Private helpers ───────────────────────────────────────────────────────

@@ -600,7 +600,7 @@ class ClusterServiceTest {
     @DisplayName("classifier 'strong' upgrades a no-hint request to StrongAgent")
     void upgradesToStrong() {
       ClusterService svc = autoUpgradeService();
-      when(promptClassifier.classify("complex prompt")).thenReturn("strong");
+      when(promptClassifier.classify("complex prompt")).thenReturn("brainiac");
       when(strongAgent.chat("sess-au1", "complex prompt")).thenReturn("strong reply");
 
       String result = svc.dispatch("complex prompt", null, "sess-au1");
@@ -650,7 +650,7 @@ class ClusterServiceTest {
     @DisplayName("strong category calls StrongAgent (covers agentLabel strong arm)")
     void strongCategory() {
       when(strongAgent.chat("sid", "deep question")).thenReturn("strong out");
-      assertEquals("strong out", service.routeByCategory("strong", "sid", "deep question"));
+      assertEquals("strong out", service.routeByCategory("brainiac", "sid", "deep question"));
     }
   }
 
@@ -669,7 +669,7 @@ class ClusterServiceTest {
     @DisplayName("VERIFIED verdict returns original response unchanged")
     void verifiedReturnsOriginal() {
       ClusterService svc = verifiedService();
-      when(promptClassifier.classify("what is entropy")).thenReturn("strong");
+      when(promptClassifier.classify("what is entropy")).thenReturn("brainiac");
       when(strongAgent.chat("s1", "what is entropy")).thenReturn("Entropy is disorder.");
       when(critic1Agent.verify(eq("s1:verify"), anyString())).thenReturn("VERIFIED");
 
@@ -683,7 +683,7 @@ class ClusterServiceTest {
     @DisplayName("non-VERIFIED verdict triggers correction pass and returns corrected response")
     void correctionApplied() {
       ClusterService svc = verifiedService();
-      when(promptClassifier.classify("explain quantum tunneling")).thenReturn("strong");
+      when(promptClassifier.classify("explain quantum tunneling")).thenReturn("brainiac");
       when(strongAgent.chat("s2", "explain quantum tunneling")).thenReturn("Tunneling happens.");
       when(critic1Agent.verify(eq("s2:verify"), anyString()))
           .thenReturn("The probability formula cited may be inaccurate.");
@@ -701,7 +701,7 @@ class ClusterServiceTest {
     @DisplayName("correction pass returning empty falls back to original response")
     void correctionEmptyFallsBack() {
       ClusterService svc = verifiedService();
-      when(promptClassifier.classify("explain quantum tunneling")).thenReturn("strong");
+      when(promptClassifier.classify("explain quantum tunneling")).thenReturn("brainiac");
       when(strongAgent.chat("s2b", "explain quantum tunneling")).thenReturn("original");
       when(critic1Agent.verify(eq("s2b:verify"), anyString())).thenReturn("bad claim");
       when(critic1Agent.correct(eq("s2b:verify:correct"), anyString())).thenReturn("");
@@ -713,7 +713,7 @@ class ClusterServiceTest {
     @DisplayName("correction pass exception falls back to original response")
     void correctionExceptionFallsBack() {
       ClusterService svc = verifiedService();
-      when(promptClassifier.classify("explain quantum tunneling")).thenReturn("strong");
+      when(promptClassifier.classify("explain quantum tunneling")).thenReturn("brainiac");
       when(strongAgent.chat("s2c", "explain quantum tunneling")).thenReturn("original");
       when(critic1Agent.verify(eq("s2c:verify"), anyString())).thenReturn("bad claim");
       when(critic1Agent.correct(eq("s2c:verify:correct"), anyString()))
@@ -726,7 +726,7 @@ class ClusterServiceTest {
     @DisplayName("verifier exception returns original response")
     void verifierExceptionReturnsOriginal() {
       ClusterService svc = verifiedService();
-      when(promptClassifier.classify("risky question")).thenReturn("strong");
+      when(promptClassifier.classify("risky question")).thenReturn("brainiac");
       when(strongAgent.chat("s3", "risky question")).thenReturn("original answer");
       when(critic1Agent.verify(eq("s3:verify"), anyString()))
           .thenThrow(new RuntimeException("verifier down"));
@@ -739,7 +739,7 @@ class ClusterServiceTest {
     @DisplayName("verify-strong=false skips verification entirely")
     void disabledSkipsVerification() {
       ClusterService svc = autoUpgradeService();
-      when(promptClassifier.classify("simple question")).thenReturn("strong");
+      when(promptClassifier.classify("simple question")).thenReturn("brainiac");
       when(strongAgent.chat("s4", "simple question")).thenReturn("direct answer");
 
       String result = svc.dispatch("simple question", null, "s4");
@@ -749,33 +749,47 @@ class ClusterServiceTest {
     }
 
     @Test
-    @DisplayName("Groq VERIFIED returns original response unchanged")
-    void groqVerifiedReturnsOriginal() {
+    @DisplayName("Groq enabled — generate() called directly, no strongAgent or verify pass")
+    void groqGeneratesBypassesLocal() {
       ClusterService svc = verifiedGroqService();
-      when(promptClassifier.classify("what is entropy")).thenReturn("strong");
-      when(strongAgent.chat("g1", "what is entropy")).thenReturn("Entropy is disorder.");
-      when(groqVerifier.verify(anyString())).thenReturn("VERIFIED");
+      when(promptClassifier.classify("what is entropy")).thenReturn("brainiac");
+      when(groqVerifier.generate("what is entropy")).thenReturn("Entropy is disorder.");
 
       String result = svc.dispatch("what is entropy", null, "g1");
       assertAll(
           () -> assertEquals("Entropy is disorder.", result),
-          () -> verify(groqVerifier).verify(anyString()),
-          () -> verifyNoInteractions(critic1Agent));
+          () -> verify(groqVerifier).generate("what is entropy"),
+          () -> verifyNoInteractions(strongAgent, critic1Agent));
     }
 
     @Test
-    @DisplayName("Groq flags claims and triggers Groq correction pass")
-    void groqFlagsAndCorrects() {
+    @DisplayName("Groq enabled via routeByCategory — generate() called directly via dispatch")
+    void groqGeneratesViaRouteByCategory() {
       ClusterService svc = verifiedGroqService();
-      when(promptClassifier.classify("explain tunneling")).thenReturn("strong");
-      when(strongAgent.chat("g2", "explain tunneling")).thenReturn("Tunneling happens.");
-      when(groqVerifier.verify(anyString())).thenReturn("Formula cited may be wrong.");
-      when(groqVerifier.correct(anyString())).thenReturn("Tunneling happens (formula unverified).");
+      when(promptClassifier.classify("deep question")).thenReturn("brainiac");
+      when(groqVerifier.generate("deep question")).thenReturn("Groq answer.");
 
-      String result = svc.dispatch("explain tunneling", null, "g2");
+      String result = svc.dispatch("deep question", null, "g2");
       assertAll(
-          () -> assertTrue(result.contains("Tunneling happens")),
-          () -> verify(groqVerifier).correct(anyString()),
+          () -> assertEquals("Groq answer.", result),
+          () -> verify(groqVerifier).generate("deep question"),
+          () -> verifyNoInteractions(strongAgent, critic1Agent));
+    }
+
+    @Test
+    @DisplayName("Groq exception falls back to local StrongAgent, Groq still verifies")
+    void groqExceptionFallsBackToLocal() {
+      ClusterService svc = verifiedGroqService();
+      when(promptClassifier.classify("what is entropy")).thenReturn("brainiac");
+      when(groqVerifier.generate(anyString())).thenThrow(new RuntimeException("rate limit"));
+      when(strongAgent.chat("g3", "what is entropy")).thenReturn("Entropy is disorder.");
+      when(groqVerifier.verify(anyString())).thenReturn("VERIFIED");
+
+      String result = svc.dispatch("what is entropy", null, "g3");
+      assertAll(
+          () -> assertEquals("Entropy is disorder.", result),
+          () -> verify(strongAgent).chat("g3", "what is entropy"),
+          () -> verify(groqVerifier).verify(anyString()),
           () -> verifyNoInteractions(critic1Agent));
     }
 
@@ -783,14 +797,14 @@ class ClusterServiceTest {
     @DisplayName("null Groq (not configured) falls back to critic1 verifier")
     void nullGroqFallsBackToCritic1() {
       ClusterService svc = verifiedService(); // groqVerifier=null
-      when(promptClassifier.classify("what is entropy")).thenReturn("strong");
-      when(strongAgent.chat("g3", "what is entropy")).thenReturn("Entropy is disorder.");
-      when(critic1Agent.verify(eq("g3:verify"), anyString())).thenReturn("VERIFIED");
+      when(promptClassifier.classify("what is entropy")).thenReturn("brainiac");
+      when(strongAgent.chat("g4", "what is entropy")).thenReturn("Entropy is disorder.");
+      when(critic1Agent.verify(eq("g4:verify"), anyString())).thenReturn("VERIFIED");
 
-      String result = svc.dispatch("what is entropy", null, "g3");
+      String result = svc.dispatch("what is entropy", null, "g4");
       assertAll(
           () -> assertEquals("Entropy is disorder.", result),
-          () -> verify(critic1Agent).verify(eq("g3:verify"), anyString()));
+          () -> verify(critic1Agent).verify(eq("g4:verify"), anyString()));
     }
   }
 }
