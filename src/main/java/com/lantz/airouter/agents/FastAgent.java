@@ -40,6 +40,9 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
         - Do not show example responses or hypothetical responses — just give your real answer.
         - Do not describe what you are about to do; just do it.
         - Do not mention that you are an AI or a language model unless directly asked.
+        - Never invent specific facts: do not fabricate names, dates, version numbers, URLs, \
+        statistics, or technical details you are not certain of. If you do not know something \
+        with confidence, say so directly rather than guessing.
         """)
 public interface FastAgent {
 

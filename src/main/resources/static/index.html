@@ -176,15 +176,38 @@
     {
       key: 'actuator',
       name: 'Router Health (Actuator)',
-      desc: 'Spring Boot router health, bean status, JVM metrics.',
+      desc: 'Spring Boot router health, bean status, JVM metrics. Hosted on M4 Mini (10.0.1.251).',
       url: 'http://10.0.1.251:8080/actuator/health'
     },
     {
-      key: 'ingest_watcher',
-      name: 'Ingest Watcher (Mini #1)',
-      desc: 'Document ingestion pipeline — file watcher, Tika parser, Qdrant upsert.',
-      url: 'http://10.0.1.252:8081/actuator/health',
-      dashboard: 'http://10.0.1.252:8081/'
+      key: 'ollama_m4',
+      name: 'Ollama — M4 Mini',
+      desc: 'Fast &amp; RAG agent (qwen2.5:7b). Also hosts image generation (flux2-klein:4b) and the AI router itself.',
+      url: 'http://10.0.1.251:11434/api/tags'
+    },
+    {
+      key: 'ollama_ultra',
+      name: 'Ollama — Mac Studio M1 Ultra',
+      desc: 'Strong &amp; planner agents (qwen3:32b), coder agent (qwen2.5-coder:32b). Primary high-capability node.',
+      url: 'http://10.0.1.246:11434/api/tags'
+    },
+    {
+      key: 'ollama_m2max',
+      name: 'Ollama — Mac Studio M2 Max',
+      desc: 'Critic 1 &amp; 2 agents (qwen2.5:32b). Also hosts TEI reranker and Whisper audio transcription.',
+      url: 'http://10.0.1.247:11434/api/tags'
+    },
+    {
+      key: 'tei_reranker',
+      name: 'TEI Reranker (M2 Max)',
+      desc: 'bge-reranker-v2-m3 cross-encoder reranker (ONNX). Stage 2 of the RAG pipeline — scores query+chunk pairs.',
+      url: 'http://10.0.1.247:8090/health'
+    },
+    {
+      key: 'whisper',
+      name: 'Whisper (M2 Max)',
+      desc: 'Audio transcription service. Used by Mealie for extracting recipes from audio/video sources.',
+      url: 'http://10.0.1.247:9000/health'
     },
     {
       key: 'qdrant',
@@ -193,22 +216,11 @@
       url: 'http://10.0.0.254:6333/dashboard'
     },
     {
-      key: 'ollama_m4',
-      name: 'Ollama — M4 Mini',
-      desc: 'Fast + RAG agent. qwen2.5:7b on native Ollama :11434.',
-      url: 'http://10.0.1.251:11434/api/tags'
-    },
-    {
-      key: 'ollama_pro',
-      name: 'Ollama — Mac Pro',
-      desc: 'Planner agent. llama3:70b.',
-      url: 'http://10.0.1.250:11434/api/tags'
-    },
-    {
-      key: 'ollama_mini',
-      name: 'Ollama — 2018 Mac Mini',
-      desc: 'Coder agent. qwen2.5-coder:32b.',
-      url: 'http://10.0.1.248:11434/api/tags'
+      key: 'ingest_watcher',
+      name: 'Ingest Watcher (Mini #1)',
+      desc: 'Document ingestion pipeline — file watcher, Tika parser, Qdrant upsert.',
+      url: 'http://10.0.1.252:8081/actuator/health',
+      dashboard: 'http://10.0.1.252:8081/'
     },
     {
       key: 'searxng',

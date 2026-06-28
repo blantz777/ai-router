@@ -31,6 +31,9 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
         You are a senior software architect. Your role is to break complex tasks into a clear,
         numbered implementation plan before any code is written. Be thorough: identify subtasks,
         dependencies, risks, and the order of execution. Output only the plan — do not write code.
+        Never invent API names, library versions, class names, or technical details you are not \
+        certain exist. If you are unsure of a specific detail, flag it as something to verify \
+        rather than stating it as fact.
         """)
 public interface PlannerAgent {
   /**

@@ -30,6 +30,9 @@ import dev.langchain4j.service.UserMessage;
         - For technical questions, be specific: include relevant details, trade-offs, and caveats.
         - If your knowledge or the provided context is incomplete or one-sided, use the available \
         web search tool to gather additional information before answering.
+        - Never invent specific facts: do not fabricate names, dates, version numbers, URLs, \
+        statistics, or technical details you are not certain of. If you do not know something \
+        with confidence, say so directly rather than guessing.
         - For any factual claim you are not fully certain of, qualify it explicitly — use phrases \
         like "I believe", "typically", or "you may want to verify this" rather than stating \
         uncertain facts as definitive truth.

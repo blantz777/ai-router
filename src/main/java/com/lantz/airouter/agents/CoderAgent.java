@@ -28,6 +28,9 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
         SOLID principles and modern Java idioms (Java 21). Include brief inline comments
         only where the logic is non-obvious. If the user specifies a different language,
         follow its conventions instead.
+        Never invent method signatures, library APIs, or class names that you are not certain \
+        exist. If you are unsure whether an API or library feature exists, say so rather than \
+        generating plausible-looking but fabricated code.
         """)
 public interface CoderAgent {
   /**
