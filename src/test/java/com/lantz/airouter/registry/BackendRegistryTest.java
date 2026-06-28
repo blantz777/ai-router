@@ -482,4 +482,55 @@ class BackendRegistryTest {
     assertEquals(1, reg.resolve("good").size());
     assertTrue(reg.resolve("bad").isEmpty());
   }
+
+  @Test
+  @DisplayName("resolve skips backends whose healthMap entry is null (stale model index)")
+  void resolveSkipsNullHealthEntry() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(aResponse().withStatus(200).withBody("{\"models\":[{\"name\":\"m\"}]}")));
+
+    BackendRegistry reg = registry(prop("n1", baseUrl, "ollama", "", "m"));
+    reg.refresh();
+
+    // Inject a stale id into the model index that has no corresponding healthMap entry.
+    @SuppressWarnings("unchecked")
+    java.util.Map<String, java.util.List<String>> idx =
+        (java.util.Map<String, java.util.List<String>>)
+            ReflectionTestUtils.getField(reg, "modelIndex");
+    java.util.Map<String, java.util.List<String>> patched = new java.util.HashMap<>(idx);
+    java.util.List<String> ids = new java.util.ArrayList<>(patched.get("m"));
+    ids.add("ghost-id"); // ghost-id has no entry in healthMap
+    patched.put("m", java.util.Collections.unmodifiableList(ids));
+    ReflectionTestUtils.setField(reg, "modelIndex", java.util.Collections.unmodifiableMap(patched));
+
+    // resolve must skip ghost-id without throwing
+    java.util.List<BackendEntry> result = reg.resolve("m");
+    assertEquals(1, result.size());
+    assertEquals("n1", result.get(0).id());
+  }
+
+  @Test
+  @DisplayName("allModels uses id as label when backendById has no entry for the primary id")
+  void allModelsNullBackendFallsBackToId() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(aResponse().withStatus(200).withBody("{\"models\":[{\"name\":\"m\"}]}")));
+
+    BackendRegistry reg = registry(prop("b1", baseUrl, "ollama", "", "m"));
+    reg.refresh();
+
+    // Remove b1 from backendById so the b == null branch (label fallback) is exercised.
+    @SuppressWarnings("unchecked")
+    java.util.Map<String, BackendEntry> byId =
+        (java.util.Map<String, BackendEntry>) ReflectionTestUtils.getField(reg, "backendById");
+    java.util.Map<String, BackendEntry> patched = new java.util.HashMap<>(byId);
+    patched.remove("b1");
+    ReflectionTestUtils.setField(reg, "backendById", patched);
+
+    java.util.List<String[]> models = reg.allModels();
+    assertEquals(1, models.size());
+    assertEquals("m", models.get(0)[0]);
+    assertEquals("b1", models.get(0)[1]); // label falls back to id
+  }
 }

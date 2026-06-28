@@ -358,6 +358,16 @@ class ClusterConfigTest {
     }
 
     @Test
+    @DisplayName("returns null when reranker is enabled but base URL field is literally null")
+    void enabledLiterallyNullUrlReturnsNull() throws Exception {
+      RerankerConfig rc = new RerankerConfig();
+      rc.setEnabled(true);
+      rc.setBaseUrl(null);
+      ReflectionTestUtils.setField(config, "rerankerConfig", rc);
+      assertNull(invoke());
+    }
+
+    @Test
     @DisplayName("returns null when reranker is enabled but base URL is blank")
     void enabledBlankUrlReturnsNull() throws Exception {
       ReflectionTestUtils.setField(config, "rerankerConfig", rerankerCfg(true, "   "));

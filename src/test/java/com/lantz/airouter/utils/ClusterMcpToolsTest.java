@@ -321,6 +321,36 @@ class ClusterMcpToolsTest {
                 tools.toolDefinitions().stream().anyMatch(t -> t.name().equals("external_llm"))));
   }
 
+  @Test
+  @DisplayName("external tool with ToolMode.BOTH appears in both toolDefinitions and llmTools")
+  void externalBothModeToolAppearsInBoth() {
+    ToolDefinition extTool =
+        ToolDefinition.of("ext_both", "both ext", List.of(), p -> false, (args, key) -> null);
+    when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
+    ExternalMcpConfig bothConfig =
+        new ExternalMcpConfig() {
+          @Override
+          public List<com.lantz.airouter.tools.ClusterToolDefinition> filterTools(
+              List<com.lantz.airouter.tools.ClusterToolDefinition> tools) {
+            return tools.stream()
+                .map(t -> t.withUsage(com.lantz.airouter.utils.ToolMode.BOTH))
+                .collect(java.util.stream.Collectors.toList());
+          }
+        };
+    ClusterMcpTools tools =
+        new ClusterMcpTools(
+            List.of(generateImageTool, webSearchTool), emptyRegistry, localConfig, bothConfig);
+    assertAll(
+        () ->
+            assertTrue(
+                tools.toolDefinitions().stream().anyMatch(t -> t.name().equals("ext_both")),
+                "BOTH tool must appear in toolDefinitions"),
+        () ->
+            assertTrue(
+                tools.llmTools().stream().anyMatch(t -> t.name().equals("ext_both")),
+                "BOTH tool must appear in llmTools"));
+  }
+
   // ── Agent Skills: activate_skill tool ─────────────────────────────────────
 
   @Test

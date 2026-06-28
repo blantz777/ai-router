@@ -36,7 +36,7 @@ public class MealieService {
             .build();
 
     HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-    if (response.statusCode() < 200 || response.statusCode() >= 300) {
+    if (response.statusCode() >= 300) {
       throw new RuntimeException(
           "Mealie API error (" + response.statusCode() + "): " + response.body());
     }
@@ -64,7 +64,7 @@ public class MealieService {
 
     HttpResponse<String> createResponse =
         http.send(createRequest, HttpResponse.BodyHandlers.ofString());
-    if (createResponse.statusCode() < 200 || createResponse.statusCode() >= 300) {
+    if (createResponse.statusCode() >= 300) {
       throw new RuntimeException(
           "Mealie API error (" + createResponse.statusCode() + "): " + createResponse.body());
     }
@@ -83,7 +83,7 @@ public class MealieService {
 
     HttpResponse<String> patchResponse =
         http.send(patchRequest, HttpResponse.BodyHandlers.ofString());
-    if (patchResponse.statusCode() < 200 || patchResponse.statusCode() >= 300) {
+    if (patchResponse.statusCode() >= 300) {
       throw new RuntimeException(
           "Mealie PATCH error (" + patchResponse.statusCode() + "): " + patchResponse.body());
     }
