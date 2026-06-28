@@ -137,6 +137,11 @@ public class GroqVerifierService {
     this.timeout = timeout;
     this.objectMapper = objectMapper;
     this.http = http;
+    log.info(
+        "GroqVerifierService: initialized — enabled={} model={} baseUrl={}",
+        isEnabled(),
+        model,
+        baseUrl);
   }
 
   /** Returns {@code true} when a non-blank API key is configured. */
@@ -175,7 +180,7 @@ public class GroqVerifierService {
    * @return Groq's response
    */
   public String generate(String prompt) {
-    log.debug("GroqVerifierService.generate: calling {} model={}", baseUrl, model);
+    log.info("GroqVerifierService: generating response model={}", model);
     return chat(GENERATE_SYSTEM, prompt, 4096);
   }
 
