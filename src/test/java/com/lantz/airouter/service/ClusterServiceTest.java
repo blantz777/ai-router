@@ -753,12 +753,12 @@ class ClusterServiceTest {
     void groqGeneratesBypassesLocal() {
       ClusterService svc = verifiedGroqService();
       when(promptClassifier.classify("what is entropy")).thenReturn("brainiac");
-      when(groqVerifier.generate("what is entropy")).thenReturn("Entropy is disorder.");
+      when(groqVerifier.generate("what is entropy", "g1")).thenReturn("Entropy is disorder.");
 
       String result = svc.dispatch("what is entropy", null, "g1");
       assertAll(
           () -> assertEquals("Entropy is disorder.", result),
-          () -> verify(groqVerifier).generate("what is entropy"),
+          () -> verify(groqVerifier).generate("what is entropy", "g1"),
           () -> verifyNoInteractions(strongAgent, critic1Agent));
     }
 
@@ -767,12 +767,12 @@ class ClusterServiceTest {
     void groqGeneratesViaRouteByCategory() {
       ClusterService svc = verifiedGroqService();
       when(promptClassifier.classify("deep question")).thenReturn("brainiac");
-      when(groqVerifier.generate("deep question")).thenReturn("Groq answer.");
+      when(groqVerifier.generate("deep question", "g2")).thenReturn("Groq answer.");
 
       String result = svc.dispatch("deep question", null, "g2");
       assertAll(
           () -> assertEquals("Groq answer.", result),
-          () -> verify(groqVerifier).generate("deep question"),
+          () -> verify(groqVerifier).generate("deep question", "g2"),
           () -> verifyNoInteractions(strongAgent, critic1Agent));
     }
 

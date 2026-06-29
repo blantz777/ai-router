@@ -4,11 +4,18 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.memory.SessionMemoryStore;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ChatMessageType;
+import dev.langchain4j.data.message.UserMessage;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -87,6 +94,14 @@ public class GroqService {
   private final String baseUrl;
   private final Duration timeout;
   private final HttpClient http;
+
+  @Autowired(required = false)
+  private SessionMemoryStore sessionMemoryStore;
+
+  void setSessionMemoryStore(SessionMemoryStore store) {
+    this.sessionMemoryStore = store;
+  }
+
   private final ObjectMapper objectMapper;
 
   /**
@@ -181,6 +196,54 @@ public class GroqService {
     return chat(GENERATE_SYSTEM, prompt, 4096);
   }
 
+  /**
+   * Generates a response with full conversation history for the given session. Reads prior turns
+   * from {@link SessionMemoryStore} and writes the new user/assistant pair back after a successful
+   * response.
+   *
+   * @param prompt the user's message
+   * @param sid session ID used to look up and update conversation history
+   * @return Groq's response
+   */
+  public String generate(String prompt, String sid) {
+    log.info("GroqService: generating response with history model={} session={}", model, sid);
+    List<ChatMessage> history =
+        sessionMemoryStore != null ? sessionMemoryStore.getMessages(sid) : List.of();
+    String response = chatWithHistory(GENERATE_SYSTEM, history, prompt, 4096);
+    if (sessionMemoryStore != null) {
+      List<ChatMessage> updated = new ArrayList<>(history);
+      updated.add(UserMessage.from(prompt));
+      updated.add(AiMessage.from(response));
+      sessionMemoryStore.updateMessages(sid, updated);
+    }
+    return response;
+  }
+
+  private String chatWithHistory(
+      String systemMessage, List<ChatMessage> history, String userPrompt, int maxTokens) {
+    try {
+      ObjectNode payload = objectMapper.createObjectNode();
+      payload.put("model", model);
+      payload.put("temperature", 0.1);
+      payload.put("max_tokens", maxTokens);
+      ArrayNode messages = payload.putArray("messages");
+      messages.addObject().put("role", "system").put("content", systemMessage);
+      for (ChatMessage msg : history) {
+        if (msg.type() == ChatMessageType.USER) {
+          messages.addObject().put("role", "user").put("content", ((UserMessage) msg).singleText());
+        } else if (msg.type() == ChatMessageType.AI) {
+          messages.addObject().put("role", "assistant").put("content", ((AiMessage) msg).text());
+        }
+      }
+      messages.addObject().put("role", "user").put("content", userPrompt);
+      return executeChat(payload);
+    } catch (RuntimeException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new RuntimeException("Groq API call failed: " + e.getMessage(), e);
+    }
+  }
+
   private String chat(String systemMessage, String userMessage, int maxTokens) {
     try {
       ObjectNode payload = objectMapper.createObjectNode();
@@ -190,28 +253,31 @@ public class GroqService {
       ArrayNode messages = payload.putArray("messages");
       messages.addObject().put("role", "system").put("content", systemMessage);
       messages.addObject().put("role", "user").put("content", userMessage);
-
-      HttpRequest request =
-          HttpRequest.newBuilder()
-              .uri(URI.create(baseUrl + "/chat/completions"))
-              .header("Authorization", "Bearer " + apiKey)
-              .header("Content-Type", "application/json")
-              .timeout(timeout)
-              .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
-              .build();
-
-      HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-      if (response.statusCode() != 200) {
-        throw new RuntimeException(
-            "Groq API error (" + response.statusCode() + "): " + response.body());
-      }
-
-      JsonNode root = objectMapper.readTree(response.body());
-      return root.path("choices").path(0).path("message").path("content").asText().strip();
+      return executeChat(payload);
     } catch (RuntimeException e) {
       throw e;
     } catch (Exception e) {
       throw new RuntimeException("Groq API call failed: " + e.getMessage(), e);
     }
+  }
+
+  private String executeChat(ObjectNode payload) throws Exception {
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(URI.create(baseUrl + "/chat/completions"))
+            .header("Authorization", "Bearer " + apiKey)
+            .header("Content-Type", "application/json")
+            .timeout(timeout)
+            .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
+            .build();
+
+    HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+    if (response.statusCode() != 200) {
+      throw new RuntimeException(
+          "Groq API error (" + response.statusCode() + "): " + response.body());
+    }
+
+    JsonNode root = objectMapper.readTree(response.body());
+    return root.path("choices").path(0).path("message").path("content").asText().strip();
   }
 }

@@ -491,7 +491,7 @@ public class ClusterService implements DispatchService {
     if (groqVerifier != null && groqVerifier.isEnabled()) {
       log.info("StrongGenerate: using Groq session={}", sid);
       try {
-        return groqVerifier.generate(prompt);
+        return groqVerifier.generate(prompt, sid);
       } catch (Exception e) {
         log.warn(
             "StrongGenerate: Groq failed session={} — falling back to local StrongAgent", sid, e);
