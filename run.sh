@@ -52,7 +52,7 @@ fi
 # ── JAR discovery ─────────────────────────────────────────────────────────────
 # Deployed scenario: JAR in same directory as script.
 # Dev scenario: JAR in build/libs/ next to this script (gradle bootJar).
-JAR="$(ls -1 "$SCRIPT_DIR"/ai-router-*.jar "$SCRIPT_DIR"/build/libs/ai-router-*.jar 2>/dev/null | tail -1)"
+JAR="$(ls -1 "$SCRIPT_DIR"/build/libs/ai-router-*.jar 2>/dev/null | tail -1)"
 if [[ -z "$JAR" ]]; then
     echo "ERROR: No JAR found." >&2
     echo "  Looked in: $SCRIPT_DIR/build/libs/" >&2
