@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.TestTokenStream;
 import com.lantz.airouter.agents.*;
 import com.lantz.airouter.classifier.PromptClassifier;
+import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.airouter.provider.ProxyService;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
@@ -16,6 +17,9 @@ import com.lantz.airouter.registry.BackendType;
 import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.protocol.utils.ProtocolUtils;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.UserMessage;
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -301,6 +305,72 @@ class ClusterServiceTest {
     void unknownCategory() {
       when(fastAgent.chat("sid", "hello")).thenReturn("fast out");
       assertEquals("fast out", service.routeByCategory("other", "sid", "hello"));
+    }
+  }
+
+  // ── context-aware tool detection ─────────────────────────────────────────
+
+  @Nested
+  @DisplayName("context-aware tool detection")
+  class ContextAwareToolDetection {
+
+    private ClusterService injectStore(SessionMemoryStore store) throws Exception {
+      ClusterService svc = build(false, false, null);
+      Field f = ClusterService.class.getDeclaredField("sessionMemoryStore");
+      f.setAccessible(true);
+      f.set(svc, store);
+      return svc;
+    }
+
+    @Test
+    @DisplayName("follow-up prompt matched via prior user turn in history")
+    void contextMatchViaPriorUserTurn() throws Exception {
+      SessionMemoryStore store = new SessionMemoryStore(30);
+      store.updateMessages(
+          "sess-ctx",
+          List.of(
+              UserMessage.from("what is the weather in new york?"),
+              AiMessage.from("# Weather for New York...")));
+      ClusterService svc = injectStore(store);
+
+      // bare prompt has no weather keyword — only matches when combined with prior user turn
+      when(mcpTools.findMcpTool("what about in Tampa?")).thenReturn(null);
+      when(mcpTools.findMcpTool("what is the weather in new york?\nwhat about in Tampa?"))
+          .thenReturn("get_weather_forecast");
+      when(protocolUtils.buildToolArguments(any(), any(), eq("get_weather_forecast"), anyString()))
+          .thenReturn(new ObjectMapper().createObjectNode().put("location", "Tampa"));
+      ArrayNode toolResult = new ObjectMapper().createArrayNode();
+      toolResult.addObject().put("type", "text").put("text", "Tampa weather data");
+      when(mcpTools.dispatchToolCall(eq("get_weather_forecast"), any(), eq("sess-ctx")))
+          .thenReturn(toolResult);
+      when(protocolUtils.extractTextFromToolResult(any())).thenReturn("Tampa weather data");
+      when(fastAgent.chat(eq("sess-ctx"), anyString())).thenReturn("It is sunny in Tampa.");
+
+      String result = svc.routeByCategory("brainiac", "sess-ctx", "what about in Tampa?");
+      assertEquals("It is sunny in Tampa.", result);
+    }
+
+    @Test
+    @DisplayName("no context match when session store is null")
+    void noContextMatchWhenStoreNull() {
+      // service built without store — sessionMemoryStore is null
+      when(mcpTools.findMcpTool("what about Tampa?")).thenReturn(null);
+      when(fastAgent.chat("sess-none", "what about Tampa?")).thenReturn("No tool result.");
+
+      String result = service.routeByCategory("fast", "sess-none", "what about Tampa?");
+      assertEquals("No tool result.", result);
+    }
+
+    @Test
+    @DisplayName("no context match when history is empty")
+    void noContextMatchWhenHistoryEmpty() throws Exception {
+      SessionMemoryStore store = new SessionMemoryStore(30);
+      ClusterService svc = injectStore(store);
+      when(mcpTools.findMcpTool("what about Tampa?")).thenReturn(null);
+      when(fastAgent.chat("sess-empty", "what about Tampa?")).thenReturn("No match.");
+
+      String result = svc.routeByCategory("fast", "sess-empty", "what about Tampa?");
+      assertEquals("No match.", result);
     }
   }
 

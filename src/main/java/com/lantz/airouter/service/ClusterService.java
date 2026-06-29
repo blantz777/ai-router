@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.agents.*;
 import com.lantz.airouter.classifier.PromptClassifier;
+import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.airouter.provider.ProxyService;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
@@ -12,6 +13,9 @@ import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.protocol.interfaces.DispatchService;
 import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.protocol.utils.ProtocolUtils;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ChatMessageType;
+import dev.langchain4j.data.message.UserMessage;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -20,6 +24,7 @@ import java.util.concurrent.CompletableFuture;
 import lombok.Getter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -83,6 +88,9 @@ public class ClusterService implements DispatchService {
   private final boolean autoUpgrade;
   private final boolean verifyStrong;
   private final GroqService groqVerifier;
+
+  @Autowired(required = false)
+  private SessionMemoryStore sessionMemoryStore;
 
   /**
    * Creates a {@code ClusterService} with all required agents and services injected by Spring.
@@ -309,7 +317,10 @@ public class ClusterService implements DispatchService {
   @Override
   public String routeByCategory(final String category, final String sid, final String prompt) {
     if (!sid.endsWith(":scorer")) {
-      final String toolName = mcpTools.findMcpTool(prompt);
+      String toolName = mcpTools.findMcpTool(prompt);
+      if (toolName == null) {
+        toolName = findMcpToolInContext(prompt, sid);
+      }
       if (toolName != null) {
         final Optional<String> toolResult = dispatchMcpTool(toolName, prompt, sid);
         if (toolResult.isPresent()) return toolResult.get();
@@ -570,5 +581,33 @@ public class ClusterService implements DispatchService {
       case "brainiac" -> "StrongAgent";
       default -> "FastAgent";
     };
+  }
+
+  /**
+   * Tries to match an MCP tool using conversation context when the bare prompt has no tool
+   * keywords. Prepends the most recent user turn from session history to the current prompt and
+   * re-runs tool detection — covers follow-up questions like "what about in Tampa?" after a prior
+   * weather exchange.
+   */
+  private String findMcpToolInContext(final String prompt, final String sid) {
+    if (sessionMemoryStore == null) return null;
+    final List<ChatMessage> history = sessionMemoryStore.getMessages(sid);
+    for (int i = history.size() - 1; i >= 0; i--) {
+      final ChatMessage msg = history.get(i);
+      if (msg.type() == ChatMessageType.USER) {
+        final String priorText = ((UserMessage) msg).singleText();
+        final String contextPrompt = priorText + "\n" + prompt;
+        final String toolName = mcpTools.findMcpTool(contextPrompt);
+        if (toolName != null) {
+          log.info(
+              "Dispatch: MCP tool='{}' matched via context (prior user turn) session={}",
+              toolName,
+              sid);
+          return toolName;
+        }
+        break;
+      }
+    }
+    return null;
   }
 }
