@@ -206,6 +206,11 @@ public class ClusterService implements DispatchService {
             url.isBlank() ? toolText : "Image generated successfully.\nView it at: " + url);
       }
       // Tool call succeeded — narrate the result; if narration fails, return raw tool text.
+      log.info(
+          "Dispatch: MCP tool='{}' narrating result ({} chars) session={}",
+          toolName,
+          toolText.length(),
+          sid);
       final String narration =
           "The following information was retrieved:\n\n"
               + toolText
