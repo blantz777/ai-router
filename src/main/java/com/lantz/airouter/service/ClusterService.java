@@ -82,7 +82,7 @@ public class ClusterService implements DispatchService {
   private final ProxyService proxyService;
   private final boolean autoUpgrade;
   private final boolean verifyStrong;
-  private final GroqVerifierService groqVerifier;
+  private final GroqService groqVerifier;
 
   /**
    * Creates a {@code ClusterService} with all required agents and services injected by Spring.
@@ -123,7 +123,7 @@ public class ClusterService implements DispatchService {
       final BackendRegistry backendRegistry,
       final ProxyService proxyService,
       final PromptClassifier promptClassifier,
-      final GroqVerifierService groqVerifier,
+      final GroqService groqVerifier,
       @Value("${cluster.routing.auto-upgrade:true}") final boolean autoUpgrade,
       @Value("${cluster.routing.verify-strong:true}") final boolean verifyStrong) {
     this.plannerAgent = plannerAgent;

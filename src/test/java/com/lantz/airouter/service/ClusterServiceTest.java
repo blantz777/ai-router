@@ -43,7 +43,7 @@ class ClusterServiceTest {
   @Mock private BackendRegistry backendRegistry;
   @Mock private ProxyService proxyService;
   @Mock private PromptClassifier promptClassifier;
-  @Mock private GroqVerifierService groqVerifier;
+  @Mock private GroqService groqVerifier;
 
   private ClusterService service;
 
@@ -52,7 +52,7 @@ class ClusterServiceTest {
     service = build(false, false, null);
   }
 
-  private ClusterService build(boolean autoUpgrade, boolean verifyStrong, GroqVerifierService gv) {
+  private ClusterService build(boolean autoUpgrade, boolean verifyStrong, GroqService gv) {
     return new ClusterService(
         plannerAgent,
         coderAgent,

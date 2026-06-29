@@ -12,11 +12,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-@DisplayName("GroqVerifierService")
-class GroqVerifierServiceTest {
+@DisplayName("GroqService")
+class GroqServiceTest {
 
   private WireMockServer wireMock;
-  private GroqVerifierService service;
+  private GroqService service;
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   @BeforeEach
@@ -25,7 +25,7 @@ class GroqVerifierServiceTest {
     wireMock.start();
 
     service =
-        new GroqVerifierService(
+        new GroqService(
             "test-key",
             "llama-3.3-70b-versatile",
             "http://localhost:" + wireMock.port() + "/openai/v1",
@@ -55,8 +55,8 @@ class GroqVerifierServiceTest {
   @Test
   @DisplayName("isEnabled returns false when api-key is blank")
   void disabledWhenKeyBlank() {
-    GroqVerifierService disabled =
-        new GroqVerifierService(
+    GroqService disabled =
+        new GroqService(
             "",
             "llama-3.3-70b-versatile",
             "http://localhost:" + wireMock.port() + "/openai/v1",

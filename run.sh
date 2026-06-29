@@ -49,10 +49,10 @@ if [[ "${1:-}" == "-d" ]]; then
     echo "Remote debugging enabled — listening on port ${DEBUG_PORT} (suspend=y)"
     echo "Attach your debugger before the application starts."
 fi
-echo got here too
 # ── JAR discovery ─────────────────────────────────────────────────────────────
-# Location: build/libs/ next to this script (development scenario — gradle bootJar).
-JAR="$(ls -1 "$SCRIPT_DIR"/build/libs/ai-router-*.jar 2>/dev/null | tail -1)"
+# Deployed scenario: JAR in same directory as script.
+# Dev scenario: JAR in build/libs/ next to this script (gradle bootJar).
+JAR="$(ls -1 "$SCRIPT_DIR"/ai-router-*.jar "$SCRIPT_DIR"/build/libs/ai-router-*.jar 2>/dev/null | tail -1)"
 if [[ -z "$JAR" ]]; then
     echo "ERROR: No JAR found." >&2
     echo "  Looked in: $SCRIPT_DIR/build/libs/" >&2
@@ -65,5 +65,5 @@ echo "Starting: $JAR"
 exec java \
     --enable-native-access=ALL-UNNAMED \
     -Dio.grpc.netty.shaded.io.netty.noUnsafe=true \
-    "${DEBUG_FLAGS[@]}" \
+    "${DEBUG_FLAGS[@]+"${DEBUG_FLAGS[@]}"}" \
     -jar "$JAR" "$@"

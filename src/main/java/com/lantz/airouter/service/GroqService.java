@@ -26,9 +26,9 @@ import org.springframework.stereotype.Service;
  * {@code false} and {@link ClusterService} falls back to the {@code critic1Agent} verifier.
  */
 @Service
-public class GroqVerifierService {
+public class GroqService {
 
-  private static final Logger log = LoggerFactory.getLogger(GroqVerifierService.class);
+  private static final Logger log = LoggerFactory.getLogger(GroqService.class);
 
   private static final String GENERATE_SYSTEM =
       """
@@ -99,7 +99,7 @@ public class GroqVerifierService {
    * @param objectMapper shared Jackson mapper
    */
   @Autowired
-  public GroqVerifierService(
+  public GroqService(
       @Value("${groq.api-key:}") String apiKey,
       @Value("${groq.verify-model:llama-3.3-70b-versatile}") String model,
       @Value("${groq.base-url:https://api.groq.com/openai/v1}") String baseUrl,
@@ -124,7 +124,7 @@ public class GroqVerifierService {
    * @param objectMapper shared Jackson mapper
    * @param http pre-configured HTTP client
    */
-  GroqVerifierService(
+  GroqService(
       String apiKey,
       String model,
       String baseUrl,
@@ -137,11 +137,8 @@ public class GroqVerifierService {
     this.timeout = timeout;
     this.objectMapper = objectMapper;
     this.http = http;
-    log.info(
-        "GroqVerifierService: initialized — enabled={} model={} baseUrl={}",
-        isEnabled(),
-        model,
-        baseUrl);
+    boolean enabled = apiKey != null && !apiKey.isBlank();
+    log.info("GroqService: initialized — enabled={} model={} baseUrl={}", enabled, model, baseUrl);
   }
 
   /** Returns {@code true} when a non-blank API key is configured. */
@@ -156,7 +153,7 @@ public class GroqVerifierService {
    * @return {@code "VERIFIED"} or a bulleted list of flagged claims
    */
   public String verify(String verifyPrompt) {
-    log.debug("GroqVerifierService.verify: calling {} model={}", baseUrl, model);
+    log.debug("GroqService.verify: calling {} model={}", baseUrl, model);
     return chat(VERIFY_SYSTEM, verifyPrompt, 512);
   }
 
@@ -168,7 +165,7 @@ public class GroqVerifierService {
    * @return the corrected full response
    */
   public String correct(String correctionPrompt) {
-    log.debug("GroqVerifierService.correct: calling {} model={}", baseUrl, model);
+    log.debug("GroqService.correct: calling {} model={}", baseUrl, model);
     return chat(CORRECT_SYSTEM, correctionPrompt, 4096);
   }
 
@@ -180,7 +177,7 @@ public class GroqVerifierService {
    * @return Groq's response
    */
   public String generate(String prompt) {
-    log.info("GroqVerifierService: generating response model={}", model);
+    log.info("GroqService: generating response model={}", model);
     return chat(GENERATE_SYSTEM, prompt, 4096);
   }
 
