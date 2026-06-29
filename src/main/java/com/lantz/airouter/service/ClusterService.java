@@ -13,6 +13,7 @@ import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.protocol.interfaces.DispatchService;
 import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.protocol.utils.ProtocolUtils;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ChatMessageType;
 import dev.langchain4j.data.message.UserMessage;
@@ -581,6 +582,18 @@ public class ClusterService implements DispatchService {
       case "brainiac" -> "StrongAgent";
       default -> "FastAgent";
     };
+  }
+
+  @Override
+  public void recordToMemory(
+      final String userMessage, final String assistantMessage, final String sessionId) {
+    if (sessionMemoryStore == null || sessionId == null) return;
+    final List<ChatMessage> history = sessionMemoryStore.getMessages(sessionId);
+    final List<ChatMessage> updated = new java.util.ArrayList<>(history);
+    updated.add(UserMessage.from(userMessage));
+    updated.add(AiMessage.from(assistantMessage));
+    sessionMemoryStore.updateMessages(sessionId, updated);
+    log.info("Memory: recorded tool exchange to session={}", sessionId);
   }
 
   /**

@@ -443,6 +443,49 @@ class ClusterServiceTest {
     }
   }
 
+  // ── recordToMemory ────────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("recordToMemory")
+  class RecordToMemory {
+
+    private ClusterService injectStore(SessionMemoryStore store) throws Exception {
+      ClusterService svc = build(false, false, null);
+      Field f = ClusterService.class.getDeclaredField("sessionMemoryStore");
+      f.setAccessible(true);
+      f.set(svc, store);
+      return svc;
+    }
+
+    @Test
+    @DisplayName("writes user+assistant messages into session store")
+    void writesMessagesToStore() throws Exception {
+      SessionMemoryStore store = new SessionMemoryStore(30);
+      ClusterService svc = injectStore(store);
+      svc.recordToMemory("what is the weather?", "It is sunny.", "rec-1");
+      List<dev.langchain4j.data.message.ChatMessage> msgs = store.getMessages("rec-1");
+      assertEquals(2, msgs.size());
+      assertEquals("what is the weather?", ((UserMessage) msgs.get(0)).singleText());
+      assertEquals("It is sunny.", ((AiMessage) msgs.get(1)).text());
+    }
+
+    @Test
+    @DisplayName("no-op when sessionMemoryStore is null")
+    void noOpWhenStoreNull() {
+      // service built without store injection — must not throw
+      assertDoesNotThrow(() -> service.recordToMemory("q", "a", "rec-2"));
+    }
+
+    @Test
+    @DisplayName("no-op when sessionId is null")
+    void noOpWhenSessionIdNull() throws Exception {
+      SessionMemoryStore store = new SessionMemoryStore(30);
+      ClusterService svc = injectStore(store);
+      assertDoesNotThrow(() -> svc.recordToMemory("q", "a", null));
+      assertEquals(0, store.activeSessionCount());
+    }
+  }
+
   // ── dispatch: MCP tool path ───────────────────────────────────────────────
 
   @Nested
