@@ -294,6 +294,13 @@ public class ClusterService implements DispatchService {
    */
   @Override
   public String routeByCategory(final String category, final String sid, final String prompt) {
+    if (!sid.endsWith(":scorer")) {
+      final String toolName = mcpTools.findMcpTool(prompt);
+      if (toolName != null) {
+        final Optional<String> toolResult = dispatchMcpTool(toolName, prompt, sid);
+        if (toolResult.isPresent()) return toolResult.get();
+      }
+    }
     log.info("Dispatch: category='{}' → {} session={}", category, agentLabel(category), sid);
     final long t = System.currentTimeMillis();
     final String result =
