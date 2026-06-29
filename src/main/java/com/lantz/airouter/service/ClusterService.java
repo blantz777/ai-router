@@ -205,11 +205,20 @@ public class ClusterService implements DispatchService {
         return Optional.of(
             url.isBlank() ? toolText : "Image generated successfully.\nView it at: " + url);
       }
+      // Tool call succeeded — narrate the result; if narration fails, return raw tool text.
       final String narration =
           "The following information was retrieved:\n\n"
               + toolText
               + "\n\nPlease provide a concise, conversational response based on this data.";
-      return Optional.of(fastAgent.chat(sid, narration));
+      try {
+        return Optional.of(fastAgent.chat(sid, narration));
+      } catch (Exception narrationEx) {
+        log.warn(
+            "Dispatch: MCP tool='{}' narration failed — returning raw result: {}",
+            toolName,
+            narrationEx.getMessage());
+        return Optional.of(toolText);
+      }
     } catch (Exception e) {
       log.error("Dispatch: MCP tool='{}' failed: {}", toolName, e.getMessage(), e);
       return Optional.empty(); // fall through to normal routing
