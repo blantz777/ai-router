@@ -1,5 +1,6 @@
 package com.lantz.airouter.mealie;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
@@ -15,10 +16,15 @@ public class RecipeController {
 
   private final RecipeAnthropicService anthropicService;
   private final MealieService mealieService;
+  private final ObjectMapper objectMapper;
 
-  public RecipeController(RecipeAnthropicService anthropicService, MealieService mealieService) {
+  public RecipeController(
+      RecipeAnthropicService anthropicService,
+      MealieService mealieService,
+      ObjectMapper objectMapper) {
     this.anthropicService = anthropicService;
     this.mealieService = mealieService;
+    this.objectMapper = objectMapper;
   }
 
   @PostMapping("/generate")
@@ -29,7 +35,8 @@ public class RecipeController {
     }
     try {
       String recipeJson = anthropicService.generateRecipeJson(prompt);
-      return ResponseEntity.ok().header("Content-Type", "application/json").body(recipeJson);
+      Object recipe = objectMapper.readValue(recipeJson, Object.class);
+      return ResponseEntity.ok(recipe);
     } catch (Exception e) {
       return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
     }

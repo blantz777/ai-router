@@ -3,6 +3,7 @@ package com.lantz.airouter.mealie;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -24,7 +25,7 @@ class RecipeControllerTest {
 
   @BeforeEach
   void setUp() {
-    controller = new RecipeController(anthropicService, mealieService);
+    controller = new RecipeController(anthropicService, mealieService, new ObjectMapper());
   }
 
   @Test
@@ -42,12 +43,14 @@ class RecipeControllerTest {
   }
 
   @Test
-  @DisplayName("generate success returns 200 with recipe JSON body")
+  @DisplayName("generate success returns 200 with deserialized recipe object")
   void generateSuccess() throws Exception {
     when(anthropicService.generateRecipeJson("make pasta")).thenReturn("{\"name\":\"Pasta\"}");
     ResponseEntity<?> response = controller.generate(Map.of("prompt", "make pasta"));
     assertEquals(HttpStatus.OK, response.getStatusCode());
-    assertEquals("{\"name\":\"Pasta\"}", response.getBody());
+    @SuppressWarnings("unchecked")
+    Map<String, Object> body = (Map<String, Object>) response.getBody();
+    assertEquals("Pasta", body.get("name"));
   }
 
   @Test
