@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mealie Recipe Generator</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:          #0f1117;
+      --surface:     #1a1d27;
+      --surface-alt: #22263a;
+      --border:      #2e3247;
+      --accent:      #7c6af7;
+      --accent-soft: rgba(124,106,247,0.15);
+      --green:       #4ade80;
+      --green-soft:  rgba(74,222,128,0.12);
+      --red:         #f87171;
+      --red-soft:    rgba(248,113,113,0.12);
+      --text:        #e8eaf6;
+      --muted:       #8b8fa8;
+      --dim:         #5a5f7a;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    /* ── Header ── */
+    .header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 18px 28px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .header-icon {
+      width: 38px; height: 38px; border-radius: 10px;
+      background: var(--accent-soft);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 20px;
+    }
+    .header-title { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+    .header-sub   { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    /* ── Body ── */
+    .body { padding: 28px; max-width: 820px; margin: 0 auto; }
+
+    /* ── Tabs ── */
+    .tab-group {
+      display: flex; gap: 2px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 4px;
+      margin-bottom: 24px;
+    }
+    .tab {
+      flex: 1; padding: 8px 0; border-radius: 7px; border: none;
+      font-size: 13px; font-weight: 500; cursor: pointer;
+      background: none; color: var(--muted);
+      transition: background 0.15s, color 0.15s;
+    }
+    .tab.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    /* ── Form elements ── */
+    label.field-label {
+      display: block; font-size: 11px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.07em;
+      color: var(--dim); margin-bottom: 8px;
+    }
+    textarea, input[type="url"] {
+      width: 100%; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 10px;
+      color: var(--text); font-size: 15px; padding: 12px 14px;
+      outline: none; font-family: inherit; line-height: 1.5;
+    }
+    textarea { resize: vertical; min-height: 90px; }
+    textarea:focus, input[type="url"]:focus { border-color: var(--accent); }
+
+    .url-hint { font-size: 12px; color: var(--dim); margin-top: 8px; line-height: 1.5; }
+
+    /* ── Buttons ── */
+    .btn, .btn-outline, .btn-green {
+      border-radius: 10px; font-size: 14px; font-weight: 600;
+      padding: 11px 22px; cursor: pointer; border: none;
+      transition: opacity 0.15s;
+    }
+    .btn        { background: var(--accent); color: #fff; }
+    .btn-outline { background: none; color: var(--muted); border: 1px solid var(--border); font-weight: 500; }
+    .btn-green  { background: var(--green); color: #0a1a0a; font-weight: 700; }
+    .btn.secondary { background: transparent; border: 1px solid var(--accent); color: var(--accent); }
+    .btn.secondary:hover { background: var(--accent); color: #fff; }
+    .btn.secondary:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn:disabled, .btn-green:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-outline:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .action-row {
+      display: flex; gap: 10px; justify-content: flex-end;
+      padding-top: 16px; border-top: 1px solid var(--border);
+      margin-top: 16px;
+    }
+    .btn-row { margin-top: 12px; display: flex; justify-content: flex-end; }
+
+    /* ── Cards ── */
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 20px 22px; margin-bottom: 16px;
+    }
+    .section-title {
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--dim); margin-bottom: 12px;
+    }
+    .recipe-name {
+      font-size: 26px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px;
+    }
+    .recipe-desc { font-size: 14px; color: var(--muted); line-height: 1.6; margin-bottom: 16px; }
+    .chips { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+    .chip {
+      background: var(--accent-soft); border: 1px solid rgba(124,106,247,0.2);
+      border-radius: 20px; padding: 4px 12px; font-size: 12px;
+      color: var(--accent); font-weight: 500;
+    }
+    .tag {
+      background: var(--surface-alt); border: 1px solid var(--border);
+      border-radius: 20px; padding: 3px 10px; font-size: 11px; color: var(--muted);
+    }
+    .tags { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    .ingredient-row {
+      padding: 7px 0; font-size: 14px; color: var(--text); line-height: 1.5;
+      border-bottom: 1px solid var(--border);
+    }
+    .ingredient-row:last-child { border-bottom: none; }
+
+    .step-row { display: flex; gap: 14px; margin-bottom: 14px; align-items: flex-start; }
+    .step-num {
+      width: 26px; height: 26px; min-width: 26px; border-radius: 8px;
+      background: var(--accent-soft); color: var(--accent);
+      font-size: 12px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center; margin-top: 1px;
+    }
+    .step-text { font-size: 14px; color: var(--text); line-height: 1.6; }
+
+    .nutrition-grid { display: flex; gap: 24px; flex-wrap: wrap; }
+    .nutrition-item { text-align: center; }
+    .nutrition-value { font-size: 16px; font-weight: 700; color: var(--accent); }
+    .nutrition-label { font-size: 11px; color: var(--dim); text-transform: capitalize; }
+
+    .note-title { font-size: 13px; font-weight: 600; color: var(--accent); margin-bottom: 3px; }
+    .note-text { font-size: 14px; color: var(--muted); line-height: 1.6; margin-bottom: 8px; }
+
+    /* ── JSON editor ── */
+    .code-textarea {
+      width: 100%; background: var(--surface-alt);
+      border: 1px solid var(--border); border-radius: 10px;
+      color: var(--muted); font-size: 12px; padding: 16px;
+      font-family: 'SF Mono', 'Menlo', 'Fira Code', monospace; line-height: 1.6;
+      min-height: 400px; resize: vertical; outline: none;
+    }
+
+    /* ── Alerts ── */
+    .error-box {
+      background: var(--red-soft); border: 1px solid rgba(248,113,113,0.25);
+      border-radius: 10px; padding: 12px 16px;
+      color: var(--red); font-size: 13px; margin-bottom: 16px;
+    }
+    .success-box {
+      background: var(--green-soft); border: 1px solid rgba(74,222,128,0.25);
+      border-radius: 14px; padding: 40px 24px; text-align: center;
+    }
+    .success-icon { font-size: 40px; margin-bottom: 14px; }
+    .success-title { font-size: 22px; font-weight: 700; color: var(--green); margin-bottom: 6px; }
+    .success-sub { font-size: 14px; color: var(--muted); margin-bottom: 24px; }
+    .success-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    .success-link {
+      background: var(--accent); color: #fff; padding: 10px 20px;
+      border-radius: 10px; text-decoration: none; font-size: 14px; font-weight: 600;
+    }
+
+    /* ── Spinner ── */
+    .spinner {
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      padding: 60px 0; gap: 16px;
+      color: var(--muted); font-size: 14px;
+    }
+    .spinner-icon { font-size: 36px; }
+    .spinner-sub { font-size: 12px; color: var(--dim); }
+
+    /* ── Utilities ── */
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+<!-- Header -->
+<div class="header">
+  <div class="header-icon">🍽️</div>
+  <div>
+    <div class="header-title">Mealie Recipe Generator</div>
+    <div class="header-sub">AI-generated recipes → your cookbook</div>
+  </div>
+</div>
+
+<div class="body">
+
+  <!-- ── Idle / Error panel ── -->
+  <div id="panel-idle">
+    <div id="error-box" class="error-box hidden"></div>
+
+    <!-- Mode tabs -->
+    <div class="tab-group">
+      <button class="tab active" id="tab-ai" onclick="setMode('ai')">✦ Generate with AI</button>
+      <button class="tab"        id="tab-url" onclick="setMode('url')">🔗 Import from URL</button>
+    </div>
+
+    <!-- AI generate form -->
+    <div id="mode-ai">
+      <label class="field-label" for="prompt-input">What would you like to create today?</label>
+      <textarea
+        id="prompt-input"
+        placeholder="e.g. A spicy Thai basil chicken with jasmine rice, serves 4, ready in 30 minutes"
+      ></textarea>
+      <div class="btn-row">
+        <button class="btn" id="btn-generate" onclick="generate()">Generate Recipe ✦</button>
+      </div>
+    </div>
+
+    <!-- URL import form -->
+    <div id="mode-url" class="hidden">
+      <label class="field-label" for="url-input">Recipe URL</label>
+      <input
+        type="url"
+        id="url-input"
+        placeholder="https://www.seriouseats.com/some-great-recipe"
+      />
+      <div class="url-hint">
+        Mealie will scrape the page and parse the recipe. Quality varies by site.
+        The recipe goes straight into Mealie without a review step.
+      </div>
+      <div class="btn-row" style="margin-top:16px">
+        <button class="btn" id="btn-import" onclick="importUrl()">Import into Mealie →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Generating spinner ── -->
+  <div id="panel-generating" class="spinner hidden">
+    <div class="spinner-icon">⏳</div>
+    <div>Claude is crafting your recipe…</div>
+    <div class="spinner-sub">Usually takes 5–10 seconds</div>
+  </div>
+
+  <!-- ── Importing spinner ── -->
+  <div id="panel-importing" class="spinner hidden">
+    <div class="spinner-icon">🔗</div>
+    <div>Mealie is scraping the page…</div>
+    <div class="spinner-sub">This usually takes a few seconds</div>
+  </div>
+
+  <!-- ── Review panel ── -->
+  <div id="panel-review" class="hidden">
+    <div class="tab-group">
+      <button class="tab active" id="rtab-preview" onclick="setReviewTab('preview')">Preview</button>
+      <button class="tab"        id="rtab-json"    onclick="setReviewTab('json')">Edit JSON</button>
+    </div>
+
+    <!-- Preview -->
+    <div id="review-preview">
+      <div class="card">
+        <div class="recipe-name"  id="rv-name"></div>
+        <div class="recipe-desc"  id="rv-desc"></div>
+        <div class="chips"        id="rv-chips"></div>
+        <div class="tags"         id="rv-tags"></div>
+      </div>
+      <div class="card hidden" id="rv-ingredients-card">
+        <div class="section-title">Ingredients</div>
+        <div id="rv-ingredients"></div>
+      </div>
+      <div class="card hidden" id="rv-instructions-card">
+        <div class="section-title">Instructions</div>
+        <div id="rv-instructions"></div>
+      </div>
+      <div class="card hidden" id="rv-nutrition-card">
+        <div class="section-title">Nutrition (per serving)</div>
+        <div class="nutrition-grid" id="rv-nutrition"></div>
+      </div>
+      <div class="card hidden" id="rv-notes-card">
+        <div class="section-title">Notes</div>
+        <div id="rv-notes"></div>
+      </div>
+    </div>
+
+    <!-- JSON editor -->
+    <div id="review-json" class="hidden">
+      <textarea class="code-textarea" id="json-editor" spellcheck="false"></textarea>
+    </div>
+
+    <div class="action-row">
+      <button class="btn-outline" id="btn-reset-review" onclick="reset()">Start Over</button>
+      <button class="btn-green"   id="btn-save"         onclick="save()">✓ Save to Mealie</button>
+    </div>
+  </div>
+
+  <!-- ── Saved / success panel ── -->
+  <div id="panel-saved" class="success-box hidden">
+    <div class="success-icon">✅</div>
+    <div class="success-title">Recipe saved!</div>
+    <div class="success-sub" id="saved-sub"></div>
+    <div class="success-actions">
+      <a id="saved-link" class="success-link hidden" target="_blank" rel="noreferrer">View in Mealie →</a>
+      <button id="btn-gen-image" class="btn secondary hidden" onclick="generateImage()">🎨 Generate Image</button>
+      <button class="btn-outline" onclick="reset()">Add Another</button>
+    </div>
+  </div>
+
+</div><!-- /.body -->
+
+<script>
+  const MEALIE_BASE = 'http://synology.blantz.net:9925'
+
+  let state = {
+    mode: 'ai',       // 'ai' | 'url'
+    stage: 'idle',    // idle | generating | importing | review | saving | saved | error
+    reviewTab: 'preview',
+    recipe: null,
+    savedSlug: '',
+    originalPrompt: '',
+  }
+
+  // ── Helpers ────────────────────────────────────────────────────────────────
+
+  function show(id) { document.getElementById(id).classList.remove('hidden') }
+  function hide(id) { document.getElementById(id).classList.add('hidden') }
+  function el(id)   { return document.getElementById(id) }
+
+  function isValidUrl(s) {
+    try { new URL(s); return true } catch { return false }
+  }
+
+  function formatDuration(iso) {
+    if (!iso) return ''
+    const m = iso.match(/PT(?:(\d+)H)?(?:(\d+)M)?/)
+    if (!m) return iso
+    return ((m[1] ? `${m[1]}h ` : '') + (m[2] ? `${m[2]}m` : '')).trim()
+  }
+
+  function humanizeKey(k) {
+    return k.replace(/Content/, '').replace(/([A-Z])/g, ' $1').trim()
+  }
+
+  // ── Mode / tab switching ────────────────────────────────────────────────────
+
+  function setMode(mode) {
+    state.mode = mode
+    el('tab-ai').classList.toggle('active', mode === 'ai')
+    el('tab-url').classList.toggle('active', mode === 'url')
+    el('mode-ai').classList.toggle('hidden', mode !== 'ai')
+    el('mode-url').classList.toggle('hidden', mode !== 'url')
+  }
+
+  function setReviewTab(tab) {
+    state.reviewTab = tab
+    el('rtab-preview').classList.toggle('active', tab === 'preview')
+    el('rtab-json').classList.toggle('active', tab === 'json')
+    el('review-preview').classList.toggle('hidden', tab !== 'preview')
+    el('review-json').classList.toggle('hidden', tab !== 'json')
+  }
+
+  // ── Panel visibility ────────────────────────────────────────────────────────
+
+  function showPanel(name) {
+    ['idle','generating','importing','review','saved'].forEach(p => hide(`panel-${p}`))
+    show(`panel-${name}`)
+  }
+
+  // ── Generate ────────────────────────────────────────────────────────────────
+
+  async function generate() {
+    const prompt = el('prompt-input').value.trim()
+    if (!prompt) return
+
+    state.originalPrompt = prompt
+    hide('error-box')
+    showPanel('generating')
+
+    try {
+      const res = await fetch('/mealie/api/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt }),
+      })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.error || 'Generation failed')
+      }
+      const recipe = await res.json()
+      state.recipe = recipe
+      renderPreview(recipe)
+      el('json-editor').value = JSON.stringify(recipe, null, 2)
+      setReviewTab('preview')
+      showPanel('review')
+      el('btn-save').textContent = '✓ Save to Mealie'
+      el('btn-save').disabled = false
+      el('btn-reset-review').disabled = false
+    } catch (e) {
+      showPanel('idle')
+      el('error-box').textContent = '⚠ ' + e.message
+      show('error-box')
+    }
+  }
+
+  // ── Import from URL ────────────────────────────────────────────────────────
+
+  async function importUrl() {
+    const url = el('url-input').value.trim()
+    if (!isValidUrl(url)) return
+
+    hide('error-box')
+    showPanel('importing')
+
+    try {
+      const res = await fetch('/mealie/api/import-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.error || 'Import failed')
+      }
+      const data = await res.json()
+      state.savedSlug = data.slug
+      renderSaved(url, data.slug)
+      showPanel('saved')
+    } catch (e) {
+      showPanel('idle')
+      el('error-box').textContent = '⚠ ' + e.message
+      show('error-box')
+    }
+  }
+
+  // ── Save ────────────────────────────────────────────────────────────────────
+
+  async function save() {
+    el('btn-save').textContent = 'Saving…'
+    el('btn-save').disabled = true
+    el('btn-reset-review').disabled = true
+
+    try {
+      const body = el('json-editor').value
+      const res = await fetch('/mealie/api/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.error || 'Save failed')
+      }
+      const data = await res.json()
+      state.savedSlug = data.slug
+      const name = state.recipe?.name || ''
+      renderSaved(name, data.slug)
+      showPanel('saved')
+    } catch (e) {
+      el('btn-save').textContent = '✓ Save to Mealie'
+      el('btn-save').disabled = false
+      el('btn-reset-review').disabled = false
+      // show error inline above action row
+      const existingErr = el('review-error')
+      if (existingErr) existingErr.remove()
+      const errDiv = document.createElement('div')
+      errDiv.id = 'review-error'
+      errDiv.className = 'error-box'
+      errDiv.style.marginBottom = '0'
+      errDiv.style.marginTop = '16px'
+      errDiv.textContent = '⚠ ' + e.message
+      el('panel-review').insertBefore(errDiv, el('panel-review').querySelector('.action-row'))
+    }
+  }
+
+  // ── Reset ───────────────────────────────────────────────────────────────────
+
+  function reset() {
+    const prevPrompt = state.originalPrompt
+    state = { mode: 'ai', stage: 'idle', reviewTab: 'preview', recipe: null, savedSlug: '', originalPrompt: '' }
+    el('prompt-input').value = prevPrompt
+    el('url-input').value = ''
+    hide('error-box')
+    hide('btn-gen-image')
+    setMode('ai')
+    showPanel('idle')
+    const reviewErr = el('review-error')
+    if (reviewErr) reviewErr.remove()
+  }
+
+  async function generateImage() {
+    const btn = el('btn-gen-image')
+    btn.disabled = true
+    btn.textContent = 'Generating image… (60–90s)'
+    hide('error-box')
+    try {
+      const res = await fetch('/mealie/api/image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slug: state.savedSlug,
+          name: state.recipe?.name || '',
+          description: state.recipe?.description || ''
+        })
+      })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.error || 'Image generation failed')
+      }
+      btn.textContent = '✓ Image saved to Mealie'
+    } catch (e) {
+      btn.disabled = false
+      btn.textContent = '🎨 Generate Image'
+      el('error-box').textContent = '⚠ ' + e.message
+      show('error-box')
+    }
+  }
+
+  // ── Render preview ──────────────────────────────────────────────────────────
+
+  function renderPreview(r) {
+    el('rv-name').textContent = r.name || ''
+    el('rv-desc').textContent = r.description || ''
+
+    // Chips
+    const chips = []
+    if (r.recipeYield)  chips.push(`🍴 ${r.recipeYield}`)
+    if (r.prepTime)     chips.push(`⏱ Prep ${formatDuration(r.prepTime)}`)
+    if (r.performTime)  chips.push(`🔥 Cook ${formatDuration(r.performTime)}`)
+    if (r.totalTime)    chips.push(`⏰ Total ${formatDuration(r.totalTime)}`)
+    el('rv-chips').innerHTML = chips.map(c => `<span class="chip">${c}</span>`).join('')
+
+    // Tags
+    const tags = r.tags || []
+    el('rv-tags').innerHTML = tags.map(t => `<span class="tag">${escHtml(t)}</span>`).join('')
+
+    // Ingredients
+    const ings = r.recipeIngredient || []
+    if (ings.length) {
+      el('rv-ingredients').innerHTML = ings.map((ing, i) =>
+        `<div class="ingredient-row">${escHtml(ing)}</div>`
+      ).join('')
+      show('rv-ingredients-card')
+    } else {
+      hide('rv-ingredients-card')
+    }
+
+    // Instructions
+    const steps = r.recipeInstructions || []
+    if (steps.length) {
+      el('rv-instructions').innerHTML = steps.map((step, i) => `
+        <div class="step-row">
+          <div class="step-num">${i + 1}</div>
+          <div class="step-text">${escHtml(step.text || '')}</div>
+        </div>
+      `).join('')
+      show('rv-instructions-card')
+    } else {
+      hide('rv-instructions-card')
+    }
+
+    // Nutrition
+    const nut = r.nutrition
+    if (nut && typeof nut === 'object' && Object.keys(nut).length) {
+      el('rv-nutrition').innerHTML = Object.entries(nut).map(([k, v]) => `
+        <div class="nutrition-item">
+          <div class="nutrition-value">${escHtml(String(v))}</div>
+          <div class="nutrition-label">${escHtml(humanizeKey(k))}</div>
+        </div>
+      `).join('')
+      show('rv-nutrition-card')
+    } else {
+      hide('rv-nutrition-card')
+    }
+
+    // Notes
+    const notes = r.notes || []
+    if (notes.length) {
+      el('rv-notes').innerHTML = notes.map(n => `
+        ${n.title ? `<div class="note-title">${escHtml(n.title)}</div>` : ''}
+        <div class="note-text">${escHtml(n.text || '')}</div>
+      `).join('')
+      show('rv-notes-card')
+    } else {
+      hide('rv-notes-card')
+    }
+  }
+
+  // ── Render saved state ──────────────────────────────────────────────────────
+
+  function renderSaved(nameOrUrl, slug) {
+    el('saved-sub').innerHTML = slug
+      ? `<strong style="color:var(--text)">${escHtml(nameOrUrl)}</strong> is now in your Mealie cookbook.`
+      : 'Your recipe is now in your Mealie cookbook.'
+
+    if (slug) {
+      const link = el('saved-link')
+      link.href = `${MEALIE_BASE}/g/home/r/${slug}`
+      show('saved-link')
+      const imgBtn = el('btn-gen-image')
+      imgBtn.disabled = false
+      imgBtn.textContent = '🎨 Generate Image'
+      show('btn-gen-image')
+    } else {
+      hide('saved-link')
+    }
+  }
+
+  // ── Escape HTML ─────────────────────────────────────────────────────────────
+
+  function escHtml(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+  }
+
+  // ── Wire up live JSON → preview sync ───────────────────────────────────────
+
+  el('json-editor').addEventListener('input', () => {
+    try {
+      const parsed = JSON.parse(el('json-editor').value)
+      state.recipe = parsed
+      renderPreview(parsed)
+    } catch { /* ignore invalid JSON while typing */ }
+  })
+
+  // ── Wire up URL input validation ────────────────────────────────────────────
+
+  el('url-input').addEventListener('input', () => {
+    const url = el('url-input').value
+    el('url-input').style.borderColor =
+      url && !isValidUrl(url) ? 'var(--red)' : 'var(--border)'
+    el('btn-import').disabled = !isValidUrl(url)
+  })
+
+  // ── Wire up Enter shortcuts ─────────────────────────────────────────────────
+
+  el('prompt-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.metaKey) generate()
+  })
+  el('url-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && isValidUrl(el('url-input').value)) importUrl()
+  })
+
+  // ── Init ────────────────────────────────────────────────────────────────────
+
+  el('btn-import').disabled = true
+</script>
+</body>
+</html>

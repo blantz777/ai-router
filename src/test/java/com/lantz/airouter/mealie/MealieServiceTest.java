@@ -464,6 +464,33 @@ class MealieServiceTest {
     assertFalse(result.contains("\"id\""));
   }
 
+  // ── uploadRecipeImage ──────────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("uploadRecipeImage success sends multipart PUT to Mealie")
+  void uploadRecipeImageSuccess() throws Exception {
+    wireMock.stubFor(
+        put(urlEqualTo("/api/recipes/pasta/image"))
+            .willReturn(aResponse().withStatus(200).withBody("{}")));
+
+    service.uploadRecipeImage("pasta", new byte[] {1, 2, 3});
+
+    wireMock.verify(
+        putRequestedFor(urlEqualTo("/api/recipes/pasta/image"))
+            .withHeader("Content-Type", containing("multipart/form-data")));
+  }
+
+  @Test
+  @DisplayName("uploadRecipeImage non-2xx throws RuntimeException")
+  void uploadRecipeImageNon2xx() {
+    wireMock.stubFor(
+        put(urlEqualTo("/api/recipes/pasta/image"))
+            .willReturn(aResponse().withStatus(422).withBody("error")));
+
+    assertThrows(
+        RuntimeException.class, () -> service.uploadRecipeImage("pasta", new byte[] {1, 2, 3}));
+  }
+
   // ── toSlug ─────────────────────────────────────────────────────────────────
 
   @Test

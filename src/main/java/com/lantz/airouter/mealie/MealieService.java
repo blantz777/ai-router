@@ -1,6 +1,7 @@
 package com.lantz.airouter.mealie;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -15,11 +16,9 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 @Service
-@ConditionalOnProperty(name = "mealie.enabled", havingValue = "true")
 public class MealieService {
 
   private static final Logger log = LoggerFactory.getLogger(MealieService.class);
@@ -78,7 +77,6 @@ public class MealieService {
     // name and Mealie checks the (just-cleaned-up) canonical slug, which is now free.
     String tempName = "tmp-" + SEQ.incrementAndGet() + "-" + name;
     String createBody = objectMapper.writeValueAsString(Map.of("name", tempName));
-    log.info("MealieService.saveRecipe: POST /api/recipes tempName={}", tempName);
     HttpRequest createRequest =
         HttpRequest.newBuilder()
             .uri(URI.create(props.getBaseUrl() + "/api/recipes"))
@@ -90,10 +88,6 @@ public class MealieService {
 
     HttpResponse<String> createResponse =
         http.send(createRequest, HttpResponse.BodyHandlers.ofString());
-    log.info(
-        "MealieService.saveRecipe: create response status={} body={}",
-        createResponse.statusCode(),
-        createResponse.body());
     if (createResponse.statusCode() >= 300) {
       throw new RuntimeException(
           "Mealie API error (" + createResponse.statusCode() + "): " + createResponse.body());
@@ -163,7 +157,6 @@ public class MealieService {
         String recipeName = (String) ((Map<String, Object>) recipe).get("name");
         String recipeSlug = (String) ((Map<String, Object>) recipe).get("slug");
         if (name.equalsIgnoreCase(recipeName) && recipeSlug != null) {
-          log.info("MealieService.deleteExistingByName: deleting slug={}", recipeSlug);
           deleteStub(recipeSlug);
         }
       }
@@ -219,6 +212,43 @@ public class MealieService {
       }
     }
     return objectMapper.writeValueAsString(recipe);
+  }
+
+  void uploadRecipeImage(String slug, byte[] imageBytes) throws Exception {
+    String boundary = "MealieBoundary" + UUID.randomUUID().toString().replace("-", "");
+    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+    byte[] crlf = "\r\n".getBytes(StandardCharsets.UTF_8);
+
+    baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+    baos.write(
+        "Content-Disposition: form-data; name=\"image\"; filename=\"recipe.png\"\r\n"
+            .getBytes(StandardCharsets.UTF_8));
+    baos.write("Content-Type: image/png\r\n".getBytes(StandardCharsets.UTF_8));
+    baos.write(crlf);
+    baos.write(imageBytes);
+    baos.write(crlf);
+    baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+    baos.write(
+        "Content-Disposition: form-data; name=\"extension\"\r\n".getBytes(StandardCharsets.UTF_8));
+    baos.write(crlf);
+    baos.write("png".getBytes(StandardCharsets.UTF_8));
+    baos.write(crlf);
+    baos.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(URI.create(props.getBaseUrl() + "/api/recipes/" + slug + "/image"))
+            .header("Authorization", "Bearer " + props.getToken())
+            .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+            .timeout(Duration.ofSeconds(30))
+            .PUT(HttpRequest.BodyPublishers.ofByteArray(baos.toByteArray()))
+            .build();
+
+    HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+    if (response.statusCode() >= 300) {
+      throw new RuntimeException(
+          "Mealie image upload error (" + response.statusCode() + "): " + response.body());
+    }
   }
 
   static String toSlug(String name) {

@@ -8,11 +8,9 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 @Service
-@ConditionalOnProperty(name = "mealie.enabled", havingValue = "true")
 public class RecipeAnthropicService {
 
   private static final String USER_TEMPLATE =

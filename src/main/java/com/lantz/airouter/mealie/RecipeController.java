@@ -1,8 +1,9 @@
 package com.lantz.airouter.mealie;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lantz.airouter.tools.GenerateImageTool;
+import java.nio.file.Files;
 import java.util.Map;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -11,19 +12,21 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/mealie/api")
-@ConditionalOnProperty(name = "mealie.enabled", havingValue = "true")
 public class RecipeController {
 
   private final RecipeAnthropicService anthropicService;
   private final MealieService mealieService;
+  private final GenerateImageTool generateImageTool;
   private final ObjectMapper objectMapper;
 
   public RecipeController(
       RecipeAnthropicService anthropicService,
       MealieService mealieService,
+      GenerateImageTool generateImageTool,
       ObjectMapper objectMapper) {
     this.anthropicService = anthropicService;
     this.mealieService = mealieService;
+    this.generateImageTool = generateImageTool;
     this.objectMapper = objectMapper;
   }
 
@@ -54,6 +57,42 @@ public class RecipeController {
     } catch (Exception e) {
       return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
     }
+  }
+
+  @PostMapping("/image")
+  public ResponseEntity<?> generateImage(@RequestBody Map<String, String> body) {
+    String slug = body.get("slug");
+    String name = body.get("name");
+    if (slug == null || slug.isBlank()) {
+      return ResponseEntity.badRequest().body(Map.of("error", "slug is required"));
+    }
+    try {
+      String prompt = buildImagePrompt(name, body.get("description"));
+      String result = generateImageTool.generateImage(prompt);
+      String imageUrl = "";
+      for (String line : result.split("\n")) {
+        if (line.startsWith("URL:")) {
+          imageUrl = line.substring(4).strip();
+          break;
+        }
+      }
+      String filename = imageUrl.substring(imageUrl.lastIndexOf('/') + 1);
+      byte[] imageBytes = Files.readAllBytes(GenerateImageTool.IMAGE_DIR.resolve(filename));
+      mealieService.uploadRecipeImage(slug, imageBytes);
+      return ResponseEntity.ok(Map.of("success", true));
+    } catch (Exception e) {
+      return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+    }
+  }
+
+  static String buildImagePrompt(String name, String description) {
+    String base = (name != null && !name.isBlank()) ? name : "the recipe";
+    String detail = (description != null && !description.isBlank()) ? ". " + description : "";
+    return "Stylized food illustration of "
+        + base
+        + detail
+        + ". Colorful flat design cookbook art, warm inviting colors, "
+        + "illustrated style, NOT photographic, NOT realistic photo.";
   }
 
   @PostMapping("/save")

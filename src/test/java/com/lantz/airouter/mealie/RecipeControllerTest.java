@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lantz.airouter.tools.GenerateImageTool;
+import java.nio.file.Files;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -20,12 +22,15 @@ class RecipeControllerTest {
 
   @Mock private RecipeAnthropicService anthropicService;
   @Mock private MealieService mealieService;
+  @Mock private GenerateImageTool generateImageTool;
 
   private RecipeController controller;
 
   @BeforeEach
   void setUp() {
-    controller = new RecipeController(anthropicService, mealieService, new ObjectMapper());
+    controller =
+        new RecipeController(
+            anthropicService, mealieService, generateImageTool, new ObjectMapper());
   }
 
   @Test
@@ -112,5 +117,85 @@ class RecipeControllerTest {
     when(mealieService.saveRecipe(anyString())).thenThrow(new RuntimeException("save failed"));
     ResponseEntity<?> response = controller.save("{\"name\":\"Pasta\"}");
     assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+  }
+
+  @Test
+  @DisplayName("generateImage with null slug returns 400")
+  void generateImageNullSlug() {
+    ResponseEntity<?> response = controller.generateImage(Map.of());
+    assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+  }
+
+  @Test
+  @DisplayName("generateImage with blank slug returns 400")
+  void generateImageBlankSlug() {
+    ResponseEntity<?> response = controller.generateImage(Map.of("slug", ""));
+    assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+  }
+
+  @Test
+  @DisplayName("generateImage exception returns 500")
+  void generateImageException() throws Exception {
+    when(generateImageTool.generateImage(anyString())).thenThrow(new RuntimeException("Flux down"));
+    ResponseEntity<?> response =
+        controller.generateImage(Map.of("slug", "pasta", "name", "Pasta", "description", "Yum"));
+    assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+  }
+
+  @Test
+  @DisplayName("buildImagePrompt includes name and description")
+  void buildImagePromptWithDescription() {
+    String prompt = RecipeController.buildImagePrompt("Pasta", "A creamy dish");
+    assertTrue(prompt.contains("Pasta"));
+    assertTrue(prompt.contains("A creamy dish"));
+    assertTrue(prompt.contains("NOT photographic"));
+  }
+
+  @Test
+  @DisplayName("buildImagePrompt falls back to 'the recipe' when name is null")
+  void buildImagePromptNullName() {
+    String prompt = RecipeController.buildImagePrompt(null, null);
+    assertTrue(prompt.contains("the recipe"));
+  }
+
+  @Test
+  @DisplayName("buildImagePrompt falls back to 'the recipe' when name is blank")
+  void buildImagePromptBlankName() {
+    String prompt = RecipeController.buildImagePrompt("  ", null);
+    assertTrue(prompt.contains("the recipe"));
+  }
+
+  @Test
+  @DisplayName("buildImagePrompt omits description detail when description is blank")
+  void buildImagePromptBlankDescription() {
+    String withDesc = RecipeController.buildImagePrompt("Pasta", "cheesy");
+    String noDesc = RecipeController.buildImagePrompt("Pasta", "");
+    assertTrue(withDesc.contains("cheesy"));
+    assertFalse(noDesc.contains("cheesy"));
+  }
+
+  @Test
+  @DisplayName("generateImage returns 500 when result has no URL line")
+  void generateImageNoUrlLine() throws Exception {
+    when(generateImageTool.generateImage(anyString())).thenReturn("no url here\nanother line");
+    ResponseEntity<?> response = controller.generateImage(Map.of("slug", "pasta", "name", "Pasta"));
+    assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+  }
+
+  @Test
+  @DisplayName("generateImage success uploads image and returns 200")
+  void generateImageSuccess() throws Exception {
+    Files.createDirectories(GenerateImageTool.IMAGE_DIR);
+    java.nio.file.Path fakeImage = GenerateImageTool.IMAGE_DIR.resolve("test-recipe.png");
+    Files.write(fakeImage, new byte[] {1, 2, 3});
+    try {
+      when(generateImageTool.generateImage(anyString()))
+          .thenReturn("URL:http://10.0.1.251:8080/images/test-recipe.png\nsome other line");
+      ResponseEntity<?> response =
+          controller.generateImage(Map.of("slug", "pasta", "name", "Pasta", "description", "Yum"));
+      assertEquals(HttpStatus.OK, response.getStatusCode());
+    } finally {
+      Files.deleteIfExists(fakeImage);
+    }
   }
 }

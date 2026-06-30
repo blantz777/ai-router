@@ -7,6 +7,6 @@ javadoc/
 
 # Mealie frontend
 src/main/frontend/mealie/node_modules/
-src/main/resources/static/mealie/
+src/main/frontand/mealie/src/
 
 .claude
