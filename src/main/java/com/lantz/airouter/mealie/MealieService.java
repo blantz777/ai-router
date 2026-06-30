@@ -2,10 +2,12 @@ package com.lantz.airouter.mealie;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpClient.Version;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -62,12 +64,12 @@ public class MealieService {
       throw new IllegalArgumentException("Recipe must have a name");
     }
 
+    // Delete any existing recipes with this name so the PATCH won't collide.
+    deleteExistingByName(name);
+
     // Create a stub entry to obtain the Mealie-assigned slug
     String createBody = objectMapper.writeValueAsString(Map.of("name", name));
-    log.info(
-        "MealieService.saveRecipe: POST {} body={}",
-        props.getBaseUrl() + "/api/recipes",
-        createBody);
+    log.info("MealieService.saveRecipe: POST /api/recipes body={}", createBody);
     HttpRequest createRequest =
         HttpRequest.newBuilder()
             .uri(URI.create(props.getBaseUrl() + "/api/recipes"))
@@ -91,8 +93,8 @@ public class MealieService {
     String slug = createResponse.body().replaceAll("\"", "").trim();
 
     // PATCH the stub with recipe data. Strip name/slug from the body — the stub already
-    // has the correct name from the POST, and including name triggers Mealie's uniqueness
-    // check against other recipes even though this is an update, not a rename.
+    // has the correct name from the POST. Including name here would re-trigger the
+    // uniqueness check even on an update to the same recipe.
     String patchBody = buildPatchBody(recipeJson);
 
     HttpRequest patchRequest =
@@ -113,6 +115,44 @@ public class MealieService {
     }
 
     return slug;
+  }
+
+  /** Search Mealie for recipes whose name matches exactly and delete all of them. */
+  @SuppressWarnings("unchecked")
+  void deleteExistingByName(String name) {
+    try {
+      String encoded = URLEncoder.encode(name, StandardCharsets.UTF_8);
+      HttpRequest searchRequest =
+          HttpRequest.newBuilder()
+              .uri(
+                  URI.create(props.getBaseUrl() + "/api/recipes?search=" + encoded + "&perPage=50"))
+              .header("Authorization", "Bearer " + props.getToken())
+              .timeout(Duration.ofSeconds(10))
+              .GET()
+              .build();
+      HttpResponse<String> searchResponse =
+          http.send(searchRequest, HttpResponse.BodyHandlers.ofString());
+      if (searchResponse.statusCode() >= 300) {
+        log.warn(
+            "MealieService.deleteExistingByName: search failed status={}",
+            searchResponse.statusCode());
+        return;
+      }
+      Map<String, Object> page = objectMapper.readValue(searchResponse.body(), Map.class);
+      Object items = page.get("items");
+      if (!(items instanceof List<?> list)) return;
+      for (Object item : list) {
+        if (!(item instanceof Map<?, ?> recipe)) continue;
+        String recipeName = (String) ((Map<String, Object>) recipe).get("name");
+        String recipeSlug = (String) ((Map<String, Object>) recipe).get("slug");
+        if (name.equalsIgnoreCase(recipeName) && recipeSlug != null) {
+          log.info("MealieService.deleteExistingByName: deleting slug={}", recipeSlug);
+          deleteStub(recipeSlug);
+        }
+      }
+    } catch (Exception e) {
+      log.warn("MealieService.deleteExistingByName: error cleaning up: {}", e.getMessage());
+    }
   }
 
   @SuppressWarnings("unchecked")
