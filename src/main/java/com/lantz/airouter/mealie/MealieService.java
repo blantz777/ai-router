@@ -28,7 +28,7 @@ public class MealieService {
     String body = objectMapper.writeValueAsString(Map.of("url", url));
     HttpRequest request =
         HttpRequest.newBuilder()
-            .uri(URI.create(props.getBaseUrl() + "/api/recipes/create-url"))
+            .uri(URI.create(props.getBaseUrl() + "/api/recipes/create-url/"))
             .header("Authorization", "Bearer " + props.getToken())
             .header("Content-Type", "application/json")
             .timeout(Duration.ofSeconds(30))
@@ -55,7 +55,7 @@ public class MealieService {
     String createBody = objectMapper.writeValueAsString(Map.of("name", name));
     HttpRequest createRequest =
         HttpRequest.newBuilder()
-            .uri(URI.create(props.getBaseUrl() + "/api/recipes"))
+            .uri(URI.create(props.getBaseUrl() + "/api/recipes/"))
             .header("Authorization", "Bearer " + props.getToken())
             .header("Content-Type", "application/json")
             .timeout(Duration.ofSeconds(30))
