@@ -28,6 +28,7 @@ class MealiePropertiesTest {
     assertEquals("brainiac", new MealieProperties().getAnthropicModel());
   }
 
+
   @Test
   @DisplayName("default anthropicMaxTokens is 2000")
   void defaultAnthropicMaxTokens() {
