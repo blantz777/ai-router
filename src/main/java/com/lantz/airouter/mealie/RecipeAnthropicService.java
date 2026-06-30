@@ -17,41 +17,25 @@ public class RecipeAnthropicService {
 
   private static final String USER_TEMPLATE =
       """
-            Generate a recipe for: %s
+            Generate a complete, detailed recipe for: %s
 
             You MUST respond with ONLY a raw JSON object — no preamble, no explanation, no markdown, no backticks. \
             Start your response with { and end with }.
 
-            Use exactly this JSON structure:
-            {
-              "name": "Recipe Name",
-              "description": "A short, appetizing description of the dish",
-              "recipeYield": "4 servings",
-              "totalTime": "PT45M",
-              "prepTime": "PT15M",
-              "performTime": "PT30M",
-              "recipeCategory": ["Dinner"],
-              "tags": ["tag1", "tag2"],
-              "recipeIngredient": [
-                "1 cup all-purpose flour",
-                "2 large eggs"
-              ],
-              "recipeInstructions": [
-                { "id": "1", "type": "HowToStep", "text": "Step one instruction here." },
-                { "id": "2", "type": "HowToStep", "text": "Step two instruction here." }
-              ],
-              "nutrition": {
-                "calories": "350 kcal",
-                "proteinContent": "25g",
-                "carbohydrateContent": "40g",
-                "fatContent": "12g"
-              },
-              "notes": [
-                { "id": "1", "title": "Tip", "text": "A helpful tip about this recipe." }
-              ]
-            }
+            Required JSON fields (all values must be real content for THIS recipe, not placeholders):
+            - "name": the recipe name
+            - "description": an appetizing 1-2 sentence description
+            - "recipeYield": e.g. "4 servings"
+            - "totalTime": ISO 8601 duration, e.g. "PT1H30M"
+            - "prepTime": ISO 8601 duration
+            - "performTime": ISO 8601 duration (cook time)
+            - "recipeCategory": array of category strings
+            - "tags": array of relevant tag strings
+            - "recipeIngredient": array of ingredient strings (full list, with quantities)
+            - "recipeInstructions": array of step objects, each with "id" (string), "type": "HowToStep", and "text" (the full step). Include ALL steps needed to complete the recipe.
+            - "nutrition": object with "calories", "proteinContent", "carbohydrateContent", "fatContent"
+            - "notes": array of objects with "id", "title", and "text" for tips or variations
 
-            Times must use ISO 8601 duration format (PT30M = 30 minutes, PT1H30M = 1 hour 30 minutes).
             YOUR ENTIRE RESPONSE MUST BE THE JSON OBJECT AND NOTHING ELSE.
             """;
 
