@@ -7,7 +7,9 @@ import java.net.http.HttpClient.Version;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -88,14 +90,17 @@ public class MealieService {
     // Mealie returns the slug as a quoted JSON string
     String slug = createResponse.body().replaceAll("\"", "").trim();
 
-    // Patch with the full recipe data
+    // Rewrite recipeInstructions ids to valid UUIDs (Mealie requires UUID format)
+    String putBody = assignStepUuids(recipeJson);
+
+    // Update with the full recipe data
     HttpRequest patchRequest =
         HttpRequest.newBuilder()
             .uri(URI.create(props.getBaseUrl() + "/api/recipes/" + slug))
             .header("Authorization", "Bearer " + props.getToken())
             .header("Content-Type", "application/json")
             .timeout(Duration.ofSeconds(30))
-            .method("PUT", HttpRequest.BodyPublishers.ofString(recipeJson))
+            .method("PUT", HttpRequest.BodyPublishers.ofString(putBody))
             .build();
 
     HttpResponse<String> patchResponse =
@@ -106,5 +111,19 @@ public class MealieService {
     }
 
     return slug;
+  }
+
+  @SuppressWarnings("unchecked")
+  private String assignStepUuids(String recipeJson) throws Exception {
+    Map<String, Object> recipe = objectMapper.readValue(recipeJson, Map.class);
+    Object steps = recipe.get("recipeInstructions");
+    if (steps instanceof List<?> list) {
+      for (Object step : list) {
+        if (step instanceof Map<?, ?> stepMap) {
+          ((Map<String, Object>) stepMap).put("id", UUID.randomUUID().toString());
+        }
+      }
+    }
+    return objectMapper.writeValueAsString(recipe);
   }
 }

@@ -105,4 +105,41 @@ class MealieServiceTest {
   void saveRecipeBlankName() {
     assertThrows(IllegalArgumentException.class, () -> service.saveRecipe("{\"name\":\"   \"}"));
   }
+
+  @Test
+  @DisplayName("saveRecipe rewrites recipeInstructions ids to valid UUIDs")
+  void saveRecipeRewritesStepUuids() throws Exception {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/recipes"))
+            .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
+    wireMock.stubFor(
+        put(urlEqualTo("/api/recipes/pasta"))
+            .willReturn(aResponse().withStatus(200).withBody("{}")));
+
+    String input =
+        "{\"name\":\"Pasta\",\"recipeInstructions\":[{\"id\":\"step-1\",\"type\":\"HowToStep\",\"text\":\"Boil water.\"}]}";
+    service.saveRecipe(input);
+
+    // Verify the PUT body sent to Mealie had a UUID for the step id, not "step-1"
+    wireMock.verify(
+        putRequestedFor(urlEqualTo("/api/recipes/pasta"))
+            .withRequestBody(
+                matchingJsonPath(
+                    "$.recipeInstructions[0].id",
+                    matching("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))));
+  }
+
+  @Test
+  @DisplayName("saveRecipe handles recipe with no recipeInstructions field")
+  void saveRecipeNoInstructions() throws Exception {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/recipes"))
+            .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
+    wireMock.stubFor(
+        put(urlEqualTo("/api/recipes/pasta"))
+            .willReturn(aResponse().withStatus(200).withBody("{}")));
+
+    String slug = service.saveRecipe("{\"name\":\"Pasta\"}");
+    assertEquals("pasta", slug);
+  }
 }
