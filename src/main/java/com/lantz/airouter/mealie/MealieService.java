@@ -90,57 +90,38 @@ public class MealieService {
     // Mealie returns the slug as a quoted JSON string
     String slug = createResponse.body().replaceAll("\"", "").trim();
 
-    // Rewrite recipeInstructions ids to valid UUIDs and pin the slug so Mealie
-    // doesn't treat this as a rename that collides with another recipe.
-    String putBody = assignStepUuids(recipeJson, slug);
+    // PATCH the stub with recipe data. Strip name/slug from the body — the stub already
+    // has the correct name from the POST, and including name triggers Mealie's uniqueness
+    // check against other recipes even though this is an update, not a rename.
+    String patchBody = buildPatchBody(recipeJson);
 
-    // Update with the full recipe data
-    HttpRequest putRequest =
+    HttpRequest patchRequest =
         HttpRequest.newBuilder()
             .uri(URI.create(props.getBaseUrl() + "/api/recipes/" + slug))
             .header("Authorization", "Bearer " + props.getToken())
             .header("Content-Type", "application/json")
             .timeout(Duration.ofSeconds(30))
-            .method("PUT", HttpRequest.BodyPublishers.ofString(putBody))
+            .method("PATCH", HttpRequest.BodyPublishers.ofString(patchBody))
             .build();
 
-    HttpResponse<String> putResponse = http.send(putRequest, HttpResponse.BodyHandlers.ofString());
-    if (putResponse.statusCode() >= 300) {
+    HttpResponse<String> patchResponse =
+        http.send(patchRequest, HttpResponse.BodyHandlers.ofString());
+    if (patchResponse.statusCode() >= 300) {
       deleteStub(slug);
-      if (putResponse.body().contains("already exists")) {
-        // A recipe with this name already exists — overwrite it at its canonical slug.
-        String existingSlug = toSlug(name);
-        String overwriteBody = assignStepUuids(recipeJson, existingSlug);
-        HttpRequest overwriteRequest =
-            HttpRequest.newBuilder()
-                .uri(URI.create(props.getBaseUrl() + "/api/recipes/" + existingSlug))
-                .header("Authorization", "Bearer " + props.getToken())
-                .header("Content-Type", "application/json")
-                .timeout(Duration.ofSeconds(30))
-                .method("PUT", HttpRequest.BodyPublishers.ofString(overwriteBody))
-                .build();
-        HttpResponse<String> overwriteResponse =
-            http.send(overwriteRequest, HttpResponse.BodyHandlers.ofString());
-        if (overwriteResponse.statusCode() >= 300) {
-          throw new RuntimeException(
-              "Mealie PUT error ("
-                  + overwriteResponse.statusCode()
-                  + "): "
-                  + overwriteResponse.body());
-        }
-        return existingSlug;
-      }
       throw new RuntimeException(
-          "Mealie PUT error (" + putResponse.statusCode() + "): " + putResponse.body());
+          "Mealie PATCH error (" + patchResponse.statusCode() + "): " + patchResponse.body());
     }
 
     return slug;
   }
 
   @SuppressWarnings("unchecked")
-  private String assignStepUuids(String recipeJson, String slug) throws Exception {
+  String buildPatchBody(String recipeJson) throws Exception {
     Map<String, Object> recipe = objectMapper.readValue(recipeJson, Map.class);
-    recipe.put("slug", slug);
+    // Strip name/slug — the stub already has the correct values and including them
+    // triggers Mealie's uniqueness check even during an update.
+    recipe.remove("name");
+    recipe.remove("slug");
     Object steps = recipe.get("recipeInstructions");
     if (steps instanceof List<?> list) {
       for (Object step : list) {

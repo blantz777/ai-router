@@ -62,7 +62,7 @@ class MealieServiceTest {
         post(urlEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(201).withBody("\"pasta-carbonara\"")));
     wireMock.stubFor(
-        put(urlEqualTo("/api/recipes/pasta-carbonara"))
+        patch(urlEqualTo("/api/recipes/pasta-carbonara"))
             .willReturn(aResponse().withStatus(200).withBody("{}")));
 
     String slug = service.saveRecipe("{\"name\":\"Pasta Carbonara\",\"description\":\"Creamy\"}");
@@ -80,16 +80,21 @@ class MealieServiceTest {
   }
 
   @Test
-  @DisplayName("saveRecipe patch step non-2xx throws RuntimeException")
+  @DisplayName("saveRecipe patch step non-2xx deletes stub and throws RuntimeException")
   void saveRecipePatchNon2xx() {
     wireMock.stubFor(
         post(urlEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
     wireMock.stubFor(
-        put(urlEqualTo("/api/recipes/pasta"))
+        patch(urlEqualTo("/api/recipes/pasta"))
             .willReturn(aResponse().withStatus(422).withBody("unprocessable")));
+    wireMock.stubFor(
+        delete(urlEqualTo("/api/recipes/pasta"))
+            .willReturn(aResponse().withStatus(200).withBody("")));
 
     assertThrows(RuntimeException.class, () -> service.saveRecipe("{\"name\":\"Pasta\"}"));
+
+    wireMock.verify(deleteRequestedFor(urlEqualTo("/api/recipes/pasta")));
   }
 
   @Test
@@ -113,16 +118,15 @@ class MealieServiceTest {
         post(urlEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
     wireMock.stubFor(
-        put(urlEqualTo("/api/recipes/pasta"))
+        patch(urlEqualTo("/api/recipes/pasta"))
             .willReturn(aResponse().withStatus(200).withBody("{}")));
 
     String input =
         "{\"name\":\"Pasta\",\"recipeInstructions\":[{\"id\":\"step-1\",\"type\":\"HowToStep\",\"text\":\"Boil water.\"}]}";
     service.saveRecipe(input);
 
-    // Verify the PUT body sent to Mealie had a UUID for the step id, not "step-1"
     wireMock.verify(
-        putRequestedFor(urlEqualTo("/api/recipes/pasta"))
+        patchRequestedFor(urlEqualTo("/api/recipes/pasta"))
             .withRequestBody(
                 matchingJsonPath(
                     "$.recipeInstructions[0].id",
@@ -130,49 +134,35 @@ class MealieServiceTest {
   }
 
   @Test
-  @DisplayName(
-      "saveRecipe falls back to overwriting existing recipe when PUT returns 'already exists'")
-  void saveRecipeOverwritesExisting() throws Exception {
+  @DisplayName("saveRecipe PATCH body does not contain name or slug fields")
+  void saveRecipePatchBodyExcludesNameAndSlug() throws Exception {
     wireMock.stubFor(
         post(urlEqualTo("/api/recipes"))
-            .willReturn(aResponse().withStatus(201).withBody("\"star-spangled-pork-carnitas-2\"")));
-    // First PUT (to new stub) returns "already exists"
+            .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
     wireMock.stubFor(
-        put(urlEqualTo("/api/recipes/star-spangled-pork-carnitas-2"))
-            .willReturn(
-                aResponse()
-                    .withStatus(400)
-                    .withBody(
-                        "{\"detail\":{\"message\":\"Recipe already exists\",\"error\":true}}")));
-    // Overwrite PUT (to canonical slug) succeeds
-    wireMock.stubFor(
-        put(urlEqualTo("/api/recipes/star-spangled-pork-carnitas"))
+        patch(urlEqualTo("/api/recipes/pasta"))
             .willReturn(aResponse().withStatus(200).withBody("{}")));
 
-    String slug = service.saveRecipe("{\"name\":\"Star-Spangled Pork Carnitas\"}");
-    assertEquals("star-spangled-pork-carnitas", slug);
+    service.saveRecipe("{\"name\":\"Pasta\",\"slug\":\"pasta\",\"description\":\"Yum\"}");
+
+    wireMock.verify(
+        patchRequestedFor(urlEqualTo("/api/recipes/pasta"))
+            .withRequestBody(notMatching(".*\"name\".*"))
+            .withRequestBody(notMatching(".*\"slug\".*")));
   }
 
   @Test
-  @DisplayName("saveRecipe overwrite PUT also failing throws RuntimeException")
-  void saveRecipeOverwriteFails() {
+  @DisplayName("saveRecipe handles recipe with no recipeInstructions field")
+  void saveRecipeNoInstructions() throws Exception {
     wireMock.stubFor(
         post(urlEqualTo("/api/recipes"))
-            .willReturn(aResponse().withStatus(201).withBody("\"star-spangled-pork-carnitas-2\"")));
+            .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
     wireMock.stubFor(
-        put(urlEqualTo("/api/recipes/star-spangled-pork-carnitas-2"))
-            .willReturn(
-                aResponse()
-                    .withStatus(400)
-                    .withBody(
-                        "{\"detail\":{\"message\":\"Recipe already exists\",\"error\":true}}")));
-    wireMock.stubFor(
-        put(urlEqualTo("/api/recipes/star-spangled-pork-carnitas"))
-            .willReturn(aResponse().withStatus(500).withBody("server error")));
+        patch(urlEqualTo("/api/recipes/pasta"))
+            .willReturn(aResponse().withStatus(200).withBody("{}")));
 
-    assertThrows(
-        RuntimeException.class,
-        () -> service.saveRecipe("{\"name\":\"Star-Spangled Pork Carnitas\"}"));
+    String slug = service.saveRecipe("{\"name\":\"Pasta\"}");
+    assertEquals("pasta", slug);
   }
 
   @Test
@@ -186,19 +176,5 @@ class MealieServiceTest {
   @DisplayName("toSlug strips leading and trailing hyphens")
   void toSlugStripsEdgeHyphens() {
     assertEquals("pasta", MealieService.toSlug("  pasta  "));
-  }
-
-  @Test
-  @DisplayName("saveRecipe handles recipe with no recipeInstructions field")
-  void saveRecipeNoInstructions() throws Exception {
-    wireMock.stubFor(
-        post(urlEqualTo("/api/recipes"))
-            .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
-    wireMock.stubFor(
-        put(urlEqualTo("/api/recipes/pasta"))
-            .willReturn(aResponse().withStatus(200).withBody("{}")));
-
-    String slug = service.saveRecipe("{\"name\":\"Pasta\"}");
-    assertEquals("pasta", slug);
   }
 }
