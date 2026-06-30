@@ -100,4 +100,44 @@ class RecipeAnthropicServiceTest {
 
     assertThrows(RuntimeException.class, () -> service.generateRecipeJson("make pasta"));
   }
+
+  @Test
+  @DisplayName("generateRecipeJson strips markdown code fences from model response")
+  void generateRecipeJsonStripsMarkdownFences() throws Exception {
+    String body =
+        """
+        {
+          "content": [
+            {"type": "text", "text": "```json\\n{\\"name\\":\\"Pasta\\"}\\n```"}
+          ]
+        }
+        """;
+    wireMock.stubFor(
+        post(urlEqualTo("/v1/messages")).willReturn(aResponse().withStatus(200).withBody(body)));
+
+    String result = service.generateRecipeJson("make pasta");
+    assertEquals("{\"name\":\"Pasta\"}", result);
+  }
+
+  @Test
+  @DisplayName("stripMarkdownFences removes json fences")
+  void stripFencesWithJsonTag() {
+    String input = "```json\n{\"name\":\"Pasta\"}\n```";
+    assertEquals("{\"name\":\"Pasta\"}", RecipeAnthropicService.stripMarkdownFences(input));
+  }
+
+  @Test
+  @DisplayName("stripMarkdownFences leaves plain JSON untouched")
+  void stripFencesPlainJson() {
+    String input = "{\"name\":\"Pasta\"}";
+    assertEquals("{\"name\":\"Pasta\"}", RecipeAnthropicService.stripMarkdownFences(input));
+  }
+
+  @Test
+  @DisplayName("stripMarkdownFences leaves malformed fence untouched")
+  void stripFencesMalformed() {
+    // starts with ``` but no closing fence — should return as-is
+    String input = "```json\n{\"name\":\"Pasta\"}";
+    assertEquals(input, RecipeAnthropicService.stripMarkdownFences(input));
+  }
 }

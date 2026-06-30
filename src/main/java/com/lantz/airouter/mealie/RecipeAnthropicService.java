@@ -94,10 +94,26 @@ public class RecipeAnthropicService {
       throw new RuntimeException("Empty content from Anthropic");
     }
 
-    return content.stream()
-        .filter(b -> "text".equals(b.get("type")))
-        .map(b -> (String) b.get("text"))
-        .findFirst()
-        .orElseThrow(() -> new RuntimeException("No text block in Anthropic response"));
+    String text =
+        content.stream()
+            .filter(b -> "text".equals(b.get("type")))
+            .map(b -> (String) b.get("text"))
+            .findFirst()
+            .orElseThrow(() -> new RuntimeException("No text block in Anthropic response"));
+
+    return stripMarkdownFences(text);
+  }
+
+  // Models sometimes wrap JSON in ```json ... ``` despite being told not to.
+  static String stripMarkdownFences(String text) {
+    String trimmed = text.strip();
+    if (trimmed.startsWith("```")) {
+      int firstNewline = trimmed.indexOf('\n');
+      int lastFence = trimmed.lastIndexOf("```");
+      if (firstNewline > 0 && lastFence > firstNewline) {
+        return trimmed.substring(firstNewline + 1, lastFence).strip();
+      }
+    }
+    return trimmed;
   }
 }
