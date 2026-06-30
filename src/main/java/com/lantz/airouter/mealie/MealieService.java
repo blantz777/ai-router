@@ -43,7 +43,7 @@ public class MealieService {
     String body = objectMapper.writeValueAsString(Map.of("url", url));
     HttpRequest request =
         HttpRequest.newBuilder()
-            .uri(URI.create(props.getBaseUrl() + "/api/recipes/create-from-url"))
+            .uri(URI.create(props.getBaseUrl() + "/api/recipes/create-url"))
             .header("Authorization", "Bearer " + props.getToken())
             .header("Content-Type", "application/json")
             .timeout(Duration.ofSeconds(30))
