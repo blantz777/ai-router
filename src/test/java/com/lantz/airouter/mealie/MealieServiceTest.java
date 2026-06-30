@@ -38,7 +38,7 @@ class MealieServiceTest {
   @DisplayName("importFromUrl success returns slug with quotes stripped")
   void importFromUrlSuccess() throws Exception {
     wireMock.stubFor(
-        post(urlEqualTo("/api/recipes/create-url/"))
+        post(urlEqualTo("/api/recipes/create-from-url"))
             .willReturn(aResponse().withStatus(200).withBody("\"my-pasta\"")));
 
     String slug = service.importFromUrl("https://example.com/recipe");
@@ -49,7 +49,7 @@ class MealieServiceTest {
   @DisplayName("importFromUrl non-2xx throws RuntimeException")
   void importFromUrlNon2xx() {
     wireMock.stubFor(
-        post(urlEqualTo("/api/recipes/create-url/"))
+        post(urlEqualTo("/api/recipes/create-from-url"))
             .willReturn(aResponse().withStatus(400).withBody("bad request")));
 
     assertThrows(RuntimeException.class, () -> service.importFromUrl("https://example.com/r"));
@@ -59,10 +59,10 @@ class MealieServiceTest {
   @DisplayName("saveRecipe success returns slug from create step")
   void saveRecipeSuccess() throws Exception {
     wireMock.stubFor(
-        post(urlEqualTo("/api/recipes/"))
+        post(urlEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(201).withBody("\"pasta-carbonara\"")));
     wireMock.stubFor(
-        patch(urlEqualTo("/api/recipes/pasta-carbonara"))
+        put(urlEqualTo("/api/recipes/pasta-carbonara"))
             .willReturn(aResponse().withStatus(200).withBody("{}")));
 
     String slug = service.saveRecipe("{\"name\":\"Pasta Carbonara\",\"description\":\"Creamy\"}");
@@ -73,7 +73,7 @@ class MealieServiceTest {
   @DisplayName("saveRecipe create step non-2xx throws RuntimeException")
   void saveRecipeCreateNon2xx() {
     wireMock.stubFor(
-        post(urlEqualTo("/api/recipes/"))
+        post(urlEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(500).withBody("server error")));
 
     assertThrows(RuntimeException.class, () -> service.saveRecipe("{\"name\":\"Pasta\"}"));
@@ -83,10 +83,10 @@ class MealieServiceTest {
   @DisplayName("saveRecipe patch step non-2xx throws RuntimeException")
   void saveRecipePatchNon2xx() {
     wireMock.stubFor(
-        post(urlEqualTo("/api/recipes/"))
+        post(urlEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
     wireMock.stubFor(
-        patch(urlEqualTo("/api/recipes/pasta"))
+        put(urlEqualTo("/api/recipes/pasta"))
             .willReturn(aResponse().withStatus(422).withBody("unprocessable")));
 
     assertThrows(RuntimeException.class, () -> service.saveRecipe("{\"name\":\"Pasta\"}"));
