@@ -227,4 +227,73 @@ class ProxyServiceTest {
     String result = service.forward("hi", backend(BackendType.OPENAI, null), "gpt-4", "s");
     assertEquals("ok", result);
   }
+
+  // ── forwardRawOpenAi ──────────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("forwardRawOpenAi forwards the body verbatim with the backend's real model name")
+  void forwardRawOpenAiSuccess() throws Exception {
+    wireMock.stubFor(
+        post(urlEqualTo("/v1/chat/completions"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withBody("{\"choices\":[{\"message\":{\"content\":\"a red square\"}}]}")));
+
+    com.fasterxml.jackson.databind.ObjectMapper mapper =
+        new com.fasterxml.jackson.databind.ObjectMapper();
+    com.fasterxml.jackson.databind.node.ObjectNode body = mapper.createObjectNode();
+    body.put("model", "vision");
+    body.putArray("messages");
+
+    BackendEntry backend =
+        new BackendEntry(
+            "vision1", baseUrl, BackendType.OLLAMA, "vision", "", "Vision", "qwen2.5vl:7b", "60s");
+
+    com.fasterxml.jackson.databind.JsonNode result = service.forwardRawOpenAi(body, backend);
+
+    assertEquals(
+        "a red square", result.path("choices").path(0).path("message").path("content").asText());
+    wireMock.verify(
+        postRequestedFor(urlEqualTo("/v1/chat/completions"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("qwen2.5vl:7b"))));
+  }
+
+  @Test
+  @DisplayName("forwardRawOpenAi throws on non-200")
+  void forwardRawOpenAiNon200() {
+    wireMock.stubFor(
+        post(urlEqualTo("/v1/chat/completions"))
+            .willReturn(aResponse().withStatus(500).withBody("vision backend down")));
+
+    com.fasterxml.jackson.databind.ObjectMapper mapper =
+        new com.fasterxml.jackson.databind.ObjectMapper();
+    com.fasterxml.jackson.databind.node.ObjectNode body = mapper.createObjectNode();
+    body.put("model", "vision");
+
+    BackendEntry backend =
+        new BackendEntry(
+            "vision1", baseUrl, BackendType.OLLAMA, "vision", "", "Vision", "qwen2.5vl:7b", "60s");
+
+    RuntimeException ex =
+        assertThrows(RuntimeException.class, () -> service.forwardRawOpenAi(body, backend));
+    assertTrue(ex.getMessage().contains("500"));
+  }
+
+  @Test
+  @DisplayName("forwardRawOpenAi wraps IO failure")
+  void forwardRawOpenAiIoFailure() {
+    com.fasterxml.jackson.databind.ObjectMapper mapper =
+        new com.fasterxml.jackson.databind.ObjectMapper();
+    com.fasterxml.jackson.databind.node.ObjectNode body = mapper.createObjectNode();
+    body.put("model", "vision");
+
+    BackendEntry dead =
+        new BackendEntry(
+            "dead", "http://localhost:1", BackendType.OLLAMA, "vision", "", "Dead", "m", "2s");
+
+    RuntimeException ex =
+        assertThrows(RuntimeException.class, () -> service.forwardRawOpenAi(body, dead));
+    assertTrue(ex.getMessage().contains("Raw multimodal passthrough"));
+  }
 }

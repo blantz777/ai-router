@@ -305,6 +305,65 @@ class ClusterServiceTest {
       when(fastAgent.chat("sid", "hello")).thenReturn("fast out");
       assertEquals("fast out", service.routeByCategory("other", "sid", "hello"));
     }
+
+    @Test
+    @DisplayName("vision category throws — text-only path cannot carry images")
+    void visionCategoryThrows() {
+      assertThrows(
+          UnsupportedOperationException.class,
+          () -> service.routeByCategory("vision", "sid", "describe this image"));
+    }
+  }
+
+  // ── tryRawMultimodalPassthrough ──────────────────────────────────────────
+
+  @Nested
+  @DisplayName("tryRawMultimodalPassthrough")
+  class TryRawMultimodalPassthrough {
+
+    @Test
+    @DisplayName("returns empty when modelHint is null")
+    void nullModelHint() {
+      assertTrue(
+          service
+              .tryRawMultimodalPassthrough(new ObjectMapper().createObjectNode(), null)
+              .isEmpty());
+    }
+
+    @Test
+    @DisplayName("returns empty when modelHint does not resolve to the vision role")
+    void nonVisionModelHint() {
+      assertTrue(
+          service
+              .tryRawMultimodalPassthrough(new ObjectMapper().createObjectNode(), "fast")
+              .isEmpty());
+    }
+
+    @Test
+    @DisplayName("returns empty when no healthy vision backend is configured")
+    void noVisionBackend() {
+      when(backendRegistry.findByRole("vision")).thenReturn(java.util.Optional.empty());
+      assertTrue(
+          service
+              .tryRawMultimodalPassthrough(new ObjectMapper().createObjectNode(), "vision")
+              .isEmpty());
+    }
+
+    @Test
+    @DisplayName("forwards to the vision backend and returns its raw response")
+    void forwardsToVisionBackend() {
+      BackendEntry vision = ollamaBackend("vision1", "qwen2.5vl:7b", "vision");
+      when(backendRegistry.findByRole("vision")).thenReturn(java.util.Optional.of(vision));
+      ObjectNode requestBody = new ObjectMapper().createObjectNode();
+      ObjectNode rawResponse =
+          new ObjectMapper().createObjectNode().put("object", "chat.completion");
+      when(proxyService.forwardRawOpenAi(requestBody, vision)).thenReturn(rawResponse);
+
+      var result = service.tryRawMultimodalPassthrough(requestBody, "vision");
+
+      assertTrue(result.isPresent());
+      assertEquals(rawResponse, result.get());
+    }
   }
 
   // ── context-aware tool detection ─────────────────────────────────────────

@@ -279,6 +279,28 @@ public class BackendRegistry {
   }
 
   /**
+   * Returns the first healthy backend configured with the given {@code role}, or empty if none is
+   * configured or all configured backends with that role are currently unhealthy.
+   *
+   * <p>Used for roles like {@code "vision"} that are looked up directly by role rather than by
+   * model name, since the client-facing alias (e.g. {@code "vision"}) never appears in {@link
+   * #modelIndex} — only the backend's real model name does.
+   *
+   * @param role the backend role to search for
+   * @return the first matching healthy backend, or {@link Optional#empty()}
+   */
+  public Optional<BackendEntry> findByRole(String role) {
+    return backends.stream()
+        .filter(b -> role.equals(b.role()))
+        .filter(
+            b -> {
+              AtomicBoolean h = healthMap.get(b.id());
+              return h != null && h.get();
+            })
+        .findFirst();
+  }
+
+  /**
    * Returns an unmodifiable view of all configured backends, in declaration order.
    *
    * @return all configured backends

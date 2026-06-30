@@ -67,6 +67,7 @@ public class ClusterService implements DispatchService {
           "documents", Role.RAG,
           "brainiac", Role.STRONG,
           "fast", Role.FAST,
+          "vision", Role.VISION,
           "auto", Role.AUTO);
 
   // ── Agents ────────────────────────────────────────────────────────────────
@@ -343,6 +344,11 @@ public class ClusterService implements DispatchService {
           case "review" -> parallelCriticReview(sid, prompt);
           case "rag" -> ragAgent.answer(sid, prompt);
           case "brainiac" -> strongGenerate(sid, prompt);
+          case "vision" ->
+              throw new UnsupportedOperationException(
+                  "The 'vision' model requires an image_url content block — call POST "
+                      + "/v1/chat/completions with a multimodal message body, not a plain-text"
+                      + " prompt.");
           default -> fastAgent.chat(sid, prompt);
         };
     log.info(
@@ -587,8 +593,31 @@ public class ClusterService implements DispatchService {
       case "review" -> "Critic1+2 (parallel)";
       case "rag" -> "RagAgent";
       case "brainiac" -> "StrongAgent";
+      case "vision" -> "Vision (raw passthrough)";
       default -> "FastAgent";
     };
+  }
+
+  /**
+   * Handles {@code model="vision"} (or its alias) as a raw multimodal passthrough: the full request
+   * body — including {@code image_url} content blocks — is forwarded verbatim to the configured
+   * vision backend's native OpenAI-compatible endpoint, bypassing the text-only {@link #dispatch}
+   * pipeline entirely. See {@link Role#VISION}.
+   *
+   * @param requestBody the full, unmodified OpenAI-format request body
+   * @param modelHint optional model or alias from the request (may be {@code null})
+   * @return the vision backend's raw response, or {@link Optional#empty()} if {@code modelHint}
+   *     doesn't resolve to the vision role or no healthy vision backend is configured
+   */
+  @Override
+  public Optional<com.fasterxml.jackson.databind.JsonNode> tryRawMultimodalPassthrough(
+      final com.fasterxml.jackson.databind.JsonNode requestBody, final String modelHint) {
+    if (modelHint == null || SHORT_ALIASES.get(modelHint.toLowerCase()) != Role.VISION) {
+      return Optional.empty();
+    }
+    return backendRegistry
+        .findByRole(Role.VISION.key())
+        .map(backend -> proxyService.forwardRawOpenAi(requestBody, backend));
   }
 
   @Override

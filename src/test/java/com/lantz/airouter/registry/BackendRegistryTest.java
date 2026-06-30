@@ -533,4 +533,47 @@ class BackendRegistryTest {
     assertEquals("m", models.get(0)[0]);
     assertEquals("b1", models.get(0)[1]); // label falls back to id
   }
+
+  // ── findByRole ────────────────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("findByRole returns the healthy backend with the matching role")
+  void findByRoleReturnsMatch() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withBody("{\"models\":[{\"name\":\"qwen2.5vl:7b\"}]}")));
+
+    BackendConfig.Entry visionEntry = prop("vision1", baseUrl, "ollama", "", "qwen2.5vl:7b");
+    visionEntry.setRole("vision");
+    BackendRegistry reg = registry(visionEntry);
+    reg.refresh();
+
+    java.util.Optional<BackendEntry> found = reg.findByRole("vision");
+    assertTrue(found.isPresent());
+    assertEquals("vision1", found.get().id());
+  }
+
+  @Test
+  @DisplayName("findByRole returns empty when no backend has the role")
+  void findByRoleNoMatch() {
+    BackendRegistry reg = registry(prop("b1", baseUrl, "ollama", "", "m"));
+
+    assertFalse(reg.findByRole("vision").isPresent());
+  }
+
+  @Test
+  @DisplayName("findByRole skips an unhealthy backend with the matching role")
+  void findByRoleSkipsUnhealthy() {
+    wireMock.stubFor(get(urlEqualTo("/api/tags")).willReturn(aResponse().withStatus(500)));
+
+    BackendConfig.Entry visionEntry = prop("vision1", baseUrl, "ollama", "", "qwen2.5vl:7b");
+    visionEntry.setRole("vision");
+    BackendRegistry reg = registry(visionEntry);
+    reg.refresh(); // discovery fails -> marked unhealthy
+
+    assertFalse(reg.findByRole("vision").isPresent());
+  }
 }

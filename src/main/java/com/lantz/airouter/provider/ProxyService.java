@@ -1,6 +1,8 @@
 package com.lantz.airouter.provider;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendType;
 import java.net.URI;
@@ -208,6 +210,59 @@ public class ProxyService {
     } catch (Exception e) {
       throw new RuntimeException(
           "Ollama proxy to '" + backend.id() + "' failed: " + e.getMessage(), e);
+    }
+  }
+
+  // ── Raw multimodal passthrough (vision) ─────────────────────────────────────
+
+  /**
+   * Forwards a full OpenAI-format chat-completion request body verbatim — including any {@code
+   * image_url} content blocks — to an Ollama backend's native OpenAI-compatible endpoint, and
+   * returns the raw response unmodified.
+   *
+   * <p>Unlike {@link #forward}, this never extracts a plain-text prompt: the request body's {@code
+   * model} field is rewritten to the backend's real model tag (the client sends a routing alias
+   * such as {@code "vision"}), everything else is forwarded byte-for-byte, and Ollama's own
+   * OpenAI-compatible {@code /v1/chat/completions} endpoint does the multimodal handling.
+   *
+   * @param requestBody the original OpenAI-format request body
+   * @param backend the resolved vision backend
+   * @return the backend's raw JSON response
+   * @throws RuntimeException if the backend returns a non-200 response or the call fails
+   */
+  public JsonNode forwardRawOpenAi(JsonNode requestBody, BackendEntry backend) {
+    log.info("ProxyService: raw multimodal passthrough → backend='{}'", backend.id());
+    long t = System.currentTimeMillis();
+    try {
+      ObjectNode body = ((ObjectNode) requestBody).deepCopy();
+      body.put(MODEL, backend.defaultModel());
+
+      HttpRequest req =
+          HttpRequest.newBuilder()
+              .uri(URI.create(backend.url() + "/v1/chat/completions"))
+              .header(CONTENT_TYPE, APPLICATION_JSON)
+              .timeout(parseDuration(backend.timeout()))
+              .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
+              .build();
+
+      HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+      if (resp.statusCode() != 200) {
+        throw new RuntimeException(
+            "HTTP "
+                + resp.statusCode()
+                + ": "
+                + resp.body().substring(0, Math.min(300, resp.body().length())));
+      }
+      log.info(
+          "ProxyService: backend='{}' raw passthrough responded in {}ms",
+          backend.id(),
+          System.currentTimeMillis() - t);
+      return mapper.readTree(resp.body());
+    } catch (RuntimeException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new RuntimeException(
+          "Raw multimodal passthrough to '" + backend.id() + "' failed: " + e.getMessage(), e);
     }
   }
 

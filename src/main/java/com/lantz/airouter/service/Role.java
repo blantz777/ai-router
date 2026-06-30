@@ -17,6 +17,11 @@ public enum Role {
   STRONG("brainiac"),
   /** Falls through to {@link com.lantz.airouter.agents.FastAgent}. */
   FAST("fast"),
+  /**
+   * Vision/OCR requests. Never routed through a text-only agent — handled as a raw multimodal
+   * passthrough to the vision backend; see {@link ClusterService#tryRawMultimodalPassthrough}.
+   */
+  VISION("vision"),
   /** Defers routing to {@link com.lantz.airouter.classifier.PromptClassifier} at dispatch time. */
   AUTO("auto");
 
