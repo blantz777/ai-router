@@ -40,10 +40,12 @@ public class MealieService {
   }
 
   public String importFromUrl(String url) throws Exception {
-    String body = objectMapper.writeValueAsString(Map.of("url", url));
+    String body =
+        objectMapper.writeValueAsString(
+            Map.of("url", url, "includeCategories", true, "includeTags", true));
     HttpRequest request =
         HttpRequest.newBuilder()
-            .uri(URI.create(props.getBaseUrl() + "/api/recipes/create-url"))
+            .uri(URI.create(props.getBaseUrl() + "/api/recipes/create/url"))
             .header("Authorization", "Bearer " + props.getToken())
             .header("Content-Type", "application/json")
             .timeout(Duration.ofSeconds(30))

@@ -42,7 +42,7 @@ class MealieServiceTest {
   @DisplayName("importFromUrl success returns slug with quotes stripped")
   void importFromUrlSuccess() throws Exception {
     wireMock.stubFor(
-        post(urlEqualTo("/api/recipes/create-url"))
+        post(urlEqualTo("/api/recipes/create/url"))
             .willReturn(aResponse().withStatus(200).withBody("\"my-pasta\"")));
 
     String slug = service.importFromUrl("https://example.com/recipe");
@@ -53,7 +53,7 @@ class MealieServiceTest {
   @DisplayName("importFromUrl non-2xx throws RuntimeException")
   void importFromUrlNon2xx() {
     wireMock.stubFor(
-        post(urlEqualTo("/api/recipes/create-url"))
+        post(urlEqualTo("/api/recipes/create/url"))
             .willReturn(aResponse().withStatus(400).withBody("bad request")));
 
     assertThrows(RuntimeException.class, () -> service.importFromUrl("https://example.com/r"));
