@@ -101,19 +101,30 @@ public class RecipeAnthropicService {
             .findFirst()
             .orElseThrow(() -> new RuntimeException("No text block in Anthropic response"));
 
-    return stripMarkdownFences(text);
+    return extractJson(text);
   }
 
-  // Models sometimes wrap JSON in ```json ... ``` despite being told not to.
-  static String stripMarkdownFences(String text) {
+  // Extract the JSON object from the model response, tolerating prose, markdown fences,
+  // and chain-of-thought text that precedes or follows the actual JSON.
+  static String extractJson(String text) {
     String trimmed = text.strip();
+
+    // Strip ```...``` fences first
     if (trimmed.startsWith("```")) {
       int firstNewline = trimmed.indexOf('\n');
       int lastFence = trimmed.lastIndexOf("```");
       if (firstNewline > 0 && lastFence > firstNewline) {
-        return trimmed.substring(firstNewline + 1, lastFence).strip();
+        trimmed = trimmed.substring(firstNewline + 1, lastFence).strip();
       }
     }
+
+    // Find the outermost { ... } block
+    int start = trimmed.indexOf('{');
+    int end = trimmed.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      return trimmed.substring(start, end + 1);
+    }
+
     return trimmed;
   }
 }

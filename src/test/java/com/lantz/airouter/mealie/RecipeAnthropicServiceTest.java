@@ -120,24 +120,45 @@ class RecipeAnthropicServiceTest {
   }
 
   @Test
-  @DisplayName("stripMarkdownFences removes json fences")
-  void stripFencesWithJsonTag() {
+  @DisplayName("extractJson removes markdown fences")
+  void extractJsonFences() {
     String input = "```json\n{\"name\":\"Pasta\"}\n```";
-    assertEquals("{\"name\":\"Pasta\"}", RecipeAnthropicService.stripMarkdownFences(input));
+    assertEquals("{\"name\":\"Pasta\"}", RecipeAnthropicService.extractJson(input));
   }
 
   @Test
-  @DisplayName("stripMarkdownFences leaves plain JSON untouched")
-  void stripFencesPlainJson() {
+  @DisplayName("extractJson leaves plain JSON untouched")
+  void extractJsonPlain() {
     String input = "{\"name\":\"Pasta\"}";
-    assertEquals("{\"name\":\"Pasta\"}", RecipeAnthropicService.stripMarkdownFences(input));
+    assertEquals("{\"name\":\"Pasta\"}", RecipeAnthropicService.extractJson(input));
   }
 
   @Test
-  @DisplayName("stripMarkdownFences leaves malformed fence untouched")
-  void stripFencesMalformed() {
-    // starts with ``` but no closing fence — should return as-is
+  @DisplayName("extractJson extracts JSON from surrounding prose")
+  void extractJsonFromProse() {
+    String input = "For a delicious dish, here is the recipe: {\"name\":\"Pasta\"} Enjoy!";
+    assertEquals("{\"name\":\"Pasta\"}", RecipeAnthropicService.extractJson(input));
+  }
+
+  @Test
+  @DisplayName("extractJson handles malformed fence by falling through to brace extraction")
+  void extractJsonMalformedFence() {
     String input = "```json\n{\"name\":\"Pasta\"}";
-    assertEquals(input, RecipeAnthropicService.stripMarkdownFences(input));
+    assertEquals("{\"name\":\"Pasta\"}", RecipeAnthropicService.extractJson(input));
+  }
+
+  @Test
+  @DisplayName("extractJson returns trimmed text when no braces found")
+  void extractJsonNoBraces() {
+    String input = "  no json here  ";
+    assertEquals("no json here", RecipeAnthropicService.extractJson(input));
+  }
+
+  @Test
+  @DisplayName("extractJson falls through to brace extraction when fence has no newline")
+  void extractJsonFenceNoNewline() {
+    // ``` with no newline — firstNewline == -1, so fence strip is skipped
+    String input = "```{\"name\":\"Pasta\"}";
+    assertEquals("{\"name\":\"Pasta\"}", RecipeAnthropicService.extractJson(input));
   }
 }
