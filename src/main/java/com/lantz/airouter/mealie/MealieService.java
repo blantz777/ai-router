@@ -107,6 +107,29 @@ public class MealieService {
     HttpResponse<String> putResponse = http.send(putRequest, HttpResponse.BodyHandlers.ofString());
     if (putResponse.statusCode() >= 300) {
       deleteStub(slug);
+      if (putResponse.body().contains("already exists")) {
+        // A recipe with this name already exists — overwrite it at its canonical slug.
+        String existingSlug = toSlug(name);
+        String overwriteBody = assignStepUuids(recipeJson, existingSlug);
+        HttpRequest overwriteRequest =
+            HttpRequest.newBuilder()
+                .uri(URI.create(props.getBaseUrl() + "/api/recipes/" + existingSlug))
+                .header("Authorization", "Bearer " + props.getToken())
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(30))
+                .method("PUT", HttpRequest.BodyPublishers.ofString(overwriteBody))
+                .build();
+        HttpResponse<String> overwriteResponse =
+            http.send(overwriteRequest, HttpResponse.BodyHandlers.ofString());
+        if (overwriteResponse.statusCode() >= 300) {
+          throw new RuntimeException(
+              "Mealie PUT error ("
+                  + overwriteResponse.statusCode()
+                  + "): "
+                  + overwriteResponse.body());
+        }
+        return existingSlug;
+      }
       throw new RuntimeException(
           "Mealie PUT error (" + putResponse.statusCode() + "): " + putResponse.body());
     }
@@ -127,6 +150,10 @@ public class MealieService {
       }
     }
     return objectMapper.writeValueAsString(recipe);
+  }
+
+  static String toSlug(String name) {
+    return name.toLowerCase().replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
   }
 
   private void deleteStub(String slug) {

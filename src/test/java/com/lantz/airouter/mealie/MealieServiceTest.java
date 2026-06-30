@@ -130,6 +130,65 @@ class MealieServiceTest {
   }
 
   @Test
+  @DisplayName(
+      "saveRecipe falls back to overwriting existing recipe when PUT returns 'already exists'")
+  void saveRecipeOverwritesExisting() throws Exception {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/recipes"))
+            .willReturn(aResponse().withStatus(201).withBody("\"star-spangled-pork-carnitas-2\"")));
+    // First PUT (to new stub) returns "already exists"
+    wireMock.stubFor(
+        put(urlEqualTo("/api/recipes/star-spangled-pork-carnitas-2"))
+            .willReturn(
+                aResponse()
+                    .withStatus(400)
+                    .withBody(
+                        "{\"detail\":{\"message\":\"Recipe already exists\",\"error\":true}}")));
+    // Overwrite PUT (to canonical slug) succeeds
+    wireMock.stubFor(
+        put(urlEqualTo("/api/recipes/star-spangled-pork-carnitas"))
+            .willReturn(aResponse().withStatus(200).withBody("{}")));
+
+    String slug = service.saveRecipe("{\"name\":\"Star-Spangled Pork Carnitas\"}");
+    assertEquals("star-spangled-pork-carnitas", slug);
+  }
+
+  @Test
+  @DisplayName("saveRecipe overwrite PUT also failing throws RuntimeException")
+  void saveRecipeOverwriteFails() {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/recipes"))
+            .willReturn(aResponse().withStatus(201).withBody("\"star-spangled-pork-carnitas-2\"")));
+    wireMock.stubFor(
+        put(urlEqualTo("/api/recipes/star-spangled-pork-carnitas-2"))
+            .willReturn(
+                aResponse()
+                    .withStatus(400)
+                    .withBody(
+                        "{\"detail\":{\"message\":\"Recipe already exists\",\"error\":true}}")));
+    wireMock.stubFor(
+        put(urlEqualTo("/api/recipes/star-spangled-pork-carnitas"))
+            .willReturn(aResponse().withStatus(500).withBody("server error")));
+
+    assertThrows(
+        RuntimeException.class,
+        () -> service.saveRecipe("{\"name\":\"Star-Spangled Pork Carnitas\"}"));
+  }
+
+  @Test
+  @DisplayName("toSlug converts name to lowercase hyphenated slug")
+  void toSlugBasic() {
+    assertEquals(
+        "star-spangled-pork-carnitas", MealieService.toSlug("Star-Spangled Pork Carnitas"));
+  }
+
+  @Test
+  @DisplayName("toSlug strips leading and trailing hyphens")
+  void toSlugStripsEdgeHyphens() {
+    assertEquals("pasta", MealieService.toSlug("  pasta  "));
+  }
+
+  @Test
   @DisplayName("saveRecipe handles recipe with no recipeInstructions field")
   void saveRecipeNoInstructions() throws Exception {
     wireMock.stubFor(
