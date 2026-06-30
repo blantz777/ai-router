@@ -15,6 +15,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockMultipartFile;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("RecipeController")
@@ -23,6 +24,7 @@ class RecipeControllerTest {
   @Mock private RecipeAnthropicService anthropicService;
   @Mock private MealieService mealieService;
   @Mock private GenerateImageTool generateImageTool;
+  @Mock private WhisperService whisperService;
 
   private RecipeController controller;
 
@@ -30,7 +32,7 @@ class RecipeControllerTest {
   void setUp() {
     controller =
         new RecipeController(
-            anthropicService, mealieService, generateImageTool, new ObjectMapper());
+            anthropicService, mealieService, generateImageTool, whisperService, new ObjectMapper());
   }
 
   @Test
@@ -116,6 +118,49 @@ class RecipeControllerTest {
   void saveException() throws Exception {
     when(mealieService.saveRecipe(anyString())).thenThrow(new RuntimeException("save failed"));
     ResponseEntity<?> response = controller.save("{\"name\":\"Pasta\"}");
+    assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+  }
+
+  @Test
+  @DisplayName("transcribe with empty file returns 400")
+  void transcribeEmptyFile() {
+    MockMultipartFile file = new MockMultipartFile("file", "video.mp4", "video/mp4", new byte[0]);
+    ResponseEntity<?> response = controller.transcribe(file);
+    assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+  }
+
+  @Test
+  @DisplayName("transcribe with blank transcript returns 500")
+  void transcribeBlankTranscript() throws Exception {
+    MockMultipartFile file =
+        new MockMultipartFile("file", "video.mp4", "video/mp4", new byte[] {1, 2, 3});
+    when(whisperService.transcribe(any(), anyString())).thenReturn("   ");
+    ResponseEntity<?> response = controller.transcribe(file);
+    assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+  }
+
+  @Test
+  @DisplayName("transcribe success returns 200 with deserialized recipe object")
+  void transcribeSuccess() throws Exception {
+    MockMultipartFile file =
+        new MockMultipartFile("file", "video.mp4", "video/mp4", new byte[] {1, 2, 3});
+    when(whisperService.transcribe(any(), anyString())).thenReturn("mix flour and water");
+    when(anthropicService.generateRecipeJson(anyString())).thenReturn("{\"name\":\"Bread\"}");
+    ResponseEntity<?> response = controller.transcribe(file);
+    assertEquals(HttpStatus.OK, response.getStatusCode());
+    @SuppressWarnings("unchecked")
+    Map<String, Object> body = (Map<String, Object>) response.getBody();
+    assertEquals("Bread", body.get("name"));
+  }
+
+  @Test
+  @DisplayName("transcribe with whisper exception returns 500")
+  void transcribeWhisperException() throws Exception {
+    MockMultipartFile file =
+        new MockMultipartFile("file", "video.mp4", "video/mp4", new byte[] {1, 2, 3});
+    when(whisperService.transcribe(any(), anyString()))
+        .thenThrow(new RuntimeException("Whisper down"));
+    ResponseEntity<?> response = controller.transcribe(file);
     assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
   }
 

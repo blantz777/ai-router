@@ -10,6 +10,7 @@ public class MealieProperties {
   private String anthropicApiKey;
   private String anthropicModel = "brainiac";
   private int anthropicMaxTokens = 2000;
+  private String whisperBaseUrl;
 
   public String getBaseUrl() {
     return baseUrl;
@@ -57,5 +58,13 @@ public class MealieProperties {
 
   public void setAnthropicMaxTokens(int anthropicMaxTokens) {
     this.anthropicMaxTokens = anthropicMaxTokens;
+  }
+
+  public String getWhisperBaseUrl() {
+    return whisperBaseUrl;
+  }
+
+  public void setWhisperBaseUrl(String whisperBaseUrl) {
+    this.whisperBaseUrl = whisperBaseUrl;
   }
 }

@@ -221,6 +221,7 @@
     <div class="tab-group">
       <button class="tab active" id="tab-ai" onclick="setMode('ai')">✦ Generate with AI</button>
       <button class="tab"        id="tab-url" onclick="setMode('url')">🔗 Import from URL</button>
+      <button class="tab"        id="tab-video" onclick="setMode('video')">🎥 From Video</button>
     </div>
 
     <!-- AI generate form -->
@@ -251,6 +252,19 @@
         <button class="btn" id="btn-import" onclick="importUrl()">Import into Mealie →</button>
       </div>
     </div>
+
+    <!-- Video transcription form -->
+    <div id="mode-video" class="hidden">
+      <label class="field-label" for="video-input">Recipe video or audio file</label>
+      <input type="file" id="video-input" accept="video/*,audio/*" />
+      <div class="url-hint">
+        The audio is transcribed locally with Whisper, then Claude turns the transcript
+        into a recipe for you to review. Large files may take a few minutes.
+      </div>
+      <div class="btn-row" style="margin-top:16px">
+        <button class="btn" id="btn-transcribe" onclick="transcribeVideo()">Transcribe & Generate ✦</button>
+      </div>
+    </div>
   </div>
 
   <!-- ── Generating spinner ── -->
@@ -265,6 +279,13 @@
     <div class="spinner-icon">🔗</div>
     <div>Mealie is scraping the page…</div>
     <div class="spinner-sub">This usually takes a few seconds</div>
+  </div>
+
+  <!-- ── Transcribing spinner ── -->
+  <div id="panel-transcribing" class="spinner hidden">
+    <div class="spinner-icon">🎙️</div>
+    <div>Transcribing audio and drafting your recipe…</div>
+    <div class="spinner-sub">This can take a few minutes for longer videos</div>
   </div>
 
   <!-- ── Review panel ── -->
@@ -364,8 +385,10 @@
     state.mode = mode
     el('tab-ai').classList.toggle('active', mode === 'ai')
     el('tab-url').classList.toggle('active', mode === 'url')
+    el('tab-video').classList.toggle('active', mode === 'video')
     el('mode-ai').classList.toggle('hidden', mode !== 'ai')
     el('mode-url').classList.toggle('hidden', mode !== 'url')
+    el('mode-video').classList.toggle('hidden', mode !== 'video')
   }
 
   function setReviewTab(tab) {
@@ -379,7 +402,7 @@
   // ── Panel visibility ────────────────────────────────────────────────────────
 
   function showPanel(name) {
-    ['idle','generating','importing','review','saved'].forEach(p => hide(`panel-${p}`))
+    ['idle','generating','importing','transcribing','review','saved'].forEach(p => hide(`panel-${p}`))
     show(`panel-${name}`)
   }
 
@@ -449,6 +472,43 @@
     }
   }
 
+  // ── Transcribe video ───────────────────────────────────────────────────────
+
+  async function transcribeVideo() {
+    const input = el('video-input')
+    const file = input.files[0]
+    if (!file) return
+
+    hide('error-box')
+    showPanel('transcribing')
+
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      const res = await fetch('/mealie/api/transcribe', {
+        method: 'POST',
+        body: formData,
+      })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.error || 'Transcription failed')
+      }
+      const recipe = await res.json()
+      state.recipe = recipe
+      renderPreview(recipe)
+      el('json-editor').value = JSON.stringify(recipe, null, 2)
+      setReviewTab('preview')
+      showPanel('review')
+      el('btn-save').textContent = '✓ Save to Mealie'
+      el('btn-save').disabled = false
+      el('btn-reset-review').disabled = false
+    } catch (e) {
+      showPanel('idle')
+      el('error-box').textContent = '⚠ ' + e.message
+      show('error-box')
+    }
+  }
+
   // ── Save ────────────────────────────────────────────────────────────────────
 
   async function save() {
@@ -496,6 +556,7 @@
     state = { mode: 'ai', stage: 'idle', reviewTab: 'preview', recipe: null, savedSlug: '', originalPrompt: '' }
     el('prompt-input').value = prevPrompt
     el('url-input').value = ''
+    el('video-input').value = ''
     hide('error-box')
     hide('btn-gen-image')
     setMode('ai')
