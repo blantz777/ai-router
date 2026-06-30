@@ -3,6 +3,7 @@ package com.lantz.airouter.mealie;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpClient.Version;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -19,7 +20,11 @@ public class WhisperService {
 
   public WhisperService(MealieProperties props) {
     this.props = props;
-    this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    this.http =
+        HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .version(Version.HTTP_1_1)
+            .build();
   }
 
   public String transcribe(byte[] fileBytes, String filename) throws Exception {
