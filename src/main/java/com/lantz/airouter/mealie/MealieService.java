@@ -92,10 +92,15 @@ public class MealieService {
     // Mealie returns the slug as a quoted JSON string
     String slug = createResponse.body().replaceAll("\"", "").trim();
 
-    // PATCH the stub with recipe data. Strip name/slug from the body — the stub already
-    // has the correct name from the POST. Including name here would re-trigger the
-    // uniqueness check even on an update to the same recipe.
-    String patchBody = buildPatchBody(recipeJson);
+    // Fetch the stub's UUID — Mealie's uniqueness check exempts the current recipe only
+    // when the request body includes the recipe's own `id`. Without it, Mealie sees the
+    // stored name, finds this recipe itself, and returns 400 "already exists".
+    String recipeId = fetchRecipeId(slug);
+
+    // PATCH the stub with full recipe data. We include `id` so Mealie's uniqueness check
+    // can exclude this recipe from the name-conflict scan. We omit `name`/`slug` because
+    // the stub already has the correct values set by the POST.
+    String patchBody = buildPatchBody(recipeJson, recipeId);
 
     HttpRequest patchRequest =
         HttpRequest.newBuilder()
@@ -156,12 +161,38 @@ public class MealieService {
   }
 
   @SuppressWarnings("unchecked")
-  String buildPatchBody(String recipeJson) throws Exception {
+  private String fetchRecipeId(String slug) {
+    try {
+      HttpRequest req =
+          HttpRequest.newBuilder()
+              .uri(URI.create(props.getBaseUrl() + "/api/recipes/" + slug))
+              .header("Authorization", "Bearer " + props.getToken())
+              .timeout(Duration.ofSeconds(10))
+              .GET()
+              .build();
+      HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+      if (resp.statusCode() < 300) {
+        Map<String, Object> body = objectMapper.readValue(resp.body(), Map.class);
+        Object id = body.get("id");
+        if (id instanceof String s) return s;
+      }
+    } catch (Exception e) {
+      log.warn(
+          "MealieService.fetchRecipeId: could not fetch id for slug={}: {}", slug, e.getMessage());
+    }
+    return null;
+  }
+
+  @SuppressWarnings("unchecked")
+  String buildPatchBody(String recipeJson, String recipeId) throws Exception {
     Map<String, Object> recipe = objectMapper.readValue(recipeJson, Map.class);
-    // Strip name/slug — the stub already has the correct values and including them
-    // triggers Mealie's uniqueness check even during an update.
+    // Strip name/slug — the stub already has the correct values.
     recipe.remove("name");
     recipe.remove("slug");
+    // Include the recipe's own UUID so Mealie's name-uniqueness check excludes this recipe.
+    if (recipeId != null) {
+      recipe.put("id", recipeId);
+    }
     Object steps = recipe.get("recipeInstructions");
     if (steps instanceof List<?> list) {
       for (Object step : list) {

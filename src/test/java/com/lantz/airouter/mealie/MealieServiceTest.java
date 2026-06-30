@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Test;
 @DisplayName("MealieService")
 class MealieServiceTest {
 
+  private static final String RECIPE_UUID = "11111111-2222-3333-4444-555555555555";
+
   private WireMockServer wireMock;
   private MealieService service;
 
@@ -67,19 +69,53 @@ class MealieServiceTest {
                 aResponse().withStatus(200).withBody("{\"items\":[],\"total\":0,\"page\":1}")));
   }
 
+  private void stubGetRecipe(String slug) {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/recipes/" + slug))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withBody(
+                        "{\"id\":\""
+                            + RECIPE_UUID
+                            + "\",\"name\":\"Pasta\",\"slug\":\""
+                            + slug
+                            + "\"}")));
+  }
+
   @Test
-  @DisplayName("saveRecipe success: cleanup search, create stub, PATCH, return slug")
+  @DisplayName("saveRecipe success: cleanup, create stub, fetch id, PATCH, return slug")
   void saveRecipeSuccess() throws Exception {
     stubEmptySearch("Pasta Carbonara");
     wireMock.stubFor(
         post(urlEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(201).withBody("\"pasta-carbonara\"")));
+    stubGetRecipe("pasta-carbonara");
     wireMock.stubFor(
         patch(urlEqualTo("/api/recipes/pasta-carbonara"))
             .willReturn(aResponse().withStatus(200).withBody("{}")));
 
     String slug = service.saveRecipe("{\"name\":\"Pasta Carbonara\",\"description\":\"Creamy\"}");
     assertEquals("pasta-carbonara", slug);
+  }
+
+  @Test
+  @DisplayName("saveRecipe PATCH body includes the recipe id from fetchRecipeId")
+  void saveRecipePatchBodyIncludesId() throws Exception {
+    stubEmptySearch("Pasta");
+    wireMock.stubFor(
+        post(urlEqualTo("/api/recipes"))
+            .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
+    stubGetRecipe("pasta");
+    wireMock.stubFor(
+        patch(urlEqualTo("/api/recipes/pasta"))
+            .willReturn(aResponse().withStatus(200).withBody("{}")));
+
+    service.saveRecipe("{\"name\":\"Pasta\",\"description\":\"Yum\"}");
+
+    wireMock.verify(
+        patchRequestedFor(urlEqualTo("/api/recipes/pasta"))
+            .withRequestBody(matchingJsonPath("$.id", equalTo(RECIPE_UUID))));
   }
 
   @Test
@@ -105,6 +141,7 @@ class MealieServiceTest {
     wireMock.stubFor(
         post(urlEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
+    stubGetRecipe("pasta");
     wireMock.stubFor(
         patch(urlEqualTo("/api/recipes/pasta"))
             .willReturn(aResponse().withStatus(200).withBody("{}")));
@@ -131,6 +168,7 @@ class MealieServiceTest {
     wireMock.stubFor(
         post(urlEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
+    stubGetRecipe("pasta");
     wireMock.stubFor(
         patch(urlEqualTo("/api/recipes/pasta"))
             .willReturn(aResponse().withStatus(200).withBody("{}")));
@@ -158,6 +196,7 @@ class MealieServiceTest {
     wireMock.stubFor(
         post(urlEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
+    stubGetRecipe("pasta");
     wireMock.stubFor(
         patch(urlEqualTo("/api/recipes/pasta"))
             .willReturn(aResponse().withStatus(422).withBody("unprocessable")));
@@ -168,6 +207,24 @@ class MealieServiceTest {
     assertThrows(RuntimeException.class, () -> service.saveRecipe("{\"name\":\"Pasta\"}"));
 
     wireMock.verify(deleteRequestedFor(urlEqualTo("/api/recipes/pasta")));
+  }
+
+  @Test
+  @DisplayName("saveRecipe proceeds when fetchRecipeId returns 4xx (id will be null in PATCH)")
+  void saveRecipeFetchIdFails() throws Exception {
+    stubEmptySearch("Pasta");
+    wireMock.stubFor(
+        post(urlEqualTo("/api/recipes"))
+            .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
+    wireMock.stubFor(
+        get(urlEqualTo("/api/recipes/pasta"))
+            .willReturn(aResponse().withStatus(404).withBody("not found")));
+    wireMock.stubFor(
+        patch(urlEqualTo("/api/recipes/pasta"))
+            .willReturn(aResponse().withStatus(200).withBody("{}")));
+
+    String slug = service.saveRecipe("{\"name\":\"Pasta\"}");
+    assertEquals("pasta", slug);
   }
 
   @Test
@@ -191,6 +248,7 @@ class MealieServiceTest {
     wireMock.stubFor(
         post(urlEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
+    stubGetRecipe("pasta");
     wireMock.stubFor(
         patch(urlEqualTo("/api/recipes/pasta"))
             .willReturn(aResponse().withStatus(200).withBody("{}")));
@@ -214,6 +272,7 @@ class MealieServiceTest {
     wireMock.stubFor(
         post(urlEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
+    stubGetRecipe("pasta");
     wireMock.stubFor(
         patch(urlEqualTo("/api/recipes/pasta"))
             .willReturn(aResponse().withStatus(200).withBody("{}")));
@@ -233,6 +292,7 @@ class MealieServiceTest {
     wireMock.stubFor(
         post(urlEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(201).withBody("\"pasta\"")));
+    stubGetRecipe("pasta");
     wireMock.stubFor(
         patch(urlEqualTo("/api/recipes/pasta"))
             .willReturn(aResponse().withStatus(200).withBody("{}")));
@@ -275,15 +335,35 @@ class MealieServiceTest {
     wireMock.verify(0, deleteRequestedFor(anyUrl()));
   }
 
+  // ── buildPatchBody ─────────────────────────────────────────────────────────
+
   @Test
   @DisplayName("buildPatchBody skips non-Map entries in recipeInstructions")
   void buildPatchBodySkipsNonMapSteps() throws Exception {
     String input =
         "{\"name\":\"Pasta\",\"recipeInstructions\":[\"not-a-map\",{\"id\":\"step-1\",\"text\":\"Boil.\"}]}";
-    String result = service.buildPatchBody(input);
+    String result = service.buildPatchBody(input, null);
 
     assertFalse(result.contains("\"name\""));
     assertTrue(result.contains("\"text\":\"Boil.\""));
+  }
+
+  @Test
+  @DisplayName("buildPatchBody includes id when provided")
+  void buildPatchBodyIncludesId() throws Exception {
+    String result =
+        service.buildPatchBody("{\"name\":\"Pasta\",\"description\":\"Yum\"}", RECIPE_UUID);
+
+    assertTrue(result.contains("\"id\":\"" + RECIPE_UUID + "\""));
+    assertFalse(result.contains("\"name\""));
+  }
+
+  @Test
+  @DisplayName("buildPatchBody omits id key when null")
+  void buildPatchBodyNullId() throws Exception {
+    String result = service.buildPatchBody("{\"name\":\"Pasta\"}", null);
+
+    assertFalse(result.contains("\"id\""));
   }
 
   // ── toSlug ─────────────────────────────────────────────────────────────────
