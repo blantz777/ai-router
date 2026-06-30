@@ -3,16 +3,21 @@ package com.lantz.airouter.mealie;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpClient.Version;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 @Service
 @ConditionalOnProperty(name = "mealie.enabled", havingValue = "true")
 public class MealieService {
+
+  private static final Logger log = LoggerFactory.getLogger(MealieService.class);
 
   private final HttpClient http;
   private final MealieProperties props;
@@ -21,7 +26,11 @@ public class MealieService {
   public MealieService(MealieProperties props, ObjectMapper objectMapper) {
     this.props = props;
     this.objectMapper = objectMapper;
-    this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    this.http =
+        HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .version(Version.HTTP_1_1)
+            .build();
   }
 
   public String importFromUrl(String url) throws Exception {
@@ -53,6 +62,10 @@ public class MealieService {
 
     // Create a stub entry to obtain the Mealie-assigned slug
     String createBody = objectMapper.writeValueAsString(Map.of("name", name));
+    log.info(
+        "MealieService.saveRecipe: POST {} body={}",
+        props.getBaseUrl() + "/api/recipes",
+        createBody);
     HttpRequest createRequest =
         HttpRequest.newBuilder()
             .uri(URI.create(props.getBaseUrl() + "/api/recipes"))
@@ -64,6 +77,10 @@ public class MealieService {
 
     HttpResponse<String> createResponse =
         http.send(createRequest, HttpResponse.BodyHandlers.ofString());
+    log.info(
+        "MealieService.saveRecipe: create response status={} body={}",
+        createResponse.statusCode(),
+        createResponse.body());
     if (createResponse.statusCode() >= 300) {
       throw new RuntimeException(
           "Mealie API error (" + createResponse.statusCode() + "): " + createResponse.body());
