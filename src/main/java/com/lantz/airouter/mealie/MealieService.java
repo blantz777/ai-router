@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -22,6 +23,7 @@ import org.springframework.stereotype.Service;
 public class MealieService {
 
   private static final Logger log = LoggerFactory.getLogger(MealieService.class);
+  private static final AtomicLong SEQ = new AtomicLong();
 
   private final HttpClient http;
   private final MealieProperties props;
@@ -64,12 +66,17 @@ public class MealieService {
       throw new IllegalArgumentException("Recipe must have a name");
     }
 
-    // Delete any existing recipes with this name so the PATCH won't collide.
+    // Delete any existing recipes with this name first.
     deleteExistingByName(name);
 
-    // Create a stub entry to obtain the Mealie-assigned slug
-    String createBody = objectMapper.writeValueAsString(Map.of("name", name));
-    log.info("MealieService.saveRecipe: POST /api/recipes body={}", createBody);
+    // Create stub with a unique temp name so its slug differs from the real name's slug.
+    // Mealie's PATCH checks "does a recipe with this name's slug already exist?" against
+    // ALL recipes including the stub itself — so if the stub already carries the real name,
+    // it always self-conflicts. Using a temp name avoids that; the PATCH then sets the real
+    // name and Mealie checks the (just-cleaned-up) canonical slug, which is now free.
+    String tempName = "tmp-" + SEQ.incrementAndGet() + "-" + name;
+    String createBody = objectMapper.writeValueAsString(Map.of("name", tempName));
+    log.info("MealieService.saveRecipe: POST /api/recipes tempName={}", tempName);
     HttpRequest createRequest =
         HttpRequest.newBuilder()
             .uri(URI.create(props.getBaseUrl() + "/api/recipes"))
@@ -89,22 +96,16 @@ public class MealieService {
       throw new RuntimeException(
           "Mealie API error (" + createResponse.statusCode() + "): " + createResponse.body());
     }
-    // Mealie returns the slug as a quoted JSON string
-    String slug = createResponse.body().replaceAll("\"", "").trim();
+    String tempSlug = createResponse.body().replaceAll("\"", "").trim();
 
-    // Fetch the stub's UUID — Mealie's uniqueness check exempts the current recipe only
-    // when the request body includes the recipe's own `id`. Without it, Mealie sees the
-    // stored name, finds this recipe itself, and returns 400 "already exists".
-    String recipeId = fetchRecipeId(slug);
-
-    // PATCH the stub with full recipe data. We include `id` so Mealie's uniqueness check
-    // can exclude this recipe from the name-conflict scan. We omit `name`/`slug` because
-    // the stub already has the correct values set by the POST.
-    String patchBody = buildPatchBody(recipeJson, recipeId);
+    // PATCH the stub: set real name plus all recipe fields. The temp-name slug is different
+    // from the real slug, so Mealie's slug-uniqueness check won't self-conflict.
+    // The PATCH response contains the updated recipe (with the new real slug).
+    String patchBody = buildPatchBody(recipeJson, fetchRecipeId(tempSlug));
 
     HttpRequest patchRequest =
         HttpRequest.newBuilder()
-            .uri(URI.create(props.getBaseUrl() + "/api/recipes/" + slug))
+            .uri(URI.create(props.getBaseUrl() + "/api/recipes/" + tempSlug))
             .header("Authorization", "Bearer " + props.getToken())
             .header("Content-Type", "application/json")
             .timeout(Duration.ofSeconds(30))
@@ -114,12 +115,21 @@ public class MealieService {
     HttpResponse<String> patchResponse =
         http.send(patchRequest, HttpResponse.BodyHandlers.ofString());
     if (patchResponse.statusCode() >= 300) {
-      deleteStub(slug);
+      deleteStub(tempSlug);
       throw new RuntimeException(
           "Mealie PATCH error (" + patchResponse.statusCode() + "): " + patchResponse.body());
     }
 
-    return slug;
+    // Name change in PATCH causes Mealie to reassign the slug; read it from the response.
+    try {
+      Map<String, Object> updated = objectMapper.readValue(patchResponse.body(), Map.class);
+      Object finalSlug = updated.get("slug");
+      if (finalSlug instanceof String s && !s.isBlank()) return s;
+    } catch (Exception e) {
+      log.warn(
+          "MealieService.saveRecipe: could not parse PATCH response for slug: {}", e.getMessage());
+    }
+    return toSlug(name);
   }
 
   /** Search Mealie for recipes whose name matches exactly and delete all of them. */
@@ -186,10 +196,10 @@ public class MealieService {
   @SuppressWarnings("unchecked")
   String buildPatchBody(String recipeJson, String recipeId) throws Exception {
     Map<String, Object> recipe = objectMapper.readValue(recipeJson, Map.class);
-    // Strip name/slug — the stub already has the correct values.
-    recipe.remove("name");
+    // Keep `name` — we need Mealie to rename from the temp name to the real name.
+    // Strip `slug` — Mealie derives it from the name after the rename.
     recipe.remove("slug");
-    // Include the recipe's own UUID so Mealie's name-uniqueness check excludes this recipe.
+    // Include the recipe's own UUID so Mealie's uniqueness check can identify this recipe.
     if (recipeId != null) {
       recipe.put("id", recipeId);
     }
