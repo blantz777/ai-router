@@ -146,7 +146,6 @@ class ClusterServiceTest {
     @Test
     @DisplayName("routes 'fast' alias to FastAgent")
     void routesFastToFastAgent() {
-      when(localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
       when(fastAgent.chat(anyString(), anyString())).thenReturn("fast result");
       String result = service.dispatch("hello", "fast", "sess4");
       assertAll(

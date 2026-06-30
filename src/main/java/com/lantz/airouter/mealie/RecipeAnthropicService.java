@@ -15,11 +15,14 @@ import org.springframework.stereotype.Service;
 @ConditionalOnProperty(name = "mealie.enabled", havingValue = "true")
 public class RecipeAnthropicService {
 
-  private static final String SYSTEM_PROMPT =
+  private static final String USER_TEMPLATE =
       """
-            You are a professional chef and recipe writer. Generate a complete, detailed recipe based on the user's request.
+            Generate a recipe for: %s
 
-            Respond ONLY with a valid JSON object in this exact structure, no markdown, no explanation, no backticks:
+            You MUST respond with ONLY a raw JSON object — no preamble, no explanation, no markdown, no backticks. \
+            Start your response with { and end with }.
+
+            Use exactly this JSON structure:
             {
               "name": "Recipe Name",
               "description": "A short, appetizing description of the dish",
@@ -49,7 +52,7 @@ public class RecipeAnthropicService {
             }
 
             Times must use ISO 8601 duration format (PT30M = 30 minutes, PT1H30M = 1 hour 30 minutes).
-            Return ONLY the JSON object, nothing else.
+            YOUR ENTIRE RESPONSE MUST BE THE JSON OBJECT AND NOTHING ELSE.
             """;
 
   private final HttpClient http;
@@ -64,13 +67,13 @@ public class RecipeAnthropicService {
 
   @SuppressWarnings("unchecked")
   public String generateRecipeJson(String prompt) throws Exception {
+    String userMessage = USER_TEMPLATE.formatted(prompt);
     String body =
         objectMapper.writeValueAsString(
             Map.of(
                 "model", props.getAnthropicModel(),
                 "max_tokens", props.getAnthropicMaxTokens(),
-                "system", SYSTEM_PROMPT,
-                "messages", List.of(Map.of("role", "user", "content", prompt))));
+                "messages", List.of(Map.of("role", "user", "content", userMessage))));
 
     HttpRequest request =
         HttpRequest.newBuilder()

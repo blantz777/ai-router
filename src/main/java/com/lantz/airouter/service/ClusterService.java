@@ -247,11 +247,15 @@ public class ClusterService implements DispatchService {
       log.info("Dispatch: auto → classifier='{}' session={}", category, sid);
       return Optional.of(routeByCategory(category, sid, prompt));
     }
-    if (role != null && role != Role.FAST) {
+    if (role == Role.FAST) {
+      log.info("Dispatch: alias 'fast' → FastAgent session={}", sid);
+      return Optional.of(fastAgent.chat(sid, prompt));
+    }
+    if (role != null) {
       log.info("Dispatch: alias '{}' → category='{}' session={}", modelHint, role.key(), sid);
       return Optional.of(routeByCategory(role.key(), sid, prompt));
     }
-    // FAST alias or no alias → fall through to registry
+    // No alias → fall through to registry
     return Optional.empty();
   }
 
