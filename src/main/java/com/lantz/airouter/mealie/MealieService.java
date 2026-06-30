@@ -196,9 +196,14 @@ public class MealieService {
   @SuppressWarnings("unchecked")
   String buildPatchBody(String recipeJson, String recipeId) throws Exception {
     Map<String, Object> recipe = objectMapper.readValue(recipeJson, Map.class);
-    // Keep `name` — we need Mealie to rename from the temp name to the real name.
+    // Keep `name` — we need Mealie to rename from the temp stub name to the real name.
     // Strip `slug` — Mealie derives it from the name after the rename.
     recipe.remove("slug");
+    // Strip relationship arrays whose AI-generated UUIDs collide with Mealie's existing
+    // category/tag/tool records on their (slug, group_id) unique DB constraint.
+    recipe.remove("recipeCategory");
+    recipe.remove("tags");
+    recipe.remove("tools");
     // Include the recipe's own UUID so Mealie's uniqueness check can identify this recipe.
     if (recipeId != null) {
       recipe.put("id", recipeId);

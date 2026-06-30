@@ -420,15 +420,21 @@ class MealieServiceTest {
   // ── buildPatchBody ─────────────────────────────────────────────────────────
 
   @Test
-  @DisplayName("buildPatchBody keeps name, strips slug, rewrites step UUIDs")
-  void buildPatchBodyKeepsNameStripsSlug() throws Exception {
+  @DisplayName("buildPatchBody keeps name, strips slug/category/tags/tools, rewrites step UUIDs")
+  void buildPatchBodyStripsProblematicFields() throws Exception {
     String input =
         "{\"name\":\"Pasta\",\"slug\":\"pasta\","
+            + "\"recipeCategory\":[{\"id\":\"abc\",\"name\":\"main course\"}],"
+            + "\"tags\":[{\"id\":\"def\",\"name\":\"pork\"}],"
+            + "\"tools\":[{\"id\":\"ghi\",\"name\":\"skillet\"}],"
             + "\"recipeInstructions\":[{\"id\":\"step-1\",\"text\":\"Boil.\"}]}";
     String result = service.buildPatchBody(input, null);
 
     assertTrue(result.contains("\"name\":\"Pasta\""));
     assertFalse(result.contains("\"slug\""));
+    assertFalse(result.contains("\"recipeCategory\""));
+    assertFalse(result.contains("\"tags\""));
+    assertFalse(result.contains("\"tools\""));
     assertTrue(result.contains("\"text\":\"Boil.\""));
   }
 
