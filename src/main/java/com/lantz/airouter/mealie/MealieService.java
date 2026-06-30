@@ -90,11 +90,12 @@ public class MealieService {
     // Mealie returns the slug as a quoted JSON string
     String slug = createResponse.body().replaceAll("\"", "").trim();
 
-    // Rewrite recipeInstructions ids to valid UUIDs (Mealie requires UUID format)
-    String putBody = assignStepUuids(recipeJson);
+    // Rewrite recipeInstructions ids to valid UUIDs and pin the slug so Mealie
+    // doesn't treat this as a rename that collides with another recipe.
+    String putBody = assignStepUuids(recipeJson, slug);
 
     // Update with the full recipe data
-    HttpRequest patchRequest =
+    HttpRequest putRequest =
         HttpRequest.newBuilder()
             .uri(URI.create(props.getBaseUrl() + "/api/recipes/" + slug))
             .header("Authorization", "Bearer " + props.getToken())
@@ -103,19 +104,20 @@ public class MealieService {
             .method("PUT", HttpRequest.BodyPublishers.ofString(putBody))
             .build();
 
-    HttpResponse<String> patchResponse =
-        http.send(patchRequest, HttpResponse.BodyHandlers.ofString());
-    if (patchResponse.statusCode() >= 300) {
+    HttpResponse<String> putResponse = http.send(putRequest, HttpResponse.BodyHandlers.ofString());
+    if (putResponse.statusCode() >= 300) {
+      deleteStub(slug);
       throw new RuntimeException(
-          "Mealie PUT error (" + patchResponse.statusCode() + "): " + patchResponse.body());
+          "Mealie PUT error (" + putResponse.statusCode() + "): " + putResponse.body());
     }
 
     return slug;
   }
 
   @SuppressWarnings("unchecked")
-  private String assignStepUuids(String recipeJson) throws Exception {
+  private String assignStepUuids(String recipeJson, String slug) throws Exception {
     Map<String, Object> recipe = objectMapper.readValue(recipeJson, Map.class);
+    recipe.put("slug", slug);
     Object steps = recipe.get("recipeInstructions");
     if (steps instanceof List<?> list) {
       for (Object step : list) {
@@ -125,5 +127,20 @@ public class MealieService {
       }
     }
     return objectMapper.writeValueAsString(recipe);
+  }
+
+  private void deleteStub(String slug) {
+    try {
+      HttpRequest deleteRequest =
+          HttpRequest.newBuilder()
+              .uri(URI.create(props.getBaseUrl() + "/api/recipes/" + slug))
+              .header("Authorization", "Bearer " + props.getToken())
+              .timeout(Duration.ofSeconds(10))
+              .DELETE()
+              .build();
+      http.send(deleteRequest, HttpResponse.BodyHandlers.discarding());
+    } catch (Exception e) {
+      log.warn("MealieService.deleteStub: failed to delete stub slug={}: {}", slug, e.getMessage());
+    }
   }
 }
