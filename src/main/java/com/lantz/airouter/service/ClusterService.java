@@ -324,7 +324,10 @@ public class ClusterService implements DispatchService {
       }
       if (toolName != null) {
         final Optional<String> toolResult = dispatchMcpTool(toolName, prompt, sid);
-        if (toolResult.isPresent()) return toolResult.get();
+        if (toolResult.isPresent()) {
+          recordToMemory(prompt, toolResult.get(), sid);
+          return toolResult.get();
+        }
       }
     }
     log.info("Dispatch: category='{}' → {} session={}", category, agentLabel(category), sid);
