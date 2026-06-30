@@ -9,9 +9,23 @@ import org.junit.jupiter.api.Test;
 class MealiePropertiesTest {
 
   @Test
-  @DisplayName("default anthropicModel is claude-sonnet-4-6")
+  @DisplayName("default anthropicUrl is localhost router")
+  void defaultAnthropicUrl() {
+    assertEquals("http://localhost:8080/v1/messages", new MealieProperties().getAnthropicUrl());
+  }
+
+  @Test
+  @DisplayName("anthropicUrl getter/setter round-trips")
+  void anthropicUrl() {
+    MealieProperties props = new MealieProperties();
+    props.setAnthropicUrl("http://other:9090/v1/messages");
+    assertEquals("http://other:9090/v1/messages", props.getAnthropicUrl());
+  }
+
+  @Test
+  @DisplayName("default anthropicModel is brainiac")
   void defaultAnthropicModel() {
-    assertEquals("claude-sonnet-4-6", new MealieProperties().getAnthropicModel());
+    assertEquals("brainiac", new MealieProperties().getAnthropicModel());
   }
 
   @Test

@@ -6,8 +6,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class MealieProperties {
   private String baseUrl;
   private String token;
+  private String anthropicUrl = "http://localhost:8080/v1/messages";
   private String anthropicApiKey;
-  private String anthropicModel = "claude-sonnet-4-6";
+  private String anthropicModel = "brainiac";
   private int anthropicMaxTokens = 2000;
 
   public String getBaseUrl() {
@@ -24,6 +25,14 @@ public class MealieProperties {
 
   public void setToken(String token) {
     this.token = token;
+  }
+
+  public String getAnthropicUrl() {
+    return anthropicUrl;
+  }
+
+  public void setAnthropicUrl(String anthropicUrl) {
+    this.anthropicUrl = anthropicUrl;
   }
 
   public String getAnthropicApiKey() {

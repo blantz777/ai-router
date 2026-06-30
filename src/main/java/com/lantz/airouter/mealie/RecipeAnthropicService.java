@@ -15,9 +15,6 @@ import org.springframework.stereotype.Service;
 @ConditionalOnProperty(name = "mealie.enabled", havingValue = "true")
 public class RecipeAnthropicService {
 
-  @SuppressWarnings("PMD.ImmutableField")
-  private String anthropicUrl = "https://api.anthropic.com/v1/messages";
-
   private static final String SYSTEM_PROMPT =
       """
             You are a professional chef and recipe writer. Generate a complete, detailed recipe based on the user's request.
@@ -77,7 +74,7 @@ public class RecipeAnthropicService {
 
     HttpRequest request =
         HttpRequest.newBuilder()
-            .uri(URI.create(anthropicUrl))
+            .uri(URI.create(props.getAnthropicUrl()))
             .header("x-api-key", props.getAnthropicApiKey())
             .header("anthropic-version", "2023-06-01")
             .header("Content-Type", "application/json")

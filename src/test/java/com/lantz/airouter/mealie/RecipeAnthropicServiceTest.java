@@ -10,7 +10,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
 
 @DisplayName("RecipeAnthropicService")
 class RecipeAnthropicServiceTest {
@@ -24,13 +23,12 @@ class RecipeAnthropicServiceTest {
     wireMock.start();
 
     MealieProperties props = new MealieProperties();
+    props.setAnthropicUrl("http://localhost:" + wireMock.port() + "/v1/messages");
     props.setAnthropicApiKey("test-key");
-    props.setAnthropicModel("claude-sonnet-4-6");
+    props.setAnthropicModel("brainiac");
     props.setAnthropicMaxTokens(100);
 
     service = new RecipeAnthropicService(props, new ObjectMapper());
-    ReflectionTestUtils.setField(
-        service, "anthropicUrl", "http://localhost:" + wireMock.port() + "/v1/messages");
   }
 
   @AfterEach
