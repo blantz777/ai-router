@@ -99,6 +99,10 @@ public class ClusterConfig implements LocalConfig {
     models.add(new String[] {"documents", "Shortcut → RAG agent (rag role)"});
     models.add(new String[] {"fast", "Shortcut → FastAgent"});
     models.add(new String[] {"brainiac", "Shortcut → StrongAgent (high-capability)"});
+    models.add(new String[] {"vision", "Shortcut → vision-capable passthrough"});
+    models.add(new String[] {"groq", "Shortcut → Groq cloud (Llama)"});
+    models.add(new String[] {"gemini", "Shortcut → Gemini cloud"});
+    models.add(new String[] {"anthropic", "Shortcut → Anthropic cloud (Claude)"});
     models.add(new String[] {"auto", "Default — PromptClassifier selects route"});
 
     return models.toArray(new String[0][]);
