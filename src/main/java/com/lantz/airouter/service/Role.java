@@ -22,6 +22,21 @@ public enum Role {
    * passthrough to the vision backend; see {@link ClusterService#tryRawMultimodalPassthrough}.
    */
   VISION("vision"),
+  /**
+   * Directly selects the Groq cloud provider (Llama), bypassing {@code cluster.brainiac.provider}.
+   * See {@link GroqService}.
+   */
+  GROQ("groq"),
+  /**
+   * Directly selects the Gemini cloud provider, bypassing {@code cluster.brainiac.provider}. See
+   * {@link GeminiCloudService}.
+   */
+  GEMINI("gemini"),
+  /**
+   * Directly selects the Anthropic cloud provider, bypassing {@code cluster.brainiac.provider}. See
+   * {@link AnthropicCloudService}.
+   */
+  ANTHROPIC("anthropic"),
   /** Defers routing to {@link com.lantz.airouter.classifier.PromptClassifier} at dispatch time. */
   AUTO("auto");
 

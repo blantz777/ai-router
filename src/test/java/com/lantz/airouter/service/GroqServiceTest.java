@@ -73,6 +73,20 @@ class GroqServiceTest {
   }
 
   @Test
+  @DisplayName("isEnabled returns false when api-key is null")
+  void disabledWhenKeyNull() {
+    GroqService disabled =
+        new GroqService(
+            null,
+            "llama-3.3-70b-versatile",
+            "http://localhost:" + wireMock.port() + "/openai/v1",
+            Duration.ofSeconds(10),
+            MAPPER,
+            java.net.http.HttpClient.newBuilder().build());
+    assertFalse(disabled.isEnabled());
+  }
+
+  @Test
   @DisplayName("isEnabled returns true when api-key is set")
   void enabledWhenKeySet() {
     assertTrue(service.isEnabled());

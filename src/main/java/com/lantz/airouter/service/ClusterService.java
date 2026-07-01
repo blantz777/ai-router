@@ -37,9 +37,12 @@ import org.springframework.stereotype.Service;
  * <ol>
  *   <li><b>MCP tool detection</b> — checked first across all protocols so tool invocations are
  *       handled before any model routing.
- *   <li><b>Short role aliases</b> — seven static entries ({@code planner}, {@code coder}, {@code
- *       critic}, {@code review}, {@code rag}, {@code fast}, {@code auto}) that map directly to a
- *       specialist agent. Claude Code model names ({@code claude-sonnet-4-6}, etc.) are
+ *   <li><b>Short role aliases</b> — static entries ({@code planner}, {@code coder}, {@code critic},
+ *       {@code review}, {@code rag}, {@code fast}, {@code vision}, {@code groq}, {@code gemini},
+ *       {@code anthropic}, {@code auto}) that map directly to a specialist agent or cloud provider.
+ *       {@code brainiac} routes through {@code cluster.brainiac.provider} (default {@code groq});
+ *       {@code groq}/{@code gemini}/{@code anthropic} bypass that switch to select a specific cloud
+ *       provider directly. Claude Code model names ({@code claude-sonnet-4-6}, etc.) are
  *       intentionally absent — they fall through to FastAgent, which is correct.
  *   <li><b>Dynamic backend registry</b> — {@link BackendRegistry} holds the live set of models
  *       discovered from all configured backends. If the requested model is found, the call is
@@ -58,17 +61,20 @@ public class ClusterService implements DispatchService {
    * system. Every other model name is resolved dynamically by {@link BackendRegistry}.
    */
   private static final Map<String, Role> SHORT_ALIASES =
-      Map.of(
-          "planner", Role.PLAN,
-          "coder", Role.CODE,
-          "critic", Role.REVIEW,
-          "review", Role.REVIEW,
-          "rag", Role.RAG,
-          "documents", Role.RAG,
-          "brainiac", Role.STRONG,
-          "fast", Role.FAST,
-          "vision", Role.VISION,
-          "auto", Role.AUTO);
+      Map.ofEntries(
+          Map.entry("planner", Role.PLAN),
+          Map.entry("coder", Role.CODE),
+          Map.entry("critic", Role.REVIEW),
+          Map.entry("review", Role.REVIEW),
+          Map.entry("rag", Role.RAG),
+          Map.entry("documents", Role.RAG),
+          Map.entry("brainiac", Role.STRONG),
+          Map.entry("fast", Role.FAST),
+          Map.entry("vision", Role.VISION),
+          Map.entry("groq", Role.GROQ),
+          Map.entry("gemini", Role.GEMINI),
+          Map.entry("anthropic", Role.ANTHROPIC),
+          Map.entry("auto", Role.AUTO));
 
   // ── Agents ────────────────────────────────────────────────────────────────
   private final PlannerAgent plannerAgent;
@@ -90,6 +96,9 @@ public class ClusterService implements DispatchService {
   private final boolean autoUpgrade;
   private final boolean verifyStrong;
   private final GroqService groqVerifier;
+  private final GeminiCloudService geminiService;
+  private final AnthropicCloudService anthropicCloudService;
+  private final String brainiacProvider;
 
   @Autowired(required = false)
   private SessionMemoryStore sessionMemoryStore;
@@ -117,6 +126,14 @@ public class ClusterService implements DispatchService {
    * @param verifyStrong when {@code true} ({@code cluster.routing.verify-strong}, default {@code
    *     true}), StrongAgent responses are passed to a fast verification pass that flags uncertain
    *     claims and appends a caveat when any are found
+   * @param geminiService directly-selectable Gemini cloud provider (also usable as the {@code
+   *     brainiac} backend via {@code cluster.brainiac.provider=gemini})
+   * @param anthropicCloudService directly-selectable Anthropic cloud provider (also usable as the
+   *     {@code brainiac} backend via {@code cluster.brainiac.provider=anthropic})
+   * @param brainiacProvider which provider backs the {@code brainiac} alias: {@code "groq"}
+   *     (default, preserves prior behaviour), {@code "gemini"}, {@code "anthropic"}, or {@code
+   *     "local"}. Falls back to the local {@code StrongAgent} + verification pipeline when the
+   *     selected provider is disabled or its call fails.
    */
   public ClusterService(
       final PlannerAgent plannerAgent,
@@ -134,8 +151,11 @@ public class ClusterService implements DispatchService {
       final ProxyService proxyService,
       final PromptClassifier promptClassifier,
       final GroqService groqVerifier,
+      final GeminiCloudService geminiService,
+      final AnthropicCloudService anthropicCloudService,
       @Value("${cluster.routing.auto-upgrade:true}") final boolean autoUpgrade,
-      @Value("${cluster.routing.verify-strong:true}") final boolean verifyStrong) {
+      @Value("${cluster.routing.verify-strong:true}") final boolean verifyStrong,
+      @Value("${cluster.brainiac.provider:groq}") final String brainiacProvider) {
     this.plannerAgent = plannerAgent;
     this.coderAgent = coderAgent;
     this.critic1Agent = critic1Agent;
@@ -151,8 +171,11 @@ public class ClusterService implements DispatchService {
     this.proxyService = proxyService;
     this.promptClassifier = promptClassifier;
     this.groqVerifier = groqVerifier;
+    this.geminiService = geminiService;
+    this.anthropicCloudService = anthropicCloudService;
     this.autoUpgrade = autoUpgrade;
     this.verifyStrong = verifyStrong;
+    this.brainiacProvider = brainiacProvider != null ? brainiacProvider.toLowerCase() : "groq";
   }
 
   // ── DispatchService ───────────────────────────────────────────────────────
@@ -349,6 +372,9 @@ public class ClusterService implements DispatchService {
                   "The 'vision' model requires an image_url content block — call POST "
                       + "/v1/chat/completions with a multimodal message body, not a plain-text"
                       + " prompt.");
+          case "groq" -> requireGroq(sid).generate(prompt, sid);
+          case "gemini" -> requireGemini(sid).generate(prompt, sid);
+          case "anthropic" -> requireAnthropicCloud(sid).generate(prompt, sid);
           default -> fastAgent.chat(sid, prompt);
         };
     log.info(
@@ -508,21 +534,90 @@ public class ClusterService implements DispatchService {
   }
 
   /**
-   * Generates a strong response. When Groq is enabled, delegates directly to Groq (Llama 3.3 70B) —
-   * no local verification pass needed since Llama has better factual grounding than Qwen. Falls
-   * back to the local StrongAgent + verification pipeline when Groq is unavailable.
+   * Generates a strong ("brainiac") response using whichever provider {@code
+   * cluster.brainiac.provider} selects — {@code "groq"} (default), {@code "gemini"}, {@code
+   * "anthropic"}, or {@code "local"}. A configured cloud provider is used as a full replacement (no
+   * separate verification pass — Groq/Gemini/Anthropic are already stronger or differently-grounded
+   * than local Qwen). Falls back to the local StrongAgent + verification pipeline when the selected
+   * provider is disabled or its call fails.
    */
   private String strongGenerate(final String sid, final String prompt) {
-    if (groqVerifier != null && groqVerifier.isEnabled()) {
-      log.info("StrongGenerate: using Groq session={}", sid);
+    return switch (brainiacProvider) {
+      case "gemini" ->
+          generateViaCloud(
+              "Gemini",
+              geminiService != null && geminiService.isEnabled(),
+              () -> geminiService.generate(prompt, sid),
+              sid,
+              prompt);
+      case "anthropic" ->
+          generateViaCloud(
+              "Anthropic",
+              anthropicCloudService != null && anthropicCloudService.isEnabled(),
+              () -> anthropicCloudService.generate(prompt, sid),
+              sid,
+              prompt);
+      case "local" -> applyVerification(sid, prompt, strongAgent.chat(sid, prompt));
+      default ->
+          generateViaCloud(
+              "Groq",
+              groqVerifier != null && groqVerifier.isEnabled(),
+              () -> groqVerifier.generate(prompt, sid),
+              sid,
+              prompt);
+    };
+  }
+
+  /**
+   * Tries a cloud "brainiac" provider when enabled, falling back to the local StrongAgent +
+   * verification pipeline if the provider is disabled or the call throws.
+   */
+  private String generateViaCloud(
+      final String label,
+      final boolean enabled,
+      final java.util.function.Supplier<String> call,
+      final String sid,
+      final String prompt) {
+    if (enabled) {
+      log.info("StrongGenerate: using {} session={}", label, sid);
       try {
-        return groqVerifier.generate(prompt, sid);
+        return call.get();
       } catch (Exception e) {
         log.warn(
-            "StrongGenerate: Groq failed session={} — falling back to local StrongAgent", sid, e);
+            "StrongGenerate: {} failed session={} — falling back to local StrongAgent",
+            label,
+            sid,
+            e);
       }
     }
     return applyVerification(sid, prompt, strongAgent.chat(sid, prompt));
+  }
+
+  private GroqService requireGroq(final String sid) {
+    if (groqVerifier == null || !groqVerifier.isEnabled()) {
+      log.warn("Dispatch: 'groq' model requested but disabled session={}", sid);
+      throw new IllegalStateException(
+          "The 'groq' model requires GROQ_API_KEY to be configured on the router.");
+    }
+    return groqVerifier;
+  }
+
+  private GeminiCloudService requireGemini(final String sid) {
+    if (geminiService == null || !geminiService.isEnabled()) {
+      log.warn("Dispatch: 'gemini' model requested but disabled session={}", sid);
+      throw new IllegalStateException(
+          "The 'gemini' model requires GEMINI_API_KEY to be configured on the router.");
+    }
+    return geminiService;
+  }
+
+  private AnthropicCloudService requireAnthropicCloud(final String sid) {
+    if (anthropicCloudService == null || !anthropicCloudService.isEnabled()) {
+      log.warn("Dispatch: 'anthropic' model requested but disabled session={}", sid);
+      throw new IllegalStateException(
+          "The 'anthropic' model requires ANTHROPIC_API_KEY to be configured on the router.");
+    }
+    return anthropicCloudService;
   }
 
   /**
@@ -592,8 +687,11 @@ public class ClusterService implements DispatchService {
       case "code" -> "CoderAgent";
       case "review" -> "Critic1+2 (parallel)";
       case "rag" -> "RagAgent";
-      case "brainiac" -> "StrongAgent";
+      case "brainiac" -> "StrongAgent (via " + brainiacProvider + ")";
       case "vision" -> "Vision (raw passthrough)";
+      case "groq" -> "GroqService (direct)";
+      case "gemini" -> "GeminiCloudService (direct)";
+      case "anthropic" -> "AnthropicCloudService (direct)";
       default -> "FastAgent";
     };
   }

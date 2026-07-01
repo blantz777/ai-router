@@ -48,15 +48,18 @@ class ClusterServiceTest {
   @Mock private ProxyService proxyService;
   @Mock private PromptClassifier promptClassifier;
   @Mock private GroqService groqVerifier;
+  @Mock private GeminiCloudService geminiService;
+  @Mock private AnthropicCloudService anthropicCloudService;
 
   private ClusterService service;
 
   @BeforeEach
   void setUp() {
-    service = build(false, false, null);
+    service = build(false, false, null, "groq");
   }
 
-  private ClusterService build(boolean autoUpgrade, boolean verifyStrong, GroqService gv) {
+  private ClusterService build(
+      boolean autoUpgrade, boolean verifyStrong, GroqService gv, String brainiacProvider) {
     return new ClusterService(
         plannerAgent,
         coderAgent,
@@ -73,24 +76,27 @@ class ClusterServiceTest {
         proxyService,
         promptClassifier,
         gv,
+        geminiService,
+        anthropicCloudService,
         autoUpgrade,
-        verifyStrong);
+        verifyStrong,
+        brainiacProvider);
   }
 
   /** Builds a service instance with {@code cluster.routing.auto-upgrade=true}. */
   private ClusterService autoUpgradeService() {
-    return build(true, false, null);
+    return build(true, false, null, "groq");
   }
 
   /** Builds a service instance with both auto-upgrade and strong verification enabled (critic1). */
   private ClusterService verifiedService() {
-    return build(true, true, null);
+    return build(true, true, null, "groq");
   }
 
   /** Builds a service instance with auto-upgrade, verification, and Groq enabled. */
   private ClusterService verifiedGroqService() {
     when(groqVerifier.isEnabled()).thenReturn(true);
-    return build(true, true, groqVerifier);
+    return build(true, true, groqVerifier, "groq");
   }
 
   private static BackendEntry ollamaBackend(String id, String defaultModel, String role) {
@@ -313,6 +319,182 @@ class ClusterServiceTest {
           UnsupportedOperationException.class,
           () -> service.routeByCategory("vision", "sid", "describe this image"));
     }
+
+    @Test
+    @DisplayName("groq category calls GroqService directly when enabled")
+    void groqCategoryDirect() {
+      ClusterService svc = build(false, false, groqVerifier, "groq");
+      when(groqVerifier.isEnabled()).thenReturn(true);
+      when(groqVerifier.generate("hi", "sid")).thenReturn("groq direct answer");
+      assertEquals("groq direct answer", svc.routeByCategory("groq", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("groq category throws when disabled")
+    void groqCategoryThrowsWhenDisabled() {
+      assertThrows(IllegalStateException.class, () -> service.routeByCategory("groq", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("gemini category calls GeminiCloudService directly when enabled")
+    void geminiCategoryDirect() {
+      when(geminiService.isEnabled()).thenReturn(true);
+      when(geminiService.generate("hi", "sid")).thenReturn("gemini direct answer");
+      assertEquals("gemini direct answer", service.routeByCategory("gemini", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("gemini category throws when disabled")
+    void geminiCategoryThrowsWhenDisabled() {
+      when(geminiService.isEnabled()).thenReturn(false);
+      assertThrows(
+          IllegalStateException.class, () -> service.routeByCategory("gemini", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("anthropic category calls AnthropicCloudService directly when enabled")
+    void anthropicCategoryDirect() {
+      when(anthropicCloudService.isEnabled()).thenReturn(true);
+      when(anthropicCloudService.generate("hi", "sid")).thenReturn("anthropic direct answer");
+      assertEquals("anthropic direct answer", service.routeByCategory("anthropic", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("anthropic category throws when disabled")
+    void anthropicCategoryThrowsWhenDisabled() {
+      when(anthropicCloudService.isEnabled()).thenReturn(false);
+      assertThrows(
+          IllegalStateException.class, () -> service.routeByCategory("anthropic", "sid", "hi"));
+    }
+  }
+
+  // ── strongGenerate / brainiac provider switch ────────────────────────────
+
+  @Nested
+  @DisplayName("strongGenerate (brainiac provider switch)")
+  class StrongGenerateProviderSwitch {
+
+    @Test
+    @DisplayName("provider=gemini uses GeminiCloudService when enabled")
+    void geminiProviderUsesGemini() {
+      ClusterService svc = build(false, false, null, "gemini");
+      when(geminiService.isEnabled()).thenReturn(true);
+      when(geminiService.generate("hi", "sid")).thenReturn("gemini brainiac answer");
+      assertEquals("gemini brainiac answer", svc.routeByCategory("brainiac", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("provider=gemini falls back to local StrongAgent when disabled")
+    void geminiProviderFallsBackWhenDisabled() {
+      ClusterService svc = build(false, false, null, "gemini");
+      when(geminiService.isEnabled()).thenReturn(false);
+      when(strongAgent.chat("sid", "hi")).thenReturn("local answer");
+      assertEquals("local answer", svc.routeByCategory("brainiac", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("provider=gemini falls back to local StrongAgent when the call throws")
+    void geminiProviderFallsBackOnException() {
+      ClusterService svc = build(false, false, null, "gemini");
+      when(geminiService.isEnabled()).thenReturn(true);
+      when(geminiService.generate("hi", "sid")).thenThrow(new RuntimeException("gemini down"));
+      when(strongAgent.chat("sid", "hi")).thenReturn("local fallback answer");
+      assertEquals("local fallback answer", svc.routeByCategory("brainiac", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("provider=anthropic uses AnthropicCloudService when enabled")
+    void anthropicProviderUsesAnthropic() {
+      ClusterService svc = build(false, false, null, "anthropic");
+      when(anthropicCloudService.isEnabled()).thenReturn(true);
+      when(anthropicCloudService.generate("hi", "sid")).thenReturn("anthropic brainiac answer");
+      assertEquals("anthropic brainiac answer", svc.routeByCategory("brainiac", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("provider=anthropic falls back to local StrongAgent when disabled")
+    void anthropicProviderFallsBackWhenDisabled() {
+      ClusterService svc = build(false, false, null, "anthropic");
+      when(anthropicCloudService.isEnabled()).thenReturn(false);
+      when(strongAgent.chat("sid", "hi")).thenReturn("local answer");
+      assertEquals("local answer", svc.routeByCategory("brainiac", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("provider=local always uses the local StrongAgent + verification pipeline")
+    void localProviderUsesLocal() {
+      ClusterService svc = build(false, false, null, "local");
+      when(strongAgent.chat("sid", "hi")).thenReturn("local only answer");
+      assertEquals("local only answer", svc.routeByCategory("brainiac", "sid", "hi"));
+      verifyNoInteractions(geminiService, anthropicCloudService);
+    }
+
+    @Test
+    @DisplayName("unrecognized provider value falls back to Groq behaviour (default case)")
+    void unrecognizedProviderFallsBackToGroq() {
+      ClusterService svc = build(false, false, groqVerifier, "made-up-provider");
+      when(groqVerifier.isEnabled()).thenReturn(true);
+      when(groqVerifier.generate("hi", "sid")).thenReturn("groq via default case");
+      assertEquals("groq via default case", svc.routeByCategory("brainiac", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("null provider value defaults to groq")
+    void nullProviderDefaultsToGroq() {
+      ClusterService svc = build(false, false, groqVerifier, null);
+      when(groqVerifier.isEnabled()).thenReturn(true);
+      when(groqVerifier.generate("hi", "sid")).thenReturn("groq via null default");
+      assertEquals("groq via null default", svc.routeByCategory("brainiac", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("provider=groq falls back to local when GroqService is non-null but disabled")
+    void groqProviderFallsBackWhenNonNullDisabled() {
+      ClusterService svc = build(false, false, groqVerifier, "groq");
+      when(groqVerifier.isEnabled()).thenReturn(false);
+      when(strongAgent.chat("sid", "hi")).thenReturn("local answer");
+      assertEquals("local answer", svc.routeByCategory("brainiac", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("provider=gemini falls back to local when GeminiCloudService bean is null")
+    void geminiProviderFallsBackWhenServiceNull() {
+      ClusterService svc = buildWithNullClouds("gemini");
+      when(strongAgent.chat("sid", "hi")).thenReturn("local answer");
+      assertEquals("local answer", svc.routeByCategory("brainiac", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("provider=anthropic falls back to local when AnthropicCloudService bean is null")
+    void anthropicProviderFallsBackWhenServiceNull() {
+      ClusterService svc = buildWithNullClouds("anthropic");
+      when(strongAgent.chat("sid", "hi")).thenReturn("local answer");
+      assertEquals("local answer", svc.routeByCategory("brainiac", "sid", "hi"));
+    }
+
+    private ClusterService buildWithNullClouds(String brainiacProvider) {
+      return new ClusterService(
+          plannerAgent,
+          coderAgent,
+          critic1Agent,
+          critic2Agent,
+          ragAgent,
+          fastAgent,
+          strongAgent,
+          mcpTools,
+          localConfig,
+          protocolUtils,
+          new ObjectMapper(),
+          backendRegistry,
+          proxyService,
+          promptClassifier,
+          null,
+          null,
+          null,
+          false,
+          false,
+          brainiacProvider);
+    }
   }
 
   // ── tryRawMultimodalPassthrough ──────────────────────────────────────────
@@ -373,7 +555,7 @@ class ClusterServiceTest {
   class ContextAwareToolDetection {
 
     private ClusterService injectStore(SessionMemoryStore store) throws Exception {
-      ClusterService svc = build(false, false, null);
+      ClusterService svc = build(false, false, null, "groq");
       Field f = ClusterService.class.getDeclaredField("sessionMemoryStore");
       f.setAccessible(true);
       f.set(svc, store);
@@ -508,7 +690,7 @@ class ClusterServiceTest {
   class RecordToMemory {
 
     private ClusterService injectStore(SessionMemoryStore store) throws Exception {
-      ClusterService svc = build(false, false, null);
+      ClusterService svc = build(false, false, null, "groq");
       Field f = ClusterService.class.getDeclaredField("sessionMemoryStore");
       f.setAccessible(true);
       f.set(svc, store);
