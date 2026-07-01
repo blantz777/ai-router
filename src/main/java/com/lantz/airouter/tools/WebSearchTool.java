@@ -73,7 +73,7 @@ public class WebSearchTool implements RouterTool {
 
   @Override
   public ToolMode usage() {
-    return ToolMode.LLM;
+    return ToolMode.BOTH;
   }
 
   @Override
