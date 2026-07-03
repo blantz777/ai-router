@@ -45,14 +45,20 @@ immediately via `POST /api/admin/refresh`. Current entries:
 | ultra-strong      | brainiac   | qwen3.6:35b-mlx     | Mac Studio M1 Ultra 64GB   | 10.0.1.246:11434 |
 | ultra-plan        | plan       | qwen3.6:35b-mlx     | Mac Studio M1 Ultra 64GB   | 10.0.1.246:11434 |
 | ultra-code        | code       | qwen2.5-coder:32b   | Mac Studio M1 Ultra 64GB   | 10.0.1.246:11434 |
-| macstudio-critic1 | review     | qwen2.5:32b         | Mac Studio M2 Max          | 10.0.1.247:11434 |
-| macstudio-critic2 | review     | qwen2.5:32b         | Mac Studio M2 Max          | 10.0.1.247:11434 |
+| macstudio-critic1 | review     | qwen3.6:35b-mlx     | Mac Studio M2 Max          | 10.0.1.247:11434 |
+| macstudio-critic2 | review     | qwen3.6:35b-mlx     | Mac Studio M2 Max          | 10.0.1.247:11434 |
 | m4                | fast       | qwen2.5:7b          | M4 Mac Mini (router host)  | 10.0.1.251:11434 |
 
 `ultra-strong`/`ultra-plan` moved from `qwen3:32b` to `qwen3.6:35b-mlx` (MLX-quantized, MoE/A3B
 architecture — ~3B active params per token) once Ollama's native MLX backend was enabled on the
-M1 Ultra. Manually validated against the prior model before the swap; see
-`documentation/cluster-m1-ultra2-128gb-strong-dedication.md` for the reasoning.
+M1 Ultra. Manually validated against the prior model before the swap.
+
+`macstudio-critic1`/`macstudio-critic2` similarly moved from `qwen2.5:32b` to `qwen3.6:35b-mlx`.
+This node is the 32GB M2 Max config — noticeably less memory headroom than the 64GB Ultra, and it
+also keeps `qwen2.5vl:7b` (`m2max-vision`) resident, so watch for memory pressure; see
+`documentation/cluster-m1-ultra2-128gb-strong-dedication.md` for the reasoning and fallback options
+(reverting to `qwen2.5:32b`, or dropping the vision role's `keep_alive: -1` pin to free headroom)
+for both swaps.
 
 Image generation uses `x/flux2-klein:4b` on the M4 Mini's native Ollama (`cluster.image.*`).
 Cloud backends (OpenAI/Anthropic/Gemini) can be appended as additional `backends[*]` entries and
@@ -393,8 +399,8 @@ src/main/java/
 │   ├── agents/                        @AiService interfaces (EXPLICIT wiring)
 │   │   ├── PlannerAgent.java       plannerModel (qwen3.6:35b-mlx), plannerRetriever
 │   │   ├── CoderAgent.java         coderModel (qwen2.5-coder:7b), coderRetriever
-│   │   ├── Critic1Agent.java       critic1Model (qwen2.5:7b) — correctness/bugs
-│   │   ├── Critic2Agent.java       critic2Model (qwen2.5:7b) — design/security
+│   │   ├── Critic1Agent.java       critic1Model (qwen3.6:35b-mlx) — correctness/bugs
+│   │   ├── Critic2Agent.java       critic2Model (qwen3.6:35b-mlx) — design/security
 │   │   ├── RagAgent.java           fastModel (qwen2.5:7b), ragRetriever
 │   │   ├── FastAgent.java          fastModel (qwen2.5:7b), general chat
 │   │   └── StrongAgent.java        high-capability route (wired to strongModel, qwen3.6:35b-mlx)
@@ -479,8 +485,8 @@ five `OllamaChatModel` beans. Without EXPLICIT, LangChain4j throws an ambiguity 
 |--------------|---------------|-----------------------|-------------------|-------|
 | PlannerAgent | plannerModel  | plannerMemoryProvider | plannerRetriever  | minScore=0.40, maxResults=20, reranker |
 | CoderAgent   | coderModel    | coderMemoryProvider   | coderRetriever    | minScore=0.40, maxResults=20, reranker |
-| Critic1Agent | critic1Model  | critic1MemoryProvider | —                 | qwen2.5:7b — correctness/bugs |
-| Critic2Agent | critic2Model  | critic2MemoryProvider | —                 | qwen2.5:7b — design/security |
+| Critic1Agent | critic1Model  | critic1MemoryProvider | —                 | qwen3.6:35b-mlx — correctness/bugs |
+| Critic2Agent | critic2Model  | critic2MemoryProvider | —                 | qwen3.6:35b-mlx — design/security |
 | RagAgent     | fastModel     | ragMemoryProvider     | ragRetriever      | minScore=0.30, maxResults=20, reranker |
 | FastAgent    | fastModel     | fastMemoryProvider    | —                 | qwen2.5:7b; no retriever — RAG goes through RagAgent |
 | StrongAgent  | strongModel   | strongMemoryProvider  | generalRetriever  | minScore=0.25, maxResults=20, reranker; wired programmatically in ClusterConfig |

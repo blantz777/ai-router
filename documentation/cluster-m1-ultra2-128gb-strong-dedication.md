@@ -31,6 +31,34 @@ and have not been re-evaluated against `qwen3.6:35b-mlx` as a baseline.
 
 -----
 
+## Update — 2026-07-03: M2 Max critic model swap done, watch memory headroom
+
+`macstudio-critic1`/`macstudio-critic2` (`backends.properties`) were also switched from
+`qwen2.5:32b` to **`qwen3.6:35b-mlx`**, on the same reasoning as the Ultra swap above — Critic1 and
+Critic2 always run in parallel against the same resident model, so the MoE's ~3B-active-per-token
+footprint should meaningfully cut GPU/bandwidth contention between the two concurrent calls (a
+bigger win here than for `brainiac`, which mostly serves one request at a time).
+
+**This node has much less headroom than the Ultra.** The M2 Max is the **32GB** config, not 64GB,
+and it already keeps `qwen2.5vl:7b` (`m2max-vision`) resident alongside the critic model. At
+`qwen2.5:32b` (~20GB) + vision (~5–6GB), it was already running around ~25–26GB resident out of
+32GB. `qwen3.6:35b-mlx` (~22GB) pushes that to ~27–28GB, leaving only ~4–5GB for OS + KV cache —
+tight enough to risk macOS falling back to memory compression/swap under load.
+
+Also unlike `brainiac`, the model's headline strength (agentic/tool-use benchmarks) doesn't map as
+directly to the Critic role — Critics have no live tool-calling wired (only `StrongAgent` does),
+so this swap is being justified mostly on the concurrency/bandwidth argument above, not on
+tool-call quality.
+
+**Status:** live; monitor for memory pressure under real load. Two fallback levers if it's tight,
+in order of preference:
+1. Drop `keep_alive: -1` on the `m2max-vision` role so `qwen2.5vl:7b` loads on demand instead of
+   staying pinned — trades first-request vision latency for ~5–6GB of headroom.
+2. Revert `macstudio-critic1`/`critic2` to `qwen2.5:32b` if (1) isn't enough or vision latency
+   matters more than expected.
+
+-----
+
 ## Summary
 
 `10.0.1.246` (M1 Ultra 64GB) carries three roles — `brainiac` (StrongAgent, `qwen3.6:35b-mlx`),
@@ -66,7 +94,7 @@ has.
 | `ultra-strong` (brainiac) | M1 Ultra 64GB | `qwen3.6:35b-mlx` (was `qwen3:32b`) | 10.0.1.246 |
 | `ultra-plan` (plan) | M1 Ultra 64GB | `qwen3.6:35b-mlx` (was `qwen3:32b`) | 10.0.1.246 |
 | `ultra-code` (code) | M1 Ultra 64GB | `qwen2.5-coder:32b` | 10.0.1.246 |
-| `macstudio-critic1`/`critic2` (review) | M2 Max | `qwen2.5:32b` ×2 parallel | 10.0.1.247 |
+| `macstudio-critic1`/`critic2` (review) | M2 Max | `qwen3.6:35b-mlx` ×2 parallel | 10.0.1.247 |
 | `m2max-vision` (vision) | M2 Max | `qwen2.5vl:7b` | 10.0.1.247 |
 | `m4` (fast) | M4 Mac Mini (router host) | `qwen2.5:7b` | 10.0.1.251 |
 
@@ -126,7 +154,7 @@ pull both, A/B on real traffic, decide from data rather than spec sheets.
 | `ultra2-strong` (brainiac) | **M1 Ultra 128GB (new)** | `gpt-oss:120b` | `<NEW_ULTRA_IP>` |
 | `ultra-plan` (plan) | M1 Ultra 64GB | `qwen3.6:35b-mlx` | 10.0.1.246 |
 | `ultra-code` (code) | M1 Ultra 64GB | `qwen2.5-coder:32b` | 10.0.1.246 |
-| `macstudio-critic1`/`critic2` (review) | M2 Max | `qwen2.5:32b` ×2 parallel | 10.0.1.247 |
+| `macstudio-critic1`/`critic2` (review) | M2 Max | `qwen3.6:35b-mlx` ×2 parallel | 10.0.1.247 |
 | `m2max-vision` (vision) | M2 Max | `qwen2.5vl:7b` | 10.0.1.247 |
 | `m4` (fast) | M4 Mac Mini (router host) | `qwen2.5:7b` | 10.0.1.251 |
 
