@@ -40,7 +40,7 @@ public class DashboardStatusController {
 
   private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(2);
 
-  private static final String INGEST_STATUS_URL = "http://10.0.1.252:8081/ingest/status";
+  private static final String INGEST_STATUS_URL = "http://10.0.1.248:8081/ingest/status";
 
   private static final Map<String, String> ENDPOINTS =
       Map.ofEntries(
@@ -51,8 +51,8 @@ public class DashboardStatusController {
           Map.entry("tei_reranker", "http://10.0.1.247:8090/health"),
           Map.entry("whisper", "http://10.0.1.247:9000/health"),
           Map.entry("qdrant", "http://10.0.0.254:6333/healthz"),
-          Map.entry("ingest_watcher", "http://10.0.1.252:8081/actuator/health"),
-          Map.entry("searxng", "http://10.0.1.252:8888"));
+          Map.entry("ingest_watcher", "http://10.0.1.248:8081/actuator/health"),
+          Map.entry("searxng", "http://10.0.1.248:8888"));
 
   private final HttpClient http;
   private final ExternalMcpRegistry mcpRegistry;
