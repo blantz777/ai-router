@@ -11,7 +11,10 @@ import com.lantz.mcpserver.pojo.ToolDefinition;
 import com.lantz.mcpserver.pojo.ToolParameter;
 import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.protocol.interfaces.ProgressContext;
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.service.tool.ToolExecutor;
 import java.util.List;
+import java.util.Map;
 import lombok.Getter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,7 +45,7 @@ public class ClusterMcpTools implements McpToolProvider {
   private static final Logger log = LoggerFactory.getLogger(ClusterMcpTools.class);
 
   @Getter private final List<ClusterToolDefinition> tools;
-  private final List<ClusterToolDefinition> llmTools;
+  private final Map<ToolSpecification, ToolExecutor> llmTools;
   private final LocalConfig localConfig;
 
   /**
@@ -64,8 +67,9 @@ public class ClusterMcpTools implements McpToolProvider {
     this.localConfig = localConfig;
 
     // ── LLM-callable tools (passed to LangChain4j agents) ─────────────────
-    // RouterTool instances whose usage is LLM or BOTH have @Tool-annotated methods and are
-    // passed to AiServices.builder so the model can call them via LangChain4j tool-use.
+    // RouterTool instances whose usage is LLM or BOTH are collected here, then converted by
+    // LlmToolAdapter (below) into the ToolSpecification/ToolExecutor pairs AiServices.tools(Map)
+    // expects, so any agent can call them via LangChain4j tool-use.
     final List<ClusterToolDefinition> llmToolList = new java.util.ArrayList<>();
     routerTools.stream()
         .filter(t -> t.usage() == ToolMode.LLM || t.usage() == ToolMode.BOTH)
@@ -119,7 +123,8 @@ public class ClusterMcpTools implements McpToolProvider {
             .filter(t -> t.usage() == ToolMode.LLM || t.usage() == ToolMode.BOTH)
             .toList());
     this.tools = java.util.Collections.unmodifiableList(all);
-    this.llmTools = java.util.Collections.unmodifiableList(llmToolList);
+    this.llmTools =
+        java.util.Collections.unmodifiableMap(LlmToolAdapter.toLangChain4jTools(llmToolList));
 
     // Evict any stale cache entry for this class so the FIRST call to getToolInfo()
     // always builds from the just-constructed tool list.
@@ -131,7 +136,7 @@ public class ClusterMcpTools implements McpToolProvider {
     log.info(
         "LLMTools: tool catalog ready — {} tool(s): {}",
         this.llmTools.size(),
-        this.llmTools.stream().map(ClusterToolDefinition::name).toList());
+        this.llmTools.keySet().stream().map(ToolSpecification::name).toList());
   }
 
   @Override
@@ -141,15 +146,22 @@ public class ClusterMcpTools implements McpToolProvider {
   }
 
   /**
-   * Returns the tool bean instances that LangChain4j agents can call directly via tool-use.
+   * Returns the LangChain4j-ready tool specifications and executors that any agent can call
+   * directly via tool-use.
    *
    * <p>Includes every {@link RouterTool} whose {@code usage()} is {@link ToolMode#LLM} or {@link
-   * ToolMode#BOTH}. Pass this list to {@code AiServices.builder(...).tools(...)} when wiring agents
-   * that should have direct model-invocable tools (e.g. web search from {@code StrongAgent}).
+   * ToolMode#BOTH}, converted by {@link LlmToolAdapter} from this class's own {@link
+   * ClusterToolDefinition}s (name, description, parameters, executor) into the {@link
+   * ToolSpecification}/{@link ToolExecutor} pairs LangChain4j's {@code AiServices.tools(Map)}
+   * expects — passing raw {@code ClusterToolDefinition}s directly does nothing, since LangChain4j
+   * only recognizes {@code @Tool}-annotated methods or this map form. Pass the result straight to
+   * {@code AiServices.builder(...).tools(...)} when wiring an agent that should have direct
+   * model-invocable tools (e.g. web search from {@code StrongAgent}).
    *
-   * @return unmodifiable list of tool bean instances; empty if no tools are configured for LLM use
+   * @return unmodifiable map from tool specification to executor; empty if no tools are configured
+   *     for LLM use
    */
-  public List<ClusterToolDefinition> llmTools() {
+  public Map<ToolSpecification, ToolExecutor> llmTools() {
     return llmTools;
   }
 

@@ -18,7 +18,10 @@ import com.lantz.mcpserver.pojo.ToolDefinition;
 import com.lantz.mcpserver.pojo.ToolParameter;
 import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.protocol.interfaces.ProgressContext;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -221,16 +224,22 @@ class ClusterMcpToolsTest {
   @DisplayName("web_search execute lambda delegates to webSearchTool.search")
   void webSearchExecute() throws Exception {
     when(webSearchTool.search(any())).thenReturn("search results");
-    ToolDefinition tool =
-        mcpTools.llmTools().stream()
+    Map<ToolSpecification, dev.langchain4j.service.tool.ToolExecutor> llmTools =
+        mcpTools.llmTools();
+    ToolSpecification spec =
+        llmTools.keySet().stream()
             .filter(t -> t.name().equals("web_search"))
             .findFirst()
             .orElseThrow();
-    ObjectNode args = new ObjectMapper().createObjectNode().put("query", "latest java news");
-    ArrayNode result = tool.executeTool(args, "sess1");
+    ToolExecutionRequest request =
+        ToolExecutionRequest.builder()
+            .name("web_search")
+            .arguments("{\"query\":\"latest java news\"}")
+            .build();
+    String result = llmTools.get(spec).execute(request, "sess1");
     assertAll(
         () -> assertNotNull(result),
-        () -> assertTrue(result.get(0).path("text").asText().contains("search results")),
+        () -> assertTrue(result.contains("search results")),
         () -> verify(webSearchTool).search("latest java news"));
   }
 
@@ -239,7 +248,7 @@ class ClusterMcpToolsTest {
   void buildPromptMessageWebSearch() {
     ObjectNode args = new ObjectMapper().createObjectNode().put("query", "spring boot 3.5");
     ToolDefinition tool =
-        mcpTools.llmTools().stream()
+        mcpTools.toolDefinitions().stream()
             .filter(t -> t.name().equals("web_search"))
             .findFirst()
             .orElseThrow();
@@ -290,8 +299,8 @@ class ClusterMcpToolsTest {
   @Test
   @DisplayName("llmTools contains web_search (ToolMode.LLM)")
   void llmToolsContainsWebSearch() {
-    List<com.lantz.airouter.tools.ClusterToolDefinition> llm = mcpTools.llmTools();
-    assertTrue(llm.stream().anyMatch(t -> t.name().equals("web_search")));
+    Map<ToolSpecification, dev.langchain4j.service.tool.ToolExecutor> llm = mcpTools.llmTools();
+    assertTrue(llm.keySet().stream().anyMatch(t -> t.name().equals("web_search")));
     assertFalse(mcpTools.toolDefinitions().stream().anyMatch(t -> t.name().equals("web_search")));
   }
 
@@ -315,7 +324,9 @@ class ClusterMcpToolsTest {
         new ClusterMcpTools(
             List.of(generateImageTool, webSearchTool), emptyRegistry, localConfig, llmConfig);
     assertAll(
-        () -> assertTrue(tools.llmTools().stream().anyMatch(t -> t.name().equals("external_llm"))),
+        () ->
+            assertTrue(
+                tools.llmTools().keySet().stream().anyMatch(t -> t.name().equals("external_llm"))),
         () ->
             assertFalse(
                 tools.toolDefinitions().stream().anyMatch(t -> t.name().equals("external_llm"))));
@@ -347,7 +358,7 @@ class ClusterMcpToolsTest {
                 "BOTH tool must appear in toolDefinitions"),
         () ->
             assertTrue(
-                tools.llmTools().stream().anyMatch(t -> t.name().equals("ext_both")),
+                tools.llmTools().keySet().stream().anyMatch(t -> t.name().equals("ext_both")),
                 "BOTH tool must appear in llmTools"));
   }
 

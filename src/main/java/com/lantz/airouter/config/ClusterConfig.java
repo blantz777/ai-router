@@ -4,11 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.lantz.airouter.agents.StrongAgent;
 import com.lantz.airouter.rag.TeiScoringModel;
 import com.lantz.airouter.registry.BackendRegistry;
-import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.utils.ClusterMcpTools;
 import com.lantz.mcpclient.ExternalMcpRegistry;
 import com.lantz.mcpserver.pojo.ToolDefinition;
 import com.lantz.protocol.interfaces.LocalConfig;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
@@ -19,6 +19,7 @@ import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.rag.query.Query;
 import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.tool.ToolExecutor;
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.QdrantGrpcClient;
 import io.qdrant.client.grpc.Points.ScoredPoint;
@@ -424,9 +425,10 @@ public class ClusterConfig implements LocalConfig {
    * Builds the {@link StrongAgent} with a dynamically resolved tool list.
    *
    * <p>Tools are sourced from {@link ClusterMcpTools#llmTools()}: any {@code RouterTool} whose
-   * {@code usage()} is {@code LLM} or {@code BOTH} is included. This replaces the static {@code
-   * tools = "webSearchTool"} annotation, so the tool set grows automatically as new tools declare
-   * {@code BOTH} or {@code LLM} usage.
+   * {@code usage()} is {@code LLM} or {@code BOTH} is included, already converted to the {@code
+   * ToolSpecification}/{@code ToolExecutor} pairs LangChain4j's {@code AiServices.tools(Map)}
+   * expects. This replaces the static {@code tools = "webSearchTool"} annotation, so the tool set
+   * grows automatically as new tools declare {@code BOTH} or {@code LLM} usage.
    *
    * @param strongModel strong-model chat backend (qwen3:30b-a3b on Mac Studio)
    * @param strongMemoryProvider per-session memory for the strong agent
@@ -443,11 +445,11 @@ public class ClusterConfig implements LocalConfig {
       @org.springframework.beans.factory.annotation.Qualifier("generalRetriever")
           ContentRetriever generalRetriever,
       ClusterMcpTools clusterMcpTools) {
-    final List<ClusterToolDefinition> tools = clusterMcpTools.llmTools();
+    final Map<ToolSpecification, ToolExecutor> tools = clusterMcpTools.llmTools();
     log.info(
         "ClusterConfig: strongAgent wired with {} LLM tool(s): {}",
         tools.size(),
-        tools.stream().map(ClusterToolDefinition::name).toList());
+        tools.keySet().stream().map(ToolSpecification::name).toList());
     return AiServices.builder(StrongAgent.class)
         .chatModel(strongModel)
         .chatMemoryProvider(strongMemoryProvider)
