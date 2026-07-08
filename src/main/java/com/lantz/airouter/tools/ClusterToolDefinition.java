@@ -121,8 +121,10 @@ public final class ClusterToolDefinition extends ToolDefinition {
 
   /**
    * Wraps a plain {@link ToolDefinition} as a {@code ClusterToolDefinition} with the given
-   * narration flag. {@code usage} defaults to {@link ToolMode#MCP}; {@code source} is preserved
-   * from the base definition.
+   * narration flag. {@code usage} defaults to {@link ToolMode#BOTH} — external tools are reachable
+   * via the MCP protocol/keyword dispatch AND directly callable by LangChain4j agents wired with
+   * {@code AiServices.tools(...)} — unless overridden per tool name via {@code
+   * ExternalMcpConfig#TOOL_MODE_MAP}. {@code source} is preserved from the base definition.
    *
    * @param base the source definition; must not be {@code null}
    * @return a new {@code ClusterToolDefinition} with the same fields as {@code base}
@@ -135,7 +137,7 @@ public final class ClusterToolDefinition extends ToolDefinition {
         base.matcher(),
         base.executor(),
         false,
-        ToolMode.MCP,
+        ToolMode.BOTH,
         base.source());
   }
 }
