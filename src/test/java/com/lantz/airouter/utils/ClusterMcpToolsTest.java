@@ -256,6 +256,17 @@ class ClusterMcpToolsTest {
     assertTrue(result.contains("spring boot 3.5"));
   }
 
+  @Test
+  @DisplayName("buildPromptMessage for fetch_page includes the url")
+  void buildPromptMessageFetchPage() {
+    ObjectNode args =
+        new ObjectMapper().createObjectNode().put("url", "https://example.com/article");
+    ToolDefinition tool =
+        ToolDefinition.of("fetch_page", "desc", List.of(), p -> false, (a, key) -> null);
+    String result = mcpTools.buildPromptMessage(tool, args);
+    assertTrue(result.contains("https://example.com/article"));
+  }
+
   // ── External tool assembly ────────────────────────────────────────────────
 
   @Test

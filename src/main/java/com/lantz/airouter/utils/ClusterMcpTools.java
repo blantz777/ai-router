@@ -210,6 +210,7 @@ public class ClusterMcpTools implements McpToolProvider {
     return switch (tool.name()) {
       case "generate_image" -> "Please generate an image: " + args.path("prompt").asText();
       case "web_search" -> "Please search the web for: " + args.path("query").asText();
+      case "fetch_page" -> "Please fetch and read this page: " + args.path("url").asText();
       default -> {
         final String external = localConfig.buildPromptMessage(tool, args);
         yield external != null ? external : McpToolProvider.super.buildPromptMessage(tool, args);
