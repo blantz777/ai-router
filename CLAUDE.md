@@ -42,23 +42,32 @@ immediately via `POST /api/admin/refresh`. Current entries:
 
 | id                | Agent role | default-model       | Node                       | url              |
 |-------------------|------------|---------------------|----------------------------|------------------|
-| ultra-strong      | brainiac   | qwen3.6:35b-mlx     | Mac Studio M1 Ultra 64GB   | 10.0.1.246:11434 |
+| ultra-strong      | brainiac   | gpt-oss:120b        | Mac Studio M1 Ultra 128GB  | 10.0.0.247:11434 |
 | ultra-plan        | plan       | qwen3.6:35b-mlx     | Mac Studio M1 Ultra 64GB   | 10.0.1.246:11434 |
 | ultra-code        | code       | qwen2.5-coder:32b   | Mac Studio M1 Ultra 64GB   | 10.0.1.246:11434 |
 | macstudio-critic1 | review     | qwen3.6:35b-mlx     | Mac Studio M2 Max          | 10.0.1.247:11434 |
 | macstudio-critic2 | review     | qwen3.6:35b-mlx     | Mac Studio M2 Max          | 10.0.1.247:11434 |
 | m4                | fast       | qwen2.5:7b          | M4 Mac Mini (router host)  | 10.0.1.251:11434 |
+| m2max-vision      | vision     | qwen2.5vl:7b        | Mac Studio M2 Max          | 10.0.1.247:11434 |
 
-`ultra-strong`/`ultra-plan` moved from `qwen3:32b` to `qwen3.6:35b-mlx` (MLX-quantized, MoE/A3B
-architecture — ~3B active params per token) once Ollama's native MLX backend was enabled on the
-M1 Ultra. Manually validated against the prior model before the swap.
+`ultra-strong` (`brainiac`/StrongAgent) runs on a dedicated second M1 Ultra (128GB, 10.0.0.247,
+this machine) on `gpt-oss:120b` — split off from the original 64GB Ultra so StrongAgent's
+tool-calling traffic no longer queues behind Plan/Code on the same GPU. The old `ultra-strong`
+entry (64GB Ultra, `qwen3.6:35b-mlx`) is kept commented out in `backends.properties` as a cold
+fallback. See `documentation/pending/cluster-m1-ultra2-128gb-strong-dedication.md` for the full
+migration rationale.
+
+`ultra-plan`/`ultra-code` stay on the original 64GB Ultra (10.0.1.246) and moved from `qwen3:32b`
+to `qwen3.6:35b-mlx` (MLX-quantized, MoE/A3B architecture — ~3B active params per token) once
+Ollama's native MLX backend was enabled. Manually validated against the prior model before the
+swap.
 
 `macstudio-critic1`/`macstudio-critic2` similarly moved from `qwen2.5:32b` to `qwen3.6:35b-mlx`.
 This node is the 32GB M2 Max config — noticeably less memory headroom than the 64GB Ultra, and it
 also keeps `qwen2.5vl:7b` (`m2max-vision`) resident, so watch for memory pressure; see
-`documentation/cluster-m1-ultra2-128gb-strong-dedication.md` for the reasoning and fallback options
-(reverting to `qwen2.5:32b`, or dropping the vision role's `keep_alive: -1` pin to free headroom)
-for both swaps.
+`documentation/pending/cluster-m1-ultra2-128gb-strong-dedication.md` for the reasoning and
+fallback options (reverting to `qwen2.5:32b`, or dropping the vision role's `keep_alive: -1` pin
+to free headroom) for both swaps.
 
 Image generation uses `x/flux2-klein:4b` on the M4 Mini's native Ollama (`cluster.image.*`).
 Cloud backends (OpenAI/Anthropic/Gemini) can be appended as additional `backends[*]` entries and
@@ -115,7 +124,7 @@ specialist (code/plan/review/rag); otherwise FastAgent handles it.
 Routing categories: `plan` → PlannerAgent, `code` → CoderAgent, `review` → Critic 1 + Critic 2 in
 parallel, `rag` → RagAgent, `brainiac` → StrongAgent, anything else → FastAgent.
 
-> **`StrongAgent` is wired to `strongModel` (`qwen3.6:35b-mlx` on Mac Studio M1 Ultra 64GB, 10.0.1.246).**
+> **`StrongAgent` is wired to `strongModel` (`gpt-oss:120b` on Mac Studio M1 Ultra 128GB, 10.0.0.247).**
 > Chain-of-thought reasoning is enabled (no `/no_think` directive). Uncertain claims are
 > self-qualified in the response, and a lightweight verification pass via FastAgent runs after
 > each StrongAgent response (controlled by `cluster.routing.verify-strong`, default `true`).
@@ -403,7 +412,7 @@ src/main/java/
 │   │   ├── Critic2Agent.java       critic2Model (qwen3.6:35b-mlx) — design/security
 │   │   ├── RagAgent.java           fastModel (qwen2.5:7b), ragRetriever
 │   │   ├── FastAgent.java          fastModel (qwen2.5:7b), general chat
-│   │   └── StrongAgent.java        high-capability route (wired to strongModel, qwen3.6:35b-mlx)
+│   │   └── StrongAgent.java        high-capability route (wired to strongModel, gpt-oss:120b)
 │   ├── classifier/
 │   │   └── PromptClassifier.java     heuristic complexity/category classifier (auto routing)
 │   ├── config/
