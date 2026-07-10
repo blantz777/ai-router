@@ -71,6 +71,26 @@ class LlmToolAdapterTest {
   }
 
   @Test
+  @DisplayName("excludes an optional parameter from the required list but keeps it in properties")
+  void excludesOptionalParameterFromRequiredList() {
+    final ClusterToolDefinition tool =
+        new ClusterToolDefinition(
+            "hello_world",
+            "Greets someone",
+            List.of(
+                new ToolParameter("greeting", "The greeting word"),
+                new ToolParameter("name", "The name to greet", true)),
+            p -> true,
+            (args, key) -> textContent("ok"));
+
+    final ToolSpecification spec =
+        LlmToolAdapter.toLangChain4jTools(List.of(tool)).keySet().iterator().next();
+
+    assertTrue(spec.parameters().properties().containsKey("name"));
+    assertEquals(List.of("greeting"), spec.parameters().required());
+  }
+
+  @Test
   @DisplayName(
       "executor parses JSON arguments, delegates to the tool, and joins text content blocks")
   void executorDelegatesAndJoinsTextBlocks() throws Exception {

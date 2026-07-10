@@ -58,7 +58,7 @@ public final class LlmToolAdapter {
     final List<String> required = new java.util.ArrayList<>();
     for (final ToolParameter param : tool.parameters()) {
       schema.addStringProperty(param.name(), param.description());
-      required.add(param.name());
+      if (!param.optional()) required.add(param.name());
     }
     schema.required(required);
     return ToolSpecification.builder()
