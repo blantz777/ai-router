@@ -9,4 +9,6 @@ javadoc/
 src/main/frontend/mealie/node_modules/
 src/main/frontand/mealie/src/
 
+deploy.sh
+
 .claude
