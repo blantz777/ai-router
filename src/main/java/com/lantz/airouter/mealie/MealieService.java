@@ -18,6 +18,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+/**
+ * Client for the Mealie recipe-management REST API: imports recipes from a URL and saves
+ * AI-generated recipe JSON as new Mealie recipes.
+ *
+ * <p>{@link #saveRecipe(String)} works around a Mealie slug-uniqueness quirk by creating a
+ * temp-named stub recipe first, then {@code PATCH}ing it with the real name and full content — see
+ * the inline comments there for why a direct create fails.
+ */
 @Service
 public class MealieService {
 
@@ -28,6 +36,12 @@ public class MealieService {
   private final MealieProperties props;
   private final ObjectMapper objectMapper;
 
+  /**
+   * Creates the service with the Mealie connection properties and shared Jackson mapper.
+   *
+   * @param props Mealie base URL and API token, bound from {@code mealie.*} properties
+   * @param objectMapper shared Jackson mapper
+   */
   public MealieService(MealieProperties props, ObjectMapper objectMapper) {
     this.props = props;
     this.objectMapper = objectMapper;
@@ -38,6 +52,13 @@ public class MealieService {
             .build();
   }
 
+  /**
+   * Imports a recipe into Mealie by URL, letting Mealie scrape and parse the page itself.
+   *
+   * @param url the recipe page URL to import
+   * @return the slug of the newly created recipe
+   * @throws Exception if the HTTP call fails or Mealie returns a non-2xx status
+   */
   public String importFromUrl(String url) throws Exception {
     String body =
         objectMapper.writeValueAsString(
@@ -59,6 +80,17 @@ public class MealieService {
     return response.body().replaceAll("\"", "").trim();
   }
 
+  /**
+   * Saves AI-generated recipe JSON as a new Mealie recipe, replacing any existing recipe with the
+   * same name.
+   *
+   * <p>Creates a temp-named stub recipe, then {@code PATCH}es it with the real name and full
+   * content — see the class-level note for why this two-step approach is needed.
+   *
+   * @param recipeJson the full recipe as JSON (name, ingredients, instructions, etc.)
+   * @return the final slug of the saved recipe
+   * @throws Exception if the recipe JSON is invalid or any Mealie API call fails
+   */
   @SuppressWarnings("unchecked")
   public String saveRecipe(String recipeJson) throws Exception {
     Map<String, Object> recipeMap = objectMapper.readValue(recipeJson, Map.class);

@@ -18,6 +18,11 @@ public class WhisperService {
   private final HttpClient http;
   private final MealieProperties props;
 
+  /**
+   * Creates the service with the Whisper connection properties.
+   *
+   * @param props Whisper base URL, bound from {@code mealie.*} properties
+   */
   public WhisperService(MealieProperties props) {
     this.props = props;
     this.http =
@@ -27,6 +32,14 @@ public class WhisperService {
             .build();
   }
 
+  /**
+   * Transcribes an audio/video file by uploading it to the Whisper ASR webservice.
+   *
+   * @param fileBytes the raw file content
+   * @param filename original filename, used to set the multipart form field
+   * @return the transcript text
+   * @throws Exception if the HTTP call fails or Whisper returns a non-2xx status
+   */
   public String transcribe(byte[] fileBytes, String filename) throws Exception {
     String boundary = "WhisperBoundary" + UUID.randomUUID().toString().replace("-", "");
     ByteArrayOutputStream baos = new ByteArrayOutputStream();

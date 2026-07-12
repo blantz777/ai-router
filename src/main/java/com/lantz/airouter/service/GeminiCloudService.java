@@ -121,7 +121,11 @@ public class GeminiCloudService {
         baseUrl);
   }
 
-  /** Returns {@code true} when a non-blank API key is configured. */
+  /**
+   * Returns {@code true} when a non-blank API key is configured.
+   *
+   * @return {@code true} if this service can be used to make live calls
+   */
   public boolean isEnabled() {
     return apiKey != null && !apiKey.isBlank();
   }

@@ -15,6 +15,12 @@ import org.springframework.context.annotation.Configuration;
 @ConfigurationProperties(prefix = "cluster.reranker")
 public class RerankerConfig {
 
+  /**
+   * Creates the config; Spring populates its fields via {@code cluster.reranker.*} property
+   * binding.
+   */
+  public RerankerConfig() {}
+
   /** Base URL of the TEI reranker service (e.g. {@code http://10.0.1.252:8090}). */
   @Getter @Setter private String baseUrl = "";
 

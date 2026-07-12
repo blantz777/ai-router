@@ -120,6 +120,8 @@ public class ClusterService implements DispatchService {
    * @param backendRegistry backend health and model index
    * @param proxyService forward-proxy for non-Ollama backends
    * @param promptClassifier heuristic prompt classifier for auto routing
+   * @param groqVerifier Groq-backed fact-check pass run against StrongAgent responses when {@code
+   *     cluster.routing.verify-strong} is enabled
    * @param autoUpgrade when {@code true} ({@code cluster.routing.auto-upgrade}, default {@code
    *     true}), the default/{@code auto} route consults the {@link PromptClassifier} and upgrades
    *     to {@code StrongAgent} or another specialist instead of always using FastAgent

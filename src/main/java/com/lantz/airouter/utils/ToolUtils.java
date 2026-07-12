@@ -21,28 +21,18 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Shared agent-orchestration pipelines used by two or more MCP tools.
- *
- * <p>Methods here are reused across multiple tool classes:
+ * Shared agent-orchestration pipelines used by the cluster's chat and review routes.
  *
  * <ul>
- *   <li>{@link #runReviewPipeline} — Coder and both Critics run concurrently on the same code;
- *       called by {@link com.lantz.airouter.tools.DeepCodeReviewTool}, {@link
- *       com.lantz.airouter.tools.ReviewFileTool}, and {@link
- *       com.lantz.airouter.tools.ReviewDirectoryTool}.
  *   <li>{@link #parallelCriticReview} — runs Critic 1 and Critic 2 concurrently; called by {@link
- *       #runReviewPipeline} and {@link com.lantz.airouter.tools.GenerateWithPlanTool}.
- *   <li>{@link #buildChunks} — splits source files into context-sized chunks; called by {@link
- *       com.lantz.airouter.tools.ReviewFileTool} and {@link
- *       com.lantz.airouter.tools.ReviewDirectoryTool}.
+ *       com.lantz.airouter.service.ClusterService} for the {@code "review"} route.
  *   <li>{@link #collectStream} — blocks on a {@link TokenStream} until generation completes; used
  *       broadly including from {@link com.lantz.airouter.service.ClusterService}.
+ *   <li>{@link #runReviewPipeline} and {@link #buildChunks} — Coder+Critics pipeline and
+ *       file-chunking helper for a standalone code-review tool; not currently wired to any route
+ *       (dedicated review/plan tool classes now live in the separate {@code git-agent} service),
+ *       but kept and tested here for reuse if that functionality returns to this project.
  * </ul>
- *
- * <p>The {@link com.lantz.airouter.agents.PlannerAgent} has moved to {@link
- * com.lantz.airouter.tools.GenerateWithPlanTool}, which is the only tool that requires it.
- * Tool-specific logic (prompt detection, entry-point methods) lives in the individual tool classes
- * under {@code com.lantz.airouter.tools}.
  */
 @Component("clusterTools")
 public class ToolUtils {
@@ -119,9 +109,8 @@ public class ToolUtils {
    * 10.0.1.248) and Critics on the M4 Mini (qwen2.5:7b, 10.0.1.251) — so wall-clock time is bounded
    * by the slowest of the three rather than their sum.
    *
-   * <p>Used by {@link com.lantz.airouter.tools.DeepCodeReviewTool}, {@link
-   * com.lantz.airouter.tools.ReviewFileTool}, and {@link
-   * com.lantz.airouter.tools.ReviewDirectoryTool}.
+   * <p>Not currently wired to any route (see the class-level note); covered by {@code
+   * ToolUtilsTest}.
    *
    * @param code source code to review
    * @param memoryKey LangChain4j memory key shared by all sub-agent calls in this invocation
@@ -248,7 +237,7 @@ public class ToolUtils {
   /**
    * Runs Critic1 and Critic2 concurrently and merges their reports. Total latency is bounded by the
    * slower critic, not their sum. Called by {@link #runReviewPipeline} and by {@link
-   * com.lantz.airouter.tools.GenerateWithPlanTool}.
+   * com.lantz.airouter.service.ClusterService} for the {@code "review"} route.
    *
    * <p>The {@code progress} consumer is captured on the calling thread. The critic tasks run on
    * ForkJoin threads where the ThreadLocal ProgressContext is not set; passing the consumer
@@ -324,8 +313,8 @@ public class ToolUtils {
    * #MAX_CHUNK_CHARS}. Files are prefixed with a path comment. Files larger than {@code
    * MAX_CHUNK_CHARS} are split at line boundaries into multiple chunks.
    *
-   * <p>Used by {@link com.lantz.airouter.tools.ReviewFileTool} and {@link
-   * com.lantz.airouter.tools.ReviewDirectoryTool}.
+   * <p>Not currently wired to any route (see the class-level note); covered by {@code
+   * ToolUtilsTest}.
    *
    * @param files ordered list of source files to chunk
    * @param root base path used to relativize file headers

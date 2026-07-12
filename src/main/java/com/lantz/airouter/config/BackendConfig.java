@@ -34,6 +34,9 @@ import org.springframework.context.annotation.Configuration;
 @ConfigurationProperties
 public class BackendConfig {
 
+  /** Creates the config container; Spring populates {@code backends} via property binding. */
+  public BackendConfig() {}
+
   @Getter @Setter private List<Entry> backends = new ArrayList<>();
 
   // ── Convenience finders ───────────────────────────────────────────────────
@@ -79,6 +82,11 @@ public class BackendConfig {
   @Getter
   @Setter
   public static class Entry {
+
+    /**
+     * Creates the entry; Spring populates its fields via {@code backends[N].*} property binding.
+     */
+    public Entry() {}
 
     private String id;
     private String url;

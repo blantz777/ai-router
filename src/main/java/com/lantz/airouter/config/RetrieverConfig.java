@@ -15,6 +15,9 @@ import org.springframework.context.annotation.Configuration;
 @ConfigurationProperties(prefix = "retriever")
 public class RetrieverConfig {
 
+  /** Creates the config; Spring populates its fields via {@code retriever.*} property binding. */
+  public RetrieverConfig() {}
+
   @Getter @Setter private Planner planner = new Planner();
   @Getter @Setter private Coder coder = new Coder();
   @Getter @Setter private RagSettings rag = new RagSettings();
@@ -24,6 +27,10 @@ public class RetrieverConfig {
   @Getter
   @Setter
   public static class Planner {
+
+    /** Creates the settings; Spring populates its fields via {@code retriever.planner.*}. */
+    public Planner() {}
+
     private int maxResults = 5;
     private double minScore = 0.72;
   }
@@ -32,6 +39,10 @@ public class RetrieverConfig {
   @Getter
   @Setter
   public static class Coder {
+
+    /** Creates the settings; Spring populates its fields via {@code retriever.coder.*}. */
+    public Coder() {}
+
     private int maxResults = 5;
     private double minScore = 0.40;
   }
@@ -40,6 +51,10 @@ public class RetrieverConfig {
   @Getter
   @Setter
   public static class RagSettings {
+
+    /** Creates the settings; Spring populates its fields via {@code retriever.rag.*}. */
+    public RagSettings() {}
+
     private int maxResults = 8;
     private double minScore = 0.65;
   }
@@ -48,6 +63,10 @@ public class RetrieverConfig {
   @Getter
   @Setter
   public static class General {
+
+    /** Creates the settings; Spring populates its fields via {@code retriever.general.*}. */
+    public General() {}
+
     private int maxResults = 5;
     private double minScore = 0.45;
   }

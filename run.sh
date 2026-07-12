@@ -20,6 +20,13 @@
 #     inside grpc-netty-shaded-1.73.0.jar. With the correct name, Netty never
 #     acquires Unsafe and objectFieldOffset() is never called.
 #
+#   LangChain4j HTTP client SPI (langchain4j 1.x+)
+#     Both langchain4j-http-client-spring-restclient (via langchain4j-ollama-spring-boot-starter)
+#     and langchain4j-http-client-jdk (transitively via langchain4j-mcp) are on the classpath.
+#     LangChain4j refuses to auto-select between them and throws IllegalStateException when
+#     building any OllamaChatModel. -Dlangchain4j.http.clientBuilderFactory pins it to the JDK
+#     implementation explicitly.
+#
 # JAR discovery order (no argument given):
 #   1. ai-router-*.jar in the same directory as this script  ← deployed scenario
 #   2. build/libs/ai-router-*.jar next to this script        ← dev / gradle bootJar
@@ -52,12 +59,31 @@ fi
 # ── JAR discovery ─────────────────────────────────────────────────────────────
 # Deployed scenario: JAR in same directory as script.
 # Dev scenario: JAR in build/libs/ next to this script (gradle bootJar).
-JAR="$(ls -1 "$SCRIPT_DIR"/build/libs/ai-router-*.jar 2>/dev/null | tail -1)"
+JAR="$(ls -1 $SCRIPT_DIR/ai-router-*.jar 2>/dev/null | tail -1)"
 if [[ -z "$JAR" ]]; then
     echo "ERROR: No JAR found." >&2
-    echo "  Looked in: $SCRIPT_DIR/build/libs/" >&2
+    echo "  Looked in: $SCRIPT_DIR" >&2
     echo "  Run './gradlew bootJar' first, or pass the JAR path as the first argument." >&2
     exit 1
+fi
+
+if [ -e $SCRIPT_DIR/router.log ]
+then
+	rm -f $SCRIPT_DIR/router.log.last
+	mv $SCRIPT_DIR/router.log $SCRIPT_DIR/router.log.last
+fi
+
+
+if [ -e $SCRIPT_DIR/pid ]
+then
+	pid=`cat $SCRIPT_DIR/pid`
+	if ps -p $pid >/dev/null
+	then
+		echo Killing running process....
+		kill -KILL `cat $SCRIPT_DIR/pid` 2>/dev/null
+		sleep 2
+	fi
+	rm -f $SCRIPT_DIR/pid
 fi
 
 echo "Starting: $JAR"
@@ -65,5 +91,9 @@ echo "Starting: $JAR"
 exec java \
     --enable-native-access=ALL-UNNAMED \
     -Dio.grpc.netty.shaded.io.netty.noUnsafe=true \
+    -Dlangchain4j.http.clientBuilderFactory=dev.langchain4j.http.client.jdk.JdkHttpClientBuilderFactory \
     "${DEBUG_FLAGS[@]+"${DEBUG_FLAGS[@]}"}" \
-    -jar "$JAR" "$@"
+    -jar "$JAR" "$@" 2>&1 >$SCRIPT_DIR/router.log &
+
+pid=$!
+echo $pid >$SCRIPT_DIR/pid

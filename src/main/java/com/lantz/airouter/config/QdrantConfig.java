@@ -15,6 +15,9 @@ import org.springframework.context.annotation.Configuration;
 @ConfigurationProperties(prefix = "qdrant")
 public class QdrantConfig {
 
+  /** Creates the config; Spring populates its fields via {@code qdrant.*} property binding. */
+  public QdrantConfig() {}
+
   /** Qdrant server hostname or IP address. */
   @Getter @Setter private String host;
 

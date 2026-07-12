@@ -11,6 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -37,6 +39,8 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 public class DashboardStatusController {
+
+  private static final Logger log = LoggerFactory.getLogger(DashboardStatusController.class);
 
   private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(2);
 
@@ -134,6 +138,11 @@ public class DashboardStatusController {
           http.send(request, HttpResponse.BodyHandlers.discarding());
       status = response.statusCode() < 500 ? "up" : "down";
     } catch (Exception e) {
+      log.warn(
+          "DashboardStatusController: probe failed for {} — {}: {}",
+          url,
+          e.getClass().getSimpleName(),
+          e.getMessage());
       status = "down";
     }
     return status;

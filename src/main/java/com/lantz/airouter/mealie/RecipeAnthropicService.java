@@ -10,6 +10,11 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 
+/**
+ * Generates complete recipe JSON from a free-text description by calling an Anthropic-compatible
+ * endpoint (typically the {@code brainiac} route on this router itself) with a strict JSON-only
+ * prompt template.
+ */
 @Service
 public class RecipeAnthropicService {
 
@@ -41,12 +46,26 @@ public class RecipeAnthropicService {
   private final MealieProperties props;
   private final ObjectMapper objectMapper;
 
+  /**
+   * Creates the service with the Anthropic connection properties and shared Jackson mapper.
+   *
+   * @param props Anthropic endpoint URL, API key, model, and max-tokens, bound from {@code
+   *     mealie.*} properties
+   * @param objectMapper shared Jackson mapper
+   */
   public RecipeAnthropicService(MealieProperties props, ObjectMapper objectMapper) {
     this.props = props;
     this.objectMapper = objectMapper;
     this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
   }
 
+  /**
+   * Asks the configured Anthropic-compatible endpoint to generate a complete recipe as JSON.
+   *
+   * @param prompt free-text description of the recipe to generate (or a video/audio transcript)
+   * @return the recipe as a raw JSON object string, with any prose or markdown fences stripped
+   * @throws Exception if the HTTP call fails, returns a non-200 status, or contains no text block
+   */
   @SuppressWarnings("unchecked")
   public String generateRecipeJson(String prompt) throws Exception {
     String userMessage = USER_TEMPLATE.formatted(prompt);
