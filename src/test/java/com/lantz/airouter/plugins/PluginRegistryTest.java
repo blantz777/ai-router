@@ -1,0 +1,383 @@
+package com.lantz.airouter.plugins;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import com.lantz.mcpclient.McpClientSupport;
+import com.lantz.mcpserver.pojo.ToolDefinition;
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.mcp.client.McpClient;
+import java.lang.reflect.Constructor;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
+
+@ExtendWith(MockitoExtension.class)
+@DisplayName("PluginRegistry")
+class PluginRegistryTest {
+
+  private PluginRegistry registry;
+
+  @BeforeEach
+  void setUp() {
+    registry = new PluginRegistry();
+    ReflectionTestUtils.setField(registry, "toolTimeoutSeconds", 90);
+    ReflectionTestUtils.setField(registry, "clientVersion", "1.0.0");
+  }
+
+  // ── allToolDefinitions() / clients() ──────────────────────────────────────
+
+  @Test
+  @DisplayName("allToolDefinitions is empty before init")
+  void allToolDefinitionsEmptyBeforeInit() {
+    assertTrue(registry.allToolDefinitions().isEmpty());
+  }
+
+  @Test
+  @DisplayName("allToolDefinitions returns an unmodifiable list")
+  void allToolDefinitionsUnmodifiable() {
+    assertThrows(
+        UnsupportedOperationException.class,
+        () ->
+            registry
+                .allToolDefinitions()
+                .add(ToolDefinition.of("t", "d", List.of(), p -> false, (a, k) -> null)));
+  }
+
+  @Test
+  @DisplayName("clients is empty before init")
+  void clientsEmptyBeforeInit() {
+    assertTrue(registry.clients().isEmpty());
+  }
+
+  @Test
+  @DisplayName("clients returns an unmodifiable list")
+  void clientsUnmodifiable() {
+    assertThrows(UnsupportedOperationException.class, () -> registry.clients().add(null));
+  }
+
+  // ── init(): disabled / blank entries ──────────────────────────────────────
+
+  @Test
+  @DisplayName("a disabled entry connects nothing, even with both mcp-url and stdio-jar set")
+  void disabledEntryConnectsNothing() {
+    PluginRegistry reg =
+        newRegistry(
+            (name, cmd, timeout, ver) -> {
+              throw new AssertionError("createStdioClient must not be called when disabled");
+            },
+            (name, url, timeout, headers) -> {
+              throw new AssertionError("createHttpClient must not be called when disabled");
+            });
+    PluginProperties.Entry entry = entry("both-off", false);
+    entry.setStdioJar("plugins/weather-plugin.jar");
+    entry.setMcpUrl("http://localhost:9999");
+    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+
+    assertAll(
+        () -> assertDoesNotThrow(reg::init),
+        () -> assertTrue(reg.clients().isEmpty()),
+        () -> assertTrue(reg.allToolDefinitions().isEmpty()));
+  }
+
+  @Test
+  @DisplayName("an entry with neither mcp-url nor stdio-jar connects nothing")
+  void blankEntryConnectsNothing() {
+    PluginRegistry reg =
+        newRegistry(
+            (name, cmd, timeout, ver) -> {
+              throw new AssertionError("createStdioClient must not be called");
+            },
+            (name, url, timeout, headers) -> {
+              throw new AssertionError("createHttpClient must not be called");
+            });
+    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry("skill-only", true)));
+
+    reg.init();
+
+    assertTrue(reg.clients().isEmpty());
+  }
+
+  // ── init(): stdio ─────────────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("a stdio-jar entry extracts the jar and registers its tools")
+  void stdioJarEntryRegistersTools() throws Exception {
+    McpClientSupport fakeAvailable = makeAvailableWithTool("forecast");
+    PluginRegistry reg = newRegistry((name, cmd, timeout, ver) -> fakeAvailable, null);
+    PluginProperties.Entry entry = entry("weather-plugin", true);
+    entry.setStdioJar("plugins/weather-plugin.jar");
+    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+
+    reg.init();
+
+    assertAll(
+        () -> assertEquals(1, reg.clients().size()),
+        () -> assertEquals(1, reg.allToolDefinitions().size()),
+        () -> assertEquals("forecast", reg.allToolDefinitions().getFirst().name()));
+  }
+
+  @Test
+  @DisplayName("a stdio-jar entry uses the plugin's own name, not a jar-derived name")
+  void stdioJarEntryUsesConfiguredName() throws Exception {
+    AtomicReference<String> capturedName = new AtomicReference<>();
+    McpClientSupport fakeUnavailable = makeUnavailable("weather-plugin");
+    PluginRegistry reg =
+        newRegistry(
+            (name, cmd, timeout, ver) -> {
+              capturedName.set(name);
+              return fakeUnavailable;
+            },
+            null);
+    PluginProperties.Entry entry = entry("weather-plugin", true);
+    entry.setStdioJar("plugins/weather-plugin.jar");
+    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+
+    reg.init();
+
+    assertEquals("weather-plugin", capturedName.get());
+  }
+
+  @Test
+  @DisplayName(
+      "a stdio-jar entry pointing at a nonexistent classpath resource is skipped, no crash")
+  void stdioJarMissingResourceSkipsAndContinues() {
+    PluginRegistry reg =
+        newRegistry(
+            (name, cmd, timeout, ver) -> {
+              throw new AssertionError("createStdioClient must not be called for a missing jar");
+            },
+            null);
+    PluginProperties.Entry entry = entry("ghost-plugin", true);
+    entry.setStdioJar("plugins/does-not-exist.jar");
+    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+
+    assertAll(() -> assertDoesNotThrow(reg::init), () -> assertTrue(reg.clients().isEmpty()));
+  }
+
+  @Test
+  @DisplayName("stdio entry unavailable client is registered but contributes no tools")
+  void stdioUnavailableClientNotAddedToTools() throws Exception {
+    McpClientSupport unavailable = makeUnavailable("weather-plugin");
+    PluginRegistry reg = newRegistry((name, cmd, timeout, ver) -> unavailable, null);
+    PluginProperties.Entry entry = entry("weather-plugin", true);
+    entry.setStdioJar("plugins/weather-plugin.jar");
+    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+
+    reg.init();
+
+    assertAll(
+        () -> assertEquals(1, reg.clients().size()),
+        () -> assertTrue(reg.allToolDefinitions().isEmpty()));
+  }
+
+  // ── init(): http ──────────────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("an mcp-url entry connects via HTTP and registers its tools")
+  void httpEntryRegistersTools() throws Exception {
+    McpClientSupport fakeHttp = makeAvailableWithTool("search_repos");
+    PluginRegistry reg = newRegistry(null, (name, url, timeout, headers) -> fakeHttp);
+    ReflectionTestUtils.setField(
+        reg, "pluginProperties", props(entryWithUrl("github-tools", "https://example.com")));
+
+    reg.init();
+
+    assertAll(
+        () -> assertEquals(1, reg.clients().size()),
+        () -> assertEquals(1, reg.allToolDefinitions().size()),
+        () -> assertEquals("search_repos", reg.allToolDefinitions().getFirst().name()));
+  }
+
+  @Test
+  @DisplayName("http entry unavailable client is registered but contributes no tools")
+  void httpUnavailableClientNotAddedToTools() throws Exception {
+    McpClientSupport unavailable = makeUnavailable("github-tools");
+    PluginRegistry reg = newRegistry(null, (name, url, timeout, headers) -> unavailable);
+    ReflectionTestUtils.setField(
+        reg, "pluginProperties", props(entryWithUrl("github-tools", "https://example.com")));
+
+    reg.init();
+
+    assertAll(
+        () -> assertEquals(1, reg.clients().size()),
+        () -> assertTrue(reg.allToolDefinitions().isEmpty()));
+  }
+
+  @Test
+  @DisplayName("http entry passes headers through and inherits the global timeout when unset")
+  void httpEntryPassesHeadersAndInheritsGlobalTimeout() throws Exception {
+    AtomicReference<List<String>> capturedHeaders = new AtomicReference<>();
+    AtomicReference<Duration> capturedTimeout = new AtomicReference<>();
+    McpClientSupport fakeHttp = makeAvailableWithTool("search_repos");
+    PluginRegistry reg =
+        newRegistry(
+            null,
+            (name, url, timeout, headers) -> {
+              capturedHeaders.set(headers);
+              capturedTimeout.set(timeout);
+              return fakeHttp;
+            });
+    PluginProperties.Entry entry = entryWithUrl("github-tools", "https://example.com");
+    entry.setHeaders(List.of("Authorization: Bearer t"));
+    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+
+    reg.init();
+
+    assertAll(
+        () -> assertEquals(List.of("Authorization: Bearer t"), capturedHeaders.get()),
+        () -> assertEquals(Duration.ofSeconds(90), capturedTimeout.get()));
+  }
+
+  @Test
+  @DisplayName("http entry explicit timeout overrides the global default")
+  void httpEntryExplicitTimeoutOverridesGlobal() throws Exception {
+    AtomicReference<Duration> capturedTimeout = new AtomicReference<>();
+    McpClientSupport fakeHttp = makeAvailableWithTool("search_repos");
+    PluginRegistry reg =
+        newRegistry(
+            null,
+            (name, url, timeout, headers) -> {
+              capturedTimeout.set(timeout);
+              return fakeHttp;
+            });
+    PluginProperties.Entry entry = entryWithUrl("github-tools", "https://example.com");
+    entry.setTimeoutSeconds(30);
+    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+
+    reg.init();
+
+    assertEquals(Duration.ofSeconds(30), capturedTimeout.get());
+  }
+
+  // ── init(): both mcp-url and stdio-jar on one entry ───────────────────────
+
+  @Test
+  @DisplayName("an entry with both mcp-url and stdio-jar connects both")
+  void entryWithBothConnectsBoth() throws Exception {
+    McpClientSupport fakeStdio = makeAvailableWithTool("local_tool");
+    McpClientSupport fakeHttp = makeAvailableWithTool("remote_tool");
+    PluginRegistry reg =
+        newRegistry(
+            (name, cmd, timeout, ver) -> fakeStdio, (name, url, timeout, headers) -> fakeHttp);
+    PluginProperties.Entry entry = entry("dual-plugin", true);
+    entry.setStdioJar("plugins/weather-plugin.jar");
+    entry.setMcpUrl("https://example.com");
+    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+
+    reg.init();
+
+    assertAll(
+        () -> assertEquals(2, reg.clients().size()),
+        () ->
+            assertEquals(
+                List.of("local_tool", "remote_tool"),
+                reg.allToolDefinitions().stream().map(ToolDefinition::name).toList()));
+  }
+
+  // ── closeAll() ─────────────────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("closeAll with no clients does not throw")
+  void closeAllNoClientsDoesNotThrow() {
+    assertDoesNotThrow(registry::closeAll);
+  }
+
+  @Test
+  @DisplayName("closeAll closes each registered client")
+  void closeAllClosesEachClient() throws Exception {
+    McpClientSupport c1 = makeUnavailable("s1");
+    McpClientSupport c2 = makeUnavailable("s2");
+
+    @SuppressWarnings("unchecked")
+    List<McpClientSupport> clients =
+        (List<McpClientSupport>) ReflectionTestUtils.getField(registry, "clients");
+    clients.add(c1);
+    clients.add(c2);
+
+    assertDoesNotThrow(registry::closeAll);
+  }
+
+  // ── Helpers ────────────────────────────────────────────────────────────────
+
+  @FunctionalInterface
+  private interface StdioClientFactory {
+    McpClientSupport create(String name, List<String> command, Duration timeout, String version);
+  }
+
+  @FunctionalInterface
+  private interface HttpClientFactory {
+    McpClientSupport create(String name, String url, Duration timeout, List<String> headers);
+  }
+
+  private static PluginRegistry newRegistry(
+      final StdioClientFactory stdioFactory, final HttpClientFactory httpFactory) {
+    PluginRegistry reg =
+        new PluginRegistry() {
+          @Override
+          protected McpClientSupport createStdioClient(
+              String name, List<String> command, Duration timeout, String clientVersion) {
+            if (stdioFactory == null) {
+              throw new AssertionError("createStdioClient was not expected to be called");
+            }
+            return stdioFactory.create(name, command, timeout, clientVersion);
+          }
+
+          @Override
+          protected McpClientSupport createHttpClient(
+              String name, String baseUrl, Duration timeout, List<String> headers) {
+            if (httpFactory == null) {
+              throw new AssertionError("createHttpClient was not expected to be called");
+            }
+            return httpFactory.create(name, baseUrl, timeout, headers);
+          }
+        };
+    ReflectionTestUtils.setField(reg, "toolTimeoutSeconds", 90);
+    ReflectionTestUtils.setField(reg, "clientVersion", "1.0.0");
+    return reg;
+  }
+
+  private static PluginProperties props(final PluginProperties.Entry... entries) {
+    PluginProperties props = new PluginProperties();
+    props.setEntries(new java.util.ArrayList<>(List.of(entries)));
+    return props;
+  }
+
+  private static PluginProperties.Entry entry(final String name, final boolean enabled) {
+    PluginProperties.Entry e = new PluginProperties.Entry();
+    e.setName(name);
+    e.setEnabled(enabled);
+    return e;
+  }
+
+  private static PluginProperties.Entry entryWithUrl(final String name, final String url) {
+    PluginProperties.Entry e = entry(name, true);
+    e.setMcpUrl(url);
+    return e;
+  }
+
+  private static McpClientSupport makeUnavailable(final String name) throws Exception {
+    Constructor<McpClientSupport> c =
+        McpClientSupport.class.getDeclaredConstructor(String.class, McpClient.class, boolean.class);
+    c.setAccessible(true);
+    return c.newInstance(name, null, false);
+  }
+
+  /** Makes an available McpClientSupport backed by a mock McpClient that advertises one tool. */
+  private static McpClientSupport makeAvailableWithTool(final String toolName) throws Exception {
+    McpClient mockClient = mock(McpClient.class);
+    ToolSpecification spec = ToolSpecification.builder().name(toolName).description("desc").build();
+    when(mockClient.listTools()).thenReturn(List.of(spec));
+
+    Constructor<McpClientSupport> c =
+        McpClientSupport.class.getDeclaredConstructor(String.class, McpClient.class, boolean.class);
+    c.setAccessible(true);
+    return c.newInstance("server", mockClient, true);
+  }
+}
