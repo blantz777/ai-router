@@ -3,7 +3,7 @@ package com.lantz.airouter.utils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
-import com.lantz.airouter.config.ExternalMcpConfig;
+import com.lantz.airouter.config.ToolConfig;
 import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.tools.RouterTool;
 import com.lantz.mcpserver.config.McpToolProvider;
@@ -56,14 +56,15 @@ public class ClusterMcpTools implements McpToolProvider {
    * @param skillRegistry registry of Agent Skills; supplies the {@code activate_skill} tool when
    *     any skills are bundled under {@code src/main/resources/skills/}
    * @param localConfig supplies external tool definitions appended to the internal tool list
-   * @param externalMcpConfig post-processing hook for assembled external tool lists
+   * @param toolConfig post-processing hook for assembled external tool lists, and the universal
+   *     {@code tools.disabled-names[*]} exclusion applied to the fully assembled tool list below
    */
   @SuppressWarnings("PMD.AssignmentToNonFinalStatic")
   public ClusterMcpTools(
       final List<RouterTool> routerTools,
       final com.lantz.airouter.skills.SkillRegistry skillRegistry,
       final LocalConfig localConfig,
-      final ExternalMcpConfig externalMcpConfig) {
+      final ToolConfig toolConfig) {
     this.localConfig = localConfig;
 
     // ── LLM-callable tools (passed to LangChain4j agents) ─────────────────
@@ -89,7 +90,7 @@ public class ClusterMcpTools implements McpToolProvider {
     List<ClusterToolDefinition> externalTools =
         localConfig.allToolDefinitions().stream().map(ClusterToolDefinition::from).toList();
 
-    final List<ClusterToolDefinition> external = externalMcpConfig.filterTools(externalTools);
+    final List<ClusterToolDefinition> external = toolConfig.filterTools(externalTools);
 
     final List<ClusterToolDefinition> all = new java.util.ArrayList<>(internal);
     // ── Agent Skills ───────────────────────────────────────────────────────
@@ -122,9 +123,18 @@ public class ClusterMcpTools implements McpToolProvider {
         external.stream()
             .filter(t -> t.usage() == ToolMode.LLM || t.usage() == ToolMode.BOTH)
             .toList());
-    this.tools = java.util.Collections.unmodifiableList(all);
+
+    // ── Universal disable-by-name ──────────────────────────────────────────
+    // Applied last, across every source above (internal, activate_skill, external, plugin) —
+    // tools.disabled-names[*] can turn off any tool by name regardless of where it came from.
+    final List<ClusterToolDefinition> filteredAll =
+        all.stream().filter(t -> !toolConfig.isDisabled(t.name())).toList();
+    final List<ClusterToolDefinition> filteredLlmTools =
+        llmToolList.stream().filter(t -> !toolConfig.isDisabled(t.name())).toList();
+
+    this.tools = java.util.Collections.unmodifiableList(filteredAll);
     this.llmTools =
-        java.util.Collections.unmodifiableMap(LlmToolAdapter.toLangChain4jTools(llmToolList));
+        java.util.Collections.unmodifiableMap(LlmToolAdapter.toLangChain4jTools(filteredLlmTools));
 
     // Evict any stale cache entry for this class so the FIRST call to getToolInfo()
     // always builds from the just-constructed tool list.

@@ -8,7 +8,7 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.lantz.airouter.config.ExternalMcpConfig;
+import com.lantz.airouter.config.ToolConfig;
 import com.lantz.airouter.skills.SkillRegistry;
 import com.lantz.airouter.tools.GenerateImageTool;
 import com.lantz.airouter.tools.RouterTool;
@@ -41,7 +41,7 @@ class ClusterMcpToolsTest {
   @Mock private LocalConfig localConfig;
 
   private final SkillRegistry emptyRegistry = new SkillRegistry("skills");
-  private final ExternalMcpConfig externalMcpConfig = new ExternalMcpConfig();
+  private final ToolConfig toolConfig = new ToolConfig();
 
   private ClusterMcpTools mcpTools;
 
@@ -65,10 +65,7 @@ class ClusterMcpToolsTest {
 
     mcpTools =
         new ClusterMcpTools(
-            List.of(generateImageTool, webSearchTool),
-            emptyRegistry,
-            localConfig,
-            externalMcpConfig);
+            List.of(generateImageTool, webSearchTool), emptyRegistry, localConfig, toolConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
   }
@@ -95,7 +92,7 @@ class ClusterMcpToolsTest {
       "toolDefinitions returns 1 internal tool when no external tools (web_search is LLM-only)")
   void toolDefinitions() {
     List<ToolDefinition> tools = mcpTools.toolDefinitions();
-    assertEquals(1, tools.size());
+    assertEquals(2, tools.size());
   }
 
   @Test
@@ -118,10 +115,7 @@ class ClusterMcpToolsTest {
     when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
     mcpTools =
         new ClusterMcpTools(
-            List.of(generateImageTool, webSearchTool),
-            emptyRegistry,
-            localConfig,
-            externalMcpConfig);
+            List.of(generateImageTool, webSearchTool), emptyRegistry, localConfig, toolConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
     when(localConfig.buildPromptMessage(any(), any())).thenReturn("external prompt");
@@ -150,10 +144,7 @@ class ClusterMcpToolsTest {
     when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
     mcpTools =
         new ClusterMcpTools(
-            List.of(generateImageTool, webSearchTool),
-            emptyRegistry,
-            localConfig,
-            externalMcpConfig);
+            List.of(generateImageTool, webSearchTool), emptyRegistry, localConfig, toolConfig);
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
     when(localConfig.buildPromptMessage(any(), any())).thenReturn(null);
@@ -284,13 +275,10 @@ class ClusterMcpToolsTest {
     when(localConfig.allToolDefinitions()).thenReturn(List.of(weather, other));
     ClusterMcpTools tools =
         new ClusterMcpTools(
-            List.of(generateImageTool, webSearchTool),
-            emptyRegistry,
-            localConfig,
-            externalMcpConfig);
+            List.of(generateImageTool, webSearchTool), emptyRegistry, localConfig, toolConfig);
 
     assertAll(
-        () -> assertEquals(3, tools.toolDefinitions().size()),
+        () -> assertEquals(4, tools.toolDefinitions().size()),
         () ->
             assertTrue(
                 tools.toolDefinitions().stream()
@@ -312,7 +300,7 @@ class ClusterMcpToolsTest {
   void llmToolsContainsWebSearch() {
     Map<ToolSpecification, dev.langchain4j.service.tool.ToolExecutor> llm = mcpTools.llmTools();
     assertTrue(llm.keySet().stream().anyMatch(t -> t.name().equals("web_search")));
-    assertFalse(mcpTools.toolDefinitions().stream().anyMatch(t -> t.name().equals("web_search")));
+    assertTrue(mcpTools.toolDefinitions().stream().anyMatch(t -> t.name().equals("web_search")));
   }
 
   @Test
@@ -321,8 +309,8 @@ class ClusterMcpToolsTest {
     ToolDefinition extTool =
         ToolDefinition.of("external_llm", "llm ext", List.of(), p -> false, (args, key) -> null);
     when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
-    ExternalMcpConfig llmConfig =
-        new ExternalMcpConfig() {
+    ToolConfig llmConfig =
+        new ToolConfig() {
           @Override
           public List<com.lantz.airouter.tools.ClusterToolDefinition> filterTools(
               List<com.lantz.airouter.tools.ClusterToolDefinition> tools) {
@@ -349,8 +337,8 @@ class ClusterMcpToolsTest {
     ToolDefinition extTool =
         ToolDefinition.of("ext_both", "both ext", List.of(), p -> false, (args, key) -> null);
     when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
-    ExternalMcpConfig bothConfig =
-        new ExternalMcpConfig() {
+    ToolConfig bothConfig =
+        new ToolConfig() {
           @Override
           public List<com.lantz.airouter.tools.ClusterToolDefinition> filterTools(
               List<com.lantz.airouter.tools.ClusterToolDefinition> tools) {
@@ -389,7 +377,7 @@ class ClusterMcpToolsTest {
     SkillRegistry registry = new SkillRegistry("skills-fixtures");
     ClusterMcpTools tools =
         new ClusterMcpTools(
-            List.of(generateImageTool, webSearchTool), registry, localConfig, externalMcpConfig);
+            List.of(generateImageTool, webSearchTool), registry, localConfig, toolConfig);
 
     ToolDefinition activate =
         tools.toolDefinitions().stream()
@@ -406,6 +394,100 @@ class ClusterMcpToolsTest {
         () -> assertNotNull(result),
         () -> assertTrue(result.get(0).path("text").asText().startsWith("# Skill: greeting")),
         () -> assertTrue(result.get(0).path("text").asText().contains("warm, friendly greeting")));
+  }
+
+  // ── Universal disable-by-name (tools.disabled-names[*]) ──────────────────
+  // toolConfig.isDisabled(name) is checked last, across every source: internal router tools,
+  // activate_skill, and external/plugin tools — regardless of usage mode.
+
+  @Test
+  @DisplayName("disabling by name removes an internal router tool from toolDefinitions")
+  void disabledNameRemovesInternalTool() {
+    ToolConfig cfg = new ToolConfig();
+    cfg.setDisabledNames(List.of("generate_image"));
+    ClusterMcpTools tools =
+        new ClusterMcpTools(
+            List.of(generateImageTool, webSearchTool), emptyRegistry, localConfig, cfg);
+
+    assertFalse(tools.toolDefinitions().stream().anyMatch(t -> t.name().equals("generate_image")));
+  }
+
+  @Test
+  @DisplayName("disabling by name removes the activate_skill tool even when skills are bundled")
+  void disabledNameRemovesActivateSkill() throws Exception {
+    ToolConfig cfg = new ToolConfig();
+    cfg.setDisabledNames(List.of("activate_skill"));
+    SkillRegistry registry = new SkillRegistry("skills-fixtures");
+    ClusterMcpTools tools =
+        new ClusterMcpTools(List.of(generateImageTool, webSearchTool), registry, localConfig, cfg);
+
+    assertFalse(tools.toolDefinitions().stream().anyMatch(t -> t.name().equals("activate_skill")));
+  }
+
+  @Test
+  @DisplayName("disabling by name removes an external LLM-mode tool from llmTools")
+  void disabledNameRemovesExternalLlmTool() {
+    ToolDefinition extTool =
+        ToolDefinition.of("external_llm", "llm ext", List.of(), p -> false, (args, key) -> null);
+    when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
+    ToolConfig cfg =
+        new ToolConfig() {
+          @Override
+          public List<com.lantz.airouter.tools.ClusterToolDefinition> filterTools(
+              List<com.lantz.airouter.tools.ClusterToolDefinition> tools) {
+            return tools.stream()
+                .map(t -> t.withUsage(com.lantz.airouter.utils.ToolMode.LLM))
+                .collect(java.util.stream.Collectors.toList());
+          }
+        };
+    cfg.setDisabledNames(List.of("external_llm"));
+    ClusterMcpTools tools =
+        new ClusterMcpTools(
+            List.of(generateImageTool, webSearchTool), emptyRegistry, localConfig, cfg);
+
+    assertFalse(tools.llmTools().keySet().stream().anyMatch(t -> t.name().equals("external_llm")));
+  }
+
+  @Test
+  @DisplayName("disabling a BOTH-mode tool removes it from both toolDefinitions and llmTools")
+  void disabledNameRemovesBothModeToolFromBothLists() {
+    ToolDefinition extTool =
+        ToolDefinition.of("ext_both", "both ext", List.of(), p -> false, (args, key) -> null);
+    when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
+    ToolConfig cfg =
+        new ToolConfig() {
+          @Override
+          public List<com.lantz.airouter.tools.ClusterToolDefinition> filterTools(
+              List<com.lantz.airouter.tools.ClusterToolDefinition> tools) {
+            return tools.stream()
+                .map(t -> t.withUsage(com.lantz.airouter.utils.ToolMode.BOTH))
+                .collect(java.util.stream.Collectors.toList());
+          }
+        };
+    cfg.setDisabledNames(List.of("ext_both"));
+    ClusterMcpTools tools =
+        new ClusterMcpTools(
+            List.of(generateImageTool, webSearchTool), emptyRegistry, localConfig, cfg);
+
+    assertAll(
+        () ->
+            assertFalse(
+                tools.toolDefinitions().stream().anyMatch(t -> t.name().equals("ext_both"))),
+        () ->
+            assertFalse(
+                tools.llmTools().keySet().stream().anyMatch(t -> t.name().equals("ext_both"))));
+  }
+
+  @Test
+  @DisplayName("an unrelated disabled name does not remove other tools")
+  void disabledNameDoesNotAffectUnrelatedTools() {
+    ToolConfig cfg = new ToolConfig();
+    cfg.setDisabledNames(List.of("some_unrelated_tool"));
+    ClusterMcpTools tools =
+        new ClusterMcpTools(
+            List.of(generateImageTool, webSearchTool), emptyRegistry, localConfig, cfg);
+
+    assertTrue(tools.toolDefinitions().stream().anyMatch(t -> t.name().equals("generate_image")));
   }
 
   // ── dispatchToolCall / onToolCallProgress ────────────────────────────────

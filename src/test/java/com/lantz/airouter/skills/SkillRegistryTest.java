@@ -2,6 +2,8 @@ package com.lantz.airouter.skills;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.lantz.airouter.config.SkillsConfig;
+import com.lantz.airouter.plugins.PluginProperties;
 import com.lantz.airouter.skills.override.Skill;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -111,6 +113,104 @@ class SkillRegistryTest {
           () -> assertTrue(result.contains("No skill named 'nope'")),
           () -> assertTrue(result.contains("greeting")),
           () -> assertTrue(result.contains("no-frontmatter")));
+    }
+  }
+
+  // ── Plugin skills: whitelist (PluginProperties) + blacklist (SkillsConfig) ──
+
+  @Nested
+  @DisplayName("when plugin skills are involved (4-arg constructor)")
+  class PluginSkills {
+
+    private PluginProperties.Entry entry(final String name) {
+      PluginProperties.Entry e = new PluginProperties.Entry();
+      e.setName(name);
+      return e;
+    }
+
+    private PluginProperties props(final PluginProperties.Entry... entries) {
+      PluginProperties p = new PluginProperties();
+      p.setEntries(List.of(entries));
+      return p;
+    }
+
+    @Test
+    @DisplayName("a plugin skill with a matching plugins.properties entry is merged in")
+    void pluginSkillWithMatchingEntryIsMerged() {
+      SkillRegistry registry =
+          new SkillRegistry(
+              "skills", "plugins-fixtures", props(entry("weather-plugin")), new SkillsConfig());
+      List<String> names = registry.skills().stream().map(Skill::name).toList();
+
+      assertAll(
+          () -> assertFalse(registry.isEmpty()),
+          () -> assertTrue(names.contains("weather-plugin")));
+    }
+
+    @Test
+    @DisplayName("a plugin skill with NO matching plugins.properties entry is never loaded")
+    void pluginSkillWithoutMatchingEntryIsExcluded() {
+      // "unlisted-plugin" exists on disk under plugins-fixtures/ but has no entry here.
+      SkillRegistry registry =
+          new SkillRegistry(
+              "skills", "plugins-fixtures", props(entry("weather-plugin")), new SkillsConfig());
+      List<String> names = registry.skills().stream().map(Skill::name).toList();
+
+      assertFalse(names.contains("unlisted-plugin"));
+    }
+
+    @Test
+    @DisplayName("skills.disabled-names excludes a matching skill regardless of source")
+    void disabledNamesExcludesSkill() {
+      SkillsConfig cfg = new SkillsConfig();
+      cfg.setDisabledNames(List.of("weather-plugin"));
+      SkillRegistry registry =
+          new SkillRegistry("skills", "plugins-fixtures", props(entry("weather-plugin")), cfg);
+
+      assertTrue(registry.isEmpty());
+    }
+
+    @Test
+    @DisplayName("skills.disabled-plugins excludes a plugin's skill by plugin name")
+    void disabledPluginsExcludesSkill() {
+      SkillsConfig cfg = new SkillsConfig();
+      cfg.setDisabledPlugins(List.of("weather-plugin"));
+      SkillRegistry registry =
+          new SkillRegistry("skills", "plugins-fixtures", props(entry("weather-plugin")), cfg);
+
+      assertTrue(registry.isEmpty());
+    }
+
+    @Test
+    @DisplayName("a null pluginsBasePath skips plugin-skill loading entirely (branch coverage)")
+    void nullPluginsBasePathSkipsPluginLoading() {
+      SkillRegistry registry =
+          new SkillRegistry("skills", null, props(entry("weather-plugin")), new SkillsConfig());
+
+      assertTrue(registry.isEmpty());
+    }
+
+    @Test
+    @DisplayName("a blank pluginsBasePath skips plugin-skill loading entirely (branch coverage)")
+    void blankPluginsBasePathSkipsPluginLoading() {
+      SkillRegistry registry =
+          new SkillRegistry("skills", "   ", props(entry("weather-plugin")), new SkillsConfig());
+
+      assertTrue(registry.isEmpty());
+    }
+
+    @Test
+    @DisplayName("the single-arg constructor loads no plugin skills even if entries exist on disk")
+    void singleArgConstructorSkipsPluginSkills() {
+      // plugins-fixtures on disk has weather-plugin/SKILL.md, but this constructor never looks
+      // there — it only ever loads the given base path's built-in skills.
+      SkillRegistry registry = new SkillRegistry("plugins-fixtures");
+      List<String> names = registry.skills().stream().map(Skill::name).toList();
+
+      // Built-in loading of "plugins-fixtures" itself still finds weather-plugin/SKILL.md (it's
+      // just the built-in base path here, not plugin-whitelisted loading) — this test exists to
+      // document that the single-arg constructor performs no whitelist/blacklist filtering at all.
+      assertTrue(names.contains("weather-plugin"));
     }
   }
 }

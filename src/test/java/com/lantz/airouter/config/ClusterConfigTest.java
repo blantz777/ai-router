@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.util.concurrent.Futures;
+import com.lantz.airouter.plugins.PluginRegistry;
 import com.lantz.airouter.rag.TeiScoringModel;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.skills.SkillRegistry;
@@ -42,6 +43,7 @@ class ClusterConfigTest {
   @Mock private BackendConfig backendConfig;
   @Mock private BackendRegistry backendRegistry;
   @Mock private ExternalMcpRegistry externalMcpRegistry;
+  @Mock private PluginRegistry pluginRegistry;
 
   private ClusterConfig config;
 
@@ -51,6 +53,7 @@ class ClusterConfigTest {
     ReflectionTestUtils.setField(config, "backendConfig", backendConfig);
     ReflectionTestUtils.setField(config, "backendRegistry", backendRegistry);
     ReflectionTestUtils.setField(config, "externalMcpRegistry", externalMcpRegistry);
+    ReflectionTestUtils.setField(config, "pluginRegistry", pluginRegistry);
     QdrantConfig qdrantConfig = new QdrantConfig();
     qdrantConfig.setHost("localhost");
     qdrantConfig.setPort(6334);
@@ -94,15 +97,25 @@ class ClusterConfigTest {
         () -> assertTrue(ids.contains("brainiac")),
         () -> assertTrue(ids.contains("auto")),
         // 1 live + 9 shortcuts
-        () -> assertEquals(10, models.length));
+        () -> assertEquals(14, models.length));
   }
 
   @Test
-  @DisplayName("allToolDefinitions delegates to the external MCP registry")
+  @DisplayName("allToolDefinitions concatenates the external MCP registry and plugin registry")
   void allToolDefinitions() {
-    List<ToolDefinition> defs = List.of();
-    when(externalMcpRegistry.allToolDefinitions()).thenReturn(defs);
-    assertSame(defs, config.allToolDefinitions());
+    ToolDefinition externalTool =
+        ToolDefinition.of("external_tool", "d", List.of(), p -> false, (a, k) -> null);
+    ToolDefinition pluginTool =
+        ToolDefinition.of("plugin_tool", "d", List.of(), p -> false, (a, k) -> null);
+    when(externalMcpRegistry.allToolDefinitions()).thenReturn(List.of(externalTool));
+    when(pluginRegistry.allToolDefinitions()).thenReturn(List.of(pluginTool));
+
+    List<ToolDefinition> result = config.allToolDefinitions();
+
+    assertAll(
+        () -> assertEquals(2, result.size()),
+        () -> assertTrue(result.contains(externalTool)),
+        () -> assertTrue(result.contains(pluginTool)));
   }
 
   @Test

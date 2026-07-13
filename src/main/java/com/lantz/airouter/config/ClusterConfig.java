@@ -72,6 +72,7 @@ public class ClusterConfig implements LocalConfig {
   @Autowired private BackendConfig backendConfig;
   @Autowired private BackendRegistry backendRegistry;
   @Autowired private ExternalMcpRegistry externalMcpRegistry;
+  @Autowired private com.lantz.airouter.plugins.PluginRegistry pluginRegistry;
   @Autowired private com.lantz.airouter.skills.SkillRegistry skillRegistry;
   @Autowired private QdrantConfig qdrantConfig;
   @Autowired private RerankerConfig rerankerConfig;
@@ -109,10 +110,18 @@ public class ClusterConfig implements LocalConfig {
     return models.toArray(new String[0][]);
   }
 
-  /** {@inheritDoc} */
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Combines tools from {@code mcp.http.servers[*]}/bundled MCP jars ({@link
+   * ExternalMcpRegistry}) with tools from statically configured plugins ({@link
+   * com.lantz.airouter.plugins.PluginRegistry}).
+   */
   @Override
   public List<ToolDefinition> allToolDefinitions() {
-    return externalMcpRegistry.allToolDefinitions();
+    final List<ToolDefinition> combined = new ArrayList<>(externalMcpRegistry.allToolDefinitions());
+    combined.addAll(pluginRegistry.allToolDefinitions());
+    return combined;
   }
 
   /** {@inheritDoc} */

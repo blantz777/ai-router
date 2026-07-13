@@ -1,5 +1,6 @@
 package com.lantz.airouter.controller;
 
+import com.lantz.airouter.plugins.PluginRegistry;
 import com.lantz.mcpclient.ExternalMcpRegistry;
 import com.lantz.mcpclient.McpClientSupport;
 import java.net.URI;
@@ -33,6 +34,8 @@ import org.springframework.web.bind.annotation.RestController;
  *       {@link com.lantz.mcpclient.McpClientSupport#liveStatus()}; returns {@code "up [tool1,
  *       tool2]"} or {@code "down"}. Keys are prefixed with {@code "mcp_"} (e.g. {@code
  *       "mcp_mcpsample"}).
+ *   <li><strong>Plugin MCP servers</strong> — same live probe as external MCP servers, for
+ *       connected {@code plugins.entries[*]}. Keys are prefixed with {@code "plugin_"}.
  * </ul>
  *
  * <p>All probes run in parallel and are bounded by {@link #PROBE_TIMEOUT}.
@@ -61,14 +64,18 @@ public class DashboardStatusController {
 
   private final HttpClient http;
   private final ExternalMcpRegistry mcpRegistry;
+  private final PluginRegistry pluginRegistry;
 
   /**
-   * Creates a {@code DashboardStatusController} with the given MCP registry.
+   * Creates a {@code DashboardStatusController} with the given MCP and plugin registries.
    *
-   * @param mcpRegistry the registry used to enumerate and probe connected MCP servers
+   * @param mcpRegistry the registry used to enumerate and probe connected external MCP servers
+   * @param pluginRegistry the registry used to enumerate and probe connected plugin MCP servers
    */
-  public DashboardStatusController(final ExternalMcpRegistry mcpRegistry) {
+  public DashboardStatusController(
+      final ExternalMcpRegistry mcpRegistry, final PluginRegistry pluginRegistry) {
     this.mcpRegistry = mcpRegistry;
+    this.pluginRegistry = pluginRegistry;
     this.http = HttpClient.newBuilder().connectTimeout(PROBE_TIMEOUT).build();
   }
 
@@ -95,6 +102,16 @@ public class DashboardStatusController {
     for (final McpClientSupport client : mcpRegistry.clients()) {
       futures.put(
           "mcp_" + client.name(),
+          CompletableFuture.supplyAsync(client::liveStatus)
+              .orTimeout(PROBE_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)
+              .exceptionally(e -> "down"));
+    }
+
+    // ── Plugin MCP live probes ─────────────────────────────────────────────
+    // Same live listTools() round-trip as external MCP servers, for connected plugins.
+    for (final McpClientSupport client : pluginRegistry.clients()) {
+      futures.put(
+          "plugin_" + client.name(),
           CompletableFuture.supplyAsync(client::liveStatus)
               .orTimeout(PROBE_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)
               .exceptionally(e -> "down"));

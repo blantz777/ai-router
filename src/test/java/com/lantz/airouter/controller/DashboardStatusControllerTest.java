@@ -3,6 +3,7 @@ package com.lantz.airouter.controller;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.lantz.airouter.plugins.PluginRegistry;
 import com.lantz.mcpclient.ExternalMcpRegistry;
 import com.lantz.mcpclient.McpClientSupport;
 import java.net.http.HttpClient;
@@ -23,19 +24,21 @@ import org.springframework.test.util.ReflectionTestUtils;
 class DashboardStatusControllerTest {
 
   @Mock private ExternalMcpRegistry mcpRegistry;
+  @Mock private PluginRegistry pluginRegistry;
   @Mock private McpClientSupport mcpClient;
 
   private DashboardStatusController controller;
 
   @BeforeEach
   void setUp() {
-    controller = new DashboardStatusController(mcpRegistry);
+    controller = new DashboardStatusController(mcpRegistry, pluginRegistry);
   }
 
   @Test
   @DisplayName("status returns map with all cluster endpoint keys (all down in test)")
   void statusContainsAllKeys() {
     when(mcpRegistry.clients()).thenReturn(List.of());
+    when(pluginRegistry.clients()).thenReturn(List.of());
 
     Map<String, String> result = controller.status();
 
@@ -56,6 +59,7 @@ class DashboardStatusControllerTest {
   @DisplayName("status returns 'up' or 'down' for each cluster node key")
   void nodeValuesAreUpOrDown() {
     when(mcpRegistry.clients()).thenReturn(List.of());
+    when(pluginRegistry.clients()).thenReturn(List.of());
 
     Map<String, String> result = controller.status();
 
@@ -70,6 +74,7 @@ class DashboardStatusControllerTest {
   @DisplayName("status includes MCP client entries with 'mcp_' prefix")
   void statusIncludesMcpClients() {
     when(mcpRegistry.clients()).thenReturn(List.of(mcpClient));
+    when(pluginRegistry.clients()).thenReturn(List.of());
     when(mcpClient.name()).thenReturn("testtool");
     when(mcpClient.liveStatus()).thenReturn("up [test_action]");
 
@@ -84,6 +89,7 @@ class DashboardStatusControllerTest {
   @DisplayName("status includes MCP client entry marked down when liveStatus fails")
   void statusMcpClientDown() {
     when(mcpRegistry.clients()).thenReturn(List.of(mcpClient));
+    when(pluginRegistry.clients()).thenReturn(List.of());
     when(mcpClient.name()).thenReturn("failingtool");
     when(mcpClient.liveStatus()).thenThrow(new RuntimeException("connection lost"));
 
@@ -95,10 +101,26 @@ class DashboardStatusControllerTest {
   }
 
   @Test
+  @DisplayName("status includes plugin client entries with 'plugin_' prefix")
+  void statusIncludesPluginClients() {
+    when(mcpRegistry.clients()).thenReturn(List.of());
+    when(pluginRegistry.clients()).thenReturn(List.of(mcpClient));
+    when(mcpClient.name()).thenReturn("weather-plugin");
+    when(mcpClient.liveStatus()).thenReturn("up [forecast]");
+
+    Map<String, String> result = controller.status();
+
+    assertAll(
+        () -> assertTrue(result.containsKey("plugin_weather-plugin")),
+        () -> assertEquals("up [forecast]", result.get("plugin_weather-plugin")));
+  }
+
+  @Test
   @DisplayName("status reports 'up' for nodes that respond with a < 500 status code")
   @SuppressWarnings("unchecked")
   void probeReportsUpOnSuccess() throws Exception {
     when(mcpRegistry.clients()).thenReturn(List.of());
+    when(pluginRegistry.clients()).thenReturn(List.of());
 
     HttpClient mockHttp = mock(HttpClient.class);
     HttpResponse<Void> ok = mock(HttpResponse.class);
@@ -116,6 +138,7 @@ class DashboardStatusControllerTest {
   @SuppressWarnings("unchecked")
   void probeReportsDownOnServerError() throws Exception {
     when(mcpRegistry.clients()).thenReturn(List.of());
+    when(pluginRegistry.clients()).thenReturn(List.of());
 
     HttpClient mockHttp = mock(HttpClient.class);
     HttpResponse<Void> err = mock(HttpResponse.class);

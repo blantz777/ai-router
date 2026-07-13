@@ -287,6 +287,10 @@ excluded); `src/main/resources/skills/README.md` documents the format and is its
 When no skills are present the feature is fully dormant: empty catalogue text, no
 `activate_skill` tool.
 
+`SkillRegistry` also merges in skills contributed by plugins (`src/main/resources/plugins/<name>/SKILL.md`)
+— see the **Plugins** section below for the full picture of how skills, plugins, and
+`mcp.properties` relate.
+
 The `com.lantz.airouter.skills.override` package (`Skill`, `SkillResource`, `Skills`,
 `ClassPathSkillLoader`) is a lightweight stand-in for `dev.langchain4j.skills.*` (LangChain4j is
 pinned at `1.0.0` here). On a LangChain4j 1.11.x upgrade, swap those imports for the official
@@ -296,6 +300,67 @@ module and delete the `override` package; `SkillRegistry` itself is Ai-router gl
 the `activate_skill` tool only works for tool-capable MCP clients (e.g. Claude Code over `/mcp`),
 **not** the local chat path. The router-side match-and-inject activation approach is still pending
 — see `documentation/Skills_Activation_Design.md`.
+
+## Plugins
+
+A plugin bundles, under one name, an optional skill and an optional MCP tool connection. Plugins
+are **static and startup-only** — configure, restart, done. No hot reload, no admin endpoints, no
+marketplace.
+
+**Why plugins are a third mechanism, not a merge of Skills and `mcp.properties`.** MCP
+client/server support lives in the separate `mcpclient`/`mcpserver` repos because it's a
+cross-process protocol — different services (Ai-router, git-agent, mcpsample) actually talk MCP to
+each other over the network. Skills are pure in-process context (a markdown file injected into
+this process's own system prompt); nothing else consumes them, so there was never a reason to
+extract them into a library. Plugins sit alongside both, as a bundling/naming layer — they don't
+replace `mcp.http.servers[*]` (still the right tool for a quick one-off external MCP connection)
+or the built-in `skills/` directory (unchanged).
+
+**Configuration — three files, three independent concerns:**
+
+- **`plugins.properties`** (`com.lantz.airouter.plugins.PluginProperties`) — defines what plugins
+  exist. `plugins.entries[N].name` + an optional `mcp-url` (HTTP) and/or `stdio-jar` (bundled jar,
+  classpath-relative, e.g. `plugins/weather-plugin.jar`) + `enabled` (default `true` — gates the
+  tool connection only; connecting has real cost, spawning a process or opening an HTTP client).
+  A plugin's skill is only ever loaded if a matching `entries[*].name` exists here — directory
+  presence under `plugins/` alone is not enough. See `plugins.properties`'s own comments for the
+  full schema and `src/main/resources/plugins/README.md` for the on-disk layout convention (the
+  stdio jar must be a **sibling** of the skill directory, not nested inside it, or
+  `ClassPathSkillLoader` will misread it as a skill resource).
+- **`skills.properties`** (`com.lantz.airouter.config.SkillsConfig`) — `disabled-names[*]` and
+  `disabled-plugins[*]`, unioned into one exclusion set `SkillRegistry` applies to every skill it
+  finds, built-in or plugin-sourced. Skills are opt-out: present (and, for plugin skills, listed in
+  `plugins.properties`) means active unless named here. By convention a plugin's skill name equals
+  its plugin name (don't override `name:` in a plugin `SKILL.md`'s front matter), so
+  `disabled-plugins` and `disabled-names` are the same exclusion set, just organized two ways.
+- **`tools.properties`** (`com.lantz.airouter.config.ToolConfig`, renamed from the former
+  `ExternalMcpConfig`) — `disabled-names[*]`, checked **universally** by `ClusterMcpTools` against
+  the fully assembled tool list (internal router tools, `activate_skill`, external MCP servers,
+  and plugins) — a tool can be turned off by name regardless of source. `ToolConfig.filterTools()`
+  (narration flags + `TOOL_MODE_MAP` usage-mode overrides) is unrelated and unchanged — it's a
+  post-processing hook applied only to external/plugin tools before they're merged in, not an
+  on/off switch.
+
+**Wiring, for orientation when tracing tool/skill flow:**
+
+- `PluginRegistry` (`com.lantz.airouter.plugins`) mirrors `ExternalMcpRegistry`'s shape
+  (`@PostConstruct init()`, `allToolDefinitions()`, `clients()`, `@PreDestroy closeAll()`,
+  protected `createStdioClient`/`createHttpClient` test seams) but does **not** auto-discover
+  anything from the classpath — each entry explicitly supplies its own `name` and connection
+  details, since the name must stay stable for skill pairing.
+- `ClusterConfig.allToolDefinitions()` concatenates `externalMcpRegistry.allToolDefinitions()` and
+  `pluginRegistry.allToolDefinitions()` before `ClusterMcpTools` applies `ToolConfig.filterTools()`
+  and the universal disabled-names check — plugin tools flow through the exact same
+  narration/usage-mode/dashboard pipeline as `mcp.http.servers[*]` tools, no separate code path.
+- `SkillRegistry`'s Spring-wired constructor takes `(basePath, pluginsBasePath, PluginProperties,
+  SkillsConfig)` — loads `skills/`, then merges in `plugins/` skills filtered by the
+  `PluginProperties` whitelist, then removes anything in `SkillsConfig`'s exclusion set. The old
+  single-arg constructor (`new SkillRegistry("skills")`) still works — it loads only built-in
+  skills, no plugin merging, no filtering — kept for the many existing test call sites.
+- `DashboardStatusController` probes plugin MCP clients the same way as external ones, under a
+  `plugin_<name>` status key (alongside the existing `mcp_<name>` keys) — note neither currently
+  renders in the dashboard UI (`static/index.html`'s service grid is a separate, hardcoded list);
+  both are present in the `/api/status` JSON only.
 
 ## RAG pipeline
 
@@ -419,7 +484,13 @@ src/main/java/
 │   │   ├── ClusterConfig.java        OllamaChatModel beans, QdrantClient, retriever beans;
 │   │   │                             inner QdrantDirectRetriever (Qdrant stage 1 + reranker stage 2);
 │   │   │                             implements LocalConfig
-│   │   └── RequestLoggingFilter.java inbound request logging filter
+│   │   ├── RequestLoggingFilter.java inbound request logging filter
+│   │   ├── SkillsConfig.java         @ConfigurationProperties("skills") — disabled-names/-plugins
+│   │   └── ToolConfig.java           @ConfigurationProperties("tools") — narration/usage-mode
+│   │                                 overrides (filterTools) + universal disabled-names
+│   ├── plugins/                      Plugins (see "Plugins")
+│   │   ├── PluginProperties.java     @ConfigurationProperties("plugins") — plugins.entries[*]
+│   │   └── PluginRegistry.java       @Component — connects each enabled entry's tool server(s)
 │   ├── rag/
 │   │   └── TeiScoringModel.java      cross-encoder reranker; calls TEI /rerank on Mini #1
 │   ├── controller/
@@ -439,7 +510,7 @@ src/main/java/
 │   │   └── BackendRegistry.java      live model index + health + periodic refresh
 │   ├── service/
 │   │   └── ClusterService.java       implements DispatchService; routes to agents/backends
-│   ├── skills/                       Agent Skills (see "Agent Skills")
+│   ├── skills/                       Agent Skills (see "Agent Skills" and "Plugins")
 │   │   ├── SkillRegistry.java        @Component — loads skills, catalogue + activate_skill
 │   │   └── override/                 lightweight stand-in for dev.langchain4j.skills.*
 │   │       ├── Skill.java / SkillResource.java / Skills.java
@@ -468,8 +539,14 @@ seam; `ClusterConfig` implements `LocalConfig`.
 src/main/resources/
 ├── application.properties            cluster config + backends[*] topology
 ├── mcp.properties                    MCP server identity/transport + external HTTP MCP servers
+├── plugins.properties                plugins.entries[*] — see "Plugins"
+├── skills.properties                 skills.disabled-names[*] / disabled-plugins[*]
+├── tools.properties                  tools.disabled-names[*] — universal tool on/off
 ├── mcp/
 │   └── mcpsample-1.0.0.jar          bundled weather MCP subprocess (get_weather_forecast)
+├── plugins/
+│   ├── README.md                     plugin layout convention (flat-jar-sibling rule)
+│   └── <name>/SKILL.md               drop-in plugin skills (none bundled by default)
 ├── skills/
 │   ├── README.md                     Agent-Skills format docs (ignored by the loader)
 │   └── <name>/SKILL.md               drop-in Agent Skills (none bundled by default)

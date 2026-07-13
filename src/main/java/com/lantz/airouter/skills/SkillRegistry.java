@@ -1,19 +1,25 @@
 package com.lantz.airouter.skills;
 
+import com.lantz.airouter.config.SkillsConfig;
+import com.lantz.airouter.plugins.PluginProperties;
 import com.lantz.airouter.skills.override.ClassPathSkillLoader;
 import com.lantz.airouter.skills.override.Skill;
 import com.lantz.airouter.skills.override.SkillResource;
 import com.lantz.airouter.skills.override.Skills;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * Loads the Agent Skills bundled under {@code src/main/resources/skills/} at startup and exposes
- * them to the cluster.
+ * Loads the Agent Skills bundled under {@code src/main/resources/skills/} — plus any skills
+ * contributed by plugins under {@code src/main/resources/plugins/} — at startup and exposes them to
+ * the cluster.
  *
  * <p>Two integration points use this registry:
  *
@@ -25,8 +31,13 @@ import org.springframework.stereotype.Component;
  *       (Agent-Skills "tool mode").
  * </ul>
  *
- * <p>Drop a new skill in by creating {@code src/main/resources/skills/<your-skill>/SKILL.md} (YAML
- * front matter {@code name}/{@code description} + instructions); it is picked up on the next start.
+ * <p>Drop a new built-in skill in by creating {@code
+ * src/main/resources/skills/<your-skill>/SKILL.md} (YAML front matter {@code name}/{@code
+ * description} + instructions); it is picked up on the next start. A plugin's skill at {@code
+ * src/main/resources/plugins/<name>/SKILL.md} is only loaded if {@code plugins.entries[*].name} in
+ * {@link PluginProperties} has a matching entry (the plugin must be "installed"), and is then
+ * excluded if {@code skills.disabled-names[*]} or {@code skills.disabled-plugins[*]} in {@link
+ * SkillsConfig} names it.
  *
  * <p>This class is Ai-router-specific glue and is NOT replaced on a LangChain4j upgrade; only the
  * {@code com.lantz.airouter.skills.override.*} types it imports are. To adopt the official module,
@@ -40,13 +51,49 @@ public class SkillRegistry {
   private final Skills skills;
 
   /**
-   * Loads skills from the configured classpath base directory.
+   * Loads only built-in skills from the given base path — no plugin skills, no exclusion list. Kept
+   * so existing single-argument call sites (largely tests) continue to work unchanged.
    *
    * @param basePath classpath base directory for skills (default {@code skills}, i.e. {@code
    *     src/main/resources/skills/}); configurable via {@code skills.base-path}
    */
-  public SkillRegistry(@Value("${skills.base-path:skills}") final String basePath) {
-    this.skills = Skills.from(ClassPathSkillLoader.loadSkills(basePath));
+  public SkillRegistry(final String basePath) {
+    this(basePath, null, new PluginProperties(), new SkillsConfig());
+  }
+
+  /**
+   * Loads built-in skills from {@code basePath}, merges in plugin skills from {@code
+   * pluginsBasePath} (only for plugins with a matching entry in {@code pluginProperties}), then
+   * excludes anything named in {@code skillsConfig}'s combined disabled set.
+   *
+   * @param basePath classpath base directory for built-in skills; configurable via {@code
+   *     skills.base-path}
+   * @param pluginsBasePath classpath base directory for plugin skills, or {@code null}/blank to
+   *     skip plugin-skill loading entirely; configurable via {@code skills.plugins-base-path}
+   * @param pluginProperties the installed-plugin whitelist — a plugin skill is only eligible if its
+   *     name matches a {@code plugins.entries[*].name} here
+   * @param skillsConfig the disabled-name/disabled-plugin exclusion list, applied to every
+   *     discovered skill (built-in or plugin)
+   */
+  @Autowired
+  public SkillRegistry(
+      @Value("${skills.base-path:skills}") final String basePath,
+      @Value("${skills.plugins-base-path:plugins}") final String pluginsBasePath,
+      final PluginProperties pluginProperties,
+      final SkillsConfig skillsConfig) {
+    final List<Skill> merged = new ArrayList<>(ClassPathSkillLoader.loadSkills(basePath));
+    if (pluginsBasePath != null && !pluginsBasePath.isBlank()) {
+      final Set<String> installedPlugins =
+          pluginProperties.getEntries().stream()
+              .map(PluginProperties.Entry::getName)
+              .collect(Collectors.toSet());
+      ClassPathSkillLoader.loadSkills(pluginsBasePath).stream()
+          .filter(s -> installedPlugins.contains(s.name()))
+          .forEach(merged::add);
+    }
+    final Set<String> disabled = skillsConfig.disabledSkillNames();
+    merged.removeIf(s -> disabled.contains(s.name()));
+    this.skills = Skills.from(merged);
     log.info(
         "SkillRegistry: {} skill(s) available{}",
         skills.skills().size(),
