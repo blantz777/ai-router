@@ -18,8 +18,12 @@ import org.springframework.core.io.support.ResourcePatternResolver;
  * containing a {@code SKILL.md} (YAML front matter {@code name}/{@code description} + instruction
  * body); sibling files (except {@code scripts/}) load as {@link SkillResource}s.
  *
- * <p>Lightweight stand-in for LangChain4j's {@code dev.langchain4j.skills.ClassPathSkillLoader} —
- * same {@code loadSkills(String)} entry point — replace on upgrade.
+ * <p>Deliberately more lenient than LangChain4j's own {@code
+ * dev.langchain4j.skills.ClassPathSkillLoader} (same {@code loadSkills(String)} entry point, but
+ * not a safe substitute for it — see {@link com.lantz.airouter.skills.SkillRegistry}'s javadoc for
+ * the specific, verified incompatibilities): a {@code SKILL.md} without YAML front matter falls
+ * back to the directory name instead of throwing, and a skill directory missing {@code SKILL.md} is
+ * skipped with a warning instead of aborting the whole batch.
  */
 public final class ClassPathSkillLoader {
 

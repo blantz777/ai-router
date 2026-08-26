@@ -9,6 +9,9 @@ javadoc/
 src/main/frontend/mealie/node_modules/
 src/main/frontand/mealie/src/
 
+# Spock chat frontend
+src/main/frontend/spock/node_modules/
+
 deploy.sh
 
 .claude

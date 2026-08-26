@@ -39,6 +39,16 @@ public class ToolConfig {
           //          "get_weather_forecast", ToolMode.MCP
           );
 
+  /**
+   * Name prefixes treated as read-only — external tools matching one of these are exempt from
+   * {@link #filterTools}'s default confirmation requirement. Every other external tool name is
+   * assumed to potentially mutate remote state and requires confirmation by default; this list is
+   * deliberately an allow-list (deny-by-default) rather than an enumeration of mutating verbs,
+   * since a new external MCP server can add tools this app has never seen before.
+   */
+  private static final Set<String> READ_ONLY_PREFIXES =
+      Set.of("list_", "get_", "search_", "fetch_");
+
   /** Tool names excluded regardless of source, bound from {@code tools.disabled-names[*]}. */
   private List<String> disabledNames = new ArrayList<>();
 
@@ -79,6 +89,10 @@ public class ToolConfig {
    * <ul>
    *   <li>Tools in {@link #NARRATION_TOOLS_LIST} have {@code needsNarration} set to {@code true}.
    *   <li>Tools in {@link #TOOL_MODE_MAP} have their {@code usage} overridden to the mapped value.
+   *   <li>Every tool not matching a {@link #READ_ONLY_PREFIXES} prefix has {@code
+   *       requiresConfirmation} set to {@code true} — every tool here comes from an external MCP
+   *       server or plugin this app doesn't control, so a matched call is held for user
+   *       confirmation before {@code ClusterService} auto-executes it, unless it looks read-only.
    *   <li>Tools whose final {@code usage} is {@link ToolMode#NONE} are removed (defensive — none of
    *       the current mappings produce this; on/off is normally handled by {@link
    *       #isDisabled(String)} instead).
@@ -104,11 +118,16 @@ public class ToolConfig {
       if (overrideMode != null) {
         current = current.withUsage(overrideMode);
       }
+      current = current.withConfirmation(!isReadOnly(current.name()));
       if (current.usage() != ToolMode.NONE) {
         result.add(current);
       }
     }
     return result;
+  }
+
+  private static boolean isReadOnly(final String toolName) {
+    return READ_ONLY_PREFIXES.stream().anyMatch(toolName::startsWith);
   }
 
   //  @Tool(

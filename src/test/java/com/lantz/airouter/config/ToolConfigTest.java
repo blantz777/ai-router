@@ -159,4 +159,38 @@ class ToolConfigTest {
         () -> assertTrue(config.isDisabled("generate_image")),
         () -> assertFalse(config.isDisabled("web_search")));
   }
+
+  // ── requiresConfirmation ─────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("filterTools requires confirmation for a mutating-looking external tool")
+  void mutatingToolRequiresConfirmation() {
+    List<ClusterToolDefinition> result =
+        config.filterTools(List.of(tool("add_comment_to_pending_review", ToolMode.MCP)));
+
+    assertTrue(result.get(0).requiresConfirmation());
+  }
+
+  @Test
+  @DisplayName("filterTools exempts read-only prefixed external tools from confirmation")
+  void readOnlyToolDoesNotRequireConfirmation() {
+    List<ClusterToolDefinition> result =
+        config.filterTools(
+            List.of(
+                tool("get_weather_forecast", ToolMode.MCP),
+                tool("list_issues", ToolMode.MCP),
+                tool("search_code", ToolMode.MCP),
+                tool("fetch_page", ToolMode.MCP)));
+
+    assertTrue(result.stream().noneMatch(ClusterToolDefinition::requiresConfirmation));
+  }
+
+  @Test
+  @DisplayName("filterTools requires confirmation for a non-read-only tool with no other overrides")
+  void plainExternalToolRequiresConfirmationByDefault() {
+    List<ClusterToolDefinition> result =
+        config.filterTools(List.of(tool("some_other_tool", ToolMode.MCP)));
+
+    assertTrue(result.get(0).requiresConfirmation());
+  }
 }

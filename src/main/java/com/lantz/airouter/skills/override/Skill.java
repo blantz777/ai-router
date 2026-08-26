@@ -8,9 +8,12 @@ import java.util.List;
  * tools.
  *
  * <p>Mirrors the field set of LangChain4j's {@code dev.langchain4j.skills.Skill} (name,
- * description, content, resources, tools) so this lightweight implementation can be swapped for the
- * official module on upgrade. Construct via {@link #builder()} — e.g. {@code
- * Skill.builder().name("docx").description("...").content("...").build()}.
+ * description, content, resources, tools), but intentionally does not mirror its validation: the
+ * official {@code AbstractSkill} rejects a null/blank {@code name} or {@code description} at
+ * construction time, which {@link ClassPathSkillLoader} relies on this type tolerating (a
+ * front-matter-less {@code SKILL.md} yields an empty description) — see {@link
+ * com.lantz.airouter.skills.SkillRegistry}'s javadoc. Construct via {@link #builder()} — e.g.
+ * {@code Skill.builder().name("docx").description("...").content("...").build()}.
  *
  * @param name the unique skill identifier (from {@code SKILL.md} front matter {@code name})
  * @param description the LLM-facing description used in the available-skills catalogue

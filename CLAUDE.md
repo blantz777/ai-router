@@ -292,9 +292,29 @@ When no skills are present the feature is fully dormant: empty catalogue text, n
 `mcp.properties` relate.
 
 The `com.lantz.airouter.skills.override` package (`Skill`, `SkillResource`, `Skills`,
-`ClassPathSkillLoader`) is a lightweight stand-in for `dev.langchain4j.skills.*` (LangChain4j is
-pinned at `1.0.0` here). On a LangChain4j 1.11.x upgrade, swap those imports for the official
-module and delete the `override` package; `SkillRegistry` itself is Ai-router glue and stays.
+`ClassPathSkillLoader`) is a **permanent, intentional divergence** from `dev.langchain4j.skills.*`
+(LangChain4j is pinned at `1.19.0` here), not a stand-in awaiting a swap. The official
+`langchain4j-skills` module now exists in the BOM, with matching `dev.langchain4j.skills.
+{Skill,Skills,SkillResource,ClassPathSkillLoader}` type names — but investigation (live-tested
+against the real fat-jar packaging and the fixture set used by `SkillRegistryTest`) found it is not
+behavior-compatible:
+
+- `ClassPathSkillLoader.loadSkills(String)` throws `IllegalArgumentException("name cannot be null
+  or blank")` for a `SKILL.md` with no YAML front matter (no directory-name fallback), and aborts
+  the *entire* batch rather than skipping just that skill. This codebase's `skills-fixtures/
+  no-frontmatter/SKILL.md` fixture — a deliberately supported, tested case — reproduces this
+  exactly.
+- `Skills.from(...)` throws `IllegalArgumentException("skills cannot be null or empty")` on an
+  empty list, but "zero skills bundled" is Ai-router's default state (`src/main/resources/skills/`
+  ships with no `SKILL.md` by default) and `SkillRegistry.isEmpty()` must return `true`, not throw.
+- The official `Skills` is a `ToolProvider` factory for `AiServices.builder().toolProviders(...)`
+  wiring, a different integration model than the hand-rolled MCP `activate_skill` tool this app
+  uses (see the "Caveat" below) — it has no `find(name)`/`isEmpty()` surface to swap in for.
+
+`ClassPathSkillLoader`'s and `Skill`'s extra leniency (directory-name fallback, no validation
+throws) is what this codebase actually relies on, so the override package is not dead weight to
+clean up — see `SkillRegistry`'s own javadoc for the full detail. Re-check these three gaps against
+whatever LangChain4j version is current before ever attempting this swap again.
 
 **Caveat (activation is incomplete):** the `@AiService` agents have **no tool-calling wired**, so
 the `activate_skill` tool only works for tool-capable MCP clients (e.g. Claude Code over `/mcp`),
@@ -623,9 +643,19 @@ const client = new OpenAI({
 
 ## Key dependency notes
 
-- **LangChain4j BOM `1.0.0`** — imported in `build.gradle` (`dev.langchain4j:langchain4j-bom`).
-  The `skills.override` stand-in exists because the official `dev.langchain4j.skills.*` module is
-  only available on 1.11.x.
+- **LangChain4j BOM `1.19.0`** — imported in `build.gradle` (`dev.langchain4j:langchain4j-bom`).
+  MCP-related artifacts pulled in transitively (`langchain4j-mcp` via `com.lantz:mcpclient`,
+  `langchain4j-spring-boot-starter`, `langchain4j-ollama-spring-boot-starter`) resolve to a
+  separate beta line (`1.19.0-beta29`) that the BOM manages internally — see `mcpclient`'s own
+  CLAUDE.md if this needs bumping independently of the main BOM version.
+- **`truncate(false)` on every `OllamaChatModel`/`OllamaStreamingChatModel` bean** (added with the
+  1.19.0 bump; `OllamaBaseChatModel` gained the `truncate` builder option in that release). Ollama's
+  server-side default (`truncate=true`) silently drops the front of an over-long prompt and answers
+  from what's left, with a normal `200` and no signal anywhere that content was lost. Setting
+  `truncate(false)` makes Ollama return an error instead when a prompt exceeds `numCtx`, so an
+  over-budget request now fails loudly rather than the coder/critic/RAG pipeline silently reviewing
+  a truncated file or dropped context. No caller-side error handling was added for this beyond what
+  already existed for backend/HTTP failures.
 - **`com.lantz:mcpserver:1.6.0`** — the MCP server library (see `../mcpserver`). Published to
   `~/.m2`. Rebuild and republish with `cd ../mcpserver && ./gradlew publishToMavenLocal` if
   `McpController`, `McpToolProvider`, or `ToolDefinition` change. The external MCP *client*
@@ -655,7 +685,7 @@ const client = new OpenAI({
 - **JaCoCo coverage verification** (`jacocoTestCoverageVerification`, wired into `check`) —
   enforces **LINE ≥ 0.95 AND BRANCH ≥ 0.95**. The class scope excludes
   `**/AiRouterApplication.class` and `**/agents/**`. The suite currently clears the gate
-  (~0.99 line / 0.95 branch over 556 tests).
+  (~0.98 line / 0.96 branch over 763 tests).
 
 `./gradlew bootJar` builds the deployable artifact without running these gates. The OWASP
 `dependencyCheckAnalyze` task is configured (fails on CVSS ≥ 7) but opt-in — not wired into

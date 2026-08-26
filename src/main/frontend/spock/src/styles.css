@@ -1,0 +1,58 @@
+@import 'highlight.js/styles/github-dark.css';
+
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; height: 100%; }
+textarea { font-family: inherit; }
+button { font-family: inherit; cursor: pointer; }
+
+/* ---- rendered markdown ---- */
+.spock-md { font-family: 'Newsreader', serif; font-size: 17px; line-height: 1.72; color: #2a2521; }
+.spock-md > *:first-child { margin-top: 0; }
+.spock-md > *:last-child { margin-bottom: 0; }
+.spock-md p { margin: 0 0 0.85em; }
+.spock-md h1, .spock-md h2, .spock-md h3, .spock-md h4 { font-weight: 600; line-height: 1.28; margin: 1.25em 0 0.5em; }
+.spock-md h1 { font-size: 1.5em; }
+.spock-md h2 { font-size: 1.3em; }
+.spock-md h3 { font-size: 1.12em; }
+.spock-md ul, .spock-md ol { margin: 0 0 0.85em; padding-left: 1.3em; }
+.spock-md li { margin: 0.25em 0; }
+.spock-md a { color: #bd5d3a; text-underline-offset: 2px; }
+.spock-md a:hover { color: #a84e2e; }
+.spock-md strong { font-weight: 600; }
+.spock-md code { font-family: 'IBM Plex Mono', monospace; font-size: 0.82em; background: #ece3d3; padding: 0.12em 0.36em; border-radius: 5px; }
+.spock-md pre { background: #241f1b; padding: 15px 17px; border-radius: 11px; overflow: auto; margin: 0 0 0.9em; }
+.spock-md pre code { background: none; padding: 0; font-size: 13px; line-height: 1.6; }
+.spock-md blockquote { margin: 0 0 0.85em; padding: 2px 0 2px 15px; border-left: 3px solid #e0d5c2; color: #6b635a; font-style: italic; }
+.spock-md table { border-collapse: collapse; margin: 0 0 0.9em; font-family: 'IBM Plex Sans', sans-serif; font-size: 14px; }
+.spock-md th, .spock-md td { border: 1px solid #e6dfd1; padding: 7px 11px; text-align: left; }
+.spock-md th { background: #f4efe6; font-weight: 600; }
+.hljs { background: transparent !important; padding: 0 !important; }
+
+/* ---- scrollbars ---- */
+.spock-scroll::-webkit-scrollbar { width: 16px; }
+.spock-scroll::-webkit-scrollbar-track { background: transparent; }
+.spock-scroll::-webkit-scrollbar-thumb { background: #e0d5c2; border-radius: 10px; border: 4px solid transparent; background-clip: padding-box; }
+.spock-scroll:hover::-webkit-scrollbar-thumb { background: #d2c4a9; background-clip: padding-box; }
+
+/* ---- animations ---- */
+@keyframes spockfade { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
+@keyframes spockpulse { 0%, 100% { opacity: 0.4; } 50% { opacity: 1; } }
+.sp-fade { animation: spockfade 0.28s ease; }
+.sp-pulse { animation: spockpulse 1.3s ease infinite; }
+
+/* ---- hover / focus states ---- */
+.sp-newchat:hover { border-color: #bd5d3a; }
+.sp-conv:hover { background: #f1eadc; }
+.sp-del:hover { color: #bd5d3a !important; opacity: 1 !important; }
+.sp-rename:hover { color: #bd5d3a !important; opacity: 1 !important; }
+.sp-settings-btn:hover { border-color: #cdbfa6; background: #fbf8f1; }
+.sp-model-btn:hover { border-color: #cdbfa6; }
+.sp-sugg:hover { border-color: #bd5d3a; transform: translateY(-1px); }
+.sp-quiet:hover { color: #bd5d3a !important; }
+.sp-attach:hover { background: #f1eadc; color: #bd5d3a; }
+.sp-modelopt:hover { background: #f4efe6; }
+.sp-refresh:hover { text-decoration: underline; }
+.sp-fetch:hover { border-color: #bd5d3a; color: #bd5d3a; }
+.sp-save:hover { background: #a84e2e; }
+.sp-close:hover { color: #2a2521; }
+.sp-field:focus { border-color: #bd5d3a; }

@@ -39,9 +39,33 @@ import org.springframework.stereotype.Component;
  * excluded if {@code skills.disabled-names[*]} or {@code skills.disabled-plugins[*]} in {@link
  * SkillsConfig} names it.
  *
- * <p>This class is Ai-router-specific glue and is NOT replaced on a LangChain4j upgrade; only the
- * {@code com.lantz.airouter.skills.override.*} types it imports are. To adopt the official module,
- * swap those imports for {@code dev.langchain4j.skills.*}.
+ * <p>This class is Ai-router-specific glue and is not a candidate for replacement on a LangChain4j
+ * upgrade. The {@code com.lantz.airouter.skills.override.*} types it imports were originally meant
+ * as a temporary stand-in for the official {@code dev.langchain4j.skills.*} module, swapped once
+ * that module became available — but investigation (as of LangChain4j 1.19.0, where the module
+ * first shipped) found the official types are not behavior-compatible, not merely API-compatible:
+ *
+ * <ul>
+ *   <li>{@code dev.langchain4j.skills.ClassPathSkillLoader.loadSkills(String)} throws {@code
+ *       IllegalArgumentException("name cannot be null or blank")} for any skill directory whose
+ *       {@code SKILL.md} lacks YAML front matter — it has no directory-name fallback, and one bad
+ *       skill aborts the whole batch (verified live: throws when loading a fixture set containing a
+ *       front-matter-less {@code SKILL.md}, a case this registry explicitly supports and tests
+ *       for).
+ *   <li>{@code dev.langchain4j.skills.Skills.from(...)} throws {@code
+ *       IllegalArgumentException("skills cannot be null or empty")} on an empty list — but "no
+ *       skills bundled" is this registry's default, tested state ({@code isEmpty()} must return
+ *       {@code true} without throwing).
+ *   <li>The official {@code Skills} is a heavier {@code ToolProvider} factory built for {@code
+ *       AiServices.builder().toolProviders(skills.toolProvider())} wiring — a different integration
+ *       model than this app's hand-rolled MCP {@code activate_skill} tool (see "Agent Skills" in
+ *       {@code CLAUDE.md}); it has no {@code find(name)}/{@code isEmpty()} equivalent to what
+ *       {@link #activate(String)} and {@link #isEmpty()} need.
+ * </ul>
+ *
+ * The {@code override} package's lenient behavior (directory-name fallback, empty-list tolerance)
+ * is therefore intentional and load-bearing, not a placeholder — do not swap it for the official
+ * module without re-verifying these specific gaps have closed in whatever version is current then.
  */
 @Component
 public class SkillRegistry {

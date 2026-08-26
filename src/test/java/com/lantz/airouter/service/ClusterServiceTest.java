@@ -9,13 +9,17 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.TestTokenStream;
 import com.lantz.airouter.agents.*;
 import com.lantz.airouter.classifier.PromptClassifier;
+import com.lantz.airouter.memory.PendingToolCallStore;
 import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.airouter.provider.ProxyService;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendType;
+import com.lantz.airouter.tools.ClusterToolDefinition;
+import com.lantz.airouter.utils.ToolMode;
 import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.protocol.interfaces.LocalConfig;
+import com.lantz.protocol.utils.MissingToolArgumentsException;
 import com.lantz.protocol.utils.ProtocolUtils;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
@@ -807,6 +811,130 @@ class ClusterServiceTest {
 
       String result = service.dispatch("weather please", "auto", "sess-fail");
       assertEquals("recovered", result);
+    }
+  }
+
+  // ── MCP tool confirmation flow ────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("MCP tool confirmation flow")
+  class ConfirmationFlow {
+
+    private ClusterService injectPendingStore(PendingToolCallStore store) throws Exception {
+      ClusterService svc = build(false, false, null, "groq");
+      Field f = ClusterService.class.getDeclaredField("pendingToolCallStore");
+      f.setAccessible(true);
+      f.set(svc, store);
+      return svc;
+    }
+
+    private ClusterToolDefinition confirmRequiredTool(String name) {
+      return new ClusterToolDefinition(
+          name,
+          "desc",
+          List.of(),
+          p -> true,
+          (args, key) -> null,
+          false,
+          ToolMode.MCP,
+          "github",
+          true);
+    }
+
+    @Test
+    @DisplayName(
+        "tool flagged requiresConfirmation is held, not executed, and asks for confirmation")
+    void holdsConfirmationRequiredTool() throws Exception {
+      ClusterService svc = injectPendingStore(new PendingToolCallStore(10));
+      ObjectNode args = new ObjectMapper().createObjectNode().put("body", "nice PR!");
+      when(mcpTools.findMcpTool(anyString())).thenReturn("add_comment_to_pending_review");
+      when(mcpTools.toolDefinitions())
+          .thenReturn(List.of(confirmRequiredTool("add_comment_to_pending_review")));
+      when(protocolUtils.buildToolArguments(
+              any(), any(), eq("add_comment_to_pending_review"), any()))
+          .thenReturn(args);
+
+      String result = svc.dispatch("please comment on the PR", "auto", "sess-confirm");
+
+      assertAll(
+          () -> assertTrue(result.contains("add_comment_to_pending_review")),
+          () -> assertTrue(result.toLowerCase().contains("yes")),
+          () -> verify(mcpTools, never()).dispatchToolCall(any(), any(), any()));
+    }
+
+    @Test
+    @DisplayName("affirmative reply in the next turn executes the held tool with the original args")
+    void affirmativeReplyExecutesHeldTool() throws Exception {
+      PendingToolCallStore store = new PendingToolCallStore(10);
+      ClusterService svc = injectPendingStore(store);
+      ObjectNode args = new ObjectMapper().createObjectNode().put("body", "nice PR!");
+      store.put("sess-confirm2", "add_comment_to_pending_review", args);
+
+      ArrayNode toolResult = new ObjectMapper().createArrayNode();
+      when(mcpTools.dispatchToolCall("add_comment_to_pending_review", args, "sess-confirm2"))
+          .thenReturn(toolResult);
+      when(protocolUtils.extractTextFromToolResult(toolResult)).thenReturn("Comment posted.");
+      when(fastAgent.chat(eq("sess-confirm2"), contains("Comment posted."))).thenReturn("Done!");
+
+      String result = svc.dispatch("yes", "auto", "sess-confirm2");
+
+      assertAll(
+          () -> assertEquals("Done!", result),
+          () -> assertTrue(store.consume("sess-confirm2").isEmpty()));
+    }
+
+    @Test
+    @DisplayName("non-affirmative reply cancels the held tool and falls through to normal routing")
+    void nonAffirmativeReplyCancels() throws Exception {
+      PendingToolCallStore store = new PendingToolCallStore(10);
+      ClusterService svc = injectPendingStore(store);
+      store.put(
+          "sess-confirm3", "add_comment_to_pending_review", new ObjectMapper().createObjectNode());
+      when(mcpTools.findMcpTool(anyString())).thenReturn(null);
+      when(promptClassifier.classify(anyString())).thenReturn("fast");
+      when(fastAgent.chat(eq("sess-confirm3"), eq("actually never mind"))).thenReturn("OK.");
+
+      String result = svc.dispatch("actually never mind", "auto", "sess-confirm3");
+
+      assertAll(
+          () -> assertEquals("OK.", result),
+          () -> verify(mcpTools, never()).dispatchToolCall(any(), any(), any()),
+          () -> assertTrue(store.consume("sess-confirm3").isEmpty()));
+    }
+
+    @Test
+    @DisplayName("missing required arguments returns a clarifying message instead of dispatching")
+    void missingArgumentsReturnsClarification() {
+      when(mcpTools.findMcpTool(anyString())).thenReturn("add_comment_to_pending_review");
+      when(protocolUtils.buildToolArguments(
+              any(), any(), eq("add_comment_to_pending_review"), any()))
+          .thenThrow(
+              new MissingToolArgumentsException(
+                  "add_comment_to_pending_review", List.of("owner", "repo")));
+
+      String result = service.dispatch("comment on the PR", "auto", "sess-missing");
+
+      assertAll(
+          () -> assertTrue(result.contains("owner")),
+          () -> assertTrue(result.contains("repo")),
+          () -> verifyNoInteractions(fastAgent));
+    }
+
+    @Test
+    @DisplayName("confirmation-required tool still returns a prompt when no store is wired")
+    void confirmationWorksWithoutStoreWired() {
+      // `service` (built in the outer @BeforeEach) never had pendingToolCallStore injected.
+      ObjectNode args = new ObjectMapper().createObjectNode();
+      when(mcpTools.findMcpTool(anyString())).thenReturn("add_comment_to_pending_review");
+      when(mcpTools.toolDefinitions())
+          .thenReturn(List.of(confirmRequiredTool("add_comment_to_pending_review")));
+      when(protocolUtils.buildToolArguments(
+              any(), any(), eq("add_comment_to_pending_review"), any()))
+          .thenReturn(args);
+
+      String result = service.dispatch("comment on the PR", "auto", "sess-nostore");
+
+      assertTrue(result.contains("add_comment_to_pending_review"));
     }
   }
 

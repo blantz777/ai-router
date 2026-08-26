@@ -210,6 +210,7 @@ public class ClusterConfig implements LocalConfig {
         .timeout(parseDuration(backend.getTimeout()))
         .temperature(0.3)
         .topP(0.85)
+        .truncate(false)
         .build();
   }
 
@@ -237,6 +238,7 @@ public class ClusterConfig implements LocalConfig {
         .numPredict(1536)
         .temperature(0.1)
         .logRequests(true)
+        .truncate(false)
         .build();
   }
 
@@ -272,6 +274,7 @@ public class ClusterConfig implements LocalConfig {
         .numPredict(1536)
         .temperature(0.1)
         .logRequests(true)
+        .truncate(false)
         .build();
   }
 
@@ -299,6 +302,7 @@ public class ClusterConfig implements LocalConfig {
         .numPredict(2048)
         .temperature(0.1)
         .logRequests(true)
+        .truncate(false)
         .build();
   }
 
@@ -332,6 +336,7 @@ public class ClusterConfig implements LocalConfig {
         .numPredict(2048)
         .temperature(0.1)
         .logRequests(true)
+        .truncate(false)
         .build();
   }
 
@@ -361,6 +366,7 @@ public class ClusterConfig implements LocalConfig {
         .numPredict(2048)
         .temperature(0.1)
         .logRequests(true)
+        .truncate(false)
         .build();
   }
 
@@ -396,6 +402,7 @@ public class ClusterConfig implements LocalConfig {
         .numPredict(2048)
         .temperature(0.1)
         .logRequests(true)
+        .truncate(false)
         .build();
   }
 
@@ -427,6 +434,7 @@ public class ClusterConfig implements LocalConfig {
         .temperature(0.3)
         .topP(0.85)
         .logRequests(true)
+        .truncate(false)
         .build();
   }
 
@@ -487,6 +495,7 @@ public class ClusterConfig implements LocalConfig {
         .numPredict(2048)
         .temperature(0.5)
         .logRequests(true)
+        .truncate(false)
         .build();
   }
 

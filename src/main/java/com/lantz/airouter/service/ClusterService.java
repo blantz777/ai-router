@@ -4,22 +4,27 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.agents.*;
 import com.lantz.airouter.classifier.PromptClassifier;
+import com.lantz.airouter.memory.PendingToolCallStore;
 import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.airouter.provider.ProxyService;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
+import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.utils.ToolUtils;
 import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.protocol.interfaces.DispatchService;
 import com.lantz.protocol.interfaces.LocalConfig;
+import com.lantz.protocol.utils.MissingToolArgumentsException;
 import com.lantz.protocol.utils.ProtocolUtils;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ChatMessageType;
 import dev.langchain4j.data.message.UserMessage;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import lombok.Getter;
@@ -102,6 +107,9 @@ public class ClusterService implements DispatchService {
 
   @Autowired(required = false)
   private SessionMemoryStore sessionMemoryStore;
+
+  @Autowired(required = false)
+  private PendingToolCallStore pendingToolCallStore;
 
   /**
    * Creates a {@code ClusterService} with all required agents and services injected by Spring.
@@ -198,6 +206,8 @@ public class ClusterService implements DispatchService {
     // ── Step 0: MCP tool detection ────────────────────────────────────────
     // Scorer sessions (Gemini complexity rubric) are excluded to avoid false positives.
     if (!sid.endsWith(":scorer")) {
+      final Optional<String> confirmed = resolvePendingConfirmation(prompt, sid);
+      if (confirmed.isPresent()) return confirmed.get();
       final String toolName = mcpTools.findMcpTool(prompt);
       if (toolName != null) {
         final Optional<String> toolResult = dispatchMcpTool(toolName, prompt, sid);
@@ -225,44 +235,151 @@ public class ClusterService implements DispatchService {
   private Optional<String> dispatchMcpTool(
       final String toolName, final String prompt, final String sid) {
     log.info("Dispatch: MCP tool='{}' session={}", toolName, sid);
+    final ObjectNode args;
     try {
-      final ObjectNode args =
-          protocolUtils.buildToolArguments(objectMapper, mcpTools, toolName, prompt);
-      final var result = mcpTools.dispatchToolCall(toolName, args, sid);
-      final String toolText = protocolUtils.extractTextFromToolResult(result);
-      if (toolText.contains("Image generated successfully")) {
-        String url = "";
-        for (final String line : toolText.split("\n"))
-          if (line.startsWith("URL:")) {
-            url = line.substring(4).strip();
-            break;
-          }
-        return Optional.of(
-            url.isBlank() ? toolText : "Image generated successfully.\nView it at: " + url);
-      }
-      // Tool call succeeded — narrate the result; if narration fails, return raw tool text.
+      args = protocolUtils.buildToolArguments(objectMapper, mcpTools, toolName, prompt);
+    } catch (MissingToolArgumentsException e) {
       log.info(
-          "Dispatch: MCP tool='{}' narrating result ({} chars) session={}",
+          "Dispatch: MCP tool='{}' missing required params {} session={}",
           toolName,
-          toolText.length(),
+          e.missingParameters(),
           sid);
-      final String narration =
-          "The following information was retrieved:\n\n"
-              + toolText
-              + "\n\nPlease provide a concise, conversational response based on this data.";
-      try {
-        return Optional.of(fastAgent.chat(sid, narration));
-      } catch (Exception narrationEx) {
-        log.warn(
-            "Dispatch: MCP tool='{}' narration failed — returning raw result: {}",
-            toolName,
-            narrationEx.getMessage());
-        return Optional.of(toolText);
+      return Optional.of(
+          "This looks like a request to use the '"
+              + toolName
+              + "' tool, but I'm missing required information: "
+              + String.join(", ", e.missingParameters())
+              + ". Please include those details and I'll try again.");
+    }
+
+    if (requiresConfirmation(toolName)) {
+      if (pendingToolCallStore != null) {
+        pendingToolCallStore.put(sid, toolName, args);
       }
+      log.info("Dispatch: MCP tool='{}' held for confirmation session={}", toolName, sid);
+      return Optional.of(
+          "I found a match for the '"
+              + toolName
+              + "' tool with these arguments:\n\n"
+              + args.toPrettyString()
+              + "\n\nReply \"yes\" to run it, or anything else to cancel.");
+    }
+
+    try {
+      return Optional.of(executeMcpTool(toolName, args, sid));
     } catch (Exception e) {
       log.error("Dispatch: MCP tool='{}' failed: {}", toolName, e.getMessage(), e);
       return Optional.empty(); // fall through to normal routing
     }
+  }
+
+  /**
+   * Calls the tool and turns its result into a response string — narrated by FastAgent unless it's
+   * an image result, in which case the URL is returned directly. Shared by the immediate-execute
+   * path in {@link #dispatchMcpTool} and the confirmed-later-execute path in {@link
+   * #resolvePendingConfirmation}.
+   */
+  private String executeMcpTool(final String toolName, final ObjectNode args, final String sid)
+      throws Exception {
+    final var result = mcpTools.dispatchToolCall(toolName, args, sid);
+    final String toolText = protocolUtils.extractTextFromToolResult(result);
+    if (toolText.contains("Image generated successfully")) {
+      String url = "";
+      for (final String line : toolText.split("\n"))
+        if (line.startsWith("URL:")) {
+          url = line.substring(4).strip();
+          break;
+        }
+      return url.isBlank() ? toolText : "Image generated successfully.\nView it at: " + url;
+    }
+    // Tool call succeeded — narrate the result; if narration fails, return raw tool text.
+    log.info(
+        "Dispatch: MCP tool='{}' narrating result ({} chars) session={}",
+        toolName,
+        toolText.length(),
+        sid);
+    final String narration =
+        "The following information was retrieved:\n\n"
+            + toolText
+            + "\n\nPlease provide a concise, conversational response based on this data.";
+    try {
+      return fastAgent.chat(sid, narration);
+    } catch (Exception narrationEx) {
+      log.warn(
+          "Dispatch: MCP tool='{}' narration failed — returning raw result: {}",
+          toolName,
+          narrationEx.getMessage());
+      return toolText;
+    }
+  }
+
+  /**
+   * Returns {@code true} if the named tool is a {@link ClusterToolDefinition} with {@link
+   * ClusterToolDefinition#requiresConfirmation()} set. Unknown tools (not found, or not a {@code
+   * ClusterToolDefinition}) default to {@code false} — this only ever tightens behavior for tools
+   * the assembled catalog actually flagged.
+   */
+  private boolean requiresConfirmation(final String toolName) {
+    return mcpTools.toolDefinitions().stream()
+        .filter(t -> t.name().equalsIgnoreCase(toolName))
+        .findFirst()
+        .filter(ClusterToolDefinition.class::isInstance)
+        .map(ClusterToolDefinition.class::cast)
+        .map(ClusterToolDefinition::requiresConfirmation)
+        .orElse(false);
+  }
+
+  /**
+   * Resolves a pending MCP tool call awaiting confirmation for this session, if one exists.
+   *
+   * <p>Used only by the auto-execute keyword-dispatch path — clients with their own tool-approval
+   * step (Claude Code's streaming synthetic {@code tool_use} path) never reach {@link
+   * #dispatchMcpTool}, so they never accumulate a pending call here.
+   *
+   * @param prompt the current turn's prompt, checked for an affirmative reply
+   * @param sid the session id
+   * @return the resolved response if a pending call existed for this session; {@link
+   *     Optional#empty()} otherwise, in which case the caller should continue handling {@code
+   *     prompt} as a fresh message
+   */
+  private Optional<String> resolvePendingConfirmation(final String prompt, final String sid) {
+    if (pendingToolCallStore == null) return Optional.empty();
+    final Optional<PendingToolCallStore.PendingCall> pending = pendingToolCallStore.consume(sid);
+    if (pending.isEmpty()) return Optional.empty();
+    final PendingToolCallStore.PendingCall call = pending.get();
+    if (!isAffirmativeReply(prompt)) {
+      log.info("Dispatch: pending MCP tool='{}' cancelled session={}", call.toolName(), sid);
+      return Optional.empty();
+    }
+    log.info("Dispatch: pending MCP tool='{}' confirmed session={}", call.toolName(), sid);
+    try {
+      return Optional.of(executeMcpTool(call.toolName(), call.args(), sid));
+    } catch (Exception e) {
+      log.error("Dispatch: confirmed MCP tool='{}' failed: {}", call.toolName(), e.getMessage(), e);
+      return Optional.of("Sorry, running '" + call.toolName() + "' failed: " + e.getMessage());
+    }
+  }
+
+  private static final Set<String> AFFIRMATIVE_REPLIES =
+      Set.of(
+          "yes",
+          "y",
+          "yep",
+          "yeah",
+          "yea",
+          "confirm",
+          "confirmed",
+          "proceed",
+          "go ahead",
+          "do it",
+          "ok",
+          "okay",
+          "sure");
+
+  private static boolean isAffirmativeReply(final String prompt) {
+    if (prompt == null) return false;
+    final String normalized = prompt.strip().toLowerCase(Locale.ROOT).replaceAll("[.!]+$", "");
+    return AFFIRMATIVE_REPLIES.contains(normalized);
   }
 
   private Optional<String> dispatchByAlias(
@@ -348,6 +465,11 @@ public class ClusterService implements DispatchService {
   @Override
   public String routeByCategory(final String category, final String sid, final String prompt) {
     if (!sid.endsWith(":scorer")) {
+      final Optional<String> confirmed = resolvePendingConfirmation(prompt, sid);
+      if (confirmed.isPresent()) {
+        recordToMemory(prompt, confirmed.get(), sid);
+        return confirmed.get();
+      }
       String toolName = mcpTools.findMcpTool(prompt);
       if (toolName == null) {
         toolName = findMcpToolInContext(prompt, sid);

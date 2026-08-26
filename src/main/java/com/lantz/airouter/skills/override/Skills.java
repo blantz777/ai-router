@@ -4,9 +4,14 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * An immutable collection of {@link Skill}s with helpers for surfacing them to an LLM. Mirrors the
- * useful surface of LangChain4j's {@code dev.langchain4j.skills.Skills} ({@code from(...)}, {@code
- * formatAvailableSkills()}); replace with the official type on upgrade.
+ * An immutable collection of {@link Skill}s with helpers for surfacing them to an LLM.
+ * Superficially similar to LangChain4j's {@code dev.langchain4j.skills.Skills} ({@code from(...)},
+ * {@code formatAvailableSkills()}), but not a candidate for replacement by it: the official type is
+ * a {@code ToolProvider} factory for {@code AiServices.builder().toolProviders(...)} wiring — a
+ * different integration model than this app's hand-rolled MCP {@code activate_skill} tool — and its
+ * {@code from(...)} throws on an empty list, whereas {@code isEmpty()} here must return {@code
+ * true} for Ai-router's default zero-skills state. See {@link
+ * com.lantz.airouter.skills.SkillRegistry}'s javadoc for the full investigation.
  */
 public final class Skills {
 
