@@ -15,3 +15,9 @@ src/main/frontend/spock/node_modules/
 deploy.sh
 
 .claude
+
+.ua/intermediate/
+.ua/diff-overlay.json
+.ua/tmp/
+.ua/.trash-*/
+
