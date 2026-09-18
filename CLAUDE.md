@@ -22,6 +22,14 @@ require JVM flags that cannot be embedded in the JAR manifest:
 | `--enable-native-access=ALL-UNNAMED` | ONNX Runtime 1.20.0 | Loads a bundled `.dylib`/`.so` via `System::load` |
 | `-Dio.grpc.netty.shaded.io.netty.noUnsafe=true` | gRPC Netty shaded 1.73.0 | Prevents shaded Netty from acquiring `sun.misc.Unsafe`. The property is **not** `io.netty.noUnsafe` — gRPC's shade plugin relocates it. Confirmed via `javap -verbose PlatformDependent0.class` constant pool entry `#83`. |
 
+On **JDK 26+** only, `run.sh` also adds `--enable-final-field-mutation=ALL-UNNAMED` (detected at
+launch via `java -XshowSettings:properties`, so it's a no-op and safe to leave in on JDK 21).
+Jackson reflectively mutates the final `jsonrpc` field on `dev.langchain4j.mcp.protocol.
+McpJsonRpcMessage` when deserializing (no matching `@JsonCreator`), which JDK 26 warns about
+under [JEP 500](https://openjdk.org/jeps/500) and will eventually block outright. This is a
+langchain4j-mcp issue, not ours — the flag is a stopgap, not a fix; watch upstream for a real fix
+(a constructor-based deserializer) before it becomes a hard error in a later JDK.
+
 Deploy to server:
 ```bash
 scp build/libs/ai-router-*.jar run.sh brian@10.0.1.251:~/

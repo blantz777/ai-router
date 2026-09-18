@@ -27,6 +27,15 @@
 #     building any OllamaChatModel. -Dlangchain4j.http.clientBuilderFactory pins it to the JDK
 #     implementation explicitly.
 #
+#   Final field mutation warning (JDK 26+ only — JEP 500)
+#     Jackson deserializes dev.langchain4j.mcp.protocol.McpJsonRpcMessage by reflectively
+#     setting its final `jsonrpc` field (FieldProperty), because that class has no matching
+#     @JsonCreator constructor. JDK 26 warns on this and will eventually throw instead of
+#     mutating. --enable-final-field-mutation=ALL-UNNAMED silences the warning for now; it's
+#     only valid on JDK 26+, so it's added conditionally below rather than in the flag list —
+#     an unrecognized option would abort startup on JDK 21. This is a langchain4j-mcp issue
+#     (worth reporting/watching upstream), not something we can fix on our side.
+#
 # JAR discovery order (no argument given):
 #   1. ai-router-*.jar in the same directory as this script  ← deployed scenario
 #   2. build/libs/ai-router-*.jar next to this script        ← dev / gradle bootJar
@@ -86,12 +95,22 @@ then
 	rm -f $SCRIPT_DIR/pid
 fi
 
+# ── Final field mutation flag (JDK 26+ only) ─────────────────────────────────
+# --enable-final-field-mutation is not a recognized option before JDK 26; passing it on an
+# older JDK aborts startup. Detect the running JDK's spec version and only add it when needed.
+JAVA_SPEC_VERSION="$(java -XshowSettings:properties -version 2>&1 | awk -F'= ' '/java\.specification\.version/ {print $2}')"
+FINAL_FIELD_FLAGS=()
+if [[ "${JAVA_SPEC_VERSION%%.*}" =~ ^[0-9]+$ ]] && [[ "${JAVA_SPEC_VERSION%%.*}" -ge 26 ]]; then
+    FINAL_FIELD_FLAGS=(--enable-final-field-mutation=ALL-UNNAMED)
+fi
+
 echo "Starting: $JAR"
 
 exec java \
     --enable-native-access=ALL-UNNAMED \
     -Dio.grpc.netty.shaded.io.netty.noUnsafe=true \
     -Dlangchain4j.http.clientBuilderFactory=dev.langchain4j.http.client.jdk.JdkHttpClientBuilderFactory \
+    "${FINAL_FIELD_FLAGS[@]+"${FINAL_FIELD_FLAGS[@]}"}" \
     "${DEBUG_FLAGS[@]+"${DEBUG_FLAGS[@]}"}" \
     -jar "$JAR" "$@" 2>&1 >$SCRIPT_DIR/router.log &
 
