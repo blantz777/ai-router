@@ -70,7 +70,7 @@ const S = {
     fontSize: 10,
     letterSpacing: '0.13em',
     textTransform: 'uppercase',
-    color: '#a89e8f',
+    color: '#8a8175',
     padding: '6px 8px 8px',
   },
   header: {
@@ -125,7 +125,7 @@ const S = {
     color: '#bd5d3a',
     fontWeight: 500,
   },
-  quietBtn: { border: 'none', background: 'none', fontSize: 12.5, color: '#a89e8f', padding: 0 },
+  quietBtn: { border: 'none', background: 'none', fontSize: 12.5, color: '#8a8175', padding: 0 },
   composerBar: {
     display: 'flex',
     alignItems: 'flex-end',
@@ -214,10 +214,12 @@ export default class App extends React.Component {
     usage: null,
     isMobile: false,
     sidebarOpen: false,
+    sidebarCollapsed: false,
     editingIndex: -1,
     editText: '',
     editingConvId: null,
     editingTitleText: '',
+    pendingDelete: null,
     elapsed: 0,
   };
 
@@ -232,6 +234,13 @@ export default class App extends React.Component {
       const saved = JSON.parse(localStorage.getItem('spock.settings') || 'null');
       if (saved && saved.baseUrl) {
         this.setState((st) => ({ settings: { ...st.settings, ...saved } }));
+      }
+    } catch {
+      /* ignore malformed storage */
+    }
+    try {
+      if (localStorage.getItem('spock.sidebarCollapsed') === 'true') {
+        this.setState({ sidebarCollapsed: true });
       }
     } catch {
       /* ignore malformed storage */
@@ -398,12 +407,38 @@ export default class App extends React.Component {
     this.setState({ activeId: id, sidebarOpen: false });
   };
 
-  deleteConv = (id, e) => {
+  toggleSidebar = () => {
+    if (this.state.isMobile) {
+      this.setState((st) => ({ sidebarOpen: !st.sidebarOpen }));
+      return;
+    }
+    this.setState((st) => {
+      const collapsed = !st.sidebarCollapsed;
+      try {
+        localStorage.setItem('spock.sidebarCollapsed', String(collapsed));
+      } catch {
+        /* quota — non-fatal */
+      }
+      return { sidebarCollapsed: collapsed };
+    });
+  };
+
+  deleteConv = (id, title, e) => {
     e.stopPropagation();
+    this.setState({ pendingDelete: { id, title } });
+  };
+
+  cancelDeleteConv = () => this.setState({ pendingDelete: null });
+
+  confirmDeleteConv = () => {
+    const pending = this.state.pendingDelete;
+    if (!pending) return;
+    const { id } = pending;
     this.setState(
       (st) => ({
         conversations: st.conversations.filter((c) => c.id !== id),
         activeId: st.activeId === id ? null : st.activeId,
+        pendingDelete: null,
       }),
       () => {
         this.persistConversations();
@@ -880,8 +915,10 @@ export default class App extends React.Component {
                       color: '#b8ac9a',
                       fontSize: 12,
                       lineHeight: 1,
-                      padding: '2px 4px',
+                      padding: '4px 6px',
+                      borderRadius: 6,
                       opacity: 0.7,
+                      transition: 'background-color .15s, color .15s',
                     }}
                   >
                     ✎
@@ -890,7 +927,7 @@ export default class App extends React.Component {
                 {!isEditing && (
                   <button
                     className="sp-del"
-                    onClick={(e) => this.deleteConv(c.id, e)}
+                    onClick={(e) => this.deleteConv(c.id, c.title, e)}
                     title="Delete"
                     style={{
                       border: 'none',
@@ -898,8 +935,10 @@ export default class App extends React.Component {
                       color: '#b8ac9a',
                       fontSize: 15,
                       lineHeight: 1,
-                      padding: '2px 4px',
+                      padding: '4px 6px',
+                      borderRadius: 6,
                       opacity: 0.7,
+                      transition: 'background-color .15s, color .15s',
                     }}
                   >
                     ×
@@ -912,7 +951,7 @@ export default class App extends React.Component {
             <div
               style={{
                 padding: '10px 8px',
-                color: '#a89e8f',
+                color: '#8a8175',
                 fontSize: 13,
                 fontStyle: 'italic',
                 fontFamily: "'Newsreader', serif",
@@ -1158,7 +1197,7 @@ export default class App extends React.Component {
             border: 'none',
             background: 'none',
             fontSize: 12,
-            color: '#b0a594',
+            color: '#8a8175',
             padding: '1px 3px',
           }}
         >
@@ -1191,7 +1230,7 @@ export default class App extends React.Component {
               fontFamily: "'Newsreader', serif",
               fontStyle: 'italic',
               fontSize: 16,
-              color: '#a89e8f',
+              color: '#8a8175',
             }}
           >
             Reasoning…
@@ -1224,7 +1263,7 @@ export default class App extends React.Component {
   }
 
   renderComposer() {
-    const { input, draftImages, streaming } = this.state;
+    const { input, draftImages, streaming, isMobile } = this.state;
     const canSend = !!input.trim() || draftImages.length > 0;
 
     return (
@@ -1234,7 +1273,7 @@ export default class App extends React.Component {
           background: 'linear-gradient(to top, #f4efe6 62%, rgba(244,239,230,0))',
         }}
       >
-        <div style={{ maxWidth: 760, margin: '0 auto' }}>
+        <div style={{ maxWidth: isMobile ? '100%' : '78%', margin: '0 auto' }}>
           {draftImages.length > 0 && (
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 9 }}>
               {draftImages.map((img, i) => (
@@ -1289,7 +1328,7 @@ export default class App extends React.Component {
                 background: 'none',
                 borderRadius: 9,
                 fontSize: 21,
-                color: '#a89e8f',
+                color: '#8a8175',
                 lineHeight: 1,
                 alignSelf: 'flex-end',
               }}
@@ -1304,7 +1343,7 @@ export default class App extends React.Component {
               onKeyDown={this.handleKeyDown}
               placeholder={
                 this.isConfigured()
-                  ? 'Message Spock…'
+                  ? 'Ask Spock…'
                   : 'Configure a provider in Settings to begin…'
               }
               rows={1}
@@ -1354,7 +1393,7 @@ export default class App extends React.Component {
             )}
           </div>
 
-          <div style={{ textAlign: 'center', marginTop: 9, fontSize: 11, color: '#b0a594' }}>
+          <div style={{ textAlign: 'center', marginTop: 9, fontSize: 11, color: '#8a8175' }}>
             Spock can make mistakes. Verify important information.
           </div>
         </div>
@@ -1410,7 +1449,7 @@ export default class App extends React.Component {
                 style={{
                   padding: 18,
                   textAlign: 'center',
-                  color: '#a89e8f',
+                  color: '#8a8175',
                   fontFamily: "'Newsreader', serif",
                   fontStyle: 'italic',
                 }}
@@ -1458,11 +1497,73 @@ export default class App extends React.Component {
               padding: '11px 15px',
               borderTop: '1px solid #ece4d5',
               fontSize: 12,
-              color: '#a89e8f',
+              color: '#8a8175',
             }}
           >
             Current:{' '}
             <span style={{ ...S.mono, color: '#6b635a' }}>{settings.model || 'none'}</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  renderDeleteConfirm() {
+    const { pendingDelete } = this.state;
+    if (!pendingDelete) return null;
+
+    return (
+      <div style={S.modalScrim} onClick={this.cancelDeleteConv}>
+        <div
+          style={{ ...S.modal, width: 400 }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div style={{ padding: '22px 24px 20px' }}>
+            <h2
+              style={{
+                fontFamily: "'Newsreader', serif",
+                fontSize: 20,
+                fontWeight: 600,
+                margin: 0,
+                letterSpacing: '-0.01em',
+              }}
+            >
+              Delete conversation?
+            </h2>
+            <p style={{ margin: '10px 0 0', fontSize: 13.5, lineHeight: 1.55, color: '#6b635a' }}>
+              “{pendingDelete.title || 'New chat'}” will be permanently deleted, on this device and
+              on the server. This can't be undone.
+            </p>
+            <div style={{ display: 'flex', gap: 9, justifyContent: 'flex-end', marginTop: 20 }}>
+              <button
+                onClick={this.cancelDeleteConv}
+                style={{
+                  padding: '8px 16px',
+                  border: '1px solid #e6dfd1',
+                  background: 'none',
+                  borderRadius: 8,
+                  fontSize: 13,
+                  color: '#6b635a',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                className="sp-save"
+                onClick={this.confirmDeleteConv}
+                style={{
+                  padding: '8px 16px',
+                  border: 'none',
+                  background: '#bd5d3a',
+                  borderRadius: 8,
+                  fontSize: 13,
+                  fontWeight: 500,
+                  color: '#fff',
+                }}
+              >
+                Delete
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -1513,7 +1614,7 @@ export default class App extends React.Component {
                 border: 'none',
                 background: 'none',
                 fontSize: 24,
-                color: '#a89e8f',
+                color: '#8a8175',
                 lineHeight: 1,
                 padding: '0 4px',
               }}
@@ -1598,7 +1699,7 @@ export default class App extends React.Component {
                     textTransform: 'none',
                     letterSpacing: 0,
                     fontFamily: "'IBM Plex Sans', sans-serif",
-                    color: '#b0a594',
+                    color: '#8a8175',
                   }}
                 >
                   {needsKey ? 'required' : 'not required'}
@@ -1612,7 +1713,7 @@ export default class App extends React.Component {
                 placeholder="sk-…"
                 style={S.field}
               />
-              <p style={{ margin: '8px 0 0', fontSize: 11.5, color: '#b0a594', lineHeight: 1.5 }}>
+              <p style={{ margin: '8px 0 0', fontSize: 11.5, color: '#8a8175', lineHeight: 1.5 }}>
                 Stored only in this browser's local storage. Sent directly to your provider.
               </p>
             </div>
@@ -1675,7 +1776,7 @@ export default class App extends React.Component {
                   style={{
                     marginTop: 10,
                     fontSize: 12.5,
-                    color: '#a89e8f',
+                    color: '#8a8175',
                     fontStyle: 'italic',
                     fontFamily: "'Newsreader', serif",
                   }}
@@ -1735,10 +1836,12 @@ export default class App extends React.Component {
   }
 
   render() {
-    const { isMobile, sidebarOpen, showSettings, showModelMenu, settings, usage } = this.state;
+    const { isMobile, sidebarOpen, sidebarCollapsed, showSettings, showModelMenu, settings, usage } =
+      this.state;
     const conv = this.activeConv();
     const messages = conv ? conv.messages : [];
     const usageText = formatUsage(usage);
+    const showSidebar = isMobile ? sidebarOpen : !sidebarCollapsed;
 
     return (
       <div style={S.shell}>
@@ -1749,7 +1852,7 @@ export default class App extends React.Component {
           />
         )}
 
-        {(!isMobile || sidebarOpen) && this.renderSidebar()}
+        {showSidebar && this.renderSidebar()}
 
         <main
           style={{
@@ -1762,29 +1865,28 @@ export default class App extends React.Component {
           }}
         >
           <header style={S.header}>
-            {isMobile && (
-              <button
-                onClick={() => this.setState((st) => ({ sidebarOpen: !st.sidebarOpen }))}
-                style={{
-                  border: 'none',
-                  background: 'none',
-                  fontSize: 19,
-                  color: '#4a443d',
-                  padding: '2px 4px',
-                  lineHeight: 1,
-                }}
-              >
+            <button
+              onClick={this.toggleSidebar}
+              title={showSidebar ? 'Hide sidebar' : 'Show sidebar'}
+              style={{
+                border: 'none',
+                background: 'none',
+                fontSize: 19,
+                color: '#4a443d',
+                padding: '2px 4px',
+                lineHeight: 1,
+              }}
+            >
                 ☰
               </button>
-            )}
             <button className="sp-model-btn" onClick={this.toggleModelMenu} style={S.modelBtn}>
               <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#bd5d3a' }} />
               {settings.model || 'Select model'}
-              <span style={{ color: '#a89e8f', fontSize: 11 }}>▾</span>
+              <span style={{ color: '#8a8175', fontSize: 11 }}>▾</span>
             </button>
             <div style={{ flex: 1 }} />
             {!!usageText && (
-              <span style={{ ...S.mono, fontSize: 11.5, color: '#a89e8f' }}>{usageText}</span>
+              <span style={{ ...S.mono, fontSize: 11.5, color: '#8a8175' }}>{usageText}</span>
             )}
           </header>
 
@@ -1796,7 +1898,12 @@ export default class App extends React.Component {
             {messages.length === 0 ? (
               this.renderEmptyState()
             ) : (
-              <div style={S.messageColumn}>
+              <div
+                style={{
+                  ...S.messageColumn,
+                  maxWidth: isMobile ? '100%' : '78%',
+                }}
+              >
                 {messages.map((m, i) => (
                   <div key={i} className="sp-fade">
                     {m.role === 'user'
@@ -1822,6 +1929,7 @@ export default class App extends React.Component {
 
         {showModelMenu && this.renderModelMenu()}
         {showSettings && this.renderSettings()}
+        {this.state.pendingDelete && this.renderDeleteConfirm()}
       </div>
     );
   }

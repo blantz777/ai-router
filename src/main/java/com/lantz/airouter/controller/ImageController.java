@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -21,14 +22,17 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Serves generated images stored under /tmp/ai-router-images/ and automatically evicts files older
- * than {@code image.eviction-minutes} (default 60 minutes).
+ * than {@code image.eviction-days} (default 14 days).
  *
  * <p>Images are created by ClusterTools.generateImage() and McpController.generateImage() and saved
  * as PNG files with UUID-based filenames. This endpoint makes them accessible to any client on the
  * LAN by URL rather than requiring direct filesystem access to the router machine.
  *
- * <p>Eviction runs every 10 minutes on a daemon thread — the same cadence as SessionMemoryStore —
- * keeping /tmp/ai-router-images/ from growing unboundedly.
+ * <p>Retention is measured in days, not minutes — an image referenced by a conversation's {@code
+ * edit_image_url} (see {@code GenerateImageTool}) needs to survive long enough to still be usable
+ * as an edit source days or weeks later, not just within the same session. Eviction runs once a day
+ * on a daemon thread, keeping /tmp/ai-router-images/ from growing unboundedly without needing
+ * finer-grained scheduling for a retention window this long.
  *
  * <p>Example: GET http://10.0.1.251:8080/images/generated_abc123.png
  */
@@ -38,20 +42,20 @@ public class ImageController {
   private static final Logger log = LoggerFactory.getLogger(ImageController.class);
 
   private final Path imageDir;
-  private final long evictionMinutes;
+  private final long evictionDays;
 
   /**
    * Creates an {@code ImageController} and schedules the eviction background task.
    *
-   * @param evictionMinutes number of minutes after which generated images are deleted (default: 60,
-   *     configurable via {@code image.eviction-minutes})
+   * @param evictionDays number of days after which generated images are deleted (default: 14,
+   *     configurable via {@code image.eviction-days})
    * @param imageDir directory the generated images are served from and evicted in (default {@code
    *     /tmp/ai-router-images}, configurable via {@code image.dir})
    */
   public ImageController(
-      @Value("${image.eviction-minutes:60}") final long evictionMinutes,
+      @Value("${image.eviction-days:14}") final long evictionDays,
       @Value("${image.dir:/tmp/ai-router-images}") final String imageDir) {
-    this.evictionMinutes = evictionMinutes;
+    this.evictionDays = evictionDays;
     this.imageDir = Path.of(imageDir);
 
     final ScheduledExecutorService scheduler =
@@ -61,7 +65,7 @@ public class ImageController {
               thread.setDaemon(true);
               return thread;
             });
-    scheduler.scheduleAtFixedRate(this::evictOldImages, 10, 10, TimeUnit.MINUTES);
+    scheduler.scheduleAtFixedRate(this::evictOldImages, 1, 1, TimeUnit.DAYS);
   }
 
   /**
@@ -107,7 +111,7 @@ public class ImageController {
   private void evictOldImages() {
     if (!Files.isDirectory(imageDir)) return;
 
-    final Instant cutoff = Instant.now().minusSeconds(evictionMinutes * 60);
+    final Instant cutoff = Instant.now().minus(Duration.ofDays(evictionDays));
     final AtomicInteger deleted = new AtomicInteger();
 
     try (Stream<Path> stream = Files.list(imageDir)) {
@@ -133,9 +137,7 @@ public class ImageController {
 
     if (deleted.get() > 0) {
       log.info(
-          "Image eviction: deleted {} file(s) older than {} minutes",
-          deleted.get(),
-          evictionMinutes);
+          "Image eviction: deleted {} file(s) older than {} days", deleted.get(), evictionDays);
     }
   }
 }

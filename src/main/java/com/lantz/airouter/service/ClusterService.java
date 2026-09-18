@@ -275,9 +275,11 @@ public class ClusterService implements DispatchService {
 
   /**
    * Calls the tool and turns its result into a response string — narrated by FastAgent unless it's
-   * an image result, in which case the URL is returned directly. Shared by the immediate-execute
-   * path in {@link #dispatchMcpTool} and the confirmed-later-execute path in {@link
-   * #resolvePendingConfirmation}.
+   * an image result, in which case a Markdown image tag pointing at the served URL is returned
+   * directly so the client renders it inline (Spock's message renderer already runs Markdown
+   * through {@code marked}/DOMPurify, so no client-side changes are needed for this). Shared by the
+   * immediate-execute path in {@link #dispatchMcpTool} and the confirmed-later-execute path in
+   * {@link #resolvePendingConfirmation}.
    */
   private String executeMcpTool(final String toolName, final ObjectNode args, final String sid)
       throws Exception {
@@ -290,7 +292,7 @@ public class ClusterService implements DispatchService {
           url = line.substring(4).strip();
           break;
         }
-      return url.isBlank() ? toolText : "Image generated successfully.\nView it at: " + url;
+      return url.isBlank() ? toolText : "![Generated image](" + url + ")\n\nDownload: " + url;
     }
     // Tool call succeeded — narrate the result; if narration fails, return raw tool text.
     log.info(

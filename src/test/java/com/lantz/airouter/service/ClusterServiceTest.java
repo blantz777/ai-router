@@ -754,7 +754,8 @@ class ClusterServiceTest {
     }
 
     @Test
-    @DisplayName("image-generation tool result returns the View-it-at URL line")
+    @DisplayName(
+        "image-generation tool result renders inline via a Markdown image tag plus a download link")
     void imageToolResultReturnsUrl() throws Exception {
       ObjectNode args = new ObjectMapper().createObjectNode();
       ArrayNode toolResult = new ObjectMapper().createArrayNode();
@@ -766,8 +767,10 @@ class ClusterServiceTest {
 
       String result = service.dispatch("draw a cat", "auto", "sess-img");
       assertAll(
-          () -> assertTrue(result.contains("http://host/img.png")),
-          () -> assertTrue(result.contains("View it at")),
+          () -> assertTrue(result.contains("![Generated image](http://host/img.png)")),
+          () -> assertTrue(result.contains("Download: http://host/img.png")),
+          () -> assertFalse(result.contains("Image generated successfully")),
+          () -> assertFalse(result.contains("View it at")),
           () -> verifyNoInteractions(fastAgent));
     }
 

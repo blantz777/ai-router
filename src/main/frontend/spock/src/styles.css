@@ -43,8 +43,8 @@ button { font-family: inherit; cursor: pointer; }
 /* ---- hover / focus states ---- */
 .sp-newchat:hover { border-color: #bd5d3a; }
 .sp-conv:hover { background: #f1eadc; }
-.sp-del:hover { color: #bd5d3a !important; opacity: 1 !important; }
-.sp-rename:hover { color: #bd5d3a !important; opacity: 1 !important; }
+.sp-del:hover { color: #bd5d3a !important; opacity: 1 !important; background: #f1eadc !important; }
+.sp-rename:hover { color: #bd5d3a !important; opacity: 1 !important; background: #f1eadc !important; }
 .sp-settings-btn:hover { border-color: #cdbfa6; background: #fbf8f1; }
 .sp-model-btn:hover { border-color: #cdbfa6; }
 .sp-sugg:hover { border-color: #bd5d3a; transform: translateY(-1px); }

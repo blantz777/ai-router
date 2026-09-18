@@ -145,9 +145,10 @@ class ImageControllerTest {
     void deletesOldFiles() throws Exception {
       final String filename = "evict_old_" + UUID.randomUUID() + ".png";
       final Path oldFile = createTestFile(filename, new byte[] {0x01});
-      // Set last-modified time to 2 hours ago
+      // Set last-modified time to 2 days ago
       final java.nio.file.attribute.FileTime oldTime =
-          java.nio.file.attribute.FileTime.from(java.time.Instant.now().minusSeconds(7200));
+          java.nio.file.attribute.FileTime.from(
+              java.time.Instant.now().minus(java.time.Duration.ofDays(2)));
       Files.setLastModifiedTime(oldFile, oldTime);
 
       final ImageController shortEviction = new ImageController(1, imageDir.toString());
@@ -166,7 +167,8 @@ class ImageControllerTest {
       final Path lockedOld = imageDir.resolve("locked_" + UUID.randomUUID() + ".png");
       Files.write(lockedOld, new byte[] {0x06});
       final java.nio.file.attribute.FileTime oldTime =
-          java.nio.file.attribute.FileTime.from(java.time.Instant.now().minusSeconds(7200));
+          java.nio.file.attribute.FileTime.from(
+              java.time.Instant.now().minus(java.time.Duration.ofDays(2)));
       Files.setLastModifiedTime(lockedOld, oldTime);
 
       final java.io.File imageDirFile = imageDir.toFile();

@@ -200,8 +200,9 @@ public final class ClusterToolDefinition extends ToolDefinition {
    * via the MCP protocol/keyword dispatch AND directly callable by LangChain4j agents wired with
    * {@code AiServices.tools(...)} — unless overridden per tool name via {@code
    * ToolConfig#TOOL_MODE_MAP}. {@code source} is preserved from the base definition. {@code
-   * requiresConfirmation} defaults to {@code false} — {@link ToolConfig#filterTools(List)} is what
-   * actually turns it on for external tools that need it.
+   * requiresConfirmation} defaults to {@code false} — {@link
+   * com.lantz.airouter.config.ToolConfig#filterTools(List)} is what actually turns it on for
+   * external tools that need it.
    *
    * @param base the source definition; must not be {@code null}
    * @return a new {@code ClusterToolDefinition} with the same fields as {@code base}

@@ -54,7 +54,7 @@ class ClusterMcpToolsTest {
         "generate_image",
         List.of(new ToolParameter("prompt", "image prompt")),
         GenerateImageTool::isImageRequest,
-        (args, key) -> generateImageTool.generateImageContent(arg(args, "prompt")));
+        (args, key) -> generateImageTool.generateImageContent(arg(args, "prompt"), null, null));
 
     stubRouterTool(
         webSearchTool,
@@ -165,7 +165,7 @@ class ClusterMcpToolsTest {
                     .put("type", "image")
                     .put("data", "abc")
                     .put("mimeType", "image/png"));
-    when(generateImageTool.generateImageContent(any())).thenReturn(fakeContent);
+    when(generateImageTool.generateImageContent(any(), any(), any())).thenReturn(fakeContent);
     ToolDefinition tool =
         mcpTools.toolDefinitions().stream()
             .filter(t -> t.name().equals("generate_image"))
@@ -176,7 +176,7 @@ class ClusterMcpToolsTest {
     assertAll(
         () -> assertNotNull(result),
         () -> assertTrue(result.size() >= 2),
-        () -> verify(generateImageTool).generateImageContent("test image"));
+        () -> verify(generateImageTool).generateImageContent("test image", null, null));
   }
 
   @Test
@@ -198,7 +198,7 @@ class ClusterMcpToolsTest {
         new ObjectMapper()
             .createArrayNode()
             .add(new ObjectMapper().createObjectNode().put("type", "text").put("text", "done"));
-    when(generateImageTool.generateImageContent(any())).thenReturn(fakeContent);
+    when(generateImageTool.generateImageContent(any(), any(), any())).thenReturn(fakeContent);
     ToolDefinition tool =
         mcpTools.toolDefinitions().stream()
             .filter(t -> t.name().equals("generate_image"))
@@ -208,7 +208,7 @@ class ClusterMcpToolsTest {
     ArrayNode result = tool.executeTool(args, "sess1");
     assertAll(
         () -> assertNotNull(result),
-        () -> verify(generateImageTool).generateImageContent("a sunset"));
+        () -> verify(generateImageTool).generateImageContent("a sunset", null, null));
   }
 
   @Test
@@ -500,12 +500,12 @@ class ClusterMcpToolsTest {
         new ObjectMapper()
             .createArrayNode()
             .add(new ObjectMapper().createObjectNode().put("type", "text").put("text", "done"));
-    when(generateImageTool.generateImageContent(any())).thenReturn(fakeContent);
+    when(generateImageTool.generateImageContent(any(), any(), any())).thenReturn(fakeContent);
     ObjectNode args = new ObjectMapper().createObjectNode().put("prompt", "a sunset");
     ArrayNode result = mcpTools.dispatchToolCall("generate_image", args, "memkey");
     assertAll(
         () -> assertNotNull(result),
-        () -> verify(generateImageTool).generateImageContent("a sunset"),
+        () -> verify(generateImageTool).generateImageContent("a sunset", null, null),
         () -> assertFalse(ProgressContext.isSet()));
   }
 
@@ -519,7 +519,7 @@ class ClusterMcpToolsTest {
           new ObjectMapper()
               .createArrayNode()
               .add(new ObjectMapper().createObjectNode().put("type", "text").put("text", "done"));
-      when(generateImageTool.generateImageContent(any())).thenReturn(fakeContent);
+      when(generateImageTool.generateImageContent(any(), any(), any())).thenReturn(fakeContent);
       ObjectNode args = new ObjectMapper().createObjectNode().put("prompt", "a sunset");
       mcpTools.dispatchToolCall("generate_image", args, "memkey");
       assertTrue(ProgressContext.isSet());

@@ -3,7 +3,9 @@ package com.lantz.airouter.tools;
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import java.nio.file.Files;
@@ -72,6 +74,16 @@ class GenerateImageToolTest {
         post(urlEqualTo("/api/generate"))
             .willReturn(
                 aResponse().withStatus(200).withBody("{\"image\":\"" + PNG_BASE64 + "\"}")));
+  }
+
+  private void stubSourceImage(String path, String contentType) {
+    wireMock.stubFor(
+        get(urlEqualTo(path))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", contentType)
+                    .withBody(Base64.getDecoder().decode(PNG_BASE64))));
   }
 
   @Test
@@ -448,7 +460,7 @@ class GenerateImageToolTest {
     ReflectionTestUtils.setField(tool, "enhancePrompt", false);
     stubGenerateOk();
 
-    ArrayNode content = tool.generateImageContent("a teapot");
+    ArrayNode content = tool.generateImageContent("a teapot", null, null);
     String resultText = content.get(0).path("text").asText();
     try {
       assertAll(
@@ -465,5 +477,240 @@ class GenerateImageToolTest {
     } finally {
       cleanupGenerated(resultText);
     }
+  }
+
+  // ── reference_image_url / edit_image_url ────────────────────────────────
+
+  @Test
+  @DisplayName(
+      "reference_image_url: enhancement still runs, image bytes attached, result notes Reference")
+  void referenceImageEnhancesAndAttachesImage() throws Exception {
+    ReflectionTestUtils.setField(tool, "enhancePrompt", true);
+    wireMock.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withBody("{\"message\":{\"content\":\"enhanced with reference\"}}")));
+    stubSourceImage("/ref.png", "image/png");
+    stubGenerateOk();
+
+    String refUrl = baseUrl + "/ref.png";
+    String result = tool.generateImage("make something like this", refUrl, null);
+    try {
+      assertAll(
+          () -> assertTrue(result.contains("Prompt: enhanced with reference")),
+          () -> assertTrue(result.contains("Reference: " + refUrl)),
+          () -> assertFalse(result.contains("Edited from:")));
+      wireMock.verify(postRequestedFor(urlEqualTo("/api/chat")));
+      wireMock.verify(
+          postRequestedFor(urlEqualTo("/api/generate"))
+              .withRequestBody(matchingJsonPath("$.images[0]")));
+    } finally {
+      cleanupGenerated(result);
+    }
+  }
+
+  @Test
+  @DisplayName("edit_image_url: enhancement is skipped even when enabled, image bytes attached")
+  void editImageSkipsEnhancementAndAttachesImage() throws Exception {
+    ReflectionTestUtils.setField(tool, "enhancePrompt", true);
+    stubSourceImage("/prev.png", "image/png");
+    stubGenerateOk();
+
+    String editUrl = baseUrl + "/prev.png";
+    String result = tool.generateImage("make the sky darker", null, editUrl);
+    try {
+      assertAll(
+          () -> assertTrue(result.contains("Prompt: make the sky darker")),
+          () -> assertFalse(result.contains("Original prompt:")),
+          () -> assertTrue(result.contains("Edited from: " + editUrl)),
+          () -> assertFalse(result.contains("Reference:")));
+      wireMock.verify(0, postRequestedFor(urlEqualTo("/api/chat")));
+      wireMock.verify(
+          postRequestedFor(urlEqualTo("/api/generate"))
+              .withRequestBody(matchingJsonPath("$.images[0]")));
+    } finally {
+      cleanupGenerated(result);
+    }
+  }
+
+  @Test
+  @DisplayName("providing both reference_image_url and edit_image_url throws")
+  void bothSourceUrlsThrows() {
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> tool.generateImage("x", "http://a.test/one.png", "http://a.test/two.png"));
+    assertTrue(ex.getMessage().contains("not both"));
+  }
+
+  @Test
+  @DisplayName("malformed source URL throws IllegalArgumentException")
+  void malformedSourceUrlThrows() {
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> tool.generateImage("x", "not a url", null));
+    assertTrue(ex.getMessage().contains("Invalid image URL"));
+  }
+
+  @Test
+  @DisplayName("non-http(s) scheme for source URL throws")
+  void nonHttpSchemeThrows() {
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> tool.generateImage("x", "ftp://example.com/a.png", null));
+    assertTrue(ex.getMessage().contains("http or https"));
+  }
+
+  @Test
+  @DisplayName("source image fetch returning non-200 throws")
+  void sourceFetchNon200Throws() {
+    wireMock.stubFor(get(urlEqualTo("/missing.png")).willReturn(aResponse().withStatus(404)));
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> tool.generateImage("x", baseUrl + "/missing.png", null));
+    assertTrue(ex.getMessage().contains("HTTP 404"));
+  }
+
+  @Test
+  @DisplayName("source URL returning non-image content-type throws")
+  void sourceWrongContentTypeThrows() {
+    wireMock.stubFor(
+        get(urlEqualTo("/notimage"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "text/html")
+                    .withBody("<html/>")));
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> tool.generateImage("x", baseUrl + "/notimage", null));
+    assertTrue(ex.getMessage().contains("did not return an image"));
+  }
+
+  @Test
+  @DisplayName("source image larger than the size cap throws")
+  void sourceImageTooLargeThrows() {
+    byte[] oversized = new byte[21 * 1024 * 1024];
+    wireMock.stubFor(
+        get(urlEqualTo("/huge.png"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "image/png")
+                    .withBody(oversized)));
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> tool.generateImage("x", baseUrl + "/huge.png", null));
+    assertTrue(ex.getMessage().contains("too large"));
+  }
+
+  @Test
+  @DisplayName("unreachable source URL throws IllegalArgumentException wrapping the IO failure")
+  void sourceUnreachableThrows() {
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> tool.generateImage("x", "http://localhost:1/a.png", null));
+    assertTrue(ex.getMessage().contains("Could not fetch image URL"));
+  }
+
+  @Test
+  @DisplayName(
+      "dedup key includes the source image — a pre-seeded edit key short-circuits a matching call")
+  void dedupKeyIncludesSourceImage() {
+    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+
+    @SuppressWarnings("unchecked")
+    java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<String>>
+        inProgress =
+            (java.util.concurrent.ConcurrentHashMap<
+                    String, java.util.concurrent.CompletableFuture<String>>)
+                ReflectionTestUtils.getField(tool, "inProgressImages");
+    inProgress.put(
+        "edit:http://ref.test/prev.png|tweak it",
+        java.util.concurrent.CompletableFuture.completedFuture("dedup-edit-result"));
+
+    String result = tool.generateImage("Tweak It", null, "http://ref.test/prev.png");
+    assertEquals("dedup-edit-result", result);
+    wireMock.verify(0, postRequestedFor(urlEqualTo("/api/generate")));
+  }
+
+  @Test
+  @DisplayName(
+      "dedup key with a different source image does not match a pre-seeded entry for another source")
+  void dedupKeyDiffersForDifferentSource() throws Exception {
+    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    stubSourceImage("/other.png", "image/png");
+    stubGenerateOk();
+
+    @SuppressWarnings("unchecked")
+    java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<String>>
+        inProgress =
+            (java.util.concurrent.ConcurrentHashMap<
+                    String, java.util.concurrent.CompletableFuture<String>>)
+                ReflectionTestUtils.getField(tool, "inProgressImages");
+    inProgress.put(
+        "edit:http://ref.test/prev.png|tweak it",
+        java.util.concurrent.CompletableFuture.completedFuture("should-not-be-returned"));
+
+    String result = tool.generateImage("tweak it", null, baseUrl + "/other.png");
+    try {
+      assertNotEquals("should-not-be-returned", result);
+      wireMock.verify(1, postRequestedFor(urlEqualTo("/api/generate")));
+    } finally {
+      cleanupGenerated(result);
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "isImageRequest returns true for the edit-marker-prefixed prompt regardless of verb/noun")
+  void isImageRequestTrueForEditMarker() {
+    assertTrue(
+        GenerateImageTool.isImageRequest("[[EDIT_IMAGE_URL:http://x/y.png]] make it darker"));
+  }
+
+  @Test
+  @DisplayName(
+      "executor() threads prompt/reference/edit args from JSON, treating a blank optional as absent")
+  void executorThreadsOptionalArgs() throws Exception {
+    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    stubSourceImage("/e.png", "image/png");
+    stubGenerateOk();
+
+    ObjectMapper mapper = new ObjectMapper();
+    ObjectNode args = mapper.createObjectNode();
+    args.put("prompt", "brighten it");
+    args.put("edit_image_url", baseUrl + "/e.png");
+    args.put("reference_image_url", "");
+
+    ArrayNode content = tool.executor().execute(args, "session-1");
+    String text = content.get(0).path("text").asText();
+    try {
+      assertTrue(text.contains("Edited from: " + baseUrl + "/e.png"));
+    } finally {
+      cleanupGenerated(text);
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "parameters() exposes prompt (required) plus optional reference/edit image URL params")
+  void parametersShape() {
+    var params = tool.parameters();
+    assertAll(
+        () -> assertEquals(3, params.size()),
+        () -> assertEquals("prompt", params.get(0).name()),
+        () -> assertFalse(params.get(0).optional()),
+        () -> assertEquals("reference_image_url", params.get(1).name()),
+        () -> assertTrue(params.get(1).optional()),
+        () -> assertEquals("edit_image_url", params.get(2).name()),
+        () -> assertTrue(params.get(2).optional()));
   }
 }

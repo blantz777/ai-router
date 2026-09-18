@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,8 +40,22 @@ import org.springframework.stereotype.Component;
  * <p>Prompt enhancement uses the Subject-Context-Style framework via qwen2.5:7b (fastModel) before
  * dispatching to the image model. Controlled by {@code cluster.image.enhance-prompt}.
  *
- * <p>Concurrent duplicate requests (same normalized prompt) are deduplicated — the second caller
- * waits for the first generation to complete rather than launching a duplicate inference.
+ * <p>Two independent, mutually exclusive ways to condition generation on an existing image:
+ *
+ * <ul>
+ *   <li>{@code reference_image_url} — an image (typically supplied by the user) used as visual
+ *       inspiration for a NEW image. The prompt is still enhanced as usual — this is a fresh
+ *       generation, just guided by a reference.
+ *   <li>{@code edit_image_url} — a PREVIOUSLY GENERATED image that should be precisely modified.
+ *       The prompt is treated as an exact edit instruction and is used as-is: enhancement is
+ *       skipped, since the enhancer is text-only and has no way to know what's already in the
+ *       picture — enhancing a differential instruction risks it inventing details that conflict
+ *       with what should be left alone.
+ * </ul>
+ *
+ * <p>Concurrent duplicate requests (same normalized prompt AND same source image, if any) are
+ * deduplicated — the second caller waits for the first generation to complete rather than launching
+ * a duplicate inference.
  */
 @Component
 @Order(1)
@@ -52,6 +67,20 @@ public class GenerateImageTool implements RouterTool {
   private static final String PROMPT = "prompt";
   private static final String CONTENT = "content";
   private static final String IMAGE = "image";
+  private static final String REFERENCE_IMAGE_URL = "reference_image_url";
+  private static final String EDIT_IMAGE_URL = "edit_image_url";
+
+  /**
+   * Marker prefix used by the OpenAI-compatible auto-execute path (which has no real LLM deciding
+   * tool arguments) to smuggle a derived "edit this previous image" URL through the single-string
+   * {@code DispatchService} prompt pipeline. See {@code ProtocolUtils.buildToolArguments} in {@code
+   * com.lantz:frontend-protocols}, which emits and strips this marker. Real MCP clients (Claude
+   * Code) never see or need this — they pass {@code edit_image_url} directly as a normal tool
+   * argument, since the calling model already has the prior image URL in its own context.
+   */
+  private static final String EDIT_MARKER_PREFIX = "[[EDIT_IMAGE_URL:";
+
+  private static final long MAX_SOURCE_IMAGE_BYTES = 20L * 1024 * 1024; // 20 MB
 
   @Override
   public String name() {
@@ -62,11 +91,18 @@ public class GenerateImageTool implements RouterTool {
   public String description() {
     return "Use this tool whenever the user asks you to generate, create, draw, paint, "
         + "produce, or visualise any image, picture, photo, illustration, artwork, or "
-        + "other visual content. "
+        + "other visual content — or to modify/edit an image already produced in this "
+        + "conversation. "
         + "This is the ONLY way to actually produce an image — do NOT describe what an "
         + "image would look like instead of calling this tool. "
         + "Generates a PNG image using a local AI image model and returns it inline. "
-        + "Takes 15–90 seconds to complete.";
+        + "Takes 15–90 seconds to complete. "
+        + "If the user supplies a link to an image and wants something created using it as "
+        + "a reference (style, subject, composition), pass that URL as reference_image_url. "
+        + "If the user refers to an image this tool already produced earlier in the "
+        + "conversation and wants a specific change (e.g. 'that image, but instead make the "
+        + "sky darker'), pass its URL as edit_image_url instead — the prompt should then be "
+        + "just the change to make, not a full re-description.";
   }
 
   @Override
@@ -74,8 +110,23 @@ public class GenerateImageTool implements RouterTool {
     return List.of(
         new ToolParameter(
             PROMPT,
-            "A detailed visual description of the image to generate: subject, style, "
-                + "mood, lighting, colours, and composition. More detail produces better results."));
+            "A detailed visual description of the image to generate, or — when edit_image_url "
+                + "is set — the precise change to make. More detail produces better results for "
+                + "a fresh generation; for an edit, keep it to just the change."),
+        new ToolParameter(
+            REFERENCE_IMAGE_URL,
+            "Optional URL to an existing image to use as visual inspiration or reference "
+                + "(style, subject, composition) for a NEW image. The prompt is still enhanced "
+                + "with additional descriptive detail as usual. Do not set this together with "
+                + "edit_image_url.",
+            true),
+        new ToolParameter(
+            EDIT_IMAGE_URL,
+            "Optional URL to a PREVIOUSLY GENERATED image (from an earlier generate_image call "
+                + "in this conversation) that should be precisely modified rather than replaced "
+                + "with something new. The prompt is used as an exact edit instruction, without "
+                + "automatic enhancement. Do not set this together with reference_image_url.",
+            true));
   }
 
   @Override
@@ -85,7 +136,16 @@ public class GenerateImageTool implements RouterTool {
 
   @Override
   public ToolExecutor executor() {
-    return (args, key) -> generateImageContent(arg(args, PROMPT));
+    return (args, key) ->
+        generateImageContent(
+            arg(args, PROMPT),
+            optionalArg(args, REFERENCE_IMAGE_URL),
+            optionalArg(args, EDIT_IMAGE_URL));
+  }
+
+  private static String optionalArg(final JsonNode args, final String name) {
+    final String value = args.path(name).asText("").strip();
+    return value.isEmpty() ? null : value;
   }
 
   private static final Logger log = LoggerFactory.getLogger(GenerateImageTool.class);
@@ -119,10 +179,11 @@ public class GenerateImageTool implements RouterTool {
             """;
 
   /**
-   * Deduplicates concurrent image generation requests with the same prompt. Claude Code sends
-   * parallel requests; both hit isImageRequest() and would both generate an image. The second
-   * caller waits for the first to finish and receives the same result rather than generating a
-   * duplicate. Keys are normalized prompts; values are in-progress CompletableFutures.
+   * Deduplicates concurrent image generation requests with the same prompt and source image. Claude
+   * Code sends parallel requests; both hit isImageRequest() and would both generate an image. The
+   * second caller waits for the first to finish and receives the same result rather than generating
+   * a duplicate. Keys combine the normalized prompt with the source image URL (if any), so an edit
+   * and a fresh generation with the same wording never collide.
    */
   private final ConcurrentHashMap<String, CompletableFuture<String>> inProgressImages =
       new ConcurrentHashMap<>();
@@ -159,7 +220,7 @@ public class GenerateImageTool implements RouterTool {
   private boolean enhancePrompt;
 
   /**
-   * Generates a PNG image from the given prompt.
+   * Generates a PNG image from the given prompt, with no reference or edit source image.
    *
    * @param prompt detailed visual description of the image to generate
    * @return multi-line result string containing the image URL, model, and prompt used
@@ -167,12 +228,40 @@ public class GenerateImageTool implements RouterTool {
    * @throws RuntimeException if the HTTP call fails or Ollama returns no image data
    */
   public String generateImage(String prompt) {
+    return generateImage(prompt, null, null);
+  }
 
+  /**
+   * Generates a PNG image, optionally conditioned on an existing image.
+   *
+   * @param prompt for a fresh/reference generation, the visual description; for an edit, the
+   *     precise change to make
+   * @param referenceImageUrl optional URL to use as visual inspiration for a new image; the prompt
+   *     is still enhanced. Mutually exclusive with {@code editImageUrl}.
+   * @param editImageUrl optional URL to a previously generated image to precisely modify; the
+   *     prompt is used as-is, without enhancement. Mutually exclusive with {@code
+   *     referenceImageUrl}.
+   * @return multi-line result string containing the image URL, model, and prompt used
+   * @throws IllegalArgumentException if {@code prompt} is blank, both source URLs are given, or a
+   *     source image can't be fetched
+   * @throws RuntimeException if the HTTP call fails or Ollama returns no image data
+   */
+  public String generateImage(
+      final String prompt, final String referenceImageUrl, final String editImageUrl) {
     if (prompt == null || prompt.isBlank()) {
       throw new IllegalArgumentException("A non-empty image description is required.");
     }
+    if (referenceImageUrl != null && editImageUrl != null) {
+      throw new IllegalArgumentException(
+          "Provide either reference_image_url or edit_image_url, not both.");
+    }
 
-    String key = prompt.toLowerCase().strip();
+    final boolean isEdit = editImageUrl != null;
+    final String sourceImageUrl = isEdit ? editImageUrl : referenceImageUrl;
+    final String key =
+        (sourceImageUrl == null ? "" : (isEdit ? "edit:" : "ref:") + sourceImageUrl + "|")
+            + prompt.toLowerCase().strip();
+
     CompletableFuture<String> existing = inProgressImages.get(key);
     if (existing != null) {
       log.info(
@@ -189,9 +278,16 @@ public class GenerateImageTool implements RouterTool {
     inProgressImages.put(key, future);
 
     try {
-      final String enhancedPrompt = preparePrompt(prompt);
+      final String base64Source =
+          sourceImageUrl == null ? null : fetchImageAsBase64(sourceImageUrl);
+      // Edit instructions are differential ("make the sky darker") — the enhancer is text-only
+      // and has no view of the source image, so running an edit through it risks inventing
+      // details that conflict with what should be left alone. Reference-image generation is
+      // still a fresh generation, so it gets the same enhancement as a bare prompt.
+      final String finalPrompt = isEdit ? prompt : preparePrompt(prompt);
       final String generatedUrl =
-          callOllamaAndSavePng(buildImageRequestBody(enhancedPrompt), parseTimeoutSeconds());
+          callOllamaAndSavePng(
+              buildImageRequestBody(finalPrompt, base64Source), parseTimeoutSeconds());
 
       final String result =
           "Image generated successfully.\n"
@@ -202,8 +298,11 @@ public class GenerateImageTool implements RouterTool {
               + imageModel
               + "\n"
               + "Prompt: "
-              + enhancedPrompt
-              + (enhancedPrompt.equals(prompt) ? "" : "\nOriginal prompt: " + prompt);
+              + finalPrompt
+              + (finalPrompt.equals(prompt) ? "" : "\nOriginal prompt: " + prompt)
+              + (sourceImageUrl == null
+                  ? ""
+                  : "\n" + (isEdit ? "Edited from: " : "Reference: ") + sourceImageUrl);
 
       future.complete(result);
       inProgressImages.remove(key);
@@ -215,6 +314,10 @@ public class GenerateImageTool implements RouterTool {
       future.completeExceptionally(ex);
       inProgressImages.remove(key);
       throw ex;
+    } catch (RuntimeException e) {
+      future.completeExceptionally(e);
+      inProgressImages.remove(key);
+      throw e;
     }
   }
 
@@ -236,11 +339,14 @@ public class GenerateImageTool implements RouterTool {
     return enhanced;
   }
 
-  private ObjectNode buildImageRequestBody(final String prompt) {
+  private ObjectNode buildImageRequestBody(final String prompt, final String base64Source) {
     final ObjectNode body = mapper.createObjectNode();
     body.put("model", imageModel);
     body.put(PROMPT, prompt);
     body.put("stream", false);
+    if (base64Source != null) {
+      body.putArray("images").add(base64Source);
+    }
     if (imageWidth > 0 || imageHeight > 0) {
       final ObjectNode options = body.putObject("options");
       if (imageWidth > 0) options.put("width", imageWidth);
@@ -258,6 +364,67 @@ public class GenerateImageTool implements RouterTool {
       }
     }
     return 300;
+  }
+
+  /**
+   * Fetches an image (reference or edit source) from an http(s) URL and returns it base64-encoded
+   * for Ollama's {@code images} request field.
+   *
+   * @param url the image URL — any reachable http(s) URL, not limited to this router's own
+   * @return base64-encoded image bytes
+   * @throws IllegalArgumentException if the URL is malformed, non-http(s), unreachable, doesn't
+   *     return an image, or exceeds {@link #MAX_SOURCE_IMAGE_BYTES}
+   */
+  private String fetchImageAsBase64(final String url) {
+    final URI uri;
+    try {
+      uri = URI.create(url);
+    } catch (IllegalArgumentException e) {
+      throw new IllegalArgumentException("Invalid image URL: " + url, e);
+    }
+    final String scheme = uri.getScheme();
+    if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+      throw new IllegalArgumentException("Image URL must be http or https: " + url);
+    }
+
+    final HttpClient client =
+        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    final HttpRequest request =
+        HttpRequest.newBuilder().uri(uri).timeout(Duration.ofSeconds(30)).GET().build();
+
+    final HttpResponse<byte[]> response;
+    try {
+      response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+    } catch (IOException e) {
+      throw new IllegalArgumentException(
+          "Could not fetch image URL: " + url + " (" + e.getMessage() + ")", e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalArgumentException(
+          "Could not fetch image URL: " + url + " (" + e.getMessage() + ")", e);
+    }
+
+    if (response.statusCode() != 200) {
+      throw new IllegalArgumentException(
+          "Fetching image URL returned HTTP " + response.statusCode() + ": " + url);
+    }
+    final String contentType = response.headers().firstValue("Content-Type").orElse("");
+    if (!contentType.toLowerCase(Locale.ROOT).startsWith("image/")) {
+      throw new IllegalArgumentException(
+          "URL did not return an image (Content-Type: '" + contentType + "'): " + url);
+    }
+    final byte[] bytes = response.body();
+    if (bytes.length > MAX_SOURCE_IMAGE_BYTES) {
+      throw new IllegalArgumentException(
+          "Image at "
+              + url
+              + " is too large ("
+              + bytes.length
+              + " bytes, max "
+              + MAX_SOURCE_IMAGE_BYTES
+              + ")");
+    }
+    return Base64.getEncoder().encodeToString(bytes);
   }
 
   private String callOllamaAndSavePng(final ObjectNode requestBody, final long timeoutSecs)
@@ -358,15 +525,20 @@ public class GenerateImageTool implements RouterTool {
    * an inline base64 image block (for clients that support image rendering).
    *
    * <p>This is the executor entry point called by the {@code generate_image} MCP tool definition.
-   * It calls {@link #generateImage(String)} for the actual generation and wraps the result in the
-   * multi-part MCP content format required by the protocol layer.
+   * It calls {@link #generateImage(String, String, String)} for the actual generation and wraps the
+   * result in the multi-part MCP content format required by the protocol layer.
    *
-   * @param prompt detailed visual description of the image to generate
+   * @param prompt for a fresh/reference generation, the visual description; for an edit, the
+   *     precise change to make
+   * @param referenceImageUrl optional URL to use as visual inspiration for a new image
+   * @param editImageUrl optional URL to a previously generated image to precisely modify
    * @return MCP content array: {@code [{type:"text", text:…}, {type:"image", data:…, mimeType:…}]}
    * @throws Exception if generation or file I/O fails
    */
-  public ArrayNode generateImageContent(final String prompt) throws Exception {
-    final String result = generateImage(prompt);
+  public ArrayNode generateImageContent(
+      final String prompt, final String referenceImageUrl, final String editImageUrl)
+      throws Exception {
+    final String result = generateImage(prompt, referenceImageUrl, editImageUrl);
 
     String imageUrl2 = "";
     for (final String line : result.split("\n")) {
@@ -394,13 +566,16 @@ public class GenerateImageTool implements RouterTool {
 
   /**
    * Returns {@code true} if the prompt appears to be an image-generation request (requires both an
-   * action verb and an image-type noun).
+   * action verb and an image-type noun), or carries the {@link #EDIT_MARKER_PREFIX} the
+   * OpenAI-compatible auto-execute path uses to force-route a detected "edit the previous image"
+   * follow-up straight to this tool.
    *
    * @param prompt the user prompt to test
-   * @return {@code true} if the prompt is an image-generation request
+   * @return {@code true} if the prompt is an image-generation (or image-edit) request
    */
   public static boolean isImageRequest(final String prompt) {
     if (prompt == null || prompt.isBlank()) return false;
+    if (prompt.startsWith(EDIT_MARKER_PREFIX)) return true;
     final String lower = prompt.toLowerCase();
     final boolean hasVerb =
         lower.contains("generate")

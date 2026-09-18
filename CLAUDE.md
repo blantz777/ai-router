@@ -233,7 +233,9 @@ via `image.dir`) on the router machine and served at:
 GET http://10.0.1.251:8080/images/{uuid}.png
 ```
 `GenerateImageTool` returns the HTTP URL in its result string. `ImageController` serves the files
-and evicts those older than `image.eviction-minutes` (default 60) on a 10-minute background scan.
+and evicts those older than `image.eviction-days` (default 14) on a once-daily background scan —
+kept long (days, not minutes) since an image referenced by a conversation's `edit_image_url` needs
+to still be fetchable well after the session that generated it.
 
 ### Claude Code MCP configuration
 
@@ -293,7 +295,7 @@ When no skills are present the feature is fully dormant: empty catalogue text, n
 
 The `com.lantz.airouter.skills.override` package (`Skill`, `SkillResource`, `Skills`,
 `ClassPathSkillLoader`) is a **permanent, intentional divergence** from `dev.langchain4j.skills.*`
-(LangChain4j is pinned at `1.19.0` here), not a stand-in awaiting a swap. The official
+(LangChain4j is pinned at `1.20.0` here), not a stand-in awaiting a swap. The official
 `langchain4j-skills` module now exists in the BOM, with matching `dev.langchain4j.skills.
 {Skill,Skills,SkillResource,ClassPathSkillLoader}` type names — but investigation (live-tested
 against the real fat-jar packaging and the fixture set used by `SkillRegistryTest`) found it is not
@@ -643,10 +645,10 @@ const client = new OpenAI({
 
 ## Key dependency notes
 
-- **LangChain4j BOM `1.19.0`** — imported in `build.gradle` (`dev.langchain4j:langchain4j-bom`).
+- **LangChain4j BOM `1.20.0`** — imported in `build.gradle` (`dev.langchain4j:langchain4j-bom`).
   MCP-related artifacts pulled in transitively (`langchain4j-mcp` via `com.lantz:mcpclient`,
   `langchain4j-spring-boot-starter`, `langchain4j-ollama-spring-boot-starter`) resolve to a
-  separate beta line (`1.19.0-beta29`) that the BOM manages internally — see `mcpclient`'s own
+  separate beta line (`1.20.0-beta30`) that the BOM manages internally — see `mcpclient`'s own
   CLAUDE.md if this needs bumping independently of the main BOM version.
 - **`truncate(false)` on every `OllamaChatModel`/`OllamaStreamingChatModel` bean** (added with the
   1.19.0 bump; `OllamaBaseChatModel` gained the `truncate` builder option in that release). Ollama's
