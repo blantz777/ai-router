@@ -45,6 +45,16 @@
 #   ./run.sh -d                       # enable remote debugging on port 5005 (suspends until debugger attaches)
 #   ./run.sh --server.port=9090       # pass Spring Boot properties as extra args
 #   ./run.sh -d --server.port=9090    # combine debug and Spring Boot properties
+#
+# Foreground mode (ROUTER_FOREGROUND=1) — used by the launchd daemon
+#   deploy/com.lantz.ai-router.plist. Execs java in the foreground (launchd supervises it), skips
+#   the pid-file kill logic, and sends stdout+stderr to router.log.
+#
+#   Why launchd: macOS Local Network privacy exempts launchd daemons and processes attached to a
+#   live Terminal/SSH session — but NOT a process left running after its SSH session logs out.
+#   Once the session that started the router ended, the kernel (NECP) silently dropped every
+#   connection the JVM made to a LAN address ("No route to host"), while loopback and internet
+#   traffic kept working. Starting the router from ssh in the background is therefore unreliable.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -83,7 +93,7 @@ then
 fi
 
 
-if [ -e $SCRIPT_DIR/pid ]
+if [[ "${ROUTER_FOREGROUND:-0}" != "1" && -e $SCRIPT_DIR/pid ]]
 then
 	pid=`cat $SCRIPT_DIR/pid`
 	if ps -p $pid >/dev/null
@@ -106,13 +116,22 @@ fi
 
 echo "Starting: $JAR"
 
-exec java \
-    --enable-native-access=ALL-UNNAMED \
-    -Dio.grpc.netty.shaded.io.netty.noUnsafe=true \
-    -Dlangchain4j.http.clientBuilderFactory=dev.langchain4j.http.client.jdk.JdkHttpClientBuilderFactory \
-    "${FINAL_FIELD_FLAGS[@]+"${FINAL_FIELD_FLAGS[@]}"}" \
-    "${DEBUG_FLAGS[@]+"${DEBUG_FLAGS[@]}"}" \
-    -jar "$JAR" "$@" 2>&1 >$SCRIPT_DIR/router.log &
+JAVA_CMD=(java
+    --enable-native-access=ALL-UNNAMED
+    -Dio.grpc.netty.shaded.io.netty.noUnsafe=true
+    -Dlangchain4j.http.clientBuilderFactory=dev.langchain4j.http.client.jdk.JdkHttpClientBuilderFactory
+    "${FINAL_FIELD_FLAGS[@]+"${FINAL_FIELD_FLAGS[@]}"}"
+    "${DEBUG_FLAGS[@]+"${DEBUG_FLAGS[@]}"}"
+    -jar "$JAR" "$@")
+
+if [[ "${ROUTER_FOREGROUND:-0}" == "1" ]]; then
+    exec "${JAVA_CMD[@]}" >$SCRIPT_DIR/router.log 2>&1 </dev/null
+fi
+
+# Background mode: see the Local Network privacy note at the top — LAN access ends when the SSH
+# session that ran this script logs out. stderr now goes to router.log too (it used to go to the
+# calling terminal, which also kept a non-interactive `ssh host run.sh` open).
+nohup "${JAVA_CMD[@]}" >$SCRIPT_DIR/router.log 2>&1 </dev/null &
 
 pid=$!
 echo $pid >$SCRIPT_DIR/pid

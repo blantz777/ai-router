@@ -30,11 +30,11 @@ under [JEP 500](https://openjdk.org/jeps/500) and will eventually block outright
 langchain4j-mcp issue, not ours — the flag is a stopgap, not a fix; watch upstream for a real fix
 (a constructor-based deserializer) before it becomes a hard error in a later JDK.
 
-Deploy to server:
-```bash
-scp build/libs/ai-router-*.jar run.sh brian@10.0.1.251:~/
-ssh brian@10.0.1.251 './run.sh'
-```
+Deploy to server: `./deploy.sh`. On the router host the app runs as the launchd daemon
+`deploy/com.lantz.ai-router.plist` (one-time install steps are in its header); deploy copies the
+jar and `kickstart`s it. Do **not** start it with `ssh host ./run.sh` — macOS Local Network privacy
+drops the JVM's LAN connections ("No route to host", kernel log `tcp drop ... reason: NECP`) once
+the ssh session that launched it logs out, while loopback and internet traffic keep working.
 
 Override properties at runtime without rebuilding:
 ```bash
@@ -459,6 +459,14 @@ eviction is `memory.session-timeout-minutes` (30).
 to every Ollama node in parallel. This pre-loads all models into GPU memory before the first
 user request and keeps them resident indefinitely (overriding Ollama's 5-minute idle eviction).
 The ONNX embedding model is also pre-initialized on startup.
+
+Each warmup HTTP call retries up to `warmup.retry.max-attempts` times (default 3), waiting
+`warmup.retry.delay-ms` between attempts (default 3000). This exists because a full machine
+reboot restarts Ollama and the router together — the very first warmup request can race Ollama's
+own startup and get a fast, misleading rejection (e.g. `{"error":"model is required"}` or
+`{"error":"model '...' not found"}`) even though the model is present, moments before Ollama
+would have answered correctly. A plain router-only restart (Ollama already running) never hits
+this, so it's only ever observed right after a reboot.
 
 Set `OLLAMA_KEEP_ALIVE=-1` on the M4 Mini to prevent LangChain4j's real inference calls from
 resetting the keep-alive timer back to 5 minutes:

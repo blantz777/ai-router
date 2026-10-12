@@ -72,6 +72,8 @@ class ModelWarmupServiceTest {
     ModelWarmupService svc = new ModelWarmupService(backendRegistry);
     ReflectionTestUtils.setField(svc, "imageUrl", baseUrl);
     ReflectionTestUtils.setField(svc, "imageModel", "image-model");
+    // Keep retries fast in tests; production default is 3s (see application.properties).
+    ReflectionTestUtils.setField(svc, "retryDelayMs", 10L);
 
     if (chatOk) {
       wireMock.stubFor(
@@ -147,6 +149,7 @@ class ModelWarmupServiceTest {
     ModelWarmupService svc = new ModelWarmupService(backendRegistry);
     ReflectionTestUtils.setField(svc, "imageUrl", baseUrl);
     ReflectionTestUtils.setField(svc, "imageModel", "image-model");
+    ReflectionTestUtils.setField(svc, "retryDelayMs", 10L);
 
     assertDoesNotThrow(
         () -> {
@@ -192,6 +195,7 @@ class ModelWarmupServiceTest {
     ModelWarmupService svc = new ModelWarmupService(backendRegistry);
     ReflectionTestUtils.setField(svc, "imageUrl", baseUrl);
     ReflectionTestUtils.setField(svc, "imageModel", "image-model");
+    ReflectionTestUtils.setField(svc, "retryDelayMs", 10L);
 
     assertDoesNotThrow(
         () -> {
@@ -214,6 +218,7 @@ class ModelWarmupServiceTest {
     ModelWarmupService svc = new ModelWarmupService(backendRegistry);
     ReflectionTestUtils.setField(svc, "imageUrl", deadUrl);
     ReflectionTestUtils.setField(svc, "imageModel", "image-model");
+    ReflectionTestUtils.setField(svc, "retryDelayMs", 10L);
 
     assertDoesNotThrow(
         () -> {

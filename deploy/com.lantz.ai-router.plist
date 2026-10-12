@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd daemon for ai-router on the router host (shuttle).
+
+  Runs as a system daemon (as user brian) so macOS Local Network privacy does not apply: a JVM
+  left running after the SSH session that started it logs out has its LAN connections dropped
+  by the kernel (NECP → "No route to host"). See the note at the top of run.sh.
+
+  Install (once, on shuttle):
+    sudo cp ~/router/com.lantz.ai-router.plist /Library/LaunchDaemons/
+    sudo chown root:wheel /Library/LaunchDaemons/com.lantz.ai-router.plist
+    sudo chmod 644 /Library/LaunchDaemons/com.lantz.ai-router.plist
+    kill "$(cat ~/router/pid)"; rm -f ~/router/pid     # stop the ssh-started instance first
+    sudo launchctl bootstrap system /Library/LaunchDaemons/com.lantz.ai-router.plist
+
+  Restart after deploying a new jar:
+    sudo launchctl kickstart -k system/com.lantz.ai-router
+  Stop / uninstall:
+    sudo launchctl bootout system/com.lantz.ai-router
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.lantz.ai-router</string>
+
+  <key>UserName</key>
+  <string>brian</string>
+  <key>GroupName</key>
+  <string>staff</string>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/brian/router</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/brian/router/run.sh</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>ROUTER_FOREGROUND</key>
+    <string>1</string>
+    <key>HOME</key>
+    <string>/Users/brian</string>
+    <key>JAVA_HOME</key>
+    <string>/Users/brian/.sdkman/candidates/java/current</string>
+    <key>PATH</key>
+    <string>/Users/brian/.sdkman/candidates/java/current/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <!-- Restart if the JVM exits abnormally, but not after a clean shutdown. -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+
+  <!-- run.sh sends the JVM's output to router.log; this only catches run.sh's own messages. -->
+  <key>StandardOutPath</key>
+  <string>/Users/brian/router/launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/brian/router/launchd.log</string>
+</dict>
+</plist>

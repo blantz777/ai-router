@@ -7,6 +7,7 @@ import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -58,6 +59,19 @@ public class ModelWarmupService {
 
   @Value("${cluster.image.model}")
   private String imageModel;
+
+  /**
+   * On a full machine reboot, Ollama and the router start up together, and the very first warmup
+   * request can race Ollama's own startup — getting a fast, misleading rejection (e.g. {@code
+   * "model is required"}) even though the model is present, moments before Ollama would have
+   * answered correctly. A plain router restart (Ollama already running) never hits this, so it only
+   * shows up after a reboot.
+   */
+  @Value("${warmup.retry.max-attempts:3}")
+  private int retryMaxAttempts;
+
+  @Value("${warmup.retry.delay-ms:3000}")
+  private long retryDelayMs;
 
   /**
    * Creates a {@code ModelWarmupService}.
@@ -170,7 +184,7 @@ public class ModelWarmupService {
               .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
               .build();
 
-      HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+      HttpResponse<String> response = sendWithRetry(http, request, label);
 
       if (response.statusCode() == 200) {
         log.info("ModelWarmup: {} ready in {}ms", label, System.currentTimeMillis() - t);
@@ -188,6 +202,44 @@ public class ModelWarmupService {
           label,
           System.currentTimeMillis() - t,
           e.getMessage());
+    }
+  }
+
+  /**
+   * Sends {@code request} and returns its response, retrying up to {@link #retryMaxAttempts} times
+   * (waiting {@link #retryDelayMs} between attempts) when the send throws or the response is not
+   * {@code 200}. The last attempt's outcome — response or exception — is always returned or
+   * propagated, so a permanent failure still surfaces exactly as before, just after a few extra
+   * tries.
+   */
+  private HttpResponse<String> sendWithRetry(HttpClient http, HttpRequest request, String label)
+      throws IOException, InterruptedException {
+    int attempt = 1;
+    while (true) {
+      try {
+        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() == 200 || attempt >= retryMaxAttempts) {
+          return response;
+        }
+        log.debug(
+            "ModelWarmup: {} attempt {}/{} returned HTTP {} — retrying",
+            label,
+            attempt,
+            retryMaxAttempts,
+            response.statusCode());
+      } catch (IOException e) {
+        if (attempt >= retryMaxAttempts) {
+          throw e;
+        }
+        log.debug(
+            "ModelWarmup: {} attempt {}/{} failed — {} — retrying",
+            label,
+            attempt,
+            retryMaxAttempts,
+            e.getMessage());
+      }
+      Thread.sleep(retryDelayMs);
+      attempt++;
     }
   }
 
@@ -217,7 +269,7 @@ public class ModelWarmupService {
                       mapper.writeValueAsString(body), java.nio.charset.StandardCharsets.UTF_8))
               .build();
 
-      HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+      HttpResponse<String> response = sendWithRetry(http, request, label);
 
       if (response.statusCode() == 200) {
         log.info("ModelWarmup: {} ready in {}ms", label, System.currentTimeMillis() - t);

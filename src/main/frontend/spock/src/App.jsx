@@ -1077,7 +1077,7 @@ export default class App extends React.Component {
             lineHeight: 1.6,
           }}
         >
-          I'm Spock. Ask me anything — I'll reason it through with you.
+          Spock here. Ask me anything — I'll reason it through with you.
         </p>
         <div
           style={{
