@@ -33,8 +33,9 @@ class GeminiServiceTest {
     service =
         new GeminiCloudService(
             "test-key",
-            "gemini-2.5-flash",
+            "gemini-3.8-flash",
             "http://localhost:" + wireMock.port() + "/v1beta/openai",
+            16000,
             Duration.ofSeconds(10),
             MAPPER,
             java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
@@ -64,8 +65,9 @@ class GeminiServiceTest {
     GeminiCloudService disabled =
         new GeminiCloudService(
             "",
-            "gemini-2.5-flash",
+            "gemini-3.8-flash",
             "http://localhost:" + wireMock.port() + "/v1beta/openai",
+            16000,
             Duration.ofSeconds(10),
             MAPPER,
             java.net.http.HttpClient.newBuilder().build());
@@ -78,8 +80,9 @@ class GeminiServiceTest {
     GeminiCloudService disabled =
         new GeminiCloudService(
             null,
-            "gemini-2.5-flash",
+            "gemini-3.8-flash",
             "http://localhost:" + wireMock.port() + "/v1beta/openai",
+            16000,
             Duration.ofSeconds(10),
             MAPPER,
             java.net.http.HttpClient.newBuilder().build());
@@ -101,7 +104,7 @@ class GeminiServiceTest {
     wireMock.verify(
         postRequestedFor(urlEqualTo("/v1beta/openai/chat/completions"))
             .withHeader("Authorization", equalTo("Bearer test-key"))
-            .withRequestBody(containing("gemini-2.5-flash")));
+            .withRequestBody(containing("gemini-3.8-flash")));
   }
 
   @Test
@@ -188,5 +191,45 @@ class GeminiServiceTest {
         post(urlEqualTo("/v1beta/openai/chat/completions"))
             .willReturn(aResponse().withStatus(503).withBody("{\"error\":\"unavailable\"}")));
     assertThrows(RuntimeException.class, () -> service.generate("question", "sess-err"));
+  }
+
+  @Test
+  @DisplayName("request sends the configured max_tokens")
+  void requestSendsMaxTokens() {
+    stubCompletion("ok");
+    service.generate("Hello");
+    wireMock.verify(
+        postRequestedFor(urlEqualTo("/v1beta/openai/chat/completions"))
+            .withRequestBody(matchingJsonPath("$.max_tokens", equalTo("16000"))));
+  }
+
+  @Test
+  @DisplayName("empty content (reasoning used up max_tokens) throws with the finish_reason")
+  void emptyContentThrows() {
+    wireMock.stubFor(
+        post(urlEqualTo("/v1beta/openai/chat/completions"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody(
+                        "{\"choices\":[{\"finish_reason\":\"length\","
+                            + "\"message\":{\"role\":\"assistant\",\"content\":null}}]}")));
+    RuntimeException ex = assertThrows(RuntimeException.class, () -> service.generate("x"));
+    assertTrue(ex.getMessage().contains("finish_reason=length"));
+  }
+
+  @Test
+  @DisplayName("missing choices throws with an unknown finish_reason")
+  void missingChoicesThrows() {
+    wireMock.stubFor(
+        post(urlEqualTo("/v1beta/openai/chat/completions"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody("{}")));
+    RuntimeException ex = assertThrows(RuntimeException.class, () -> service.generate("x"));
+    assertTrue(ex.getMessage().contains("finish_reason=unknown"));
   }
 }

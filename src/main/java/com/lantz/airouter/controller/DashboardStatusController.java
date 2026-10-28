@@ -51,9 +51,9 @@ public class DashboardStatusController {
 
   private static final Map<String, String> ENDPOINTS =
       Map.ofEntries(
-          Map.entry("actuator", "http://10.0.1.251:8080/actuator/health"),
-          Map.entry("ollama_m4", "http://10.0.1.251:11434/api/tags"),
-          Map.entry("ollama_ultra128", "http://10.0.0.247:11434/api/tags"),
+          Map.entry("actuator", "http://defiant.blantz.net:8080/actuator/health"),
+          Map.entry("ollama_m4", "http://defiant.blantz.net:11434/api/tags"),
+          Map.entry("ollama_ultra128", "http://defiant.blantz.net:11434/api/tags"),
           Map.entry("ollama_ultra", "http://10.0.1.246:11434/api/tags"),
           Map.entry("ollama_m2max", "http://10.0.1.247:11434/api/tags"),
           Map.entry("tei_reranker", "http://10.0.1.247:8090/health"),

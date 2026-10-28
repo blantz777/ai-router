@@ -4,7 +4,7 @@ Spring Boot application that is the single entry point for all AI clients on the
 **OpenAI, Anthropic, Ollama, and Gemini** wire formats, routes each request to the right
 LangChain4j agent on the right cluster node, and exposes MCP tools to Claude Code.
 
-Runs on the M4 Mini at `10.0.1.251:8080`.
+Runs on the M1 Ultra 128GB Mac Studio at `defiant.blantz.net:8080` (moved from the M4 Mini on 2026-10-27).
 
 ## Run
 

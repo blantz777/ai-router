@@ -32,12 +32,11 @@ public class RecipeAnthropicService {
             - "totalTime": ISO 8601 duration, e.g. "PT1H30M"
             - "prepTime": ISO 8601 duration
             - "performTime": ISO 8601 duration (cook time)
-            - "recipeCategory": array of category strings
-            - "tags": array of relevant tag strings
             - "recipeIngredient": array of ingredient strings (full list, with quantities)
             - "recipeInstructions": array of step objects, each with "id" (string), "type": "HowToStep", and "text" (the full step). Include ALL steps needed to complete the recipe.
-            - "nutrition": object with "calories", "proteinContent", "carbohydrateContent", "fatContent"
             - "notes": array of objects with "id", "title", and "text" for tips or variations
+
+            Do not include nutrition, tags, or categories.
 
             YOUR ENTIRE RESPONSE MUST BE THE JSON OBJECT AND NOTHING ELSE.
             """;
@@ -82,7 +81,7 @@ public class RecipeAnthropicService {
             .header("x-api-key", props.getAnthropicApiKey())
             .header("anthropic-version", "2023-06-01")
             .header("Content-Type", "application/json")
-            .timeout(Duration.ofSeconds(60))
+            .timeout(Duration.ofSeconds(props.getAnthropicTimeoutSeconds()))
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build();
 

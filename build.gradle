@@ -74,7 +74,7 @@ configurations.all {
 
 dependencyManagement {
     imports {
-        mavenBom "dev.langchain4j:langchain4j-bom:1.20.0"
+        mavenBom "dev.langchain4j:langchain4j-bom:1.21.0"
     }
     // LangChain4j BOM 1.0.0-beta1 hard-codes logback-classic:1.3.14, which is
     // incompatible with logback-core:1.5.18 managed by Spring Boot 3.5.3.
@@ -93,7 +93,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'io.micrometer:micrometer-registry-prometheus'
     implementation 'dev.langchain4j:langchain4j-spring-boot-starter'
-    implementation 'dev.langchain4j:langchain4j-ollama-spring-boot-starter'
+    implementation 'dev.langchain4j:langchain4j-ollama'
     implementation 'dev.langchain4j:langchain4j-embeddings-all-minilm-l6-v2'
     implementation 'dev.langchain4j:langchain4j-qdrant'
     implementation 'com.fasterxml.jackson.core:jackson-databind'
@@ -131,16 +131,14 @@ dependencies {
 //   objectFieldOffset() call (terminally deprecated in Java 21+) is never made.
 //   Performance impact is negligible — every request already waits on LLM inference.
 //
-// -Dlangchain4j.http.clientBuilderFactory=...JdkHttpClientBuilderFactory
-//   LangChain4j 1.x+ picks its HTTP client via a pluggable SPI. With both
-//   langchain4j-http-client-spring-restclient (via langchain4j-ollama-spring-boot-starter)
-//   and langchain4j-http-client-jdk (transitively via langchain4j-mcp) on the classpath,
-//   LangChain4j refuses to auto-select and throws IllegalStateException when building any
-//   OllamaChatModel. Force the dependency-free JDK implementation explicitly.
+// No -Dlangchain4j.http.clientBuilderFactory pin is needed (or wanted): langchain4j-http-client-jdk
+//   (via langchain4j-mcp) must stay the only HttpClientBuilderFactory on the classpath. If a
+//   dependency ever adds a second one (e.g. langchain4j-http-client-spring-restclient, which the
+//   langchain4j-ollama-spring-boot-starter pulls in), startup fails with an IllegalStateException
+//   naming the conflict — which is the signal to remove it, not to pin around it.
 def jvmFlags = [
     '--enable-native-access=ALL-UNNAMED',
     '-Dio.grpc.netty.shaded.io.netty.noUnsafe=true',
-    '-Dlangchain4j.http.clientBuilderFactory=dev.langchain4j.http.client.jdk.JdkHttpClientBuilderFactory',
 ]
 
 tasks.named('bootRun') {

@@ -106,8 +106,9 @@ class MealieServiceTest {
     stubGetRecipe("tmp-1-pasta-carbonara");
     stubPatch("tmp-1-pasta-carbonara", "pasta-carbonara");
 
-    String slug = service.saveRecipe("{\"name\":\"Pasta Carbonara\",\"description\":\"Creamy\"}");
-    assertEquals("pasta-carbonara", slug);
+    MealieService.SavedRecipe saved =
+        service.saveRecipe("{\"name\":\"Pasta Carbonara\",\"description\":\"Creamy\"}");
+    assertEquals("pasta-carbonara", saved.slug());
   }
 
   @Test
@@ -180,8 +181,8 @@ class MealieServiceTest {
   }
 
   @Test
-  @DisplayName("saveRecipe deletes existing recipes with matching name before creating")
-  void saveRecipeDeletesExisting() throws Exception {
+  @DisplayName("saveRecipe keeps existing recipes and saves under the next free name")
+  void saveRecipeRenamesWhenNameTaken() throws Exception {
     wireMock.stubFor(
         get(urlPathEqualTo("/api/recipes"))
             .withQueryParam("search", equalTo("Pasta"))
@@ -191,29 +192,27 @@ class MealieServiceTest {
                     .withBody(
                         "{\"items\":["
                             + "{\"name\":\"Pasta\",\"slug\":\"pasta\"},"
-                            + "{\"name\":\"Pasta\",\"slug\":\"pasta-2\"}"
+                            + "{\"name\":\"pasta (2)\",\"slug\":\"pasta-2\"}"
                             + "],\"total\":2,\"page\":1}")));
     wireMock.stubFor(
-        delete(urlEqualTo("/api/recipes/pasta"))
-            .willReturn(aResponse().withStatus(200).withBody("")));
-    wireMock.stubFor(
-        delete(urlEqualTo("/api/recipes/pasta-2"))
-            .willReturn(aResponse().withStatus(200).withBody("")));
-    wireMock.stubFor(
         post(urlEqualTo("/api/recipes"))
-            .willReturn(aResponse().withStatus(201).withBody("\"tmp-6-pasta\"")));
-    stubGetRecipe("tmp-6-pasta");
-    stubPatch("tmp-6-pasta", "pasta");
+            .willReturn(aResponse().withStatus(201).withBody("\"tmp-6-pasta-3\"")));
+    stubGetRecipe("tmp-6-pasta-3");
+    stubPatch("tmp-6-pasta-3", "pasta-3");
 
-    service.saveRecipe("{\"name\":\"Pasta\"}");
+    MealieService.SavedRecipe saved = service.saveRecipe("{\"name\":\" Pasta \"}");
 
-    wireMock.verify(deleteRequestedFor(urlEqualTo("/api/recipes/pasta")));
-    wireMock.verify(deleteRequestedFor(urlEqualTo("/api/recipes/pasta-2")));
+    assertEquals("pasta-3", saved.slug());
+    assertEquals("Pasta (3)", saved.name());
+    wireMock.verify(0, deleteRequestedFor(anyUrl()));
+    wireMock.verify(
+        patchRequestedFor(urlEqualTo("/api/recipes/tmp-6-pasta-3"))
+            .withRequestBody(matchingJsonPath("$.name", equalTo("Pasta (3)"))));
   }
 
   @Test
-  @DisplayName("saveRecipe skips items whose name does not match exactly")
-  void saveRecipeSkipsNonMatchingItems() throws Exception {
+  @DisplayName("saveRecipe keeps the name when only similar names exist")
+  void saveRecipeKeepsNameWhenOnlySimilar() throws Exception {
     wireMock.stubFor(
         get(urlPathEqualTo("/api/recipes"))
             .withQueryParam("search", equalTo("Pasta"))
@@ -222,17 +221,17 @@ class MealieServiceTest {
                     .withStatus(200)
                     .withBody(
                         "{\"items\":["
-                            + "{\"name\":\"Pasta Primavera\",\"slug\":\"pasta-primavera\"}"
-                            + "],\"total\":1,\"page\":1}")));
+                            + "{\"name\":\"Pasta Primavera\",\"slug\":\"pasta-primavera\"},"
+                            + "\"not-a-map\",{\"name\":42}"
+                            + "],\"total\":3,\"page\":1}")));
     wireMock.stubFor(
         post(urlEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(201).withBody("\"tmp-7-pasta\"")));
     stubGetRecipe("tmp-7-pasta");
     stubPatch("tmp-7-pasta", "pasta");
 
-    service.saveRecipe("{\"name\":\"Pasta\"}");
-
-    wireMock.verify(0, deleteRequestedFor(urlEqualTo("/api/recipes/pasta-primavera")));
+    assertEquals("Pasta", service.saveRecipe("{\"name\":\"Pasta\"}").name());
+    wireMock.verify(0, deleteRequestedFor(anyUrl()));
   }
 
   @Test
@@ -278,8 +277,8 @@ class MealieServiceTest {
         patch(urlEqualTo("/api/recipes/tmp-9-pasta"))
             .willReturn(aResponse().withStatus(200).withBody("{}")));
 
-    String slug = service.saveRecipe("{\"name\":\"Pasta\"}");
-    assertEquals("pasta", slug);
+    MealieService.SavedRecipe saved = service.saveRecipe("{\"name\":\"Pasta\"}");
+    assertEquals("pasta", saved.slug());
   }
 
   @Test
@@ -294,8 +293,8 @@ class MealieServiceTest {
         patch(urlEqualTo("/api/recipes/tmp-9b-pasta"))
             .willReturn(aResponse().withStatus(200).withBody("{\"slug\":\"   \"}")));
 
-    String slug = service.saveRecipe("{\"name\":\"Pasta\"}");
-    assertEquals("pasta", slug);
+    MealieService.SavedRecipe saved = service.saveRecipe("{\"name\":\"Pasta\"}");
+    assertEquals("pasta", saved.slug());
   }
 
   @Test
@@ -310,8 +309,8 @@ class MealieServiceTest {
             .willReturn(aResponse().withStatus(404).withBody("not found")));
     stubPatch("tmp-10-pasta", "pasta");
 
-    String slug = service.saveRecipe("{\"name\":\"Pasta\"}");
-    assertEquals("pasta", slug);
+    MealieService.SavedRecipe saved = service.saveRecipe("{\"name\":\"Pasta\"}");
+    assertEquals("pasta", saved.slug());
   }
 
   @Test
@@ -350,40 +349,58 @@ class MealieServiceTest {
                     matching("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))));
   }
 
-  // ── deleteExistingByName ───────────────────────────────────────────────────
+  // ── existingNames / uniqueName ─────────────────────────────────────────────
 
   @Test
-  @DisplayName("deleteExistingByName swallows search errors gracefully")
-  void deleteExistingByNameSearchError() {
+  @DisplayName("existingNames returns an empty set when the search fails")
+  void existingNamesSearchError() {
     wireMock.stubFor(
         get(urlPathEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(500).withBody("error")));
 
-    assertDoesNotThrow(() -> service.deleteExistingByName("Anything"));
+    assertTrue(service.existingNames("Anything").isEmpty());
   }
 
   @Test
-  @DisplayName("deleteExistingByName handles response with null items field")
-  void deleteExistingByNameNullItems() {
+  @DisplayName("existingNames handles null or non-list items")
+  void existingNamesOddItems() {
     wireMock.stubFor(
         get(urlPathEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(200).withBody("{\"items\":null,\"total\":0}")));
+    assertTrue(service.existingNames("Pasta").isEmpty());
 
-    assertDoesNotThrow(() -> service.deleteExistingByName("Pasta"));
-  }
-
-  @Test
-  @DisplayName("deleteExistingByName handles response where items is not a list")
-  void deleteExistingByNameItemsNotList() {
     wireMock.stubFor(
         get(urlPathEqualTo("/api/recipes"))
             .willReturn(aResponse().withStatus(200).withBody("{\"items\":42,\"total\":0}")));
-
-    assertDoesNotThrow(() -> service.deleteExistingByName("Pasta"));
+    assertTrue(service.existingNames("Pasta").isEmpty());
   }
 
   @Test
-  @DisplayName("deleteExistingByName skips recipe whose id field is not a String")
+  @DisplayName("existingNames returns an empty set on unparseable responses")
+  void existingNamesBadJson() {
+    wireMock.stubFor(
+        get(urlPathEqualTo("/api/recipes")).willReturn(aResponse().withStatus(200).withBody("<")));
+    assertTrue(service.existingNames("Pasta").isEmpty());
+  }
+
+  @Test
+  @DisplayName("uniqueName returns the name, or the first free numbered variant")
+  void uniqueName() {
+    assertEquals("Pasta", MealieService.uniqueName("Pasta", java.util.Set.of("soup")));
+    assertEquals("Pasta (2)", MealieService.uniqueName("Pasta", java.util.Set.of("pasta")));
+    assertEquals(
+        "Pasta (4)",
+        MealieService.uniqueName("Pasta", java.util.Set.of("pasta", "pasta (2)", "pasta (3)")));
+  }
+
+  @Test
+  @DisplayName("saveRecipe with a non-string name throws IllegalArgumentException")
+  void saveRecipeNonStringName() {
+    assertThrows(IllegalArgumentException.class, () -> service.saveRecipe("{\"name\":42}"));
+  }
+
+  @Test
+  @DisplayName("saveRecipe omits id when fetchRecipeId gets a non-String id")
   void fetchRecipeIdNonStringId() throws Exception {
     stubEmptySearch("Pasta");
     wireMock.stubFor(
@@ -396,25 +413,13 @@ class MealieServiceTest {
                 aResponse().withStatus(200).withBody("{\"id\":42,\"slug\":\"tmp-20-pasta\"}")));
     stubPatch("tmp-20-pasta", "pasta");
 
-    String slug = service.saveRecipe("{\"name\":\"Pasta\"}");
-    assertEquals("pasta", slug);
+    MealieService.SavedRecipe saved = service.saveRecipe("{\"name\":\"Pasta\"}");
+    assertEquals("pasta", saved.slug());
 
     // PATCH body must NOT contain an id field when fetchRecipeId returned null
     wireMock.verify(
         patchRequestedFor(urlEqualTo("/api/recipes/tmp-20-pasta"))
             .withRequestBody(notMatching(".*\"id\".*")));
-  }
-
-  @Test
-  @DisplayName("deleteExistingByName skips non-Map entries in the items list")
-  void deleteExistingByNameSkipsNonMapItems() {
-    wireMock.stubFor(
-        get(urlPathEqualTo("/api/recipes"))
-            .willReturn(
-                aResponse().withStatus(200).withBody("{\"items\":[\"not-a-map\"],\"total\":1}")));
-
-    assertDoesNotThrow(() -> service.deleteExistingByName("Pasta"));
-    wireMock.verify(0, deleteRequestedFor(anyUrl()));
   }
 
   // ── buildPatchBody ─────────────────────────────────────────────────────────

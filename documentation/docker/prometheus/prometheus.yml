@@ -23,7 +23,7 @@ scrape_configs:
   - job_name: "ai-router"
     metrics_path: "/actuator/prometheus"
     static_configs:
-      - targets: ["10.0.1.251:8080"]
+      - targets: ["defiant.blantz.net:8080"]
         labels:
           instance: "m4-mini"
           application: "ai-router"
@@ -39,7 +39,7 @@ scrape_configs:
   # Node Exporter — host metrics for the M4 Mini router
   - job_name: "node-m4mini"
     static_configs:
-      - targets: ["10.0.1.251:9100"]
+      - targets: ["defiant.blantz.net:9100"]
         labels:
           instance: "m4-mini"
           role: "router"

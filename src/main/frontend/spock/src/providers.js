@@ -17,14 +17,14 @@ export const PRESETS = {
   ollama: {
     label: 'Ollama',
     hint: 'Local · no key',
-    baseUrl: 'http://shuttle.blantz.net:8080/v1',
+    baseUrl: 'http://defiant.blantz.net:8080/v1',
     model: 'llama3.2',
     needsKey: false,
   },
   custom: {
     label: 'Custom',
     hint: 'Any endpoint',
-    baseUrl: 'http://shuttle.blantz.net:8080/v1',
+    baseUrl: 'http://defiant.blantz.net:8080/v1',
     model: '',
     needsKey: false,
   },

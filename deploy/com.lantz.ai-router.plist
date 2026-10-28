@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  launchd daemon for ai-router on the router host (shuttle).
+  launchd daemon for ai-router on the router host (the M1 Ultra 128GB, defiant.blantz.net, since
+  2026-10-27; it ran on shuttle, the M4 Mini, before that).
 
   Runs as a system daemon (as user brian) so macOS Local Network privacy does not apply: a JVM
   left running after the SSH session that started it logs out has its LAN connections dropped
   by the kernel (NECP → "No route to host"). See the note at the top of run.sh.
 
-  Install (once, on shuttle):
+  Install (once, on the router host):
     sudo cp ~/router/com.lantz.ai-router.plist /Library/LaunchDaemons/
     sudo chown root:wheel /Library/LaunchDaemons/com.lantz.ai-router.plist
     sudo chmod 644 /Library/LaunchDaemons/com.lantz.ai-router.plist

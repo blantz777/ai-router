@@ -6,18 +6,18 @@
 |---|---|---|---|
 | Mac Studio M1 Ultra 64GB | 10.0.1.246 | :11434 | Strong, Planner, Coder (primary inference) |
 | Mac Studio M2 Max | 10.0.1.247 | :11434 | Critic 1 + Critic 2 (code review) |
-| M4 Mac Mini | 10.0.1.251 | :11434 | Fast/RAG, image generation (router host) |
+| Mac Studio M1 Ultra 128GB | defiant.blantz.net | :11434, :11435 | Fast/RAG and strong (:11434), image generation (:11435), router host |
 | Intel Mac Mini #1 | 10.0.1.252 | — | Ingest pipeline, TEI reranker (:8090), SearXNG (:8888) |
 | Synology NAS | 10.0.0.254 | :6334 | Qdrant vector store (gRPC) |
 
-Router runs on M4 Mini at **10.0.1.251:8080**.
+Router runs on the M1 Ultra 128GB at **defiant.blantz.net:8080**.
 
 ---
 
 ## Agents
 
 ### FastAgent
-- **Model:** qwen2.5:7b — M4 Mini (10.0.1.251:11434)
+- **Model:** qwen3.5:4b — M1 Ultra 128GB (defiant.blantz.net:11434)
 - **Purpose:** General-purpose chat, simple factual lookups, image generation requests, creative tasks
 - **RAG:** `generalRetriever` (minScore=0.25, maxResults=5)
 - **Memory:** MessageWindow — 40 messages (20 exchanges)
@@ -40,7 +40,7 @@ Router runs on M4 Mini at **10.0.1.251:8080**.
 - **Activate:** model hint `planner` or `auto` → plan path
 
 ### CoderAgent
-- **Model:** qwen2.5-coder:32b — Mac Studio M1 Ultra 64GB (10.0.1.246:11434)
+- **Model:** qwen3.8:27b-mlx — Mac Studio M1 Ultra 64GB (10.0.1.246:11434)
 - **Purpose:** Code generation, refactoring, debugging, implementation. Follows Java 21 / SOLID idioms by default; adapts to other languages on request.
 - **RAG:** `coderRetriever` (minScore=0.40, maxResults=20)
 - **Memory:** TokenWindow — 16,384 tokens
@@ -59,7 +59,7 @@ Router runs on M4 Mini at **10.0.1.251:8080**.
 - **Activate:** always paired with Critic1; both run concurrently, results merged into one response
 
 ### RagAgent
-- **Model:** qwen2.5:7b — M4 Mini (10.0.1.251:11434)
+- **Model:** qwen3.5:4b — M1 Ultra 128GB (defiant.blantz.net:11434)
 - **Purpose:** Document-grounded Q&A. Answers only from Qdrant-retrieved chunks; refuses to guess if the answer is not in the documents.
 - **RAG:** `ragRetriever` (minScore=0.30, maxResults=8) — broadest settings to surface multi-chunk answers
 - **Memory:** TokenWindow — 16,384 tokens
@@ -144,7 +144,7 @@ The classifier uses zero-latency keyword matching. Evaluation order matters — 
 
 The classifier is consulted in two situations:
 1. **`auto` model hint** — always classified
-2. **FastAgent fallback** — any model hint that reaches step 3 (e.g. `claude-sonnet-4-6`, unknown models)
+2. **FastAgent fallback** — any model hint that reaches step 3 (e.g. `claude-sonnet-5-5`, unknown models)
 
 Explicit specialist aliases bypass the classifier entirely.
 
@@ -152,7 +152,7 @@ Explicit specialist aliases bypass the classifier entirely.
 
 ## RAG — content retrievers
 
-All retrievers query Qdrant at `10.0.0.254:6334` (gRPC), collection `documents` (384-dim cosine, AllMiniLM-L6-v2).
+All retrievers query Qdrant at `10.0.0.254:6334` (gRPC), collection `documents_v2` (384-dim cosine, AllMiniLM-L6-v2).
 
 | Retriever | Used by | minScore | maxResults | Rationale |
 |---|---|---|---|---|
@@ -195,26 +195,26 @@ Session ID source by client:
 
 **Claude Code:**
 ```bash
-export ANTHROPIC_BASE_URL=http://10.0.1.251:8080
+export ANTHROPIC_BASE_URL=http://defiant.blantz.net:8080
 export ANTHROPIC_API_KEY=local
-export ANTHROPIC_MODEL=claude-sonnet-4-6  # any claude-* → auto-upgrade path
+export ANTHROPIC_MODEL=claude-sonnet-5-5  # any claude-* → auto-upgrade path
 ```
 
-**OpenWebUI:** Ollama Base URL `http://10.0.1.251:8080`, default model `auto`
+**OpenWebUI:** Ollama Base URL `http://defiant.blantz.net:8080`, default model `auto`
 
 **Continue.dev** (`~/.continue/config.json`):
 ```json
-{ "models": [{ "provider": "openai", "model": "auto", "apiBase": "http://10.0.1.251:8080/v1", "apiKey": "local" }] }
+{ "models": [{ "provider": "openai", "model": "auto", "apiBase": "http://defiant.blantz.net:8080/v1", "apiKey": "local" }] }
 ```
 
 **Ollama CLI:**
 ```bash
-OLLAMA_HOST=10.0.1.251:8080 ollama run auto
+OLLAMA_HOST=defiant.blantz.net:8080 ollama run auto
 ```
 
 **React:**
 ```js
-const client = new OpenAI({ baseURL: 'http://10.0.1.251:8080/v1', apiKey: 'local', dangerouslyAllowBrowser: true });
+const client = new OpenAI({ baseURL: 'http://defiant.blantz.net:8080/v1', apiKey: 'local', dangerouslyAllowBrowser: true });
 ```
 
 ---
@@ -224,7 +224,7 @@ const client = new OpenAI({ baseURL: 'http://10.0.1.251:8080/v1', apiKey: 'local
 | Property | Default | Purpose |
 |---|---|---|
 | `cluster.routing.auto-upgrade` | `true` | Classify prompts falling through to FastAgent; upgrade complex ones to StrongAgent |
-| `cluster.image.enhance-prompt` | `true` | Enrich image prompts via qwen2.5:7b (SCS system prompt) before sending to Flux |
+| `cluster.image.enhance-prompt` | `true` | Enrich image prompts via qwen3.5:4b (SCS system prompt) before sending to Flux |
 | `ollama.fallback-category` | `strong` | Category used when Ollama clients can't set a model (e.g. Reins for iPad) |
 | `ollama.stream.num-ctx` | `32768` | Context window for direct Ollama stream path |
 | `ollama.stream.max-turns` | `30` | Conversation turns sent per request on the stream path |

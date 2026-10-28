@@ -105,9 +105,9 @@ public class ToolUtils {
 
   /**
    * Runs the Coder and both Critics concurrently on the same source code, then merges their
-   * reports. All three agents start simultaneously — Coder on its dedicated node (qwen2.5-coder:7b,
-   * 10.0.1.248) and Critics on the M4 Mini (qwen2.5:7b, 10.0.1.251) — so wall-clock time is bounded
-   * by the slowest of the three rather than their sum.
+   * reports. All three agents start simultaneously — Coder on the M1 Ultra (qwen3.8:27b-mlx,
+   * 10.0.1.246) and Critics on the M2 Max (qwen3.6:35b-mlx, 10.0.1.247) — so wall-clock time is
+   * bounded by the slowest of the three rather than their sum.
    *
    * <p>Not currently wired to any route (see the class-level note); covered by {@code
    * ToolUtilsTest}.
@@ -127,8 +127,8 @@ public class ToolUtils {
 
     // Each agent gets a unique memory key suffix to prevent concurrent chat-memory collisions.
     //
-    // Coder runs streaming on one ForkJoin thread (different node: 10.0.1.248).
-    // Critics run streaming SEQUENTIALLY on a second ForkJoin thread (same node: 10.0.1.251).
+    // Coder runs streaming on one ForkJoin thread (plan/code node: 10.0.1.246).
+    // Critics run streaming SEQUENTIALLY on a second ForkJoin thread (same node: 10.0.1.247).
     // Running both critics streaming-concurrently caused LangChain4j callback cross-wiring
     // (tokens from different streams written to the wrong StringBuilder). Running them
     // sequentially on one thread avoids that while matching what Ollama does anyway

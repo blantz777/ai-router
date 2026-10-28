@@ -32,11 +32,23 @@ import org.springframework.stereotype.Service;
  *
  * <p>Disabled automatically when {@code anthropic-cloud.api-key} is blank — {@link #isEnabled()}
  * returns {@code false}.
+ *
+ * <p>Current Claude models (e.g. {@code claude-sonnet-5-5}) think by default, so a response can
+ * start with {@code thinking} blocks: the answer is read from the {@code text} blocks, and {@code
+ * max_tokens} covers thinking plus the reply. A {@code stop_reason} of {@code refusal} (a safety
+ * classifier decline, HTTP 200) is raised as an error instead of returning an empty answer, and
+ * requests opt into Anthropic's server-side fallback ({@code fallbacks: "default"}), which retries
+ * some decline categories on another model.
  */
 @Service
 public class AnthropicCloudService {
 
   private static final Logger log = LoggerFactory.getLogger(AnthropicCloudService.class);
+
+  /** Beta header that enables {@code fallbacks: "default"} (server-side refusal fallback). */
+  static final String FALLBACK_BETA = "server-side-fallback-2026-07-01";
+
+  private static final String TEXT = "text";
 
   private static final String GENERATE_SYSTEM =
       """
@@ -56,6 +68,7 @@ public class AnthropicCloudService {
   private final String model;
   private final String baseUrl;
   private final int maxTokens;
+  private final String effort;
   private final Duration timeout;
   private final HttpClient http;
   private final ObjectMapper objectMapper;
@@ -73,23 +86,26 @@ public class AnthropicCloudService {
    * @param apiKey Anthropic API key (from {@code ${ANTHROPIC_API_KEY:}})
    * @param model Anthropic model ID
    * @param baseUrl Anthropic API base URL
-   * @param maxTokens max tokens per response
+   * @param maxTokens max tokens per response (thinking plus the reply)
+   * @param effort {@code output_config.effort} ({@code low}…{@code max}); blank omits it
    * @param timeoutSeconds per-request timeout in seconds
    * @param objectMapper shared Jackson mapper
    */
   @Autowired
   public AnthropicCloudService(
       @Value("${anthropic-cloud.api-key:}") String apiKey,
-      @Value("${anthropic-cloud.model:claude-sonnet-5}") String model,
+      @Value("${anthropic-cloud.model:claude-sonnet-5-5}") String model,
       @Value("${anthropic-cloud.base-url:https://api.anthropic.com}") String baseUrl,
-      @Value("${anthropic-cloud.max-tokens:4096}") int maxTokens,
-      @Value("${anthropic-cloud.timeout-seconds:60}") int timeoutSeconds,
+      @Value("${anthropic-cloud.max-tokens:16000}") int maxTokens,
+      @Value("${anthropic-cloud.effort:high}") String effort,
+      @Value("${anthropic-cloud.timeout-seconds:180}") int timeoutSeconds,
       ObjectMapper objectMapper) {
     this(
         apiKey,
         model,
         baseUrl,
         maxTokens,
+        effort,
         Duration.ofSeconds(timeoutSeconds),
         objectMapper,
         HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build());
@@ -101,7 +117,8 @@ public class AnthropicCloudService {
    * @param apiKey Anthropic API key
    * @param model Anthropic model ID
    * @param baseUrl Anthropic API base URL
-   * @param maxTokens max tokens per response
+   * @param maxTokens max tokens per response (thinking plus the reply)
+   * @param effort {@code output_config.effort}; blank omits it
    * @param timeout per-request timeout
    * @param objectMapper shared Jackson mapper
    * @param http pre-configured HTTP client
@@ -111,6 +128,7 @@ public class AnthropicCloudService {
       String model,
       String baseUrl,
       int maxTokens,
+      String effort,
       Duration timeout,
       ObjectMapper objectMapper,
       HttpClient http) {
@@ -118,14 +136,16 @@ public class AnthropicCloudService {
     this.model = model;
     this.baseUrl = baseUrl;
     this.maxTokens = maxTokens;
+    this.effort = effort;
     this.timeout = timeout;
     this.objectMapper = objectMapper;
     this.http = http;
     boolean enabled = apiKey != null && !apiKey.isBlank();
     log.info(
-        "AnthropicCloudService: initialized — enabled={} model={} baseUrl={}",
+        "AnthropicCloudService: initialized — enabled={} model={} effort={} baseUrl={}",
         enabled,
         model,
+        effort,
         baseUrl);
   }
 
@@ -179,6 +199,10 @@ public class AnthropicCloudService {
       payload.put("model", model);
       payload.put("max_tokens", maxTokens);
       payload.put("system", GENERATE_SYSTEM);
+      payload.put("fallbacks", "default");
+      if (effort != null && !effort.isBlank()) {
+        payload.putObject("output_config").put("effort", effort);
+      }
       ArrayNode messages = payload.putArray("messages");
       for (ChatMessage msg : history) {
         if (msg.type() == ChatMessageType.USER) {
@@ -194,6 +218,7 @@ public class AnthropicCloudService {
               .uri(URI.create(baseUrl + "/v1/messages"))
               .header("x-api-key", apiKey)
               .header("anthropic-version", "2023-06-01")
+              .header("anthropic-beta", FALLBACK_BETA)
               .header("Content-Type", "application/json")
               .timeout(timeout)
               .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
@@ -205,12 +230,49 @@ public class AnthropicCloudService {
             "Anthropic API error (" + response.statusCode() + "): " + response.body());
       }
 
-      JsonNode root = objectMapper.readTree(response.body());
-      return root.path("content").path(0).path("text").asText().strip();
+      return extractAnswer(objectMapper.readTree(response.body()));
     } catch (RuntimeException e) {
       throw e;
     } catch (Exception e) {
       throw new RuntimeException("Anthropic API call failed: " + e.getMessage(), e);
     }
+  }
+
+  /**
+   * Returns the answer text from a Messages API response: the {@code text} blocks joined, skipping
+   * {@code thinking} blocks. Checks {@code stop_reason} first — a refusal, or a reply cut off by
+   * {@code max_tokens} before any text, is an error rather than an empty answer.
+   *
+   * @param root the parsed response body
+   * @return the answer text
+   * @throws RuntimeException on a refusal or when the response holds no answer text
+   */
+  String extractAnswer(JsonNode root) {
+    String stopReason = root.path("stop_reason").asText("");
+    if ("refusal".equals(stopReason)) {
+      throw new RuntimeException(
+          "Anthropic declined the request (stop_reason=refusal, category="
+              + root.path("stop_details").path("category").asText("unknown")
+              + ")");
+    }
+    StringBuilder answer = new StringBuilder();
+    for (JsonNode block : root.path("content")) {
+      if (TEXT.equals(block.path("type").asText())) {
+        answer.append(block.path(TEXT).asText());
+      }
+    }
+    String text = answer.toString().strip();
+    if ("max_tokens".equals(stopReason)) {
+      if (text.isEmpty()) {
+        throw new RuntimeException(
+            "Anthropic response hit max_tokens=" + maxTokens + " before any answer text");
+      }
+      log.warn("AnthropicCloudService: response truncated at max_tokens={}", maxTokens);
+    }
+    if (text.isEmpty()) {
+      throw new RuntimeException(
+          "Anthropic response contained no answer text (stop_reason=" + stopReason + ")");
+    }
+    return text;
   }
 }

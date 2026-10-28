@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Image-only Ollama instance for Ai-router's generate_image tool (x/flux2-klein:4b).
+
+  Runs on the 128GB M1 Ultra (defiant.blantz.net) next to the main Ollama (0.40.x, :11434). Pinned to
+  Ollama 0.32.5 because 0.32.6+ removed image generation; retire this instance once a current
+  Ollama supports image models again (check https://github.com/ollama/ollama/releases).
+
+  Uses the server binary from the 0.32.5 *app* bundle (Ollama-darwin.zip), which carries the MLX
+  libraries image generation needs. Running `ollama serve` directly never auto-updates.
+  Separate model dir on purpose: Ollama prunes blobs it doesn't recognise at startup, so two
+  servers must not share one models directory.
+
+  One-time install (as brian, on defiant.blantz.net):
+    mkdir -p ~/ollama-image/models ~/ollama-image/logs
+    unzip ~/Downloads/Ollama-darwin.zip -d ~/ollama-image
+    xattr -dr com.apple.quarantine ~/ollama-image/Ollama.app
+    cp deploy/com.lantz.ollama-image.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.lantz.ollama-image.plist
+    OLLAMA_HOST=127.0.0.1:11435 ~/ollama-image/Ollama.app/Contents/Resources/ollama pull x/flux2-klein:4b
+
+  Stop / start:
+    launchctl bootout gui/$(id -u)/com.lantz.ollama-image
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.lantz.ollama-image.plist
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.lantz.ollama-image</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/brian/ollama-image/Ollama.app/Contents/Resources/ollama</string>
+    <string>serve</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>OLLAMA_HOST</key>
+    <string>0.0.0.0:11435</string>
+    <key>OLLAMA_MODELS</key>
+    <string>/Users/brian/ollama-image/models</string>
+    <key>OLLAMA_KEEP_ALIVE</key>
+    <string>-1</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>/Users/brian/ollama-image/logs/server.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/brian/ollama-image/logs/server.log</string>
+</dict>
+</plist>

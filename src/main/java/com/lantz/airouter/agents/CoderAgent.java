@@ -10,8 +10,9 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for code generation, refactoring, and implementation tasks.
  *
- * <p>Backed by {@code qwen2.5-coder:7b} on the 2018 Mac Mini (10.0.1.248:11434). The model does not
- * support the Ollama tools API, so no {@code @Tool} wiring is included.
+ * <p>Backed by the {@code role=code} backend ({@code qwen3.8:27b-mlx} on the M1 Ultra,
+ * 10.0.1.246:11434). No {@code @Tool} wiring is included — tool use is handled upstream by the
+ * router.
  *
  * <p>Session memory is bounded by a {@code TokenWindowChatMemory} (6 144 tokens) defined in {@link
  * com.lantz.airouter.memory.ChatMemoryConfig#coderMemoryProvider}.
@@ -20,7 +21,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
     wiringMode = AiServiceWiringMode.EXPLICIT,
     streamingChatModel = "coderStreamingModel",
     chatMemoryProvider = "coderMemoryProvider"
-    // qwen2.5-coder:7b does not support the Ollama tools API — no tools here
+    // no tools here — tool use is handled upstream by the router
     )
 @SystemMessage(
     """

@@ -26,6 +26,7 @@ import dev.langchain4j.data.message.UserMessage;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -270,6 +271,93 @@ class ClusterServiceTest {
           () -> assertEquals("review", service.resolveSpecialistCategory("critic")),
           () -> assertEquals("rag", service.resolveSpecialistCategory("rag")),
           () -> assertEquals("rag", service.resolveSpecialistCategory("documents")));
+    }
+  }
+
+  // ── fastStreamModel / isKnownModel ────────────────────────────────────────
+
+  @Nested
+  @DisplayName("fastStreamModel")
+  class FastStreamModel {
+
+    private static final String FAST_URL = "http://fast:11434";
+
+    private BackendEntry backendAt(String url) {
+      return new BackendEntry("b", url, BackendType.OLLAMA, "fast", "", "b", "m", "120s");
+    }
+
+    @Test
+    @DisplayName("null and blank hints are empty")
+    void nullOrBlank() {
+      assertAll(
+          () -> assertTrue(service.fastStreamModel(null).isEmpty()),
+          () -> assertTrue(service.fastStreamModel("  ").isEmpty()));
+    }
+
+    @Test
+    @DisplayName("fast and auto aliases resolve to the fast backend's default model")
+    void fastAndAutoAliases() {
+      when(localConfig.getDefaultModelName()).thenReturn("qwen3.5:4b");
+      assertAll(
+          () -> assertEquals(Optional.of("qwen3.5:4b"), service.fastStreamModel("fast")),
+          () -> assertEquals(Optional.of("qwen3.5:4b"), service.fastStreamModel("AUTO")));
+    }
+
+    @Test
+    @DisplayName("other aliases are not streamed from the fast node")
+    void otherAlias() {
+      assertTrue(service.fastStreamModel("coder").isEmpty());
+    }
+
+    @Test
+    @DisplayName("a model served on the fast node streams as-is")
+    void modelOnFastNode() {
+      when(localConfig.getDefaultModelUrl()).thenReturn(FAST_URL);
+      when(backendRegistry.resolve("qwen3.5:4b")).thenReturn(List.of(backendAt(FAST_URL)));
+      assertEquals(Optional.of("qwen3.5:4b"), service.fastStreamModel("qwen3.5:4b"));
+    }
+
+    @Test
+    @DisplayName("a model only on another node, or unknown, is empty")
+    void modelElsewhereOrUnknown() {
+      when(localConfig.getDefaultModelUrl()).thenReturn(FAST_URL);
+      when(backendRegistry.resolve("gpt-oss:120b"))
+          .thenReturn(List.of(backendAt("http://strong:11434")));
+      when(backendRegistry.resolve("nope")).thenReturn(List.of());
+      assertAll(
+          () -> assertTrue(service.fastStreamModel("gpt-oss:120b").isEmpty()),
+          () -> assertTrue(service.fastStreamModel("nope").isEmpty()));
+    }
+  }
+
+  @Nested
+  @DisplayName("isKnownModel")
+  class IsKnownModel {
+
+    @Test
+    @DisplayName("null and blank hints are unknown")
+    void nullOrBlank() {
+      assertAll(
+          () -> assertFalse(service.isKnownModel(null)),
+          () -> assertFalse(service.isKnownModel("")));
+    }
+
+    @Test
+    @DisplayName("short aliases are known without a registry lookup")
+    void alias() {
+      assertTrue(service.isKnownModel("Brainiac"));
+      verify(backendRegistry, never()).resolve(anyString());
+    }
+
+    @Test
+    @DisplayName("registry models are known; unrecognised names are not")
+    void registryModel() {
+      when(backendRegistry.resolve("gpt-oss:120b"))
+          .thenReturn(List.of(ollamaBackend("strong", "gpt-oss:120b", "brainiac")));
+      when(backendRegistry.resolve("reins-default")).thenReturn(List.of());
+      assertAll(
+          () -> assertTrue(service.isKnownModel("gpt-oss:120b")),
+          () -> assertFalse(service.isKnownModel("reins-default")));
     }
   }
 

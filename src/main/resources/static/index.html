@@ -152,7 +152,7 @@
 
 <header>
   <h1>Private AI Cluster</h1>
-  <div class="subtitle">Router: 10.0.1.251:8080 &mdash; LangChain4j Spring Boot Router &mdash; <a href="http://10.0.1.248:8081/" target="_blank" rel="noopener" style="color:#93c5fd">Ingest Dashboard</a> &mdash; <a href="/chat/index.html" target="_blank" rel="noopener" style="color:#93c5fd">Chat</a></div>
+  <div class="subtitle">Router: defiant.blantz.net:8080 &mdash; LangChain4j Spring Boot Router &mdash; <a href="http://10.0.1.248:8081/" target="_blank" rel="noopener" style="color:#93c5fd">Ingest Dashboard</a> &mdash; <a href="/chat/index.html" target="_blank" rel="noopener" style="color:#93c5fd">Chat</a></div>
   <div class="last-checked" id="last-checked">Checking&hellip;</div>
 </header>
 
@@ -176,31 +176,31 @@
     {
       key: 'actuator',
       name: 'Router Health (Actuator)',
-      desc: 'Spring Boot router health, bean status, JVM metrics. Hosted on M4 Mini (10.0.1.251).',
-      url: 'http://10.0.1.251:8080/actuator/health'
+      desc: 'Spring Boot router health, bean status, JVM metrics. Hosted on the M1 Ultra 128GB (defiant.blantz.net).',
+      url: 'http://defiant.blantz.net:8080/actuator/health'
     },
     {
       key: 'ollama_m4',
-      name: 'Ollama — M4 Mini',
-      desc: 'Fast &amp; RAG agent (qwen2.5:7b). Also hosts image generation (flux2-klein:4b) and the AI router itself.',
-      url: 'http://10.0.1.251:11434/api/tags'
+      name: 'Ollama — Fast/RAG (M1 Ultra 128)',
+      desc: 'Fast &amp; RAG agent (qwen3.5:4b), on the same Ollama as gpt-oss:120b. The router runs on this machine too.',
+      url: 'http://defiant.blantz.net:11434/api/tags'
     },
     {
       key: 'ollama_ultra128',
       name: 'Ollama — Mac Studio M1 Ultra 128',
       desc: 'Strong agent (gpt-oss:120b). Primary high-capability node.',
-      url: 'http://10.0.0.247:11434/api/tags'
+      url: 'http://defiant.blantz.net:11434/api/tags'
     },
     {
       key: 'ollama_ultra',
       name: 'Ollama — Mac Studio M1 Ultra',
-      desc: 'Planner agent (qwen3.6:35b-mlx), coder agent (qwen2.5-coder:32b).',
+      desc: 'Planner agent (qwen3.6:35b-mlx), coder agent (qwen3.8:27b-mlx).',
       url: 'http://10.0.1.246:11434/api/tags'
     },
     {
       key: 'ollama_m2max',
       name: 'Ollama — Mac Studio M2 Max',
-      desc: 'Critic 1 &amp; 2 agents (qwen2.5:32b) and vision agent (qwen2.5vl:7b, OCR / image understanding). Also hosts TEI reranker and Whisper audio transcription.',
+      desc: 'Critic 1 &amp; 2 and vision agents (qwen3.6:35b-mlx, shared; vision for OCR / image understanding). Also hosts the reranker and Whisper audio transcription.',
       url: 'http://10.0.1.247:11434/api/tags'
     },
     {

@@ -248,7 +248,14 @@ class ProxyServiceTest {
 
     BackendEntry backend =
         new BackendEntry(
-            "vision1", baseUrl, BackendType.OLLAMA, "vision", "", "Vision", "qwen2.5vl:7b", "60s");
+            "vision1",
+            baseUrl,
+            BackendType.OLLAMA,
+            "vision",
+            "",
+            "Vision",
+            "qwen3.6:35b-mlx",
+            "60s");
 
     com.fasterxml.jackson.databind.JsonNode result = service.forwardRawOpenAi(body, backend);
 
@@ -256,7 +263,40 @@ class ProxyServiceTest {
         "a red square", result.path("choices").path(0).path("message").path("content").asText());
     wireMock.verify(
         postRequestedFor(urlEqualTo("/v1/chat/completions"))
-            .withRequestBody(matchingJsonPath("$.model", equalTo("qwen2.5vl:7b"))));
+            .withRequestBody(matchingJsonPath("$.model", equalTo("qwen3.6:35b-mlx")))
+            .withRequestBody(matchingJsonPath("$.reasoning_effort", equalTo("none"))));
+  }
+
+  @Test
+  @DisplayName("forwardRawOpenAi keeps a reasoning_effort the client set itself")
+  void forwardRawOpenAiKeepsClientReasoningEffort() throws Exception {
+    wireMock.stubFor(
+        post(urlEqualTo("/v1/chat/completions"))
+            .willReturn(aResponse().withStatus(200).withBody("{\"choices\":[{\"message\":{}}]}")));
+
+    com.fasterxml.jackson.databind.ObjectMapper mapper =
+        new com.fasterxml.jackson.databind.ObjectMapper();
+    com.fasterxml.jackson.databind.node.ObjectNode body = mapper.createObjectNode();
+    body.put("model", "vision");
+    body.put("reasoning_effort", "high");
+    body.putArray("messages");
+
+    BackendEntry backend =
+        new BackendEntry(
+            "vision1",
+            baseUrl,
+            BackendType.OLLAMA,
+            "vision",
+            "",
+            "Vision",
+            "qwen3.6:35b-mlx",
+            "60s");
+
+    service.forwardRawOpenAi(body, backend);
+
+    wireMock.verify(
+        postRequestedFor(urlEqualTo("/v1/chat/completions"))
+            .withRequestBody(matchingJsonPath("$.reasoning_effort", equalTo("high"))));
   }
 
   @Test

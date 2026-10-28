@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Mealie Recipe Generator</title>
+  <title>Recipe Helper</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -28,13 +28,14 @@
       background: var(--bg);
       color: var(--text);
       min-height: 100vh;
+      -webkit-text-size-adjust: 100%;
     }
 
     /* ── Header ── */
     .header {
       background: var(--surface);
       border-bottom: 1px solid var(--border);
-      padding: 18px 28px;
+      padding: 16px 28px;
       display: flex;
       align-items: center;
       gap: 12px;
@@ -49,681 +50,866 @@
     .header-sub   { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
     /* ── Body ── */
-    .body { padding: 28px; max-width: 820px; margin: 0 auto; }
+    .body { padding: 24px 28px 48px; max-width: 760px; margin: 0 auto; }
 
     /* ── Tabs ── */
     .tab-group {
       display: flex; gap: 2px;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 10px;
+      border-radius: 12px;
       padding: 4px;
       margin-bottom: 24px;
     }
     .tab {
-      flex: 1; padding: 8px 0; border-radius: 7px; border: none;
-      font-size: 13px; font-weight: 500; cursor: pointer;
-      background: none; color: var(--muted);
-      transition: background 0.15s, color 0.15s;
+      flex: 1; padding: 10px 4px; border-radius: 9px; border: none;
+      font-size: 14px; font-weight: 500; cursor: pointer;
+      background: none; color: var(--muted); line-height: 1.3;
     }
-    .tab.active {
-      background: var(--accent-soft);
-      color: var(--accent);
-    }
+    .tab.active { background: var(--accent-soft); color: var(--accent); }
 
     /* ── Form elements ── */
-    label.field-label {
-      display: block; font-size: 11px; font-weight: 700;
-      text-transform: uppercase; letter-spacing: 0.07em;
-      color: var(--dim); margin-bottom: 8px;
+    label.field-label, .field-label {
+      display: block; font-size: 12px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.06em;
+      color: var(--muted); margin-bottom: 8px;
     }
-    textarea, input[type="url"] {
+    /* 16px keeps iPhone Safari from zooming in on focus */
+    textarea, input[type="url"], input[type="text"] {
       width: 100%; background: var(--surface);
       border: 1px solid var(--border); border-radius: 10px;
-      color: var(--text); font-size: 15px; padding: 12px 14px;
+      color: var(--text); font-size: 16px; padding: 12px 14px;
       outline: none; font-family: inherit; line-height: 1.5;
     }
     textarea { resize: vertical; min-height: 90px; }
-    textarea:focus, input[type="url"]:focus { border-color: var(--accent); }
+    textarea:focus, input:focus { border-color: var(--accent); }
+    input.invalid { border-color: var(--red); }
 
-    .url-hint { font-size: 12px; color: var(--dim); margin-top: 8px; line-height: 1.5; }
+    .hint { font-size: 13px; color: var(--muted); margin-top: 10px; line-height: 1.55; }
+    .or { text-align: center; color: var(--dim); font-size: 13px; margin: 18px 0; }
+
+    .file-pick {
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      width: 100%; padding: 14px; border-radius: 10px;
+      border: 1px dashed var(--border); color: var(--muted);
+      font-size: 15px; cursor: pointer; background: var(--surface);
+    }
+    .file-pick input { display: none; }
+    .file-pick.chosen { border-style: solid; border-color: var(--accent); color: var(--text); }
 
     /* ── Buttons ── */
-    .btn, .btn-outline, .btn-green {
-      border-radius: 10px; font-size: 14px; font-weight: 600;
-      padding: 11px 22px; cursor: pointer; border: none;
-      transition: opacity 0.15s;
+    .btn, .btn-outline, .btn-green, .btn-link {
+      border-radius: 10px; font-size: 15px; font-weight: 600;
+      padding: 13px 22px; cursor: pointer; border: none;
+      font-family: inherit;
     }
     .btn        { background: var(--accent); color: #fff; }
     .btn-outline { background: none; color: var(--muted); border: 1px solid var(--border); font-weight: 500; }
     .btn-green  { background: var(--green); color: #0a1a0a; font-weight: 700; }
     .btn.secondary { background: transparent; border: 1px solid var(--accent); color: var(--accent); }
-    .btn.secondary:hover { background: var(--accent); color: #fff; }
-    .btn.secondary:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn:disabled, .btn-green:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn-outline:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn:disabled, .btn-green:disabled, .btn-outline:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-link {
+      background: none; color: var(--dim); font-weight: 500; font-size: 13px; padding: 6px 0;
+    }
 
+    .btn-row { margin-top: 16px; display: flex; justify-content: flex-end; }
     .action-row {
       display: flex; gap: 10px; justify-content: flex-end;
-      padding-top: 16px; border-top: 1px solid var(--border);
-      margin-top: 16px;
+      padding-top: 16px; border-top: 1px solid var(--border); margin-top: 8px;
     }
-    .btn-row { margin-top: 12px; display: flex; justify-content: flex-end; }
 
-    /* ── Cards ── */
+    /* ── Review form ── */
     .card {
       background: var(--surface); border: 1px solid var(--border);
-      border-radius: 14px; padding: 20px 22px; margin-bottom: 16px;
+      border-radius: 14px; padding: 18px; margin-bottom: 16px;
     }
-    .section-title {
-      font-size: 11px; font-weight: 700; text-transform: uppercase;
-      letter-spacing: 0.08em; color: var(--dim); margin-bottom: 12px;
-    }
-    .recipe-name {
-      font-size: 26px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px;
-    }
-    .recipe-desc { font-size: 14px; color: var(--muted); line-height: 1.6; margin-bottom: 16px; }
-    .chips { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+    .source { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+    .source a { color: var(--accent); text-decoration: none; }
+    .name-input { font-size: 20px !important; font-weight: 700; min-height: 0 !important; resize: none; }
+    .field { margin-bottom: 14px; }
+    .field:last-child { margin-bottom: 0; }
+    .desc-input { min-height: 70px; }
+    .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
     .chip {
       background: var(--accent-soft); border: 1px solid rgba(124,106,247,0.2);
-      border-radius: 20px; padding: 4px 12px; font-size: 12px;
+      border-radius: 20px; padding: 4px 12px; font-size: 13px;
       color: var(--accent); font-weight: 500;
     }
-    .tag {
-      background: var(--surface-alt); border: 1px solid var(--border);
-      border-radius: 20px; padding: 3px 10px; font-size: 11px; color: var(--muted);
-    }
-    .tags { display: flex; gap: 8px; flex-wrap: wrap; }
 
-    .ingredient-row {
-      padding: 7px 0; font-size: 14px; color: var(--text); line-height: 1.5;
-      border-bottom: 1px solid var(--border);
-    }
-    .ingredient-row:last-child { border-bottom: none; }
-
-    .step-row { display: flex; gap: 14px; margin-bottom: 14px; align-items: flex-start; }
-    .step-num {
-      width: 26px; height: 26px; min-width: 26px; border-radius: 8px;
+    .row { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 8px; }
+    .row .num {
+      width: 28px; min-width: 28px; height: 44px; border-radius: 8px;
       background: var(--accent-soft); color: var(--accent);
-      font-size: 12px; font-weight: 700;
-      display: flex; align-items: center; justify-content: center; margin-top: 1px;
+      font-size: 13px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
     }
-    .step-text { font-size: 14px; color: var(--text); line-height: 1.6; }
+    .row input, .row textarea { flex: 1; }
+    .row textarea { min-height: 70px; }
+    .remove {
+      width: 44px; min-width: 44px; height: 44px; border-radius: 10px;
+      border: 1px solid var(--border); background: none; color: var(--dim);
+      font-size: 18px; cursor: pointer;
+    }
+    .add {
+      background: none; border: 1px dashed var(--border); color: var(--accent);
+      border-radius: 10px; padding: 11px; width: 100%; font-size: 15px;
+      cursor: pointer; font-family: inherit; margin-top: 4px;
+    }
+    .note { margin-bottom: 10px; }
+    .note-title { font-size: 13px; font-weight: 600; color: var(--accent); margin-bottom: 6px; }
 
-    .nutrition-grid { display: flex; gap: 24px; flex-wrap: wrap; }
-    .nutrition-item { text-align: center; }
-    .nutrition-value { font-size: 16px; font-weight: 700; color: var(--accent); }
-    .nutrition-label { font-size: 11px; color: var(--dim); text-transform: capitalize; }
-
-    .note-title { font-size: 13px; font-weight: 600; color: var(--accent); margin-bottom: 3px; }
-    .note-text { font-size: 14px; color: var(--muted); line-height: 1.6; margin-bottom: 8px; }
-
-    /* ── JSON editor ── */
+    .advanced-toggle { text-align: center; margin-top: 24px; }
     .code-textarea {
       width: 100%; background: var(--surface-alt);
       border: 1px solid var(--border); border-radius: 10px;
       color: var(--muted); font-size: 12px; padding: 16px;
       font-family: 'SF Mono', 'Menlo', 'Fira Code', monospace; line-height: 1.6;
-      min-height: 400px; resize: vertical; outline: none;
+      min-height: 400px; resize: vertical; outline: none; margin-top: 8px;
     }
 
     /* ── Alerts ── */
     .error-box {
       background: var(--red-soft); border: 1px solid rgba(248,113,113,0.25);
       border-radius: 10px; padding: 12px 16px;
-      color: var(--red); font-size: 13px; margin-bottom: 16px;
+      color: var(--red); font-size: 15px; line-height: 1.5; margin-bottom: 16px;
     }
+    .error-box details { margin-top: 8px; color: var(--dim); font-size: 12px; }
+    .error-box summary { cursor: pointer; }
+    .error-box pre { white-space: pre-wrap; word-break: break-word; margin-top: 6px; }
     .success-box {
       background: var(--green-soft); border: 1px solid rgba(74,222,128,0.25);
-      border-radius: 14px; padding: 40px 24px; text-align: center;
+      border-radius: 14px; padding: 36px 20px; text-align: center;
     }
     .success-icon { font-size: 40px; margin-bottom: 14px; }
-    .success-title { font-size: 22px; font-weight: 700; color: var(--green); margin-bottom: 6px; }
-    .success-sub { font-size: 14px; color: var(--muted); margin-bottom: 24px; }
+    .success-title { font-size: 22px; font-weight: 700; color: var(--green); margin-bottom: 8px; }
+    .success-sub { font-size: 15px; color: var(--muted); margin-bottom: 24px; line-height: 1.55; }
+    .success-sub strong { color: var(--text); }
     .success-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
     .success-link {
-      background: var(--accent); color: #fff; padding: 10px 20px;
-      border-radius: 10px; text-decoration: none; font-size: 14px; font-weight: 600;
+      background: var(--accent); color: #fff; padding: 13px 22px;
+      border-radius: 10px; text-decoration: none; font-size: 15px; font-weight: 600;
     }
 
     /* ── Spinner ── */
     .spinner {
       display: flex; flex-direction: column;
-      align-items: center; justify-content: center;
-      padding: 60px 0; gap: 16px;
-      color: var(--muted); font-size: 14px;
+      align-items: center; justify-content: center; text-align: center;
+      padding: 56px 8px; gap: 14px;
+      color: var(--text); font-size: 16px; line-height: 1.5;
     }
-    .spinner-icon { font-size: 36px; }
-    .spinner-sub { font-size: 12px; color: var(--dim); }
+    .spinner-icon { font-size: 40px; animation: bob 1.6s ease-in-out infinite; }
+    @keyframes bob { 50% { transform: translateY(-6px); } }
+    .spinner-sub { font-size: 14px; color: var(--muted); max-width: 420px; }
+    .elapsed { font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
 
-    /* ── Utilities ── */
+    /* ── Phones ── */
+    @media (max-width: 560px) {
+      .header { padding: 14px 16px; }
+      .body { padding: 16px 16px 40px; }
+      .tab { font-size: 13px; }
+      .btn-row .btn { width: 100%; }
+      .action-row { flex-direction: column-reverse; }
+      .action-row button { width: 100%; }
+    }
+
     .hidden { display: none !important; }
   </style>
 </head>
 <body>
 
-<!-- Header -->
 <div class="header">
   <div class="header-icon">🍽️</div>
   <div>
-    <div class="header-title">Mealie Recipe Generator</div>
-    <div class="header-sub">AI-generated recipes → your cookbook</div>
+    <div class="header-title">Recipe Helper</div>
+    <div class="header-sub">Save recipes to your Mealie cookbook</div>
   </div>
 </div>
 
 <div class="body">
 
-  <!-- ── Idle / Error panel ── -->
+  <!-- ── Start panel ── -->
   <div id="panel-idle">
     <div id="error-box" class="error-box hidden"></div>
 
-    <!-- Mode tabs -->
     <div class="tab-group">
-      <button class="tab active" id="tab-ai" onclick="setMode('ai')">✦ Generate with AI</button>
-      <button class="tab"        id="tab-url" onclick="setMode('url')">🔗 Import from URL</button>
-      <button class="tab"        id="tab-video" onclick="setMode('video')">🎥 From Video</button>
+      <button class="tab active" id="tab-video" onclick="setMode('video')">🎥 From a video</button>
+      <button class="tab"        id="tab-url"   onclick="setMode('url')">🌐 From a website</button>
+      <button class="tab"        id="tab-ai"    onclick="setMode('ai')">✨ Describe one</button>
     </div>
 
-    <!-- AI generate form -->
-    <div id="mode-ai">
-      <label class="field-label" for="prompt-input">What would you like to create today?</label>
+    <!-- From a video -->
+    <div id="mode-video">
+      <label class="field-label" for="video-url-input">Paste the video's link</label>
+      <input
+        type="url" id="video-url-input" inputmode="url"
+        autocapitalize="off" autocorrect="off" spellcheck="false"
+        placeholder="Paste a Facebook or Instagram link"
+      />
+      <div class="or">— or —</div>
+      <label class="file-pick" id="file-pick">
+        <span id="file-pick-label">📁 Choose a video from this device</span>
+        <input type="file" id="video-input" accept="video/*" />
+      </label>
+      <div class="hint">
+        This takes about 2 minutes. It's fine to lock your phone or switch apps.
+        When you come back to this page it will pick up where it left off.
+      </div>
+      <div class="btn-row">
+        <button class="btn" id="btn-transcribe" onclick="transcribeVideo()">Get the recipe</button>
+      </div>
+    </div>
+
+    <!-- From a website -->
+    <div id="mode-url" class="hidden">
+      <label class="field-label" for="url-input">Paste the recipe page's link</label>
+      <input
+        type="url" id="url-input" inputmode="url"
+        autocapitalize="off" autocorrect="off" spellcheck="false"
+        placeholder="https://www.allrecipes.com/…"
+      />
+      <div class="hint">
+        Works with most recipe websites. The recipe goes straight into your cookbook.
+        For a video post (Facebook, Instagram, TikTok), use “From a video” instead.
+      </div>
+      <div class="btn-row">
+        <button class="btn" id="btn-import" onclick="importUrl()">Save to my cookbook</button>
+      </div>
+    </div>
+
+    <!-- Describe one -->
+    <div id="mode-ai" class="hidden">
+      <label class="field-label" for="prompt-input">Describe the recipe you want</label>
       <textarea
         id="prompt-input"
-        placeholder="e.g. A spicy Thai basil chicken with jasmine rice, serves 4, ready in 30 minutes"
+        placeholder="e.g. An easy chicken and rice casserole for 4, ready in 45 minutes"
       ></textarea>
       <div class="btn-row">
-        <button class="btn" id="btn-generate" onclick="generate()">Generate Recipe ✦</button>
-      </div>
-    </div>
-
-    <!-- URL import form -->
-    <div id="mode-url" class="hidden">
-      <label class="field-label" for="url-input">Recipe URL</label>
-      <input
-        type="url"
-        id="url-input"
-        placeholder="https://www.seriouseats.com/some-great-recipe"
-      />
-      <div class="url-hint">
-        Mealie will scrape the page and parse the recipe. Quality varies by site.
-        The recipe goes straight into Mealie without a review step.
-      </div>
-      <div class="btn-row" style="margin-top:16px">
-        <button class="btn" id="btn-import" onclick="importUrl()">Import into Mealie →</button>
-      </div>
-    </div>
-
-    <!-- Video transcription form -->
-    <div id="mode-video" class="hidden">
-      <label class="field-label" for="video-input">Recipe video or audio file</label>
-      <input type="file" id="video-input" accept="video/*,audio/*" />
-      <div class="url-hint">
-        The audio is transcribed locally with Whisper, then Claude turns the transcript
-        into a recipe for you to review. Large files may take a few minutes.
-      </div>
-      <div class="btn-row" style="margin-top:16px">
-        <button class="btn" id="btn-transcribe" onclick="transcribeVideo()">Transcribe & Generate ✦</button>
+        <button class="btn" id="btn-generate" onclick="generate()">Create recipe</button>
       </div>
     </div>
   </div>
 
-  <!-- ── Generating spinner ── -->
+  <!-- ── Working panels ── -->
   <div id="panel-generating" class="spinner hidden">
-    <div class="spinner-icon">⏳</div>
-    <div>Claude is crafting your recipe…</div>
-    <div class="spinner-sub">Usually takes 5–10 seconds</div>
+    <div class="spinner-icon">🧑‍🍳</div>
+    <div>Writing your recipe…</div>
+    <div class="spinner-sub">This usually takes under a minute.</div>
   </div>
 
-  <!-- ── Importing spinner ── -->
   <div id="panel-importing" class="spinner hidden">
-    <div class="spinner-icon">🔗</div>
-    <div>Mealie is scraping the page…</div>
-    <div class="spinner-sub">This usually takes a few seconds</div>
+    <div class="spinner-icon">🌐</div>
+    <div>Reading the recipe page…</div>
+    <div class="spinner-sub">This usually takes a few seconds.</div>
   </div>
 
-  <!-- ── Transcribing spinner ── -->
   <div id="panel-transcribing" class="spinner hidden">
-    <div class="spinner-icon">🎙️</div>
-    <div>Transcribing audio and drafting your recipe…</div>
-    <div class="spinner-sub">This can take a few minutes for longer videos</div>
+    <div class="spinner-icon">🎥</div>
+    <div>Watching the video and writing the recipe…</div>
+    <div class="spinner-sub">
+      About 2 minutes. You can lock your phone. Come back to this page and it will carry on.
+    </div>
+    <div class="elapsed" id="transcribing-elapsed"></div>
   </div>
 
   <!-- ── Review panel ── -->
   <div id="panel-review" class="hidden">
-    <div class="tab-group">
-      <button class="tab active" id="rtab-preview" onclick="setReviewTab('preview')">Preview</button>
-      <button class="tab"        id="rtab-json"    onclick="setReviewTab('json')">Edit JSON</button>
-    </div>
+    <div id="review-error" class="error-box hidden"></div>
 
-    <!-- Preview -->
-    <div id="review-preview">
-      <div class="card">
-        <div class="recipe-name"  id="rv-name"></div>
-        <div class="recipe-desc"  id="rv-desc"></div>
-        <div class="chips"        id="rv-chips"></div>
-        <div class="tags"         id="rv-tags"></div>
+    <div class="card">
+      <div class="source hidden" id="rv-source"></div>
+      <div class="field">
+        <label class="field-label" for="rv-name">Recipe name</label>
+        <textarea id="rv-name" class="name-input" rows="2"
+                  onkeydown="if (event.key === 'Enter') event.preventDefault()"
+                  oninput="this.value = this.value.replace(/\n/g, ' '); setField('name', this.value)"></textarea>
       </div>
-      <div class="card hidden" id="rv-ingredients-card">
-        <div class="section-title">Ingredients</div>
-        <div id="rv-ingredients"></div>
+      <div class="field">
+        <label class="field-label" for="rv-desc">Description</label>
+        <textarea id="rv-desc" class="desc-input" oninput="setField('description', this.value)"></textarea>
       </div>
-      <div class="card hidden" id="rv-instructions-card">
-        <div class="section-title">Instructions</div>
-        <div id="rv-instructions"></div>
-      </div>
-      <div class="card hidden" id="rv-nutrition-card">
-        <div class="section-title">Nutrition (per serving)</div>
-        <div class="nutrition-grid" id="rv-nutrition"></div>
-      </div>
-      <div class="card hidden" id="rv-notes-card">
-        <div class="section-title">Notes</div>
-        <div id="rv-notes"></div>
+      <div class="field">
+        <label class="field-label" for="rv-yield">Makes</label>
+        <input type="text" id="rv-yield" placeholder="e.g. 4 servings" oninput="setField('recipeYield', this.value)" />
+        <div class="chips" id="rv-chips"></div>
       </div>
     </div>
 
-    <!-- JSON editor -->
-    <div id="review-json" class="hidden">
-      <textarea class="code-textarea" id="json-editor" spellcheck="false"></textarea>
+    <div class="card">
+      <div class="field-label">Ingredients</div>
+      <div id="rv-ingredients"></div>
+      <button class="add" onclick="addIngredient()">+ Add an ingredient</button>
+    </div>
+
+    <div class="card">
+      <div class="field-label">Steps</div>
+      <div id="rv-steps"></div>
+      <button class="add" onclick="addStep()">+ Add a step</button>
+    </div>
+
+    <div class="card hidden" id="rv-notes-card">
+      <div class="field-label">Tips</div>
+      <div id="rv-notes"></div>
     </div>
 
     <div class="action-row">
-      <button class="btn-outline" id="btn-reset-review" onclick="reset()">Start Over</button>
-      <button class="btn-green"   id="btn-save"         onclick="save()">✓ Save to Mealie</button>
+      <button class="btn-outline" id="btn-reset-review" onclick="startOver()">Start over</button>
+      <button class="btn-green"   id="btn-save"         onclick="save()">✓ Save to my cookbook</button>
+    </div>
+
+    <div class="advanced-toggle">
+      <button class="btn-link" id="btn-advanced" onclick="toggleAdvanced()">Advanced ▾</button>
+    </div>
+    <div id="advanced" class="hidden">
+      <textarea class="code-textarea" id="json-editor" spellcheck="false"></textarea>
     </div>
   </div>
 
-  <!-- ── Saved / success panel ── -->
+  <!-- ── Saved panel ── -->
   <div id="panel-saved" class="success-box hidden">
     <div class="success-icon">✅</div>
-    <div class="success-title">Recipe saved!</div>
+    <div class="success-title">Saved!</div>
     <div class="success-sub" id="saved-sub"></div>
     <div class="success-actions">
-      <a id="saved-link" class="success-link hidden" target="_blank" rel="noreferrer">View in Mealie →</a>
-      <button id="btn-gen-image" class="btn secondary hidden" onclick="generateImage()">🎨 Generate Image</button>
-      <button class="btn-outline" onclick="reset()">Add Another</button>
+      <a id="saved-link" class="success-link hidden" target="_blank" rel="noreferrer">Open in Mealie</a>
+      <button id="btn-gen-image" class="btn secondary hidden" onclick="generateImage()">🎨 Add a picture</button>
+      <button class="btn-outline" onclick="startOver()">Add another</button>
     </div>
+    <div id="image-error" class="error-box hidden" style="margin:20px 0 0"></div>
   </div>
 
 </div><!-- /.body -->
 
 <script>
   const MEALIE_BASE = 'http://synology.blantz.net:9925'
+  // Saved in the browser so a locked phone or reloaded page can carry on.
+  const PENDING_KEY = 'mealie.pendingJob'
+  const DRAFT_KEY = 'mealie.draft'
+  // Fields the review form doesn't show and that shouldn't be saved as fact.
+  const DROP_FIELDS = ['nutrition', 'tags', 'recipeCategory']
 
-  let state = {
-    mode: 'ai',       // 'ai' | 'url'
-    stage: 'idle',    // idle | generating | importing | review | saving | saved | error
-    reviewTab: 'preview',
-    recipe: null,
-    savedSlug: '',
-    originalPrompt: '',
-  }
+  let state = { recipe: null, savedSlug: '', savedName: '', originalPrompt: '' }
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
-  function show(id) { document.getElementById(id).classList.remove('hidden') }
-  function hide(id) { document.getElementById(id).classList.add('hidden') }
   function el(id)   { return document.getElementById(id) }
+  function show(id) { el(id).classList.remove('hidden') }
+  function hide(id) { el(id).classList.add('hidden') }
 
   function isValidUrl(s) {
-    try { new URL(s); return true } catch { return false }
+    try { const u = new URL(s); return u.protocol === 'http:' || u.protocol === 'https:' } catch { return false }
+  }
+
+  function escHtml(s) {
+    return String(s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
   }
 
   function formatDuration(iso) {
     if (!iso) return ''
-    const m = iso.match(/PT(?:(\d+)H)?(?:(\d+)M)?/)
-    if (!m) return iso
+    const m = String(iso).match(/PT(?:(\d+)H)?(?:(\d+)M)?/)
+    if (!m || (!m[1] && !m[2])) return ''
     return ((m[1] ? `${m[1]}h ` : '') + (m[2] ? `${m[2]}m` : '')).trim()
   }
 
-  function humanizeKey(k) {
-    return k.replace(/Content/, '').replace(/([A-Z])/g, ' $1').trim()
+  function store(key, value) {
+    try {
+      if (value === null) localStorage.removeItem(key)
+      else localStorage.setItem(key, JSON.stringify(value))
+    } catch { /* private browsing: resume just won't work */ }
+  }
+  function load(key) {
+    try { return JSON.parse(localStorage.getItem(key)) } catch { return null }
   }
 
-  // ── Mode / tab switching ────────────────────────────────────────────────────
-
-  function setMode(mode) {
-    state.mode = mode
-    el('tab-ai').classList.toggle('active', mode === 'ai')
-    el('tab-url').classList.toggle('active', mode === 'url')
-    el('tab-video').classList.toggle('active', mode === 'video')
-    el('mode-ai').classList.toggle('hidden', mode !== 'ai')
-    el('mode-url').classList.toggle('hidden', mode !== 'url')
-    el('mode-video').classList.toggle('hidden', mode !== 'video')
+  /** Error from a failed API response: plain message plus technical detail for "Details". */
+  async function apiError(res, fallback) {
+    try {
+      const body = await res.json()
+      const err = new Error(body.error || fallback)
+      err.detail = body.detail
+      return err
+    } catch {
+      return new Error(fallback)
+    }
   }
 
-  function setReviewTab(tab) {
-    state.reviewTab = tab
-    el('rtab-preview').classList.toggle('active', tab === 'preview')
-    el('rtab-json').classList.toggle('active', tab === 'json')
-    el('review-preview').classList.toggle('hidden', tab !== 'preview')
-    el('review-json').classList.toggle('hidden', tab !== 'json')
+  function showError(boxId, e) {
+    const box = el(boxId)
+    box.innerHTML = '⚠ ' + escHtml(e.message || 'Something went wrong. Please try again.')
+    if (e.detail) {
+      box.innerHTML += `<details><summary>Details</summary><pre>${escHtml(e.detail)}</pre></details>`
+    }
+    show(boxId)
   }
 
-  // ── Panel visibility ────────────────────────────────────────────────────────
+  // ── Panels and tabs ────────────────────────────────────────────────────────
 
   function showPanel(name) {
     ['idle','generating','importing','transcribing','review','saved'].forEach(p => hide(`panel-${p}`))
     show(`panel-${name}`)
+    window.scrollTo(0, 0)
   }
 
-  // ── Generate ────────────────────────────────────────────────────────────────
+  function setMode(mode) {
+    ['video', 'url', 'ai'].forEach(m => {
+      el(`tab-${m}`).classList.toggle('active', m === mode)
+      el(`mode-${m}`).classList.toggle('hidden', m !== mode)
+    })
+  }
+
+  function failToStart(e) {
+    showPanel('idle')
+    showError('error-box', e)
+  }
+
+  // ── Describe one ───────────────────────────────────────────────────────────
 
   async function generate() {
     const prompt = el('prompt-input').value.trim()
     if (!prompt) return
-
     state.originalPrompt = prompt
     hide('error-box')
     showPanel('generating')
-
     try {
       const res = await fetch('/mealie/api/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt }),
       })
-      if (!res.ok) {
-        const err = await res.json()
-        throw new Error(err.error || 'Generation failed')
-      }
-      const recipe = await res.json()
-      state.recipe = recipe
-      renderPreview(recipe)
-      el('json-editor').value = JSON.stringify(recipe, null, 2)
-      setReviewTab('preview')
-      showPanel('review')
-      el('btn-save').textContent = '✓ Save to Mealie'
-      el('btn-save').disabled = false
-      el('btn-reset-review').disabled = false
+      if (!res.ok) throw await apiError(res, "We couldn't create that recipe. Please try again.")
+      openReview(await res.json())
     } catch (e) {
-      showPanel('idle')
-      el('error-box').textContent = '⚠ ' + e.message
-      show('error-box')
+      failToStart(e)
     }
   }
 
-  // ── Import from URL ────────────────────────────────────────────────────────
+  // ── From a website ─────────────────────────────────────────────────────────
 
   async function importUrl() {
     const url = el('url-input').value.trim()
     if (!isValidUrl(url)) return
-
     hide('error-box')
     showPanel('importing')
-
     try {
       const res = await fetch('/mealie/api/import-url', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url }),
       })
-      if (!res.ok) {
-        const err = await res.json()
-        throw new Error(err.error || 'Import failed')
-      }
+      if (!res.ok) throw await apiError(res, "Your cookbook couldn't read a recipe from that page.")
       const data = await res.json()
       state.savedSlug = data.slug
-      renderSaved(url, data.slug)
+      state.recipe = null
+      renderSaved('', data.slug)
       showPanel('saved')
     } catch (e) {
-      showPanel('idle')
-      el('error-box').textContent = '⚠ ' + e.message
-      show('error-box')
+      failToStart(e)
     }
   }
 
-  // ── Transcribe video ───────────────────────────────────────────────────────
+  // ── From a video ───────────────────────────────────────────────────────────
 
   async function transcribeVideo() {
-    const input = el('video-input')
-    const file = input.files[0]
-    if (!file) return
-
+    const videoUrl = el('video-url-input').value.trim()
+    const file = el('video-input').files[0]
+    if (!file && !isValidUrl(videoUrl)) {
+      showError('error-box', new Error('Paste a video link, or choose a video, first.'))
+      return
+    }
     hide('error-box')
     showPanel('transcribing')
-
     try {
-      const formData = new FormData()
-      formData.append('file', file)
-      const res = await fetch('/mealie/api/transcribe', {
-        method: 'POST',
-        body: formData,
-      })
-      if (!res.ok) {
-        const err = await res.json()
-        throw new Error(err.error || 'Transcription failed')
+      let res
+      if (file) {
+        const formData = new FormData()
+        formData.append('file', file)
+        res = await fetch('/mealie/api/transcribe', { method: 'POST', body: formData })
+      } else {
+        res = await fetch('/mealie/api/transcribe-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: videoUrl }),
+        })
       }
-      const recipe = await res.json()
-      state.recipe = recipe
-      renderPreview(recipe)
-      el('json-editor').value = JSON.stringify(recipe, null, 2)
-      setReviewTab('preview')
-      showPanel('review')
-      el('btn-save').textContent = '✓ Save to Mealie'
-      el('btn-save').disabled = false
-      el('btn-reset-review').disabled = false
+      if (!res.ok) throw await apiError(res, "We couldn't start on that video. Please try again.")
+      const { jobId } = await res.json()
+      const pending = { id: jobId, started: Date.now() }
+      store(PENDING_KEY, pending)
+      await finishJob(pending)
     } catch (e) {
-      showPanel('idle')
-      el('error-box').textContent = '⚠ ' + e.message
-      show('error-box')
+      failToStart(e)
     }
   }
 
-  // ── Save ────────────────────────────────────────────────────────────────────
+  async function finishJob(pending) {
+    try {
+      const recipe = await waitForJob(pending)
+      store(PENDING_KEY, null)
+      openReview(recipe)
+    } catch (e) {
+      if (!e.keepPending) store(PENDING_KEY, null)
+      failToStart(e)
+    }
+  }
+
+  // The server runs videos as a job; poll it. While the phone is locked the browser pauses us,
+  // so failures only count while the page is visible, and coming back polls straight away.
+  let wakePoll = null
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && wakePoll) wakePoll()
+  })
+
+  function sleep(ms) {
+    return new Promise(resolve => {
+      const t = setTimeout(resolve, ms)
+      wakePoll = () => { clearTimeout(t); resolve() }
+    })
+  }
+
+  async function waitForJob(pending) {
+    let failures = 0
+    const tick = () => {
+      const secs = Math.max(0, Math.round((Date.now() - pending.started) / 1000))
+      el('transcribing-elapsed').textContent =
+        `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} so far`
+    }
+    tick()
+    const timer = setInterval(tick, 1000)
+    try {
+      while (true) {
+        await sleep(3000)
+        let res
+        try {
+          res = await fetch(`/mealie/api/jobs/${pending.id}`, { cache: 'no-store' })
+        } catch {
+          if (!document.hidden && ++failures >= 10) {
+            const err = new Error(
+              "We lost touch with the recipe helper. Check your Wi-Fi, then reload this page. " +
+              "Your recipe will carry on where it left off.")
+            err.keepPending = true
+            throw err
+          }
+          continue
+        }
+        failures = 0
+        if (res.status === 404) {
+          throw new Error("That recipe was lost (the helper may have restarted). Please try again.")
+        }
+        if (!res.ok) continue
+        const job = await res.json()
+        if (job.status === 'done') return job.recipe
+        if (job.status === 'error') {
+          const err = new Error(job.error)
+          err.detail = job.detail
+          throw err
+        }
+      }
+    } finally {
+      clearInterval(timer)
+      wakePoll = null
+    }
+  }
+
+  // ── Review form ────────────────────────────────────────────────────────────
+
+  function openReview(recipe) {
+    if (!recipe || typeof recipe !== 'object' || Array.isArray(recipe)) recipe = { name: '' }
+    DROP_FIELDS.forEach(f => delete recipe[f])
+    if (!Array.isArray(recipe.recipeIngredient)) recipe.recipeIngredient = []
+    if (!Array.isArray(recipe.recipeInstructions)) recipe.recipeInstructions = []
+    recipe.recipeInstructions = recipe.recipeInstructions.map(s =>
+      s && typeof s === 'object' ? s : { type: 'HowToStep', text: String(s ?? '') })
+    state.recipe = recipe
+    saveDraft()
+    hide('review-error')
+    el('btn-save').disabled = false
+    el('btn-reset-review').disabled = false
+    el('btn-save').textContent = '✓ Save to my cookbook'
+    renderForm()
+    showPanel('review')
+  }
+
+  function saveDraft() {
+    store(DRAFT_KEY, state.recipe)
+    if (!el('advanced').classList.contains('hidden')) syncJson()
+  }
+
+  function setField(key, value) {
+    state.recipe[key] = value
+    saveDraft()
+  }
+
+  function renderForm() {
+    const r = state.recipe
+    el('rv-name').value = r.name || ''
+    el('rv-desc').value = r.description || ''
+    el('rv-yield').value = r.recipeYield || ''
+
+    const chips = []
+    if (formatDuration(r.prepTime))    chips.push(`⏱ Prep ${formatDuration(r.prepTime)}`)
+    if (formatDuration(r.performTime)) chips.push(`🔥 Cook ${formatDuration(r.performTime)}`)
+    if (formatDuration(r.totalTime))   chips.push(`⏰ Total ${formatDuration(r.totalTime)}`)
+    el('rv-chips').innerHTML = chips.map(c => `<span class="chip">${c}</span>`).join('')
+
+    if (r.orgURL && isValidUrl(r.orgURL)) {
+      const host = new URL(r.orgURL).hostname.replace(/^(www|m)\./, '')
+      el('rv-source').innerHTML =
+        `From: <a href="${escHtml(r.orgURL)}" target="_blank" rel="noreferrer">${escHtml(host)}</a>`
+      show('rv-source')
+    } else {
+      hide('rv-source')
+    }
+
+    renderIngredients()
+    renderSteps()
+    renderNotes()
+  }
+
+  function renderIngredients() {
+    el('rv-ingredients').innerHTML = state.recipe.recipeIngredient.map((ing, i) => `
+      <div class="row">
+        <input type="text" value="${escHtml(ing)}" aria-label="Ingredient ${i + 1}"
+               oninput="state.recipe.recipeIngredient[${i}] = this.value; saveDraft()" />
+        <button class="remove" aria-label="Remove ingredient" onclick="removeAt('recipeIngredient', ${i})">✕</button>
+      </div>`).join('')
+  }
+
+  function renderSteps() {
+    el('rv-steps').innerHTML = state.recipe.recipeInstructions.map((step, i) => `
+      <div class="row">
+        <div class="num">${i + 1}</div>
+        <textarea aria-label="Step ${i + 1}"
+                  oninput="state.recipe.recipeInstructions[${i}].text = this.value; saveDraft()">${escHtml(step.text || '')}</textarea>
+        <button class="remove" aria-label="Remove step" onclick="removeAt('recipeInstructions', ${i})">✕</button>
+      </div>`).join('')
+  }
+
+  function renderNotes() {
+    const notes = Array.isArray(state.recipe.notes) ? state.recipe.notes : []
+    if (!notes.length) { hide('rv-notes-card'); return }
+    el('rv-notes').innerHTML = notes.map((n, i) => `
+      <div class="note">
+        ${n.title ? `<div class="note-title">${escHtml(n.title)}</div>` : ''}
+        <div class="row">
+          <textarea aria-label="Tip ${i + 1}"
+                    oninput="state.recipe.notes[${i}].text = this.value; saveDraft()">${escHtml(n.text || '')}</textarea>
+          <button class="remove" aria-label="Remove tip" onclick="removeAt('notes', ${i})">✕</button>
+        </div>
+      </div>`).join('')
+    show('rv-notes-card')
+  }
+
+  function removeAt(field, i) {
+    state.recipe[field].splice(i, 1)
+    saveDraft()
+    renderForm()
+  }
+
+  function addIngredient() {
+    state.recipe.recipeIngredient.push('')
+    saveDraft()
+    renderIngredients()
+    const inputs = el('rv-ingredients').querySelectorAll('input')
+    inputs[inputs.length - 1].focus()
+  }
+
+  function addStep() {
+    state.recipe.recipeInstructions.push({ type: 'HowToStep', text: '' })
+    saveDraft()
+    renderSteps()
+    const boxes = el('rv-steps').querySelectorAll('textarea')
+    boxes[boxes.length - 1].focus()
+  }
+
+  // ── Advanced (raw JSON) ────────────────────────────────────────────────────
+
+  function toggleAdvanced() {
+    const open = el('advanced').classList.toggle('hidden') === false
+    el('btn-advanced').textContent = open ? 'Advanced ▴' : 'Advanced ▾'
+    if (open) syncJson()
+  }
+
+  function syncJson() {
+    if (document.activeElement !== el('json-editor')) {
+      el('json-editor').value = JSON.stringify(state.recipe, null, 2)
+    }
+  }
+
+  el('json-editor').addEventListener('input', () => {
+    try {
+      const parsed = JSON.parse(el('json-editor').value)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+      if (!Array.isArray(parsed.recipeIngredient)) parsed.recipeIngredient = []
+      if (!Array.isArray(parsed.recipeInstructions)) parsed.recipeInstructions = []
+      state.recipe = parsed
+      store(DRAFT_KEY, parsed)
+      renderForm()
+    } catch { /* ignore invalid JSON while typing */ }
+  })
+
+  // ── Save ───────────────────────────────────────────────────────────────────
+
+  function cleanedRecipe() {
+    const r = JSON.parse(JSON.stringify(state.recipe))
+    r.name = (r.name || '').trim()
+    r.recipeIngredient = r.recipeIngredient.map(s => String(s).trim()).filter(Boolean)
+    r.recipeInstructions = r.recipeInstructions
+      .filter(s => s && String(s.text || '').trim())
+      .map((s, i) => ({ ...s, id: String(i + 1), type: 'HowToStep', text: String(s.text).trim() }))
+    if (Array.isArray(r.notes)) r.notes = r.notes.filter(n => n && String(n.text || '').trim())
+    return r
+  }
 
   async function save() {
+    hide('review-error')
+    if (!el('advanced').classList.contains('hidden')) {
+      try { JSON.parse(el('json-editor').value) } catch {
+        showError('review-error', new Error('The Advanced JSON has a typo, so nothing was saved.'))
+        return
+      }
+    }
+    const recipe = cleanedRecipe()
+    if (!recipe.name) {
+      showError('review-error', new Error('Please give the recipe a name before saving.'))
+      el('rv-name').focus()
+      return
+    }
     el('btn-save').textContent = 'Saving…'
     el('btn-save').disabled = true
     el('btn-reset-review').disabled = true
-
     try {
-      const body = el('json-editor').value
       const res = await fetch('/mealie/api/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body,
+        body: JSON.stringify(recipe),
       })
-      if (!res.ok) {
-        const err = await res.json()
-        throw new Error(err.error || 'Save failed')
-      }
+      if (!res.ok) throw await apiError(res, "We couldn't save to your cookbook. Please try again.")
       const data = await res.json()
+      state.recipe = recipe
       state.savedSlug = data.slug
-      const name = state.recipe?.name || ''
-      renderSaved(name, data.slug)
+      state.savedName = data.name || recipe.name
+      store(DRAFT_KEY, null)
+      renderSaved(recipe.name, data.slug, state.savedName)
       showPanel('saved')
     } catch (e) {
-      el('btn-save').textContent = '✓ Save to Mealie'
+      el('btn-save').textContent = '✓ Save to my cookbook'
       el('btn-save').disabled = false
       el('btn-reset-review').disabled = false
-      // show error inline above action row
-      const existingErr = el('review-error')
-      if (existingErr) existingErr.remove()
-      const errDiv = document.createElement('div')
-      errDiv.id = 'review-error'
-      errDiv.className = 'error-box'
-      errDiv.style.marginBottom = '0'
-      errDiv.style.marginTop = '16px'
-      errDiv.textContent = '⚠ ' + e.message
-      el('panel-review').insertBefore(errDiv, el('panel-review').querySelector('.action-row'))
+      showError('review-error', e)
+      window.scrollTo(0, 0)
     }
   }
 
-  // ── Reset ───────────────────────────────────────────────────────────────────
-
-  function reset() {
-    const prevPrompt = state.originalPrompt
-    state = { mode: 'ai', stage: 'idle', reviewTab: 'preview', recipe: null, savedSlug: '', originalPrompt: '' }
-    el('prompt-input').value = prevPrompt
-    el('url-input').value = ''
-    el('video-input').value = ''
-    hide('error-box')
-    hide('btn-gen-image')
-    setMode('ai')
-    showPanel('idle')
-    const reviewErr = el('review-error')
-    if (reviewErr) reviewErr.remove()
+  function renderSaved(requestedName, slug, savedName) {
+    hide('image-error')
+    if (savedName && savedName !== requestedName) {
+      el('saved-sub').innerHTML =
+        `You already had a recipe called <strong>${escHtml(requestedName)}</strong>, so this one was ` +
+        `saved as <strong>${escHtml(savedName)}</strong>. Your old one wasn't changed.`
+    } else if (requestedName) {
+      el('saved-sub').innerHTML = `<strong>${escHtml(requestedName)}</strong> is now in your cookbook.`
+    } else {
+      el('saved-sub').textContent = 'The recipe is now in your cookbook.'
+    }
+    if (slug) {
+      el('saved-link').href = `${MEALIE_BASE}/g/home/r/${encodeURIComponent(slug)}`
+      show('saved-link')
+      el('btn-gen-image').disabled = false
+      el('btn-gen-image').textContent = '🎨 Add a picture'
+      show('btn-gen-image')
+    } else {
+      hide('saved-link')
+      hide('btn-gen-image')
+    }
   }
 
   async function generateImage() {
     const btn = el('btn-gen-image')
     btn.disabled = true
-    btn.textContent = 'Generating image… (60–90s)'
-    hide('error-box')
+    btn.textContent = 'Drawing… (about a minute)'
+    hide('image-error')
     try {
       const res = await fetch('/mealie/api/image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           slug: state.savedSlug,
-          name: state.recipe?.name || '',
-          description: state.recipe?.description || ''
-        })
+          name: state.savedName || state.recipe?.name || '',
+          description: state.recipe?.description || '',
+        }),
       })
-      if (!res.ok) {
-        const err = await res.json()
-        throw new Error(err.error || 'Image generation failed')
-      }
-      btn.textContent = '✓ Image saved to Mealie'
+      if (!res.ok) throw await apiError(res, "We couldn't make a picture this time. You can try again.")
+      btn.textContent = '✓ Picture added'
     } catch (e) {
       btn.disabled = false
-      btn.textContent = '🎨 Generate Image'
-      el('error-box').textContent = '⚠ ' + e.message
-      show('error-box')
+      btn.textContent = '🎨 Add a picture'
+      showError('image-error', e)
     }
   }
 
-  // ── Render preview ──────────────────────────────────────────────────────────
+  // ── Start over ─────────────────────────────────────────────────────────────
 
-  function renderPreview(r) {
-    el('rv-name').textContent = r.name || ''
-    el('rv-desc').textContent = r.description || ''
-
-    // Chips
-    const chips = []
-    if (r.recipeYield)  chips.push(`🍴 ${r.recipeYield}`)
-    if (r.prepTime)     chips.push(`⏱ Prep ${formatDuration(r.prepTime)}`)
-    if (r.performTime)  chips.push(`🔥 Cook ${formatDuration(r.performTime)}`)
-    if (r.totalTime)    chips.push(`⏰ Total ${formatDuration(r.totalTime)}`)
-    el('rv-chips').innerHTML = chips.map(c => `<span class="chip">${c}</span>`).join('')
-
-    // Tags
-    const tags = r.tags || []
-    el('rv-tags').innerHTML = tags.map(t => `<span class="tag">${escHtml(t)}</span>`).join('')
-
-    // Ingredients
-    const ings = r.recipeIngredient || []
-    if (ings.length) {
-      el('rv-ingredients').innerHTML = ings.map((ing, i) =>
-        `<div class="ingredient-row">${escHtml(ing)}</div>`
-      ).join('')
-      show('rv-ingredients-card')
-    } else {
-      hide('rv-ingredients-card')
+  function startOver() {
+    if (!el('panel-review').classList.contains('hidden') &&
+        !confirm('Throw away this recipe and start over?')) {
+      return
     }
-
-    // Instructions
-    const steps = r.recipeInstructions || []
-    if (steps.length) {
-      el('rv-instructions').innerHTML = steps.map((step, i) => `
-        <div class="step-row">
-          <div class="step-num">${i + 1}</div>
-          <div class="step-text">${escHtml(step.text || '')}</div>
-        </div>
-      `).join('')
-      show('rv-instructions-card')
-    } else {
-      hide('rv-instructions-card')
-    }
-
-    // Nutrition
-    const nut = r.nutrition
-    if (nut && typeof nut === 'object' && Object.keys(nut).length) {
-      el('rv-nutrition').innerHTML = Object.entries(nut).map(([k, v]) => `
-        <div class="nutrition-item">
-          <div class="nutrition-value">${escHtml(String(v))}</div>
-          <div class="nutrition-label">${escHtml(humanizeKey(k))}</div>
-        </div>
-      `).join('')
-      show('rv-nutrition-card')
-    } else {
-      hide('rv-nutrition-card')
-    }
-
-    // Notes
-    const notes = r.notes || []
-    if (notes.length) {
-      el('rv-notes').innerHTML = notes.map(n => `
-        ${n.title ? `<div class="note-title">${escHtml(n.title)}</div>` : ''}
-        <div class="note-text">${escHtml(n.text || '')}</div>
-      `).join('')
-      show('rv-notes-card')
-    } else {
-      hide('rv-notes-card')
-    }
+    store(DRAFT_KEY, null)
+    const prevPrompt = state.originalPrompt
+    state = { recipe: null, savedSlug: '', savedName: '', originalPrompt: '' }
+    el('prompt-input').value = prevPrompt
+    el('url-input').value = ''
+    el('video-url-input').value = ''
+    el('video-input').value = ''
+    updateFilePick()
+    hide('error-box')
+    if (!el('advanced').classList.contains('hidden')) toggleAdvanced()
+    showPanel('idle')
   }
 
-  // ── Render saved state ──────────────────────────────────────────────────────
+  // ── Inputs ─────────────────────────────────────────────────────────────────
 
-  function renderSaved(nameOrUrl, slug) {
-    el('saved-sub').innerHTML = slug
-      ? `<strong style="color:var(--text)">${escHtml(nameOrUrl)}</strong> is now in your Mealie cookbook.`
-      : 'Your recipe is now in your Mealie cookbook.'
-
-    if (slug) {
-      const link = el('saved-link')
-      link.href = `${MEALIE_BASE}/g/home/r/${slug}`
-      show('saved-link')
-      const imgBtn = el('btn-gen-image')
-      imgBtn.disabled = false
-      imgBtn.textContent = '🎨 Generate Image'
-      show('btn-gen-image')
-    } else {
-      hide('saved-link')
-    }
+  function updateFilePick() {
+    const file = el('video-input').files[0]
+    el('file-pick').classList.toggle('chosen', !!file)
+    el('file-pick-label').textContent = file ? `🎥 ${file.name}` : '📁 Choose a video from this device'
   }
 
-  // ── Escape HTML ─────────────────────────────────────────────────────────────
-
-  function escHtml(s) {
-    return String(s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-  }
-
-  // ── Wire up live JSON → preview sync ───────────────────────────────────────
-
-  el('json-editor').addEventListener('input', () => {
-    try {
-      const parsed = JSON.parse(el('json-editor').value)
-      state.recipe = parsed
-      renderPreview(parsed)
-    } catch { /* ignore invalid JSON while typing */ }
+  el('video-input').addEventListener('change', () => {
+    updateFilePick()
+    if (el('video-input').files[0]) el('video-url-input').value = ''
   })
 
-  // ── Wire up URL input validation ────────────────────────────────────────────
-
-  el('url-input').addEventListener('input', () => {
-    const url = el('url-input').value
-    el('url-input').style.borderColor =
-      url && !isValidUrl(url) ? 'var(--red)' : 'var(--border)'
-    el('btn-import').disabled = !isValidUrl(url)
-  })
-
-  // ── Wire up Enter shortcuts ─────────────────────────────────────────────────
+  function watchUrl(id, onEnter) {
+    el(id).addEventListener('input', () => {
+      const v = el(id).value.trim()
+      el(id).classList.toggle('invalid', !!v && !isValidUrl(v))
+      if (id === 'video-url-input' && v) { el('video-input').value = ''; updateFilePick() }
+      if (id === 'url-input') el('btn-import').disabled = !isValidUrl(v)
+    })
+    el(id).addEventListener('keydown', e => {
+      if (e.key === 'Enter' && isValidUrl(el(id).value.trim())) onEnter()
+    })
+  }
+  watchUrl('video-url-input', transcribeVideo)
+  watchUrl('url-input', importUrl)
 
   el('prompt-input').addEventListener('keydown', e => {
-    if (e.key === 'Enter' && e.metaKey) generate()
-  })
-  el('url-input').addEventListener('keydown', e => {
-    if (e.key === 'Enter' && isValidUrl(el('url-input').value)) importUrl()
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) generate()
   })
 
-  // ── Init ────────────────────────────────────────────────────────────────────
+  // ── Init: carry on with a running video job, or an unsaved draft ──────────
 
   el('btn-import').disabled = true
+  const pending = load(PENDING_KEY)
+  const draft = load(DRAFT_KEY)
+  if (pending && pending.id) {
+    showPanel('transcribing')
+    finishJob(pending)
+  } else if (draft && typeof draft === 'object') {
+    openReview(draft)
+  }
 </script>
 </body>
 </html>

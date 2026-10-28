@@ -53,6 +53,7 @@ public class GeminiCloudService {
   private final String apiKey;
   private final String model;
   private final String baseUrl;
+  private final int maxTokens;
   private final Duration timeout;
   private final HttpClient http;
   private final ObjectMapper objectMapper;
@@ -70,21 +71,25 @@ public class GeminiCloudService {
    * @param apiKey Gemini API key (from {@code ${GEMINI_API_KEY:}})
    * @param model Gemini model ID
    * @param baseUrl Gemini OpenAI-compatible base URL
+   * @param maxTokens max tokens per response; Gemini 3.x reasons before answering, so this must
+   *     cover the reasoning plus the reply
    * @param timeoutSeconds per-request timeout in seconds
    * @param objectMapper shared Jackson mapper
    */
   @Autowired
   public GeminiCloudService(
       @Value("${gemini.api-key:}") String apiKey,
-      @Value("${gemini.model:gemini-2.5-flash}") String model,
+      @Value("${gemini.model:gemini-3.8-flash}") String model,
       @Value("${gemini.base-url:https://generativelanguage.googleapis.com/v1beta/openai}")
           String baseUrl,
-      @Value("${gemini.timeout-seconds:60}") int timeoutSeconds,
+      @Value("${gemini.max-tokens:16000}") int maxTokens,
+      @Value("${gemini.timeout-seconds:120}") int timeoutSeconds,
       ObjectMapper objectMapper) {
     this(
         apiKey,
         model,
         baseUrl,
+        maxTokens,
         Duration.ofSeconds(timeoutSeconds),
         objectMapper,
         HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build());
@@ -96,6 +101,7 @@ public class GeminiCloudService {
    * @param apiKey Gemini API key
    * @param model Gemini model ID
    * @param baseUrl Gemini OpenAI-compatible base URL
+   * @param maxTokens max tokens per response (reasoning plus the reply)
    * @param timeout per-request timeout
    * @param objectMapper shared Jackson mapper
    * @param http pre-configured HTTP client
@@ -104,12 +110,14 @@ public class GeminiCloudService {
       String apiKey,
       String model,
       String baseUrl,
+      int maxTokens,
       Duration timeout,
       ObjectMapper objectMapper,
       HttpClient http) {
     this.apiKey = apiKey;
     this.model = model;
     this.baseUrl = baseUrl;
+    this.maxTokens = maxTokens;
     this.timeout = timeout;
     this.objectMapper = objectMapper;
     this.http = http;
@@ -170,7 +178,7 @@ public class GeminiCloudService {
       ObjectNode payload = objectMapper.createObjectNode();
       payload.put("model", model);
       payload.put("temperature", 0.1);
-      payload.put("max_tokens", 4096);
+      payload.put("max_tokens", maxTokens);
       ArrayNode messages = payload.putArray("messages");
       messages.addObject().put("role", "system").put("content", systemMessage);
       for (ChatMessage msg : history) {
@@ -197,8 +205,16 @@ public class GeminiCloudService {
             "Gemini API error (" + response.statusCode() + "): " + response.body());
       }
 
-      JsonNode root = objectMapper.readTree(response.body());
-      return root.path("choices").path(0).path("message").path("content").asText().strip();
+      JsonNode choice = objectMapper.readTree(response.body()).path("choices").path(0);
+      String answer = choice.path("message").path("content").asText("").strip();
+      if (answer.isEmpty()) {
+        // Reasoning that uses up max_tokens, or a safety block, leaves content empty.
+        throw new RuntimeException(
+            "Gemini response contained no answer text (finish_reason="
+                + choice.path("finish_reason").asText("unknown")
+                + ")");
+      }
+      return answer;
     } catch (RuntimeException e) {
       throw e;
     } catch (Exception e) {

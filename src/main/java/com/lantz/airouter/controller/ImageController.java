@@ -34,7 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
  * on a daemon thread, keeping /tmp/ai-router-images/ from growing unboundedly without needing
  * finer-grained scheduling for a retention window this long.
  *
- * <p>Example: GET http://10.0.1.251:8080/images/generated_abc123.png
+ * <p>Example: GET http://defiant.blantz.net:8080/images/generated_abc123.png
  */
 @RestController
 public class ImageController {

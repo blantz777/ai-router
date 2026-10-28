@@ -116,8 +116,10 @@ class GenerateImageToolTest {
       Path written = GenerateImageTool.IMAGE_DIR.resolve(filename);
       assertTrue(Files.exists(written), "PNG should have been written");
       assertTrue(Files.size(written) > 0, "PNG should be non-empty");
-      // enhancement endpoint was actually called
-      wireMock.verify(postRequestedFor(urlEqualTo("/api/chat")));
+      // enhancement endpoint was actually called, with thinking disabled
+      wireMock.verify(
+          postRequestedFor(urlEqualTo("/api/chat"))
+              .withRequestBody(matchingJsonPath("$.think", equalTo("false"))));
     } finally {
       cleanupGenerated(result);
     }

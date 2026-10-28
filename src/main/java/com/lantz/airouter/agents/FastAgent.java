@@ -10,8 +10,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for general-purpose chat and prompt classification.
  *
- * <p>Backed by {@code qwen2.5:7b} on the M4 Mini (10.0.1.251:11434). This is the default routing
- * target for all requests that do not map to a specialist agent.
+ * <p>Backed by {@code qwen3.5:4b} on the M1 Ultra 128GB (defiant.blantz.net:11434). This is the
+ * default routing target for all requests that do not map to a specialist agent.
  *
  * <p>All {@code @Tool} wiring was removed: small models (llama3.2:3b/8b, qwen2.5:7b) cannot
  * reliably decide when <em>not</em> to call a tool — general questions about weather, seasons, or

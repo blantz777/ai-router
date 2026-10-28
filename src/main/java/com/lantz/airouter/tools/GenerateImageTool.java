@@ -37,7 +37,7 @@ import org.springframework.stereotype.Component;
  * (OllamaImageModel is not available in langchain4j-ollama:1.0.0-beta1). The PNG is decoded from
  * the base64 {@code response} field and saved under {@link #IMAGE_DIR}.
  *
- * <p>Prompt enhancement uses the Subject-Context-Style framework via qwen2.5:7b (fastModel) before
+ * <p>Prompt enhancement uses the Subject-Context-Style framework via qwen3.5:4b (fastModel) before
  * dispatching to the image model. Controlled by {@code cluster.image.enhance-prompt}.
  *
  * <p>Two independent, mutually exclusive ways to condition generation on an existing image:
@@ -206,7 +206,7 @@ public class GenerateImageTool implements RouterTool {
   @Value("${cluster.image.timeout}")
   private String imageTimeout;
 
-  @Value("${router.base-url:http://10.0.1.251:8080}")
+  @Value("${router.base-url:http://defiant.blantz.net:8080}")
   private String routerBaseUrl;
 
   // ── Fast model (used for prompt enhancement) ──────────────────────────────
@@ -478,8 +478,9 @@ public class GenerateImageTool implements RouterTool {
   }
 
   /**
-   * Enhances a bare image prompt using the Subject-Context-Style framework via qwen2.5:7b
-   * (fastModel). Returns the original prompt unchanged on any failure.
+   * Enhances a bare image prompt using the Subject-Context-Style framework via qwen3.5:4b
+   * (fastModel). Thinking is disabled so reasoning can't consume the 256-token budget. Returns the
+   * original prompt unchanged on any failure.
    */
   private String enhanceImagePrompt(String rawPrompt) {
     try {
@@ -490,6 +491,7 @@ public class GenerateImageTool implements RouterTool {
       body.put("model", fastModelName);
       body.set("messages", mapper.createArrayNode().add(sysMsg).add(userMsg));
       body.put("stream", false);
+      body.put("think", false);
       body.putObject("options").put("num_ctx", 2048).put("num_predict", 256);
 
       HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();

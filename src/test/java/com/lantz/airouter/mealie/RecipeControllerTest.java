@@ -16,6 +16,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.web.multipart.MultipartFile;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("RecipeController")
@@ -25,6 +26,8 @@ class RecipeControllerTest {
   @Mock private MealieService mealieService;
   @Mock private GenerateImageTool generateImageTool;
   @Mock private WhisperService whisperService;
+  @Mock private VideoDownloadService videoDownloadService;
+  @Mock private VideoFrameService frameService;
 
   private RecipeController controller;
 
@@ -32,7 +35,14 @@ class RecipeControllerTest {
   void setUp() {
     controller =
         new RecipeController(
-            anthropicService, mealieService, generateImageTool, whisperService, new ObjectMapper());
+            anthropicService,
+            mealieService,
+            generateImageTool,
+            whisperService,
+            videoDownloadService,
+            new RecipeJobService(new DirectExecutorService(), java.time.Clock.systemUTC()),
+            frameService,
+            new ObjectMapper());
   }
 
   @Test
@@ -103,14 +113,16 @@ class RecipeControllerTest {
   }
 
   @Test
-  @DisplayName("save success returns 200 with slug")
+  @DisplayName("save success returns 200 with slug and the name it was saved under")
   void saveSuccess() throws Exception {
-    when(mealieService.saveRecipe("{\"name\":\"Pasta\"}")).thenReturn("pasta");
+    when(mealieService.saveRecipe("{\"name\":\"Pasta\"}"))
+        .thenReturn(new MealieService.SavedRecipe("pasta-2", "Pasta (2)"));
     ResponseEntity<?> response = controller.save("{\"name\":\"Pasta\"}");
     assertEquals(HttpStatus.OK, response.getStatusCode());
     @SuppressWarnings("unchecked")
     Map<String, String> body = (Map<String, String>) response.getBody();
-    assertEquals("pasta", body.get("slug"));
+    assertEquals("pasta-2", body.get("slug"));
+    assertEquals("Pasta (2)", body.get("name"));
   }
 
   @Test
@@ -119,6 +131,16 @@ class RecipeControllerTest {
     when(mealieService.saveRecipe(anyString())).thenThrow(new RuntimeException("save failed"));
     ResponseEntity<?> response = controller.save("{\"name\":\"Pasta\"}");
     assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+  }
+
+  /** Submits via the controller, then reads the finished job back through the jobs endpoint. */
+  @SuppressWarnings("unchecked")
+  private Map<String, Object> jobResult(ResponseEntity<?> submitted) {
+    assertEquals(HttpStatus.ACCEPTED, submitted.getStatusCode());
+    String jobId = (String) ((Map<String, Object>) submitted.getBody()).get("jobId");
+    ResponseEntity<?> polled = controller.job(jobId);
+    assertEquals(HttpStatus.OK, polled.getStatusCode());
+    return (Map<String, Object>) polled.getBody();
   }
 
   @Test
@@ -130,38 +152,238 @@ class RecipeControllerTest {
   }
 
   @Test
-  @DisplayName("transcribe with blank transcript returns 500")
-  void transcribeBlankTranscript() throws Exception {
-    MockMultipartFile file =
-        new MockMultipartFile("file", "video.mp4", "video/mp4", new byte[] {1, 2, 3});
-    when(whisperService.transcribe(any(), anyString())).thenReturn("   ");
+  @DisplayName("transcribe with unreadable upload returns 500")
+  void transcribeUnreadableFile() throws Exception {
+    MultipartFile file = mock(MultipartFile.class);
+    when(file.isEmpty()).thenReturn(false);
+    when(file.getBytes()).thenThrow(new java.io.IOException("disk gone"));
     ResponseEntity<?> response = controller.transcribe(file);
     assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
   }
 
   @Test
-  @DisplayName("transcribe success returns 200 with deserialized recipe object")
-  void transcribeSuccess() throws Exception {
+  @DisplayName("transcribe job with no speech and no on-screen text ends in error")
+  void transcribeNothingFound() throws Exception {
     MockMultipartFile file =
         new MockMultipartFile("file", "video.mp4", "video/mp4", new byte[] {1, 2, 3});
-    when(whisperService.transcribe(any(), anyString())).thenReturn("mix flour and water");
-    when(anthropicService.generateRecipeJson(anyString())).thenReturn("{\"name\":\"Bread\"}");
-    ResponseEntity<?> response = controller.transcribe(file);
-    assertEquals(HttpStatus.OK, response.getStatusCode());
-    @SuppressWarnings("unchecked")
-    Map<String, Object> body = (Map<String, Object>) response.getBody();
-    assertEquals("Bread", body.get("name"));
+    when(whisperService.transcribe(any(), anyString())).thenReturn("   ");
+    when(frameService.describe(any(), anyString())).thenReturn("");
+    Map<String, Object> job = jobResult(controller.transcribe(file));
+    assertEquals("error", job.get("status"));
+    assertEquals(FriendlyErrors.NO_RECIPE, job.get("error"));
+    verifyNoInteractions(anthropicService);
   }
 
   @Test
-  @DisplayName("transcribe with whisper exception returns 500")
+  @DisplayName("transcribe job success sends transcript and on-screen text, adds no orgURL")
+  void transcribeSuccess() throws Exception {
+    MockMultipartFile file =
+        new MockMultipartFile("file", "video.mp4", "video/mp4", new byte[] {1, 2, 3});
+    when(whisperService.transcribe(any(), eq("video.mp4"))).thenReturn("mix flour and water");
+    when(frameService.describe(any(), eq("video.mp4"))).thenReturn("2 cups flour");
+    when(anthropicService.generateRecipeJson(anyString())).thenReturn("{\"name\":\"Bread\"}");
+    Map<String, Object> job = jobResult(controller.transcribe(file));
+    assertEquals("done", job.get("status"));
+    assertEquals(Map.of("name", "Bread"), job.get("recipe"));
+    verify(anthropicService)
+        .generateRecipeJson(
+            RecipeController.buildVideoPrompt(
+                new RecipeController.VideoText("mix flour and water", "2 cups flour", "", "")));
+  }
+
+  @Test
+  @DisplayName("transcribe job with music-only video still uses on-screen text")
+  void transcribeOnScreenOnly() throws Exception {
+    MockMultipartFile file =
+        new MockMultipartFile("file", "video.mp4", "video/mp4", new byte[] {1, 2, 3});
+    when(whisperService.transcribe(any(), anyString())).thenReturn("");
+    when(frameService.describe(any(), anyString())).thenReturn("half an onion");
+    when(anthropicService.generateRecipeJson(anyString())).thenReturn("{\"name\":\"Soup\"}");
+    assertEquals("done", jobResult(controller.transcribe(file)).get("status"));
+  }
+
+  @Test
+  @DisplayName("transcribe job with whisper exception ends in error")
   void transcribeWhisperException() throws Exception {
     MockMultipartFile file =
         new MockMultipartFile("file", "video.mp4", "video/mp4", new byte[] {1, 2, 3});
     when(whisperService.transcribe(any(), anyString()))
         .thenThrow(new RuntimeException("Whisper down"));
-    ResponseEntity<?> response = controller.transcribe(file);
-    assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+    Map<String, Object> job = jobResult(controller.transcribe(file));
+    assertEquals("error", job.get("status"));
+    assertEquals(RecipeJobService.FALLBACK_ERROR, job.get("error"));
+    assertEquals("Whisper down", job.get("detail"));
+  }
+
+  private static VideoDownloadService.DownloadedMedia media(String caption) {
+    return new VideoDownloadService.DownloadedMedia(
+        new byte[] {1, 2, 3}, "media.mp4", "Reel", caption);
+  }
+
+  @Test
+  @DisplayName("transcribeUrl with null url returns 400")
+  void transcribeUrlNullUrl() {
+    assertEquals(HttpStatus.BAD_REQUEST, controller.transcribeUrl(Map.of()).getStatusCode());
+  }
+
+  @Test
+  @DisplayName("transcribeUrl with blank url returns 400")
+  void transcribeUrlBlankUrl() {
+    assertEquals(
+        HttpStatus.BAD_REQUEST, controller.transcribeUrl(Map.of("url", " ")).getStatusCode());
+  }
+
+  @Test
+  @DisplayName("transcribeUrl with a non-http url returns 400 without starting a job")
+  void transcribeUrlInvalidUrl() throws Exception {
+    assertEquals(
+        HttpStatus.BAD_REQUEST, controller.transcribeUrl(Map.of("url", "ftp://x")).getStatusCode());
+    verifyNoInteractions(videoDownloadService);
+  }
+
+  @Test
+  @DisplayName("transcribeUrl job sends everything to the model and records the source link")
+  void transcribeUrlSuccess() throws Exception {
+    when(videoDownloadService.download("https://fb.com/reel/1")).thenReturn(media("2 eggs"));
+    when(whisperService.transcribe(any(), eq("media.mp4"))).thenReturn("whisk the eggs");
+    when(frameService.describe(any(), eq("media.mp4"))).thenReturn("fry 2 minutes");
+    when(anthropicService.generateRecipeJson(anyString())).thenReturn("{\"name\":\"Omelette\"}");
+
+    Map<String, Object> job =
+        jobResult(controller.transcribeUrl(Map.of("url", " https://fb.com/reel/1 ")));
+
+    assertEquals("done", job.get("status"));
+    assertEquals(Map.of("name", "Omelette", "orgURL", "https://fb.com/reel/1"), job.get("recipe"));
+    verify(anthropicService)
+        .generateRecipeJson(
+            RecipeController.buildVideoPrompt(
+                new RecipeController.VideoText(
+                    "whisk the eggs", "fry 2 minutes", "2 eggs", "Reel")));
+  }
+
+  @Test
+  @DisplayName("transcribeUrl job with only a caption still generates")
+  void transcribeUrlCaptionOnly() throws Exception {
+    when(videoDownloadService.download(anyString())).thenReturn(media("2 eggs, whisk, fry"));
+    when(whisperService.transcribe(any(), anyString())).thenReturn("");
+    when(frameService.describe(any(), anyString())).thenReturn("");
+    when(anthropicService.generateRecipeJson(anyString())).thenReturn("{\"name\":\"Omelette\"}");
+
+    Map<String, Object> job =
+        jobResult(controller.transcribeUrl(Map.of("url", "https://fb.com/reel/1")));
+
+    assertEquals("done", job.get("status"));
+  }
+
+  @Test
+  @DisplayName("transcribeUrl job with only on-screen text still generates")
+  void transcribeUrlOnScreenOnly() throws Exception {
+    when(videoDownloadService.download(anyString())).thenReturn(media(""));
+    when(whisperService.transcribe(any(), anyString())).thenReturn("");
+    when(frameService.describe(any(), anyString())).thenReturn("half an onion");
+    when(anthropicService.generateRecipeJson(anyString())).thenReturn("{\"name\":\"Soup\"}");
+
+    Map<String, Object> job =
+        jobResult(controller.transcribeUrl(Map.of("url", "https://fb.com/reel/1")));
+
+    assertEquals("done", job.get("status"));
+  }
+
+  @Test
+  @DisplayName("transcribeUrl job with non-object model output adds no orgURL")
+  void transcribeUrlNonObject() throws Exception {
+    when(videoDownloadService.download(anyString())).thenReturn(media("1 egg"));
+    when(whisperService.transcribe(any(), anyString())).thenReturn("");
+    when(frameService.describe(any(), anyString())).thenReturn("");
+    when(anthropicService.generateRecipeJson(anyString())).thenReturn("[\"not a recipe\"]");
+
+    Map<String, Object> job =
+        jobResult(controller.transcribeUrl(Map.of("url", "https://fb.com/reel/1")));
+
+    assertEquals(java.util.List.of("not a recipe"), job.get("recipe"));
+  }
+
+  @Test
+  @DisplayName("transcribeUrl job with nothing to use ends in error")
+  void transcribeUrlNothingToUse() throws Exception {
+    when(videoDownloadService.download(anyString())).thenReturn(media(""));
+    when(whisperService.transcribe(any(), anyString())).thenReturn("  ");
+    when(frameService.describe(any(), anyString())).thenReturn("");
+
+    Map<String, Object> job =
+        jobResult(controller.transcribeUrl(Map.of("url", "https://fb.com/reel/1")));
+
+    assertEquals("error", job.get("status"));
+    verifyNoInteractions(anthropicService);
+  }
+
+  @Test
+  @DisplayName("transcribeUrl job with download failure ends in error")
+  void transcribeUrlDownloadFailure() throws Exception {
+    when(videoDownloadService.download(anyString()))
+        .thenThrow(new RuntimeException("yt-dlp failed"));
+
+    Map<String, Object> job =
+        jobResult(controller.transcribeUrl(Map.of("url", "https://fb.com/reel/1")));
+
+    assertEquals("error", job.get("status"));
+    assertEquals(FriendlyErrors.PRIVATE_POST, job.get("error"));
+    assertEquals("yt-dlp failed", job.get("detail"));
+  }
+
+  @Test
+  @DisplayName("buildVideoPrompt includes each available section and skips blank ones")
+  void buildVideoPromptSections() {
+    String all =
+        RecipeController.buildVideoPrompt(
+            new RecipeController.VideoText("spoken", "overlay", "caption", "Title"));
+    assertTrue(all.startsWith("the recipe in this cooking video. Keep the ingredients"));
+    assertTrue(all.contains("read from video frames in order"));
+    assertTrue(all.contains("overlay"));
+    assertTrue(all.contains("Speech transcript (ignore it if it is song lyrics"));
+    assertTrue(all.contains("spoken"));
+    assertTrue(
+        all.contains("The post's caption, which may list the ingredients and steps:\n\ncaption"));
+    assertTrue(all.endsWith("not a dish name): Title"));
+    assertTrue(all.indexOf("overlay") < all.indexOf("spoken"));
+
+    String none = RecipeController.buildVideoPrompt(new RecipeController.VideoText("", "", "", ""));
+    assertEquals(
+        "the recipe in this cooking video. Keep the ingredients and amounts the video gives;"
+            + " fill in only what it leaves out.",
+        none);
+  }
+
+  @Test
+  @DisplayName("job reports running while work is in progress")
+  void jobRunning() {
+    RecipeJobService held =
+        new RecipeJobService(
+            new DirectExecutorService() {
+              @Override
+              public void execute(Runnable command) {
+                // never run: job stays RUNNING
+              }
+            },
+            java.time.Clock.systemUTC());
+    RecipeController c =
+        new RecipeController(
+            anthropicService,
+            mealieService,
+            generateImageTool,
+            whisperService,
+            videoDownloadService,
+            held,
+            frameService,
+            new ObjectMapper());
+    String id = held.submit(() -> "x");
+    assertEquals(Map.of("status", "running"), c.job(id).getBody());
+  }
+
+  @Test
+  @DisplayName("job with unknown id returns 404")
+  void jobUnknown() {
+    assertEquals(HttpStatus.NOT_FOUND, controller.job("nope").getStatusCode());
   }
 
   @Test

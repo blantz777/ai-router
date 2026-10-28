@@ -10,8 +10,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
@@ -35,6 +38,15 @@ public class MealieService {
   private final HttpClient http;
   private final MealieProperties props;
   private final ObjectMapper objectMapper;
+
+  /**
+   * Result of {@link #saveRecipe(String)}.
+   *
+   * @param slug the saved recipe's slug in Mealie
+   * @param name the name it was saved under — the requested name, or e.g. {@code "Pasta (2)"} if
+   *     that name was already taken
+   */
+  public record SavedRecipe(String slug, String name) {}
 
   /**
    * Creates the service with the Mealie connection properties and shared Jackson mapper.
@@ -81,32 +93,34 @@ public class MealieService {
   }
 
   /**
-   * Saves AI-generated recipe JSON as a new Mealie recipe, replacing any existing recipe with the
-   * same name.
+   * Saves AI-generated recipe JSON as a new Mealie recipe. Never touches existing recipes: if the
+   * name is taken, the new one is saved as "Name (2)", "Name (3)", and so on.
    *
    * <p>Creates a temp-named stub recipe, then {@code PATCH}es it with the real name and full
    * content — see the class-level note for why this two-step approach is needed.
    *
    * @param recipeJson the full recipe as JSON (name, ingredients, instructions, etc.)
-   * @return the final slug of the saved recipe
+   * @return the saved recipe's slug and final name
    * @throws Exception if the recipe JSON is invalid or any Mealie API call fails
    */
   @SuppressWarnings("unchecked")
-  public String saveRecipe(String recipeJson) throws Exception {
+  public SavedRecipe saveRecipe(String recipeJson) throws Exception {
     Map<String, Object> recipeMap = objectMapper.readValue(recipeJson, Map.class);
-    String name = (String) recipeMap.get("name");
-    if (name == null || name.isBlank()) {
+    Object rawName = recipeMap.get("name");
+    if (!(rawName instanceof String requested) || requested.isBlank()) {
       throw new IllegalArgumentException("Recipe must have a name");
     }
 
-    // Delete any existing recipes with this name first.
-    deleteExistingByName(name);
+    // Keep existing recipes: pick a free name instead of replacing one with the same name.
+    String name = uniqueName(requested.strip(), existingNames(requested.strip()));
+    recipeMap.put("name", name);
+    String namedJson = objectMapper.writeValueAsString(recipeMap);
 
     // Create stub with a unique temp name so its slug differs from the real name's slug.
     // Mealie's PATCH checks "does a recipe with this name's slug already exist?" against
     // ALL recipes including the stub itself — so if the stub already carries the real name,
     // it always self-conflicts. Using a temp name avoids that; the PATCH then sets the real
-    // name and Mealie checks the (just-cleaned-up) canonical slug, which is now free.
+    // name and Mealie checks the canonical slug, which uniqueName() above picked to be free.
     String tempName = "tmp-" + SEQ.incrementAndGet() + "-" + name;
     String createBody = objectMapper.writeValueAsString(Map.of("name", tempName));
     HttpRequest createRequest =
@@ -129,7 +143,7 @@ public class MealieService {
     // PATCH the stub: set real name plus all recipe fields. The temp-name slug is different
     // from the real slug, so Mealie's slug-uniqueness check won't self-conflict.
     // The PATCH response contains the updated recipe (with the new real slug).
-    String patchBody = buildPatchBody(recipeJson, fetchRecipeId(tempSlug));
+    String patchBody = buildPatchBody(namedJson, fetchRecipeId(tempSlug));
 
     HttpRequest patchRequest =
         HttpRequest.newBuilder()
@@ -152,23 +166,40 @@ public class MealieService {
     try {
       Map<String, Object> updated = objectMapper.readValue(patchResponse.body(), Map.class);
       Object finalSlug = updated.get("slug");
-      if (finalSlug instanceof String s && !s.isBlank()) return s;
+      if (finalSlug instanceof String s && !s.isBlank()) return new SavedRecipe(s, name);
     } catch (Exception e) {
       log.warn(
           "MealieService.saveRecipe: could not parse PATCH response for slug: {}", e.getMessage());
     }
-    return toSlug(name);
+    return new SavedRecipe(toSlug(name), name);
   }
 
-  /** Search Mealie for recipes whose name matches exactly and delete all of them. */
+  /** Returns {@code name}, or the first of "name (2)", "name (3)", ... not in {@code taken}. */
+  static String uniqueName(String name, Set<String> taken) {
+    if (!taken.contains(name.toLowerCase(Locale.ROOT))) {
+      return name;
+    }
+    int n = 2;
+    while (taken.contains((name + " (" + n + ")").toLowerCase(Locale.ROOT))) {
+      n++;
+    }
+    return name + " (" + n + ")";
+  }
+
+  /**
+   * Lower-cased names of Mealie recipes matching a search for {@code name}. Best-effort: if the
+   * search fails, returns an empty set and Mealie's own slug handling takes over.
+   */
   @SuppressWarnings("unchecked")
-  void deleteExistingByName(String name) {
+  Set<String> existingNames(String name) {
+    Set<String> names = new HashSet<>();
     try {
       String encoded = URLEncoder.encode(name, StandardCharsets.UTF_8);
       HttpRequest searchRequest =
           HttpRequest.newBuilder()
               .uri(
-                  URI.create(props.getBaseUrl() + "/api/recipes?search=" + encoded + "&perPage=50"))
+                  URI.create(
+                      props.getBaseUrl() + "/api/recipes?search=" + encoded + "&perPage=100"))
               .header("Authorization", "Bearer " + props.getToken())
               .timeout(Duration.ofSeconds(10))
               .GET()
@@ -177,24 +208,21 @@ public class MealieService {
           http.send(searchRequest, HttpResponse.BodyHandlers.ofString());
       if (searchResponse.statusCode() >= 300) {
         log.warn(
-            "MealieService.deleteExistingByName: search failed status={}",
-            searchResponse.statusCode());
-        return;
+            "MealieService.existingNames: search failed status={}", searchResponse.statusCode());
+        return names;
       }
       Map<String, Object> page = objectMapper.readValue(searchResponse.body(), Map.class);
-      Object items = page.get("items");
-      if (!(items instanceof List<?> list)) return;
-      for (Object item : list) {
-        if (!(item instanceof Map<?, ?> recipe)) continue;
-        String recipeName = (String) ((Map<String, Object>) recipe).get("name");
-        String recipeSlug = (String) ((Map<String, Object>) recipe).get("slug");
-        if (name.equalsIgnoreCase(recipeName) && recipeSlug != null) {
-          deleteStub(recipeSlug);
+      if (page.get("items") instanceof List<?> list) {
+        for (Object item : list) {
+          if (item instanceof Map<?, ?> recipe && recipe.get("name") instanceof String n) {
+            names.add(n.strip().toLowerCase(Locale.ROOT));
+          }
         }
       }
     } catch (Exception e) {
-      log.warn("MealieService.deleteExistingByName: error cleaning up: {}", e.getMessage());
+      log.warn("MealieService.existingNames: error searching: {}", e.getMessage());
     }
+    return names;
   }
 
   @SuppressWarnings("unchecked")

@@ -33,9 +33,10 @@ class AnthropicCloudServiceTest {
     service =
         new AnthropicCloudService(
             "test-key",
-            "claude-sonnet-5",
+            "claude-sonnet-5-5",
             "http://localhost:" + wireMock.port(),
-            4096,
+            16000,
+            "high",
             Duration.ofSeconds(10),
             MAPPER,
             java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
@@ -62,9 +63,10 @@ class AnthropicCloudServiceTest {
     AnthropicCloudService disabled =
         new AnthropicCloudService(
             "",
-            "claude-sonnet-5",
+            "claude-sonnet-5-5",
             "http://localhost:" + wireMock.port(),
-            4096,
+            16000,
+            "high",
             Duration.ofSeconds(10),
             MAPPER,
             java.net.http.HttpClient.newBuilder().build());
@@ -77,9 +79,10 @@ class AnthropicCloudServiceTest {
     AnthropicCloudService disabled =
         new AnthropicCloudService(
             null,
-            "claude-sonnet-5",
+            "claude-sonnet-5-5",
             "http://localhost:" + wireMock.port(),
-            4096,
+            16000,
+            "high",
             Duration.ofSeconds(10),
             MAPPER,
             java.net.http.HttpClient.newBuilder().build());
@@ -102,7 +105,7 @@ class AnthropicCloudServiceTest {
         postRequestedFor(urlEqualTo("/v1/messages"))
             .withHeader("x-api-key", equalTo("test-key"))
             .withHeader("anthropic-version", equalTo("2023-06-01"))
-            .withRequestBody(containing("claude-sonnet-5")));
+            .withRequestBody(containing("\"claude-sonnet-5-5\"")));
   }
 
   @Test
@@ -189,5 +192,107 @@ class AnthropicCloudServiceTest {
         post(urlEqualTo("/v1/messages"))
             .willReturn(aResponse().withStatus(503).withBody("{\"error\":\"unavailable\"}")));
     assertThrows(RuntimeException.class, () -> service.generate("question", "sess-err"));
+  }
+
+  // ── current-model response handling ───────────────────────────────────────
+
+  private void stubBody(String body) {
+    wireMock.stubFor(
+        post(urlEqualTo("/v1/messages"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody(body)));
+  }
+
+  @Test
+  @DisplayName("request carries fallbacks=default, its beta header, and the configured effort")
+  void requestCarriesFallbackAndEffort() {
+    stubCompletion("ok");
+    service.generate("Hello");
+    wireMock.verify(
+        postRequestedFor(urlEqualTo("/v1/messages"))
+            .withHeader("anthropic-beta", equalTo(AnthropicCloudService.FALLBACK_BETA))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("claude-sonnet-5-5")))
+            .withRequestBody(matchingJsonPath("$.fallbacks", equalTo("default")))
+            .withRequestBody(matchingJsonPath("$.output_config.effort", equalTo("high")))
+            .withRequestBody(matchingJsonPath("$.max_tokens", equalTo("16000"))));
+  }
+
+  @Test
+  @DisplayName("blank effort omits output_config")
+  void blankEffortOmitsOutputConfig() {
+    AnthropicCloudService noEffort =
+        new AnthropicCloudService(
+            "test-key",
+            "claude-sonnet-5-5",
+            "http://localhost:" + wireMock.port(),
+            16000,
+            "",
+            Duration.ofSeconds(10),
+            MAPPER,
+            java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
+    stubCompletion("ok");
+    noEffort.generate("Hello");
+    wireMock.verify(
+        postRequestedFor(urlEqualTo("/v1/messages"))
+            .withRequestBody(notContaining("output_config")));
+  }
+
+  @Test
+  @DisplayName("thinking blocks before the answer are skipped; text blocks are joined")
+  void thinkingBlocksSkipped() {
+    stubBody(
+        "{\"stop_reason\":\"end_turn\",\"content\":["
+            + "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"sig\"},"
+            + "{\"type\":\"text\",\"text\":\"Part one. \"},"
+            + "{\"type\":\"text\",\"text\":\"Part two.\"}]}");
+    assertEquals("Part one. Part two.", service.generate("Explain"));
+  }
+
+  @Test
+  @DisplayName("stop_reason=refusal throws with the refusal category")
+  void refusalThrows() {
+    stubBody(
+        "{\"stop_reason\":\"refusal\",\"stop_details\":{\"type\":\"refusal\","
+            + "\"category\":\"cyber\"},\"content\":[]}");
+    RuntimeException ex = assertThrows(RuntimeException.class, () -> service.generate("x"));
+    assertTrue(ex.getMessage().contains("refusal") && ex.getMessage().contains("cyber"));
+  }
+
+  @Test
+  @DisplayName("refusal with null stop_details reports an unknown category")
+  void refusalWithoutDetails() {
+    stubBody("{\"stop_reason\":\"refusal\",\"stop_details\":null,\"content\":[]}");
+    RuntimeException ex = assertThrows(RuntimeException.class, () -> service.generate("x"));
+    assertTrue(ex.getMessage().contains("category=unknown"));
+  }
+
+  @Test
+  @DisplayName("max_tokens with no answer text throws instead of returning empty")
+  void maxTokensWithoutTextThrows() {
+    stubBody(
+        "{\"stop_reason\":\"max_tokens\",\"content\":["
+            + "{\"type\":\"thinking\",\"thinking\":\"\"}]}");
+    RuntimeException ex = assertThrows(RuntimeException.class, () -> service.generate("x"));
+    assertTrue(ex.getMessage().contains("max_tokens"));
+  }
+
+  @Test
+  @DisplayName("max_tokens with partial text returns the partial answer")
+  void maxTokensWithTextReturnsPartial() {
+    stubBody(
+        "{\"stop_reason\":\"max_tokens\",\"content\":["
+            + "{\"type\":\"text\",\"text\":\"Partial answer\"}]}");
+    assertEquals("Partial answer", service.generate("x"));
+  }
+
+  @Test
+  @DisplayName("a response with no text blocks throws")
+  void noTextThrows() {
+    stubBody("{\"stop_reason\":\"end_turn\",\"content\":[]}");
+    RuntimeException ex = assertThrows(RuntimeException.class, () -> service.generate("x"));
+    assertTrue(ex.getMessage().contains("no answer text"));
   }
 }

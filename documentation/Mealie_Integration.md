@@ -52,9 +52,50 @@ mealie.token=<mealie-long-lived-api-token>
 
 # Anthropic API — reads ANTHROPIC_API_KEY env var by default
 mealie.anthropic-api-key=${ANTHROPIC_API_KEY:}
-mealie.anthropic-model=claude-sonnet-4-6
+mealie.anthropic-model=brainiac
 mealie.anthropic-max-tokens=2000
 ```
+
+### Video links and on-screen text (`yt-dlp`, `ffmpeg`, vision model)
+
+The **From Video** tab accepts either a file or a link. Links are downloaded on the router host
+with [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) (`brew install yt-dlp ffmpeg`), as video capped at
+720p. Each video then goes through three sources, all fed to the recipe prompt:
+
+1. **Speech** — Whisper with `vad_filter=true`. Without it, music-only reels produce hallucinated
+   "lyrics" (one Facebook reel came back as a Russian singer's name, twice).
+2. **On-screen text** — `VideoFrameService` samples frames with `ffmpeg` (one per second, fewer for
+   long videos, capped at `mealie.max-frames`) and sends them in batches of
+   `mealie.frames-per-batch` to the router's `vision` alias (qwen3.6 on the M2 Max) to transcribe
+   text overlays and visible ingredients. Many reels show the whole recipe this way. One call with
+   ~40 frames garbled text and skipped overlays in testing; batches of ~10 read everything. This
+   step is best-effort: if ffmpeg or the vision model fails, the import continues without it.
+3. **Caption** (links only) — the post text, which sometimes lists the recipe.
+
+A ~40 s music-only reel takes roughly 2–2½ minutes end to end (about 50 s of that is the vision
+batches). The
+post title goes along only as a naming hint (Facebook titles are often just "Video by <author>"),
+so Claude still writes the recipe name. The link is saved as the recipe's `orgURL` (its source
+link in Mealie).
+
+Video imports run as background jobs: `/transcribe` and `/transcribe-url` return `202 { jobId }`,
+and the UI polls `GET /mealie/api/jobs/{id}` every 3 s (`running` → `done` with `recipe`, or
+`error`). This keeps a long video from timing out in the browser. Finished jobs are kept for an
+hour. Recipe generation itself waits up to `mealie.anthropic-timeout-seconds` (default 300).
+
+```properties
+# Absolute paths: the launchd daemon's PATH does not include /opt/homebrew/bin
+mealie.yt-dlp-path=/opt/homebrew/bin/yt-dlp
+mealie.yt-dlp-timeout-seconds=300
+mealie.ffmpeg-path=/opt/homebrew/bin/ffmpeg
+mealie.vision-url=http://localhost:8080/v1/chat/completions
+mealie.vision-model=vision
+mealie.max-frames=60
+mealie.frames-per-batch=10
+```
+
+Only public posts work; private or friends-only Facebook posts fail with yt-dlp's login error.
+Keep yt-dlp current (`brew upgrade yt-dlp`), since site changes break older versions.
 
 When `mealie.enabled=false` (the default), no beans are created, no routes are registered,
 and the `mealie.*` properties are never bound — the feature is completely dormant.
@@ -77,6 +118,9 @@ All endpoints are only active when `mealie.enabled=true`.
 | `GET` | `/mealie/assets/**` | Static JS/CSS assets (served by Spring Boot resource handler) |
 | `POST` | `/mealie/api/generate` | Generate a recipe via Claude; returns recipe JSON for review |
 | `POST` | `/mealie/api/import-url` | Tell Mealie to scrape a recipe from a URL; returns `{ slug }` |
+| `POST` | `/mealie/api/transcribe` | Upload a video/audio file; starts a job where Whisper transcribes it and Claude drafts a recipe for review |
+| `POST` | `/mealie/api/transcribe-url` | `{ "url": ... }` — download a video post (Facebook, Instagram, TikTok, YouTube) with `yt-dlp`, transcribe it, and draft a recipe from the transcript plus the post caption (as a job) |
+| `GET` | `/mealie/api/jobs/{id}` | Poll a transcribe job: `running`, `done` (with `recipe`), or `error` |
 | `POST` | `/mealie/api/save` | Save a (possibly edited) recipe JSON to Mealie; returns `{ slug }` |
 
 ### `POST /mealie/api/generate`
@@ -119,9 +163,29 @@ Body is the raw recipe JSON object (as returned by `/generate`, optionally edite
 The save flow is a two-step Mealie operation: `POST /api/recipes` (creates a stub, returns
 the slug) followed by `PATCH /api/recipes/{slug}` (patches in the full recipe data).
 
+Saving never replaces an existing recipe. If the name is taken, the new one is saved as
+"Name (2)", "Name (3)", and so on, and the response is `{ "slug", "name" }` with the name actually
+used. (Earlier versions deleted every recipe with the same name first.)
+
+### Errors
+
+Every failing endpoint returns `{ "error": <plain sentence>, "detail": <technical message> }`
+(`FriendlyErrors`). The page shows `error`; `detail` is behind a "Details" toggle and in the log.
+
 ---
 
 ## Frontend
+
+> **The live UI is the hand-written `src/main/resources/static/mealie/index.html`** (plain HTML +
+> JS, mobile-first). The React source under `src/main/frontend/mealie/` is an older version
+> without the video, review-form or resume features. **Don't run `mealieBuildFrontend`**: it
+> would overwrite the live page with that older build.
+
+The page is built for a non-technical user on a phone: a video link is the default tab, the
+review step is an editable form (name, description, servings, ingredient rows, steps, tips), and
+an **Advanced** toggle at the bottom opens the raw JSON (kept in sync with the form both ways).
+A running video job and an unsaved draft are kept in `localStorage`, so locking the phone or
+reloading the page carries on where it left off.
 
 The React UI (`src/main/frontend/mealie/`) is a single-page app with two modes:
 
@@ -191,10 +255,10 @@ in the foreground. A JVM shutdown hook destroys the npm process when you Ctrl-C.
 
 # 2. Build and deploy the JAR (frontend is bundled inside)
 ./gradlew bootJar
-scp build/libs/ai-router-*.jar run.sh brian@10.0.1.251:~/
-ssh brian@10.0.1.251 './run.sh'
+scp build/libs/ai-router-*.jar run.sh brian@defiant.blantz.net:~/
+ssh brian@defiant.blantz.net './run.sh'
 
-# Open http://10.0.1.251:8080/mealie/
+# Open http://defiant.blantz.net:8080/mealie/
 ```
 
 The built frontend files land in `src/main/resources/static/mealie/` and are included in

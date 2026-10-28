@@ -9,8 +9,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for document-grounded question answering (RAG).
  *
- * <p>Backed by {@code qwen2.5:7b} on the M4 Mini (10.0.1.251:11434), the same model as {@link
- * FastAgent} but with a dedicated memory provider and content retriever.
+ * <p>Backed by {@code qwen3.5:4b} on the M1 Ultra 128GB (defiant.blantz.net:11434), the same model
+ * as {@link FastAgent} but with a dedicated memory provider and content retriever.
  *
  * <p>The {@code ragRetriever} uses the broadest settings ({@code minScore=0.65}, {@code
  * maxResults=8}) so the model can synthezise answers from multiple document chunks. Qdrant is

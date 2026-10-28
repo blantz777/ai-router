@@ -595,6 +595,45 @@ public class ClusterService implements DispatchService {
   }
 
   /**
+   * Returns the model to stream live from the fast node for a model hint.
+   *
+   * <p>{@code "fast"} and {@code "auto"} resolve to the fast backend's default model ({@code auto}
+   * skips the classifier on this live-stream path, as it does for OpenAI/Anthropic streaming). A
+   * model the registry finds on the fast node itself streams as-is. Anything else is empty, so the
+   * Ollama streaming path dispatches it or applies {@code ollama.fallback-category}.
+   *
+   * @param modelHint the model name from the request (may be {@code null})
+   * @return the model to stream from the fast node, or empty if it isn't served there
+   */
+  @Override
+  public Optional<String> fastStreamModel(final String modelHint) {
+    if (modelHint == null || modelHint.isBlank()) return Optional.empty();
+    final Role role = SHORT_ALIASES.get(modelHint.toLowerCase());
+    if (role == Role.FAST || role == Role.AUTO) {
+      return Optional.of(localConfig.getDefaultModelName());
+    }
+    if (role != null) return Optional.empty();
+    final String fastUrl = localConfig.getDefaultModelUrl();
+    return backendRegistry.resolve(modelHint).stream().anyMatch(b -> fastUrl.equals(b.url()))
+        ? Optional.of(modelHint)
+        : Optional.empty();
+  }
+
+  /**
+   * Returns whether {@link #dispatch} can route this hint: a short role alias, or a model some
+   * healthy backend in the registry serves.
+   *
+   * @param modelHint the model name from the request (may be {@code null})
+   * @return {@code true} for a known alias or registry model
+   */
+  @Override
+  public boolean isKnownModel(final String modelHint) {
+    if (modelHint == null || modelHint.isBlank()) return false;
+    return SHORT_ALIASES.containsKey(modelHint.toLowerCase())
+        || !backendRegistry.resolve(modelHint).isEmpty();
+  }
+
+  /**
    * Returns the short role-alias map (static constant, read-only).
    *
    * @return map of model-name alias → routing role

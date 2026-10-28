@@ -28,7 +28,13 @@ import org.springframework.stereotype.Component;
 @Component
 public class PendingToolCallStore {
 
-  /** One tool call awaiting confirmation, with the arguments already built from the prompt. */
+  /**
+   * One tool call awaiting confirmation, with the arguments already built from the prompt.
+   *
+   * @param toolName the MCP tool to run once the user confirms
+   * @param args the arguments already built from the prompt
+   * @param createdAt when the call was parked, used to expire unconfirmed entries
+   */
   public record PendingCall(String toolName, ObjectNode args, Instant createdAt) {}
 
   private final Map<String, PendingCall> store = new ConcurrentHashMap<>();

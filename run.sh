@@ -20,13 +20,6 @@
 #     inside grpc-netty-shaded-1.73.0.jar. With the correct name, Netty never
 #     acquires Unsafe and objectFieldOffset() is never called.
 #
-#   LangChain4j HTTP client SPI (langchain4j 1.x+)
-#     Both langchain4j-http-client-spring-restclient (via langchain4j-ollama-spring-boot-starter)
-#     and langchain4j-http-client-jdk (transitively via langchain4j-mcp) are on the classpath.
-#     LangChain4j refuses to auto-select between them and throws IllegalStateException when
-#     building any OllamaChatModel. -Dlangchain4j.http.clientBuilderFactory pins it to the JDK
-#     implementation explicitly.
-#
 #   Final field mutation warning (JDK 26+ only — JEP 500)
 #     Jackson deserializes dev.langchain4j.mcp.protocol.McpJsonRpcMessage by reflectively
 #     setting its final `jsonrpc` field (FieldProperty), because that class has no matching
@@ -119,7 +112,6 @@ echo "Starting: $JAR"
 JAVA_CMD=(java
     --enable-native-access=ALL-UNNAMED
     -Dio.grpc.netty.shaded.io.netty.noUnsafe=true
-    -Dlangchain4j.http.clientBuilderFactory=dev.langchain4j.http.client.jdk.JdkHttpClientBuilderFactory
     "${FINAL_FIELD_FLAGS[@]+"${FINAL_FIELD_FLAGS[@]}"}"
     "${DEBUG_FLAGS[@]+"${DEBUG_FLAGS[@]}"}"
     -jar "$JAR" "$@")

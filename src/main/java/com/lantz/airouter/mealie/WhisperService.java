@@ -59,7 +59,10 @@ public class WhisperService {
         HttpRequest.newBuilder()
             .uri(
                 URI.create(
-                    props.getWhisperBaseUrl() + "/asr?task=transcribe&encode=true&output=txt"))
+                    props.getWhisperBaseUrl()
+                        // vad_filter: skip non-speech audio; on music-only reels Whisper otherwise
+                        // hallucinates lyrics (e.g. a Russian singer's name on a cooking video).
+                        + "/asr?task=transcribe&encode=true&output=txt&vad_filter=true"))
             .header("Content-Type", "multipart/form-data; boundary=" + boundary)
             .timeout(Duration.ofMinutes(10))
             .POST(HttpRequest.BodyPublishers.ofByteArray(baos.toByteArray()))

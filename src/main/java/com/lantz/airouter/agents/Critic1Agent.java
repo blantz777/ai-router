@@ -10,11 +10,11 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for correctness-focused code review.
  *
- * <p>Backed by {@code qwen2.5:7b} on M4 Mini (10.0.1.251:11434). Focuses on logic bugs, edge cases,
- * null-pointer risks, and incorrect input assumptions. Runs in parallel with {@link Critic2Agent}
- * during the review pipeline.
+ * <p>Backed by {@code qwen3.6:35b-mlx} on the M2 Max (10.0.1.247:11434). Focuses on logic bugs,
+ * edge cases, null-pointer risks, and incorrect input assumptions. Runs in parallel with {@link
+ * Critic2Agent} during the review pipeline.
  *
- * <p>The model does not support the Ollama tools API, so no {@code @Tool} wiring is included.
+ * <p>No {@code @Tool} wiring is included — tool use is handled upstream by the router.
  *
  * <p>Session memory is bounded by a {@code TokenWindowChatMemory} (4 096 tokens) defined in {@link
  * com.lantz.airouter.memory.ChatMemoryConfig#critic1MemoryProvider}.
@@ -24,7 +24,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
     chatModel = "critic1Model",
     streamingChatModel = "critic1StreamingModel",
     chatMemoryProvider = "critic1MemoryProvider"
-    // qwen2.5:7b does not support the Ollama tools API — no tools here
+    // no tools here — tool use is handled upstream by the router
     )
 @SystemMessage(
     """

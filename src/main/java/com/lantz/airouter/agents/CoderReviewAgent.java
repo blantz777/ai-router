@@ -10,7 +10,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for code review tasks.
  *
- * <p>Uses the same {@code qwen2.5-coder:7b} model as {@link CoderAgent} but carries no {@code
+ * <p>Uses the same {@code coderStreamingModel} as {@link CoderAgent} but carries no {@code
  * contentRetriever}. RAG retrieval is inappropriate for review: the code under review is already
  * present in the user message, and injecting past-session chunks adds noise and an extra Qdrant
  * round-trip per chunk.
@@ -22,7 +22,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
     wiringMode = AiServiceWiringMode.EXPLICIT,
     streamingChatModel = "coderStreamingModel",
     chatMemoryProvider = "coderMemoryProvider"
-    // qwen2.5-coder:7b does not support the Ollama tools API — no tools here
+    // no tools here — tool use is handled upstream by the router
     )
 @SystemMessage(
     """

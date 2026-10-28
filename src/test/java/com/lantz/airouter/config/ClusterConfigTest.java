@@ -245,6 +245,32 @@ class ClusterConfigTest {
   }
 
   @Test
+  @DisplayName("all four critic beans disable thinking (qwen3.6 otherwise spends numPredict on it)")
+  void criticModelsDisableThinking() {
+    BackendConfig.Entry review1 = backend("http://r1:11434", "qwen3.6:35b-mlx", "60s");
+    review1.setRole("review");
+    review1.setType("ollama");
+    BackendConfig.Entry review2 = backend("http://r2:11434", "qwen3.6:35b-mlx", "60s");
+    review2.setRole("review");
+    review2.setType("ollama");
+    when(backendConfig.findByRole("review")).thenReturn(Optional.of(review1));
+    when(backendConfig.findByType("ollama")).thenReturn(List.of(review1, review2));
+    assertAll(
+        () -> assertEquals(Boolean.FALSE, think(config.critic1Model().defaultRequestParameters())),
+        () ->
+            assertEquals(
+                Boolean.FALSE, think(config.critic1StreamingModel().defaultRequestParameters())),
+        () -> assertEquals(Boolean.FALSE, think(config.critic2Model().defaultRequestParameters())),
+        () ->
+            assertEquals(
+                Boolean.FALSE, think(config.critic2StreamingModel().defaultRequestParameters())));
+  }
+
+  private static Boolean think(dev.langchain4j.model.chat.request.ChatRequestParameters params) {
+    return ((dev.langchain4j.model.ollama.OllamaChatRequestParameters) params).think();
+  }
+
+  @Test
   @DisplayName("fastModel throws when no fast backend is configured")
   void fastModelMissing() {
     when(backendConfig.findByRole("fast")).thenReturn(Optional.empty());

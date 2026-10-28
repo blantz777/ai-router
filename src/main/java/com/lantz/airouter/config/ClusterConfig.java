@@ -19,6 +19,8 @@ import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.rag.query.Query;
 import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
+import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutor;
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.QdrantGrpcClient;
@@ -68,6 +70,11 @@ public class ClusterConfig implements LocalConfig {
   private static final int REQUIRED_REVIEW_BACKENDS = 2;
 
   private static final String REVIEW = "review";
+
+  /** Message StrongAgent's model sees when a tool fails (the exception text is not exposed). */
+  static final String STRONG_TOOL_FAILED =
+      "The tool call failed. Continue without its result and tell the user that the tool was"
+          + " unavailable.";
 
   @Autowired private BackendConfig backendConfig;
   @Autowired private BackendRegistry backendRegistry;
@@ -130,7 +137,7 @@ public class ClusterConfig implements LocalConfig {
     return externalMcpRegistry.buildPromptMessage(tool, args);
   }
 
-  /** Returns the base URL of the fast (M4 Mini) backend. */
+  /** Returns the base URL of the fast backend. */
   @Override
   public String getDefaultModelUrl() {
     return fastBackend().getUrl();
@@ -215,8 +222,11 @@ public class ClusterConfig implements LocalConfig {
   }
 
   /**
-   * Coder: derived from the backend with {@code role=code}. 2018 Mac Mini (10.0.1.248:11434) —
-   * default model: qwen2.5-coder:7b
+   * Coder: derived from the backend with {@code role=code}. M1 Ultra 64GB (10.0.1.246:11434) —
+   * default model: qwen3.8:27b-mlx
+   *
+   * <p>Thinking is disabled: qwen3.8 thinks by default, and reasoning tokens would count against
+   * numPredict and truncate the answer. Harmless on non-thinking models.
    *
    * @return the coder {@link OllamaChatModel} bean
    */
@@ -234,8 +244,9 @@ public class ClusterConfig implements LocalConfig {
         .baseUrl(backend.getUrl())
         .modelName(backend.getDefaultModel())
         .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(8192)
-        .numPredict(1536)
+        .numCtx(16384)
+        .numPredict(4096)
+        .think(false)
         .temperature(0.1)
         .logRequests(true)
         .truncate(false)
@@ -248,8 +259,9 @@ public class ClusterConfig implements LocalConfig {
    * flow back to the router as they are generated; this prevents read-timeout failures on long
    * generations and allows Ollama to detect a dropped connection promptly.
    *
-   * <p>numCtx=8192 gives room for the system prompt + full source file + response. numPredict=1536
-   * allows a thorough bullet-point suggestion list without over-generating.
+   * <p>numCtx=16384 gives room for the 6 144-token session memory + system prompt + full source
+   * file + response. numPredict=4096 fits a full class plus its tests; qwen3.8 is more thorough
+   * than qwen2.5-coder and hit the old 1536 cap mid-test-class in the side-by-side smoke test.
    *
    * @return the coder {@link OllamaStreamingChatModel} bean
    */
@@ -270,8 +282,9 @@ public class ClusterConfig implements LocalConfig {
         .baseUrl(backend.getUrl())
         .modelName(backend.getDefaultModel())
         .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(8192)
-        .numPredict(1536)
+        .numCtx(16384)
+        .numPredict(4096)
+        .think(false)
         .temperature(0.1)
         .logRequests(true)
         .truncate(false)
@@ -279,8 +292,12 @@ public class ClusterConfig implements LocalConfig {
   }
 
   /**
-   * Critic 1: derived from the first backend with {@code role=review}. M4 Mini (10.0.1.251:11434) —
-   * default model: qwen2.5:7b
+   * Critic 1: derived from the first backend with {@code role=review}. M2 Max (10.0.1.247:11434) —
+   * default model: qwen3.6:35b-mlx
+   *
+   * <p>Thinking is disabled: qwen3.6 reasons by default, and with numPredict=2048 the reasoning
+   * used the whole budget — every review came back empty ({@code done_reason=length}, no content).
+   * Harmless on non-thinking models.
    *
    * @return the critic-1 {@link OllamaChatModel} bean
    */
@@ -300,6 +317,7 @@ public class ClusterConfig implements LocalConfig {
         .timeout(parseDuration(backend.getTimeout()))
         .numCtx(8192)
         .numPredict(2048)
+        .think(false)
         .temperature(0.1)
         .logRequests(true)
         .truncate(false)
@@ -311,7 +329,8 @@ public class ClusterConfig implements LocalConfig {
    * com.lantz.airouter.agents.Critic1Agent} to prevent read-timeout failures on slow hardware.
    *
    * <p>numCtx=8192 gives room for the system prompt + full source file + response. numPredict=2048
-   * allows a thorough multi-issue review with severity labels and suggested fixes.
+   * allows a thorough multi-issue review with severity labels and suggested fixes; thinking is off
+   * so the budget goes to the review itself.
    *
    * @return the critic-1 {@link OllamaStreamingChatModel} bean
    */
@@ -334,6 +353,7 @@ public class ClusterConfig implements LocalConfig {
         .timeout(parseDuration(backend.getTimeout()))
         .numCtx(8192)
         .numPredict(2048)
+        .think(false)
         .temperature(0.1)
         .logRequests(true)
         .truncate(false)
@@ -341,8 +361,12 @@ public class ClusterConfig implements LocalConfig {
   }
 
   /**
-   * Critic 2: derived from the second backend with {@code role=review}. M4 Mini (10.0.1.251:11434)
-   * — default model: qwen2.5:7b
+   * Critic 2: derived from the second backend with {@code role=review}. M2 Max (10.0.1.247:11434) —
+   * default model: qwen3.6:35b-mlx
+   *
+   * <p>Thinking is disabled: qwen3.6 reasons by default, and with numPredict=2048 the reasoning
+   * used the whole budget — every review came back empty ({@code done_reason=length}, no content).
+   * Harmless on non-thinking models.
    *
    * @return the critic-2 {@link OllamaChatModel} bean
    */
@@ -364,6 +388,7 @@ public class ClusterConfig implements LocalConfig {
         .timeout(parseDuration(backend.getTimeout()))
         .numCtx(8192)
         .numPredict(2048)
+        .think(false)
         .temperature(0.1)
         .logRequests(true)
         .truncate(false)
@@ -375,7 +400,8 @@ public class ClusterConfig implements LocalConfig {
    * com.lantz.airouter.agents.Critic2Agent} to prevent read-timeout failures on slow hardware.
    *
    * <p>numCtx=8192 gives room for the system prompt + full source file + response. numPredict=2048
-   * allows a thorough multi-issue review with severity labels and suggested fixes.
+   * allows a thorough multi-issue review with severity labels and suggested fixes; thinking is off
+   * so the budget goes to the review itself.
    *
    * @return the critic-2 {@link OllamaStreamingChatModel} bean
    */
@@ -400,6 +426,7 @@ public class ClusterConfig implements LocalConfig {
         .timeout(parseDuration(backend.getTimeout()))
         .numCtx(8192)
         .numPredict(2048)
+        .think(false)
         .temperature(0.1)
         .logRequests(true)
         .truncate(false)
@@ -447,6 +474,11 @@ public class ClusterConfig implements LocalConfig {
    * expects. This replaces the static {@code tools = "webSearchTool"} annotation, so the tool set
    * grows automatically as new tools declare {@code BOTH} or {@code LLM} usage.
    *
+   * <p>Tool error handling is explicit (LangChain4j warns at startup otherwise, and its defaults
+   * are due to change): bad arguments go back to the model so it can retry, and a failing tool
+   * sends the model a generic message rather than the raw exception text — which can carry internal
+   * details (URLs, paths, downstream responses) — so the answer still completes without that tool.
+   *
    * @param strongModel strong-model chat backend (qwen3:30b-a3b on Mac Studio)
    * @param strongMemoryProvider per-session memory for the strong agent
    * @param generalRetriever Qdrant-backed retriever shared with the strong agent
@@ -472,14 +504,19 @@ public class ClusterConfig implements LocalConfig {
         .chatMemoryProvider(strongMemoryProvider)
         .contentRetriever(generalRetriever)
         .tools(tools)
+        .toolArgumentsErrorHandler(ToolArgumentsErrorHandler.sendExceptionMessageToLlm())
+        .toolExecutionErrorHandler(
+            ToolExecutionErrorHandler.sendGenericMessageToLlmUnlessVisibleToLlm(STRONG_TOOL_FAILED))
         .build();
   }
 
   /**
-   * Fast / RAG: derived from the backend with {@code role=fast}. M4 Mini native Ollama
-   * (10.0.1.251:11434) — default model: qwen2.5:7b
+   * Fast / RAG: derived from the backend with {@code role=fast}. M1 Ultra 128GB Ollama
+   * (defiant.blantz.net:11434) — default model: qwen3.5:4b
    *
-   * <p>numCtx=8192 gives room for the system prompt + RAG chunks + user turn + response.
+   * <p>numCtx=8192 gives room for the system prompt + RAG chunks + user turn + response. Thinking
+   * is disabled: this is the latency-sensitive path, and qwen3.5 would otherwise reason before
+   * answering. Harmless on non-thinking models.
    *
    * @return the fast {@link OllamaChatModel} bean (shared by FastAgent and RagAgent)
    */
@@ -493,6 +530,7 @@ public class ClusterConfig implements LocalConfig {
         .timeout(parseDuration(backend.getTimeout()))
         .numCtx(8192)
         .numPredict(2048)
+        .think(false)
         .temperature(0.5)
         .logRequests(true)
         .truncate(false)

@@ -35,6 +35,7 @@ public class ProxyService {
   private static final Logger log = LoggerFactory.getLogger(ProxyService.class);
 
   private static final String MODEL = "model";
+  private static final String REASONING_EFFORT = "reasoning_effort";
   private static final String MESSAGES = "messages";
   private static final String CONTENT = "content";
   private static final String CONTENT_TYPE = "Content-Type";
@@ -225,6 +226,12 @@ public class ProxyService {
    * such as {@code "vision"}), everything else is forwarded byte-for-byte, and Ollama's own
    * OpenAI-compatible {@code /v1/chat/completions} endpoint does the multimodal handling.
    *
+   * <p>Thinking is turned off ({@code reasoning_effort: "none"}) unless the client set {@code
+   * reasoning_effort} itself: the vision model (qwen3.6) reasons by default, which roughly tripled
+   * OCR latency in testing without improving the extraction. Ollama's OpenAI endpoint ignores
+   * {@code think: false}, so {@code reasoning_effort} is the switch that works there; models
+   * without thinking accept and ignore it.
+   *
    * @param requestBody the original OpenAI-format request body
    * @param backend the resolved vision backend
    * @return the backend's raw JSON response
@@ -236,6 +243,9 @@ public class ProxyService {
     try {
       ObjectNode body = ((ObjectNode) requestBody).deepCopy();
       body.put(MODEL, backend.defaultModel());
+      if (!body.has(REASONING_EFFORT)) {
+        body.put(REASONING_EFFORT, "none");
+      }
 
       HttpRequest req =
           HttpRequest.newBuilder()
