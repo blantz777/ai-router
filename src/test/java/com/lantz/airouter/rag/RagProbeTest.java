@@ -1,0 +1,136 @@
+package com.lantz.airouter.rag;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.SettableFuture;
+import com.lantz.airouter.config.QdrantConfig;
+import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
+import dev.langchain4j.model.output.Response;
+import io.qdrant.client.QdrantClient;
+import io.qdrant.client.grpc.Points.ScoredPoint;
+import io.qdrant.client.grpc.Points.SearchPoints;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+@DisplayName("RagProbe")
+class RagProbeTest {
+
+  @Mock private QdrantClient qdrantClient;
+  @Mock private AllMiniLmL6V2EmbeddingModel embeddingModel;
+
+  private RagProbe probe(final double minScore) {
+    final QdrantConfig config = new QdrantConfig();
+    config.setCollection("documents_v2");
+    return new RagProbe(qdrantClient, embeddingModel, config, minScore);
+  }
+
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  private void stubEmbedding() {
+    final Response<Embedding> resp = Response.from(Embedding.from(new float[] {0.1f, 0.2f}));
+    when(embeddingModel.embed(anyString())).thenReturn((Response) resp);
+  }
+
+  private void stubTopScore(final float... scores) {
+    final List<ScoredPoint> points =
+        java.util.Arrays.stream(toObjects(scores))
+            .map(s -> ScoredPoint.newBuilder().setScore(s).build())
+            .toList();
+    when(qdrantClient.searchAsync(any(SearchPoints.class)))
+        .thenReturn(Futures.immediateFuture(points));
+  }
+
+  private static Float[] toObjects(final float... values) {
+    final Float[] out = new Float[values.length];
+    for (int i = 0; i < values.length; i++) out[i] = values[i];
+    return out;
+  }
+
+  @AfterEach
+  void clearInterrupt() {
+    Thread.interrupted();
+  }
+
+  @Test
+  @DisplayName("top score at or above the threshold is a match; searches top-1 in the collection")
+  void matchAtThreshold() {
+    stubEmbedding();
+    stubTopScore(0.60f);
+
+    assertTrue(probe(0.60).hasRelevantDocuments("What is IDIC?"));
+
+    final ArgumentCaptor<SearchPoints> req = ArgumentCaptor.forClass(SearchPoints.class);
+    verify(qdrantClient).searchAsync(req.capture());
+    assertEquals("documents_v2", req.getValue().getCollectionName());
+    assertEquals(1, req.getValue().getLimit());
+    assertEquals(2, req.getValue().getVectorCount());
+  }
+
+  @Test
+  @DisplayName("top score below the threshold is not a match")
+  void belowThreshold() {
+    stubEmbedding();
+    stubTopScore(0.58f);
+    assertFalse(probe(0.60).hasRelevantDocuments("What is the capital of France?"));
+  }
+
+  @Test
+  @DisplayName("an empty collection is not a match")
+  void noResults() {
+    stubEmbedding();
+    stubTopScore();
+    assertFalse(probe(0.60).hasRelevantDocuments("anything?"));
+  }
+
+  @Test
+  @DisplayName("a threshold of 0 or less disables the probe without searching")
+  void disabled() {
+    assertFalse(probe(0).hasRelevantDocuments("What is IDIC?"));
+    verifyNoInteractions(qdrantClient, embeddingModel);
+  }
+
+  @Test
+  @DisplayName("null or blank prompts are not a match")
+  void blankPrompt() {
+    final RagProbe p = probe(0.60);
+    assertFalse(p.hasRelevantDocuments(null));
+    assertFalse(p.hasRelevantDocuments("  "));
+    verifyNoInteractions(qdrantClient, embeddingModel);
+  }
+
+  @Test
+  @DisplayName("a failed search is not a match")
+  void searchFailure() {
+    stubEmbedding();
+    when(qdrantClient.searchAsync(any(SearchPoints.class)))
+        .thenReturn(Futures.immediateFailedFuture(new IllegalStateException("qdrant down")));
+    assertFalse(probe(0.60).hasRelevantDocuments("What is IDIC?"));
+  }
+
+  @Test
+  @DisplayName("an interrupted wait is not a match and keeps the interrupt flag")
+  void interrupted() {
+    stubEmbedding();
+    when(qdrantClient.searchAsync(any(SearchPoints.class)))
+        .thenReturn(SettableFuture.<List<ScoredPoint>>create());
+    Thread.currentThread().interrupt();
+
+    assertFalse(probe(0.60).hasRelevantDocuments("What is IDIC?"));
+    assertTrue(Thread.currentThread().isInterrupted());
+  }
+}

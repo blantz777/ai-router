@@ -7,6 +7,7 @@ import com.lantz.airouter.classifier.PromptClassifier;
 import com.lantz.airouter.memory.PendingToolCallStore;
 import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.airouter.provider.ProxyService;
+import com.lantz.airouter.rag.RagProbe;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.tools.ClusterToolDefinition;
@@ -110,6 +111,10 @@ public class ClusterService implements DispatchService {
 
   @Autowired(required = false)
   private PendingToolCallStore pendingToolCallStore;
+
+  /** Resolves the classifier's {@code probe} category; when absent, {@code probe} means fast. */
+  @Autowired(required = false)
+  private RagProbe ragProbe;
 
   /**
    * Creates a {@code ClusterService} with all required agents and services injected by Spring.
@@ -388,7 +393,7 @@ public class ClusterService implements DispatchService {
       final String modelHint, final String prompt, final String sid) {
     final Role role = SHORT_ALIASES.get(modelHint.toLowerCase());
     if (role == Role.AUTO) {
-      final String category = promptClassifier.classify(prompt);
+      final String category = classifyAuto(prompt);
       log.info("Dispatch: auto → classifier='{}' session={}", category, sid);
       return Optional.of(routeByCategory(category, sid, prompt));
     }
@@ -595,12 +600,32 @@ public class ClusterService implements DispatchService {
   }
 
   /**
+   * Resolves the route for a streaming request. {@code auto} runs the classifier (and the RAG
+   * probe), like non-streaming {@code auto}: a {@code fast} result returns {@code null} so the
+   * caller streams live from the fast model, anything else names the specialist to run. Every other
+   * hint resolves as {@link #resolveSpecialistCategory}.
+   *
+   * @param modelHint the model name from the request (may be {@code null})
+   * @param prompt the user prompt
+   * @return the specialist category, or {@code null} for the live fast stream
+   */
+  @Override
+  public String resolveStreamingCategory(final String modelHint, final String prompt) {
+    if (modelHint != null && SHORT_ALIASES.get(modelHint.toLowerCase()) == Role.AUTO) {
+      final String category = classifyAuto(prompt);
+      log.info("Dispatch: streaming auto → classifier='{}'", category);
+      return "fast".equals(category) ? null : category;
+    }
+    return resolveSpecialistCategory(modelHint);
+  }
+
+  /**
    * Returns the model to stream live from the fast node for a model hint.
    *
-   * <p>{@code "fast"} and {@code "auto"} resolve to the fast backend's default model ({@code auto}
-   * skips the classifier on this live-stream path, as it does for OpenAI/Anthropic streaming). A
-   * model the registry finds on the fast node itself streams as-is. Anything else is empty, so the
-   * Ollama streaming path dispatches it or applies {@code ollama.fallback-category}.
+   * <p>{@code "fast"} and {@code "auto"} resolve to the fast backend's default model (callers send
+   * {@code auto} here only after {@link #resolveStreamingCategory} classified it as fast). A model
+   * the registry finds on the fast node itself streams as-is. Anything else is empty, so the Ollama
+   * streaming path dispatches it or applies {@code ollama.fallback-category}.
    *
    * @param modelHint the model name from the request (may be {@code null})
    * @return the model to stream from the fast node, or empty if it isn't served there
@@ -678,12 +703,23 @@ public class ClusterService implements DispatchService {
   // ── Private helpers ───────────────────────────────────────────────────────
 
   /**
+   * Classifies a prompt for {@code auto} routing, resolving the classifier's {@code probe} (a
+   * factual question) to {@code rag} when the knowledge base has a close match and {@code fast}
+   * otherwise.
+   */
+  private String classifyAuto(final String prompt) {
+    final String category = promptClassifier.classify(prompt);
+    if (!"probe".equals(category)) return category;
+    return ragProbe != null && ragProbe.hasRelevantDocuments(prompt) ? "rag" : "fast";
+  }
+
+  /**
    * Routes to FastAgent or upgrades to StrongAgent based on prompt complexity. Only upgrades when
    * {@code cluster.routing.auto-upgrade=true}.
    */
   private String dispatchToFastOrStrong(final String sid, final String prompt) {
     if (autoUpgrade) {
-      final String category = promptClassifier.classify(prompt);
+      final String category = classifyAuto(prompt);
       if ("brainiac".equals(category)) {
         log.info("Dispatch: auto-upgrade → StrongAgent (classifier='brainiac') session={}", sid);
         return strongGenerate(sid, prompt);

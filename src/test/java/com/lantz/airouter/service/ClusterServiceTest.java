@@ -12,6 +12,7 @@ import com.lantz.airouter.classifier.PromptClassifier;
 import com.lantz.airouter.memory.PendingToolCallStore;
 import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.airouter.provider.ProxyService;
+import com.lantz.airouter.rag.RagProbe;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendType;
@@ -55,6 +56,7 @@ class ClusterServiceTest {
   @Mock private GroqService groqVerifier;
   @Mock private GeminiCloudService geminiService;
   @Mock private AnthropicCloudService anthropicCloudService;
+  @Mock private RagProbe ragProbe;
 
   private ClusterService service;
 
@@ -91,6 +93,15 @@ class ClusterServiceTest {
   /** Builds a service instance with {@code cluster.routing.auto-upgrade=true}. */
   private ClusterService autoUpgradeService() {
     return build(true, false, null, "groq");
+  }
+
+  /** Builds an auto-upgrade service with {@link #ragProbe} injected, as Spring would. */
+  private ClusterService probeService() throws Exception {
+    ClusterService svc = autoUpgradeService();
+    Field f = ClusterService.class.getDeclaredField("ragProbe");
+    f.setAccessible(true);
+    f.set(svc, ragProbe);
+    return svc;
   }
 
   /** Builds a service instance with both auto-upgrade and strong verification enabled (critic1). */
@@ -271,6 +282,46 @@ class ClusterServiceTest {
           () -> assertEquals("review", service.resolveSpecialistCategory("critic")),
           () -> assertEquals("rag", service.resolveSpecialistCategory("rag")),
           () -> assertEquals("rag", service.resolveSpecialistCategory("documents")));
+    }
+  }
+
+  // ── resolveStreamingCategory ──────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("resolveStreamingCategory")
+  class ResolveStreamingCategory {
+
+    @Test
+    @DisplayName("auto classified as a specialist returns that category")
+    void autoSpecialist() {
+      when(promptClassifier.classify("write a function to sort")).thenReturn("code");
+      assertEquals("code", service.resolveStreamingCategory("AUTO", "write a function to sort"));
+    }
+
+    @Test
+    @DisplayName("auto classified as fast returns null (live fast stream)")
+    void autoFast() {
+      when(promptClassifier.classify("hello")).thenReturn("fast");
+      assertNull(service.resolveStreamingCategory("auto", "hello"));
+    }
+
+    @Test
+    @DisplayName("auto probe with a knowledge-base match returns rag")
+    void autoProbeRag() throws Exception {
+      ClusterService svc = probeService();
+      when(promptClassifier.classify("What is IDIC?")).thenReturn("probe");
+      when(ragProbe.hasRelevantDocuments("What is IDIC?")).thenReturn(true);
+      assertEquals("rag", svc.resolveStreamingCategory("auto", "What is IDIC?"));
+    }
+
+    @Test
+    @DisplayName("non-auto hints resolve without classifying the prompt")
+    void nonAutoUsesAliasOnly() {
+      assertAll(
+          () -> assertEquals("plan", service.resolveStreamingCategory("planner", "x")),
+          () -> assertNull(service.resolveStreamingCategory("fast", "x")),
+          () -> assertNull(service.resolveStreamingCategory(null, "x")));
+      verifyNoInteractions(promptClassifier);
     }
   }
 
@@ -1209,6 +1260,66 @@ class ClusterServiceTest {
           () -> assertEquals("fast reply", result),
           () -> verify(fastAgent).chat("sess-au3", "hello there"),
           () -> verifyNoInteractions(strongAgent));
+    }
+  }
+
+  // ── auto: classifier "probe" → RagProbe ──────────────────────────────────
+
+  @Nested
+  @DisplayName("auto probe (factual questions)")
+  class AutoProbe {
+
+    @BeforeEach
+    void noTool() {
+      when(mcpTools.findMcpTool(anyString())).thenReturn(null);
+    }
+
+    @Test
+    @DisplayName("probe with a knowledge-base match routes auto to RagAgent")
+    void probeMatchGoesToRag() throws Exception {
+      ClusterService svc = probeService();
+      when(promptClassifier.classify("What is IDIC?")).thenReturn("probe");
+      when(ragProbe.hasRelevantDocuments("What is IDIC?")).thenReturn(true);
+      when(ragAgent.answer("sess-p1", "What is IDIC?")).thenReturn("rag reply");
+
+      assertAll(
+          () -> assertEquals("rag reply", svc.dispatch("What is IDIC?", "auto", "sess-p1")),
+          () -> verifyNoInteractions(fastAgent));
+    }
+
+    @Test
+    @DisplayName("probe without a match routes auto to FastAgent")
+    void probeMissGoesToFast() throws Exception {
+      ClusterService svc = probeService();
+      when(promptClassifier.classify("How do I boil an egg?")).thenReturn("probe");
+      when(ragProbe.hasRelevantDocuments("How do I boil an egg?")).thenReturn(false);
+      when(fastAgent.chat("sess-p2", "How do I boil an egg?")).thenReturn("fast reply");
+
+      assertAll(
+          () ->
+              assertEquals("fast reply", svc.dispatch("How do I boil an egg?", "auto", "sess-p2")),
+          () -> verifyNoInteractions(ragAgent));
+    }
+
+    @Test
+    @DisplayName("probe on the no-hint auto-upgrade path routes to RagAgent on a match")
+    void probeOnDefaultPath() throws Exception {
+      ClusterService svc = probeService();
+      when(promptClassifier.classify("Who was Surak?")).thenReturn("probe");
+      when(ragProbe.hasRelevantDocuments("Who was Surak?")).thenReturn(true);
+      when(ragAgent.answer("sess-p3", "Who was Surak?")).thenReturn("rag reply");
+
+      assertEquals("rag reply", svc.dispatch("Who was Surak?", null, "sess-p3"));
+    }
+
+    @Test
+    @DisplayName("without a RagProbe bean, probe falls back to FastAgent")
+    void noProbeBeanMeansFast() {
+      ClusterService svc = autoUpgradeService();
+      when(promptClassifier.classify("What is IDIC?")).thenReturn("probe");
+      when(fastAgent.chat("sess-p4", "What is IDIC?")).thenReturn("fast reply");
+
+      assertEquals("fast reply", svc.dispatch("What is IDIC?", "auto", "sess-p4"));
     }
   }
 

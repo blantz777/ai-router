@@ -8,10 +8,12 @@ import org.springframework.stereotype.Component;
  * Classifies an incoming prompt into a routing category without an LLM call.
  *
  * <p>Uses ordered heuristic rules. The vast majority of prompts are unambiguous (a prompt
- * containing "write a unit test for" is clearly {@code code}; "what is the capital of France" is
- * clearly {@code fast}). The heuristics cover these obvious cases with zero latency. Ambiguous
- * prompts that match no rule fall back to {@code brainiac} — a deliberate conservative default that
- * routes to the most capable available model rather than the cheapest.
+ * containing "write a unit test for" is clearly {@code code}; "paint a sunset" is clearly {@code
+ * fast}). The heuristics cover these obvious cases with zero latency. A plain factual question
+ * ("what does IDIC stand for?") is {@code probe}: whether it is about the knowledge base can't be
+ * told from its wording, so the caller asks the vector store. Ambiguous prompts that match no rule
+ * fall back to {@code brainiac} — a deliberate conservative default that routes to the most capable
+ * available model rather than the cheapest.
  *
  * <h2>Categories</h2>
  *
@@ -22,6 +24,9 @@ import org.springframework.stereotype.Component;
  *   <li>{@code plan} — software design, task decomposition, implementation planning
  *   <li>{@code review} — code review, critique, verification of existing code
  *   <li>{@code rag} — document search, knowledge-base questions
+ *   <li>{@code probe} — a factual question that may or may not be about the knowledge base; the
+ *       caller resolves it to {@code rag} or {@code fast} with a quick vector-store lookup (see
+ *       {@link com.lantz.airouter.rag.RagProbe})
  * </ul>
  *
  * <h2>Routing precedence</h2>
@@ -135,9 +140,9 @@ public class PromptClassifier {
     "should we use"
   };
 
-  // ── Fast (simple / image) signals — checked last to avoid early exit ──────
+  // ── Fast (image) signals — checked last to avoid early exit ───────────────
 
-  private static final String[] FAST_SIGNALS = {
+  private static final String[] IMAGE_SIGNALS = {
     "generate an image",
     "generate a picture",
     "draw ",
@@ -145,7 +150,12 @@ public class PromptClassifier {
     "create a picture",
     "make an image",
     "make a picture",
-    "paint ",
+    "paint "
+  };
+
+  // ── Factual-question signals → probe ──────────────────────────────────────
+
+  private static final String[] QUESTION_SIGNALS = {
     "what is ",
     "what are ",
     "who is ",
@@ -159,16 +169,31 @@ public class PromptClassifier {
     "what does "
   };
 
+  /** Leading words that make a short prompt a question even without a trailing "?". */
+  private static final String[] QUESTION_STARTS = {
+    "what ",
+    "what's ",
+    "who ",
+    "who's ",
+    "when ",
+    "where ",
+    "why ",
+    "how ",
+    "which ",
+    "define ",
+    "explain "
+  };
+
   /**
    * Classifies a prompt into a routing category using heuristic rules.
    *
-   * <p>Evaluation order: code → plan → review → rag → brainiac → fast → fast (default). Strong is
-   * the fallback for ambiguous prompts; fast is the final default for short, clearly conversational
-   * prompts that match no strong signal.
+   * <p>Evaluation order: short → code → plan → review → rag → brainiac → image (fast) → question
+   * (probe) → brainiac (default). A short prompt is {@code probe} when it is a question and {@code
+   * fast} otherwise. Strong is the fallback for ambiguous prompts.
    *
    * @param prompt the user prompt (should already be stripped of system-reminder noise)
    * @return one of {@code fast}, {@code brainiac}, {@code code}, {@code plan}, {@code review},
-   *     {@code rag}
+   *     {@code rag}, {@code probe}
    */
   public String classify(final String prompt) {
     if (prompt == null || prompt.isBlank()) {
@@ -179,8 +204,12 @@ public class PromptClassifier {
     final String lower = prompt.toLowerCase();
     final int len = prompt.length();
 
-    // ── Very short prompts are almost always conversational ───────────────
+    // ── Very short prompts: conversational, or a quick factual question ───
     if (len < 30) {
+      if (isQuestion(lower) && !containsAny(lower, IMAGE_SIGNALS)) {
+        log.info("PromptClassifier: short question ({} chars) → probe", len);
+        return "probe";
+      }
       log.info("PromptClassifier: short prompt ({} chars) → fast", len);
       return "fast";
     }
@@ -215,10 +244,16 @@ public class PromptClassifier {
       return "brainiac";
     }
 
-    // ── Fast image / simple factual ───────────────────────────────────────
-    if (containsAny(lower, FAST_SIGNALS)) {
-      log.info("PromptClassifier: fast signal → fast");
+    // ── Fast image ────────────────────────────────────────────────────────
+    if (containsAny(lower, IMAGE_SIGNALS)) {
+      log.info("PromptClassifier: image signal → fast");
       return "fast";
+    }
+
+    // ── Simple factual question ───────────────────────────────────────────
+    if (containsAny(lower, QUESTION_SIGNALS)) {
+      log.info("PromptClassifier: question signal → probe");
+      return "probe";
     }
 
     // ── Default: strong (conservative — unknown prompts get the better model) ──
@@ -231,6 +266,16 @@ public class PromptClassifier {
   private static boolean containsAny(final String lower, final String... signals) {
     for (final String signal : signals) {
       if (lower.contains(signal)) return true;
+    }
+    return false;
+  }
+
+  /** Returns true if the lower-cased prompt ends with "?" or starts with a question word. */
+  private static boolean isQuestion(final String lower) {
+    final String trimmed = lower.strip();
+    if (trimmed.endsWith("?")) return true;
+    for (final String start : QUESTION_STARTS) {
+      if (trimmed.startsWith(start)) return true;
     }
     return false;
   }

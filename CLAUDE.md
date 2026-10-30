@@ -146,6 +146,17 @@ parallel, `rag` → RagAgent, `brainiac` → StrongAgent, anything else → Fast
 `auto` is the recommended OpenWebUI/default model — it lets the `PromptClassifier` choose the route
 rather than always using FastAgent.
 
+**Factual questions → RAG probe.** A plain factual question ("what does IDIC stand for?") can't be
+sorted by wording alone — it may be about the knowledge base or general knowledge. The classifier
+returns `probe` for short questions (under 30 chars, ending in `?` or starting with a question word,
+not an image ask) and for longer "what is / who was / when did / how do I…" questions that match no
+stronger signal. `ClusterService.classifyAuto` then asks `RagProbe` (`com.lantz.airouter.rag`): one
+top-1 Qdrant search on `documents_v2`, no reranker, about a second. A best chunk at or above
+`cluster.routing.rag-probe-min-score` (0.60) routes to `rag`, anything else (or a Qdrant error) to
+`fast`; `0` disables the probe. Calibrated 2026-10-29: wiki questions scored 0.63–0.76, general ones
+0.43–0.58. Before this, every short prompt and "what is…" question went to FastAgent, which made up
+answers about wiki topics (IDIC → "Intelligent Data Integration and Computing").
+
 ## Streaming
 
 `AnthropicController` and `OpenAiController` detect `"stream": true` and return
@@ -154,9 +165,17 @@ rather than always using FastAgent.
 **FastAgent path:** Proxies Ollama `/api/chat` stream in real time — tokens appear as they
 are generated.
 
+**Streaming `auto` is classified too** (since 2026-10-29). All three streaming paths (OpenAI,
+Anthropic, Ollama) call `DispatchService.resolveStreamingCategory(model, prompt)`; for `auto`,
+`ClusterService` runs the classifier and RAG probe. Only a `fast` result streams live; a specialist
+result (`rag`, `brainiac`, `code`, …) runs synchronously and arrives as one chunk. Anthropic
+structured-output meta-requests (`output_config`, e.g. title generation) skip classification and
+stay on the fast path. Previously streaming `auto` always streamed from the fast model, bypassing
+the classifier.
+
 **Ollama-format clients (`/api/chat`, `stream: true`):** specialist aliases run synchronously as
-above. `fast`, `auto`, or a model served on the fast node stream live from the fast model
-(`DispatchService.fastStreamModel`). Any other model the registry knows goes through normal
+above. `fast`, `auto` classified as fast, or a model served on the fast node stream live from the
+fast model (`DispatchService.fastStreamModel`). Any other model the registry knows goes through normal
 dispatch. Only an unrecognised model name — a client that can't choose one, e.g. Reins — gets
 `ollama.fallback-category` (currently `brainiac`). Before 2026-10-23 the fallback caught
 everything that wasn't a specialist alias, including `fast` and `auto`.
@@ -567,6 +586,7 @@ src/main/java/
 │   │   ├── PluginProperties.java     @ConfigurationProperties("plugins") — plugins.entries[*]
 │   │   └── PluginRegistry.java       @Component — connects each enabled entry's tool server(s)
 │   ├── rag/
+│   │   ├── RagProbe.java             top-1 Qdrant check: does an auto factual question go to RAG?
 │   │   └── TeiScoringModel.java      cross-encoder reranker; calls /rerank on the M2 Max
 │   ├── controller/
 │   │   ├── AdminController.java            POST /api/admin/refresh (registry refresh)

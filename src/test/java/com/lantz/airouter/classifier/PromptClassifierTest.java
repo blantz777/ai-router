@@ -46,11 +46,27 @@ class PromptClassifierTest {
     }
 
     @ParameterizedTest(name = "short prompt → fast: \"{0}\"")
-    @ValueSource(strings = {"hi", "hello there", "what time is it now?", "a code review please"})
-    @DisplayName("prompts shorter than 30 chars → fast")
+    @ValueSource(
+        strings = {"hi", "hello there", "a code review please", "thanks!", "can you draw a cat?"})
+    @DisplayName("short non-questions (and short image asks) → fast")
     void shortPrompt(String prompt) {
       // All under 30 chars: short-circuit before any keyword check.
       assertEquals("fast", classifier.classify(prompt));
+    }
+
+    @ParameterizedTest(name = "short question → probe: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "What does IDIC stand for?",
+          "what time is it now?",
+          "Who was Surak",
+          "  how far is Vulcan  ",
+          "define entropy",
+          "explain warp drive"
+        })
+    @DisplayName("short questions (\"?\" or a question word) → probe")
+    void shortQuestion(String prompt) {
+      assertEquals("probe", classifier.classify(prompt));
     }
   }
 
@@ -246,7 +262,7 @@ class PromptClassifierTest {
   // ── Fast signals ──────────────────────────────────────────────────────────
 
   @Nested
-  @DisplayName("fast signals → fast")
+  @DisplayName("image signals → fast")
   class Fast {
 
     @ParameterizedTest(name = "fast keyword → fast: \"{0}\"")
@@ -259,7 +275,23 @@ class PromptClassifierTest {
           "create a picture of a cozy reading nook with books",
           "make an image of a robot tending a garden outdoors",
           "make a picture of a snowy cabin in the deep woods",
-          "paint a watercolor of a quiet harbour in the morning",
+          "paint a watercolor of a quiet harbour in the morning"
+        })
+    @DisplayName("IMAGE_SIGNALS keywords route to fast (>=30 chars, no stronger signal)")
+    void imageKeywords(String prompt) {
+      assertEquals("fast", classifier.classify(prompt));
+    }
+  }
+
+  // ── Question signals → probe ──────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("question signals → probe")
+  class Probe {
+
+    @ParameterizedTest(name = "question keyword → probe: \"{0}\"")
+    @ValueSource(
+        strings = {
           "what is the boiling point of water at sea level now",
           "what are the primary colors used in this painting?",
           "who is the current secretary general of the body?",
@@ -272,9 +304,9 @@ class PromptClassifierTest {
           "how do you make a classic french omelette properly?",
           "what does this acronym stand for in networking terms"
         })
-    @DisplayName("FAST_SIGNALS keywords route to fast (>=30 chars, no stronger signal)")
-    void fastKeywords(String prompt) {
-      assertEquals("fast", classifier.classify(prompt));
+    @DisplayName("QUESTION_SIGNALS keywords route to probe (>=30 chars, no stronger signal)")
+    void questionKeywords(String prompt) {
+      assertEquals("probe", classifier.classify(prompt));
     }
   }
 
