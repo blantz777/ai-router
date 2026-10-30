@@ -200,14 +200,14 @@
     {
       key: 'ollama_m2max',
       name: 'Ollama — Mac Studio M2 Max',
-      desc: 'Critic 1 &amp; 2 and vision agents (qwen3.6:35b-mlx, shared; vision for OCR / image understanding). Also hosts the reranker and Whisper audio transcription.',
+      desc: 'Critic 1 &amp; 2 and vision agents (qwen3.6:35b-mlx, shared; vision for OCR / image understanding). Also hosts Whisper audio transcription.',
       url: 'http://10.0.1.247:11434/api/tags'
     },
     {
       key: 'tei_reranker',
-      name: 'TEI Reranker (M2 Max)',
-      desc: 'bge-reranker-v2-m3 cross-encoder reranker (ONNX). Stage 2 of the RAG pipeline — scores query+chunk pairs.',
-      url: 'http://10.0.1.247:8090/health'
+      name: 'Reranker (M1 Ultra 128GB)',
+      desc: 'bge-reranker-v2-m3 cross-encoder reranker (PyTorch, GPU). Stage 2 of the RAG pipeline — scores query+chunk pairs.',
+      url: 'http://defiant.blantz.net:8090/health'
     },
     {
       key: 'whisper',

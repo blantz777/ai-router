@@ -56,7 +56,7 @@ public class DashboardStatusController {
           Map.entry("ollama_ultra128", "http://defiant.blantz.net:11434/api/tags"),
           Map.entry("ollama_ultra", "http://10.0.1.246:11434/api/tags"),
           Map.entry("ollama_m2max", "http://10.0.1.247:11434/api/tags"),
-          Map.entry("tei_reranker", "http://10.0.1.247:8090/health"),
+          Map.entry("tei_reranker", "http://defiant.blantz.net:8090/health"),
           Map.entry("whisper", "http://10.0.1.247:9000/health"),
           Map.entry("qdrant", "http://10.0.0.254:6333/healthz"),
           Map.entry("ingest_watcher", "http://10.0.1.248:8081/actuator/health"),

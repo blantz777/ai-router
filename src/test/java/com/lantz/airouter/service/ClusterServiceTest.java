@@ -25,6 +25,7 @@ import com.lantz.protocol.utils.ProtocolUtils;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -409,6 +410,91 @@ class ClusterServiceTest {
       assertAll(
           () -> assertTrue(service.isKnownModel("gpt-oss:120b")),
           () -> assertFalse(service.isKnownModel("reins-default")));
+    }
+  }
+
+  // ── streamByCategory ──────────────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("streamByCategory")
+  class StreamByCategory {
+
+    private final List<String> pieces = new ArrayList<>();
+
+    @Test
+    @DisplayName("rag streams each piece from RagAgent.answerStream, in order")
+    void ragStreamsPieces() {
+      when(ragAgent.answerStream("sid", "What is IDIC?"))
+          .thenReturn(TestTokenStream.of("Infinite ", "Diversity"));
+
+      service.streamByCategory("rag", "sid", "What is IDIC?", pieces::add);
+
+      assertAll(
+          () -> assertEquals(List.of("Infinite ", "Diversity"), pieces),
+          () -> verify(ragAgent, never()).answer(anyString(), anyString()));
+    }
+
+    @Test
+    @DisplayName("a null session id gets a generated one")
+    void nullSessionId() {
+      when(ragAgent.answerStream(anyString(), eq("q"))).thenReturn(TestTokenStream.of("a"));
+      service.streamByCategory("rag", null, "q", pieces::add);
+      assertEquals(List.of("a"), pieces);
+    }
+
+    @Test
+    @DisplayName("other categories go through routeByCategory as one piece")
+    void otherCategoryIsOnePiece() {
+      when(plannerAgent.plan("sid", "task")).thenReturn("plan out");
+      service.streamByCategory("plan", "sid", "task", pieces::add);
+      assertAll(
+          () -> assertEquals(List.of("plan out"), pieces), () -> verifyNoInteractions(ragAgent));
+    }
+
+    @Test
+    @DisplayName("a prompt answered by an MCP tool arrives as one piece, without RagAgent")
+    void toolResultIsOnePiece() throws Exception {
+      ObjectNode args = new ObjectMapper().createObjectNode();
+      ArrayNode toolResult = new ObjectMapper().createArrayNode();
+      when(mcpTools.findMcpTool("draw a cat")).thenReturn("generate_image");
+      when(protocolUtils.buildToolArguments(any(), any(), any(), any())).thenReturn(args);
+      when(mcpTools.dispatchToolCall(any(), any(), any())).thenReturn(toolResult);
+      when(protocolUtils.extractTextFromToolResult(toolResult))
+          .thenReturn("Image generated successfully\nURL: http://host/img.png");
+
+      service.streamByCategory("rag", "sid", "draw a cat", pieces::add);
+
+      assertAll(
+          () -> assertEquals(1, pieces.size()),
+          () -> assertTrue(pieces.get(0).contains("http://host/img.png")),
+          () -> verifyNoInteractions(ragAgent));
+    }
+
+    @Test
+    @DisplayName("a stream error surfaces as IllegalStateException")
+    void streamError() {
+      when(ragAgent.answerStream("sid", "q"))
+          .thenReturn(TestTokenStream.failing(new RuntimeException("ollama down")));
+      IllegalStateException e =
+          assertThrows(
+              IllegalStateException.class,
+              () -> service.streamByCategory("rag", "sid", "q", pieces::add));
+      assertTrue(e.getMessage().contains("ollama down"));
+    }
+
+    @Test
+    @DisplayName("an interrupted wait surfaces as IllegalStateException and keeps the flag")
+    void interrupted() {
+      when(ragAgent.answerStream("sid", "q")).thenReturn(TestTokenStream.pending());
+      Thread.currentThread().interrupt();
+      try {
+        assertThrows(
+            IllegalStateException.class,
+            () -> service.streamByCategory("rag", "sid", "q", pieces::add));
+        assertTrue(Thread.currentThread().isInterrupted());
+      } finally {
+        Thread.interrupted();
+      }
     }
   }
 

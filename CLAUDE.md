@@ -180,8 +180,17 @@ dispatch. Only an unrecognised model name — a client that can't choose one, e.
 `ollama.fallback-category` (currently `brainiac`). Before 2026-10-23 the fallback caught
 everything that wasn't a specialist alias, including `fast` and `auto`.
 
-**Specialist paths (planner, coder, critics):** Synchronous inference; result wrapped as a
-single SSE payload with correct stop events — client format is valid even without progressive
+**RAG streams progressively** (OpenAI and Ollama formats, since 2026-10-30). Specialist routes
+go through `DispatchService.streamByCategory(category, sid, prompt, onText)`. `ClusterService`
+streams `rag` from `RagAgent.answerStream` (a `TokenStream` on `fastStreamingModel`, the streaming
+twin of `fastModel`), so the answer starts as soon as retrieval and reranking finish (~0.5–1 s)
+instead of arriving whole. A prompt answered by an MCP tool or a pending confirmation still
+arrives as one piece. The Anthropic path keeps its single-payload specialist handling (and its
+duplicate-request dedup); Claude Code doesn't use `rag`/`auto`.
+
+**Other specialist paths (planner, coder, critics, brainiac):** Synchronous inference; the
+default `streamByCategory` hands the whole result over as one piece, wrapped as a single
+SSE/NDJSON payload with correct stop events — client format is valid even without progressive
 streaming.
 
 **MCP tool_use:** When `AnthropicController` detects an MCP tool request (via
@@ -446,7 +455,7 @@ cosine scoring to fail.
 
 **Stage 2 — Cross-encoder reranker:** `TeiScoringModel` (`com.lantz.airouter.rag`) calls
 `POST /rerank` on the `reranker` service (`../reranker`, `bge-reranker-v2-m3`, TEI-compatible API)
-on the M2 Max (`10.0.1.247:8090`). The cross-encoder sees the full query + each chunk together, producing true
+on the 128GB M1 Ultra (`defiant.blantz.net:8090`). The cross-encoder sees the full query + each chunk together, producing true
 relevance probabilities in [0, 1]. Any chunk scoring below `cluster.reranker.min-score` (0.7 in
 `reranker.properties`) is dropped before the agent sees it. When all chunks are dropped, the agent receives no RAG
 context and answers from its weights — correct behaviour when the collection has no relevant
@@ -470,8 +479,11 @@ relevant chunks.
 
 **Reranker service** (`bge-reranker-v2-m3`, 568 M params; replaced the TEI Docker container on the
 Intel Mini):
-- Runs as launchd service `com.lantz.reranker` on the M2 Max — see `../reranker/README.md`
-- Health: `curl http://10.0.1.247:8090/health`
+- Runs as launchd service `com.lantz.reranker` on the 128GB M1 Ultra (defiant), on its GPU
+  (`--device mps`) — see `../reranker/README.md`. Moved 2026-10-30 from the M2 Max, where it ran on
+  CPU (the 32GB machine's GPU memory is taken by the critics' model): 20 chunks went from ~2.4 s to
+  ~0.3 s (0.4–0.65 s while a model is generating on the same GPU). It costs ~2.5 GB of memory.
+- Health: `/usr/bin/curl http://defiant.blantz.net:8090/health`
 - Config: `cluster.reranker.*` in `reranker.properties`; `cluster.reranker.enabled=false` bypasses
   reranking without a code change
 - Original design doc: `documentation/Reranker_TEI_Design.md`
@@ -587,7 +599,7 @@ src/main/java/
 │   │   └── PluginRegistry.java       @Component — connects each enabled entry's tool server(s)
 │   ├── rag/
 │   │   ├── RagProbe.java             top-1 Qdrant check: does an auto factual question go to RAG?
-│   │   └── TeiScoringModel.java      cross-encoder reranker; calls /rerank on the M2 Max
+│   │   └── TeiScoringModel.java      cross-encoder reranker; calls /rerank on defiant
 │   ├── controller/
 │   │   ├── AdminController.java            POST /api/admin/refresh (registry refresh)
 │   │   ├── DashboardStatusController.java  GET /api/status health proxy
@@ -668,7 +680,7 @@ five `OllamaChatModel` beans. Without EXPLICIT, LangChain4j throws an ambiguity 
 | CoderAgent   | coderModel    | coderMemoryProvider   | coderRetriever    | minScore=0.40, maxResults=20, reranker |
 | Critic1Agent | critic1Model  | critic1MemoryProvider | —                 | qwen3.6:35b-mlx, thinking off — correctness/bugs |
 | Critic2Agent | critic2Model  | critic2MemoryProvider | —                 | qwen3.6:35b-mlx, thinking off — design/security |
-| RagAgent     | fastModel     | ragMemoryProvider     | ragRetriever      | minScore=0.30, maxResults=20, reranker |
+| RagAgent     | fastModel + fastStreamingModel | ragMemoryProvider | ragRetriever | minScore=0.30, maxResults=20, reranker; `answerStream` streams |
 | FastAgent    | fastModel     | fastMemoryProvider    | —                 | qwen3.5:4b; no retriever — RAG goes through RagAgent |
 | StrongAgent  | strongModel   | strongMemoryProvider  | generalRetriever  | minScore=0.25, maxResults=20, reranker; wired programmatically in ClusterConfig |
 

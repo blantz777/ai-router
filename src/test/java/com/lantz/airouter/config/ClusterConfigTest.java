@@ -271,6 +271,14 @@ class ClusterConfigTest {
   }
 
   @Test
+  @DisplayName("fastStreamingModel mirrors the fast backend with thinking off")
+  void fastStreamingModelBean() {
+    when(backendConfig.findByRole("fast"))
+        .thenReturn(Optional.of(backend("http://fast:11434", "qwen3.5:4b", "180s")));
+    assertEquals(Boolean.FALSE, think(config.fastStreamingModel().defaultRequestParameters()));
+  }
+
+  @Test
   @DisplayName("fastModel throws when no fast backend is configured")
   void fastModelMissing() {
     when(backendConfig.findByRole("fast")).thenReturn(Optional.empty());

@@ -537,6 +537,31 @@ public class ClusterConfig implements LocalConfig {
         .build();
   }
 
+  /**
+   * Streaming twin of {@link #fastModel()} — same backend, model and settings — for {@link
+   * com.lantz.airouter.agents.RagAgent#answerStream}, so a RAG answer reaches streaming clients as
+   * it is written instead of all at once.
+   *
+   * @return the fast {@link OllamaStreamingChatModel} bean
+   */
+  @Bean
+  public OllamaStreamingChatModel fastStreamingModel() {
+    final BackendConfig.Entry backend = fastBackend();
+    log.info(
+        "ClusterConfig: fastStreamingModel → {} @ {}", backend.getDefaultModel(), backend.getUrl());
+    return OllamaStreamingChatModel.builder()
+        .baseUrl(backend.getUrl())
+        .modelName(backend.getDefaultModel())
+        .timeout(parseDuration(backend.getTimeout()))
+        .numCtx(8192)
+        .numPredict(2048)
+        .think(false)
+        .temperature(0.5)
+        .logRequests(true)
+        .truncate(false)
+        .build();
+  }
+
   // ── Qdrant ────────────────────────────────────────────────────────────────
 
   /**

@@ -28,6 +28,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 import lombok.Getter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -471,24 +473,8 @@ public class ClusterService implements DispatchService {
    */
   @Override
   public String routeByCategory(final String category, final String sid, final String prompt) {
-    if (!sid.endsWith(":scorer")) {
-      final Optional<String> confirmed = resolvePendingConfirmation(prompt, sid);
-      if (confirmed.isPresent()) {
-        recordToMemory(prompt, confirmed.get(), sid);
-        return confirmed.get();
-      }
-      String toolName = mcpTools.findMcpTool(prompt);
-      if (toolName == null) {
-        toolName = findMcpToolInContext(prompt, sid);
-      }
-      if (toolName != null) {
-        final Optional<String> toolResult = dispatchMcpTool(toolName, prompt, sid);
-        if (toolResult.isPresent()) {
-          recordToMemory(prompt, toolResult.get(), sid);
-          return toolResult.get();
-        }
-      }
-    }
+    final Optional<String> handled = confirmationOrToolResult(sid, prompt);
+    if (handled.isPresent()) return handled.get();
     log.info("Dispatch: category='{}' → {} session={}", category, agentLabel(category), sid);
     final long t = System.currentTimeMillis();
     final String result =
@@ -514,6 +500,82 @@ public class ClusterService implements DispatchService {
         System.currentTimeMillis() - t,
         sid);
     return result;
+  }
+
+  /**
+   * Streams the {@code rag} category from {@link RagAgent#answerStream}, handing each piece to
+   * {@code onText} as the fast model writes it. Other categories (and a prompt answered by a
+   * pending confirmation or an MCP tool) go through {@link #routeByCategory} and arrive as one
+   * piece.
+   *
+   * @param category routing category string
+   * @param sessionId session ID for agent memory (a random one when {@code null})
+   * @param prompt the user prompt
+   * @param onText receives each piece of the answer, in order
+   */
+  @Override
+  public void streamByCategory(
+      final String category,
+      final String sessionId,
+      final String prompt,
+      final Consumer<String> onText) {
+    final String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
+    if (!"rag".equals(category)) {
+      onText.accept(routeByCategory(category, sid, prompt));
+      return;
+    }
+    final Optional<String> handled = confirmationOrToolResult(sid, prompt);
+    if (handled.isPresent()) {
+      onText.accept(handled.get());
+      return;
+    }
+    log.info("Dispatch: category='rag' → RagAgent (streaming) session={}", sid);
+    final long t = System.currentTimeMillis();
+    final CompletableFuture<Void> done = new CompletableFuture<>();
+    ragAgent
+        .answerStream(sid, prompt)
+        .onPartialResponse(onText)
+        .onCompleteResponse(r -> done.complete(null))
+        .onError(done::completeExceptionally)
+        .start();
+    try {
+      done.get();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Interrupted while streaming the RAG answer", e);
+    } catch (ExecutionException e) {
+      throw new IllegalStateException("RAG answer failed: " + e.getCause().getMessage(), e);
+    }
+    log.info(
+        "Dispatch: category='rag' completed in {}ms (streamed) session={}",
+        System.currentTimeMillis() - t,
+        sid);
+  }
+
+  /**
+   * Answers the prompt without an agent when it confirms a pending tool call or names an MCP tool
+   * (directly or through recent context), recording the exchange to memory. Scorer sessions are
+   * never tool-routed.
+   */
+  private Optional<String> confirmationOrToolResult(final String sid, final String prompt) {
+    if (sid.endsWith(":scorer")) return Optional.empty();
+    final Optional<String> confirmed = resolvePendingConfirmation(prompt, sid);
+    if (confirmed.isPresent()) {
+      recordToMemory(prompt, confirmed.get(), sid);
+      return confirmed;
+    }
+    String toolName = mcpTools.findMcpTool(prompt);
+    if (toolName == null) {
+      toolName = findMcpToolInContext(prompt, sid);
+    }
+    if (toolName != null) {
+      final Optional<String> toolResult = dispatchMcpTool(toolName, prompt, sid);
+      if (toolResult.isPresent()) {
+        recordToMemory(prompt, toolResult.get(), sid);
+        return toolResult;
+      }
+    }
+    return Optional.empty();
   }
 
   /**

@@ -2,6 +2,7 @@ package com.lantz.airouter.agents;
 
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.SystemMessage;
+import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.spring.AiService;
 import dev.langchain4j.service.spring.AiServiceWiringMode;
@@ -25,6 +26,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 @AiService(
     wiringMode = AiServiceWiringMode.EXPLICIT,
     chatModel = "fastModel",
+    streamingChatModel = "fastStreamingModel",
     chatMemoryProvider = "ragMemoryProvider",
     contentRetriever = "ragRetriever")
 @SystemMessage(
@@ -43,4 +45,14 @@ public interface RagAgent {
    *     answer is not present in the documents
    */
   String answer(@MemoryId String sessionId, @UserMessage String question);
+
+  /**
+   * Streaming form of {@link #answer}: same retrieval, memory and instructions, with the answer
+   * delivered as it is generated (via {@code fastStreamingModel}).
+   *
+   * @param sessionId LangChain4j memory key for conversation continuity
+   * @param question user question to answer from the document store
+   * @return a token stream of the answer; nothing runs until {@link TokenStream#start()}
+   */
+  TokenStream answerStream(@MemoryId String sessionId, @UserMessage String question);
 }
