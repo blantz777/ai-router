@@ -84,7 +84,7 @@ public class RagProbe {
           String.format("%.4f", top),
           match ? ">=" : "<",
           minScore,
-          match ? "rag" : "fast",
+          match ? "match" : "no match",
           System.currentTimeMillis() - t);
       return match;
     } catch (InterruptedException e) {

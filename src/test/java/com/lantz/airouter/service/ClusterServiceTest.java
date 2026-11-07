@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.TestTokenStream;
 import com.lantz.airouter.agents.*;
+import com.lantz.airouter.classifier.FollowUp;
 import com.lantz.airouter.classifier.PromptClassifier;
 import com.lantz.airouter.memory.PendingToolCallStore;
 import com.lantz.airouter.memory.SessionMemoryStore;
@@ -19,11 +20,15 @@ import com.lantz.airouter.registry.BackendType;
 import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.utils.ToolMode;
 import com.lantz.mcpserver.config.McpToolProvider;
+import com.lantz.protocol.interfaces.ChatTurn;
 import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.protocol.utils.MissingToolArgumentsException;
 import com.lantz.protocol.utils.ProtocolUtils;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.rag.content.Content;
+import dev.langchain4j.service.Result;
+import dev.langchain4j.service.tool.ToolExecution;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
@@ -97,6 +102,15 @@ class ClusterServiceTest {
   }
 
   /** Builds an auto-upgrade service with {@link #ragProbe} injected, as Spring would. */
+  /** A StrongAgent result with no retrieved chunks or tool calls (so verification runs). */
+  private static Result<String> strongResult(String text) {
+    return Result.<String>builder()
+        .content(text)
+        .sources(List.of())
+        .toolExecutions(List.of())
+        .build();
+  }
+
   private ClusterService probeService() throws Exception {
     ClusterService svc = autoUpgradeService();
     Field f = ClusterService.class.getDeclaredField("ragProbe");
@@ -159,11 +173,11 @@ class ClusterServiceTest {
     @Test
     @DisplayName("routes rag alias to RagAgent")
     void routesToRag() {
-      when(ragAgent.answer(anyString(), anyString())).thenReturn("rag result");
+      when(ragAgent.answer(anyString(), anyString(), any())).thenReturn("rag result");
       String result = service.dispatch("what does the doc say", "rag", "sess3");
       assertAll(
           () -> assertEquals("rag result", result),
-          () -> verify(ragAgent).answer("sess3", "what does the doc say"));
+          () -> verify(ragAgent).answer(eq("sess3"), eq("what does the doc say"), any()));
     }
 
     @Test
@@ -300,6 +314,39 @@ class ClusterServiceTest {
     }
 
     @Test
+    @DisplayName("with a session, a follow-up is classified and probed with the previous question")
+    void followUpRoutedWithPreviousQuestion() throws Exception {
+      ClusterService svc = probeService();
+      SessionMemoryStore store = new SessionMemoryStore(30);
+      Field f = ClusterService.class.getDeclaredField("sessionMemoryStore");
+      f.setAccessible(true);
+      f.set(svc, store);
+      svc.useClientHistory(
+          "sess-fu",
+          List.of(
+              new ChatTurn("user", "What does IDIC stand for?"),
+              new ChatTurn("assistant", "Infinite Diversity in Infinite Combinations.")));
+      String joined = "What does IDIC stand for?\nWhat does its symbol look like?";
+      when(promptClassifier.classify(joined)).thenReturn("probe");
+      when(ragProbe.hasRelevantDocuments(
+              "What does IDIC stand for?\nInfinite Diversity in Infinite Combinations.\n"
+                  + "What does its symbol look like?"))
+          .thenReturn(true);
+
+      assertEquals(
+          "rag",
+          svc.resolveStreamingCategory("auto", "What does its symbol look like?", "sess-fu"));
+    }
+
+    @Test
+    @DisplayName("without a session store the prompt is classified as is")
+    void noStoreClassifiesPrompt() {
+      when(promptClassifier.classify("what does its symbol look like?")).thenReturn("fast");
+      assertNull(
+          service.resolveStreamingCategory("auto", "what does its symbol look like?", "sess-x"));
+    }
+
+    @Test
     @DisplayName("auto classified as fast returns null (live fast stream)")
     void autoFast() {
       when(promptClassifier.classify("hello")).thenReturn("fast");
@@ -424,20 +471,20 @@ class ClusterServiceTest {
     @Test
     @DisplayName("rag streams each piece from RagAgent.answerStream, in order")
     void ragStreamsPieces() {
-      when(ragAgent.answerStream("sid", "What is IDIC?"))
+      when(ragAgent.answerStream(eq("sid"), eq("What is IDIC?"), any()))
           .thenReturn(TestTokenStream.of("Infinite ", "Diversity"));
 
       service.streamByCategory("rag", "sid", "What is IDIC?", pieces::add);
 
       assertAll(
           () -> assertEquals(List.of("Infinite ", "Diversity"), pieces),
-          () -> verify(ragAgent, never()).answer(anyString(), anyString()));
+          () -> verify(ragAgent, never()).answer(anyString(), anyString(), any()));
     }
 
     @Test
     @DisplayName("a null session id gets a generated one")
     void nullSessionId() {
-      when(ragAgent.answerStream(anyString(), eq("q"))).thenReturn(TestTokenStream.of("a"));
+      when(ragAgent.answerStream(anyString(), eq("q"), any())).thenReturn(TestTokenStream.of("a"));
       service.streamByCategory("rag", null, "q", pieces::add);
       assertEquals(List.of("a"), pieces);
     }
@@ -473,7 +520,7 @@ class ClusterServiceTest {
     @Test
     @DisplayName("a stream error surfaces as IllegalStateException")
     void streamError() {
-      when(ragAgent.answerStream("sid", "q"))
+      when(ragAgent.answerStream(eq("sid"), eq("q"), any()))
           .thenReturn(TestTokenStream.failing(new RuntimeException("ollama down")));
       IllegalStateException e =
           assertThrows(
@@ -485,7 +532,7 @@ class ClusterServiceTest {
     @Test
     @DisplayName("an interrupted wait surfaces as IllegalStateException and keeps the flag")
     void interrupted() {
-      when(ragAgent.answerStream("sid", "q")).thenReturn(TestTokenStream.pending());
+      when(ragAgent.answerStream(eq("sid"), eq("q"), any())).thenReturn(TestTokenStream.pending());
       Thread.currentThread().interrupt();
       try {
         assertThrows(
@@ -521,7 +568,7 @@ class ClusterServiceTest {
     @Test
     @DisplayName("rag category calls ragAgent")
     void ragCategory() {
-      when(ragAgent.answer("sid", "q")).thenReturn("rag out");
+      when(ragAgent.answer(eq("sid"), eq("q"), any())).thenReturn("rag out");
       assertEquals("rag out", service.routeByCategory("rag", "sid", "q"));
     }
 
@@ -617,7 +664,7 @@ class ClusterServiceTest {
     void geminiProviderFallsBackWhenDisabled() {
       ClusterService svc = build(false, false, null, "gemini");
       when(geminiService.isEnabled()).thenReturn(false);
-      when(strongAgent.chat("sid", "hi")).thenReturn("local answer");
+      when(strongAgent.chat(eq("sid"), eq("hi"), any())).thenReturn(strongResult("local answer"));
       assertEquals("local answer", svc.routeByCategory("brainiac", "sid", "hi"));
     }
 
@@ -627,7 +674,8 @@ class ClusterServiceTest {
       ClusterService svc = build(false, false, null, "gemini");
       when(geminiService.isEnabled()).thenReturn(true);
       when(geminiService.generate("hi", "sid")).thenThrow(new RuntimeException("gemini down"));
-      when(strongAgent.chat("sid", "hi")).thenReturn("local fallback answer");
+      when(strongAgent.chat(eq("sid"), eq("hi"), any()))
+          .thenReturn(strongResult("local fallback answer"));
       assertEquals("local fallback answer", svc.routeByCategory("brainiac", "sid", "hi"));
     }
 
@@ -645,7 +693,7 @@ class ClusterServiceTest {
     void anthropicProviderFallsBackWhenDisabled() {
       ClusterService svc = build(false, false, null, "anthropic");
       when(anthropicCloudService.isEnabled()).thenReturn(false);
-      when(strongAgent.chat("sid", "hi")).thenReturn("local answer");
+      when(strongAgent.chat(eq("sid"), eq("hi"), any())).thenReturn(strongResult("local answer"));
       assertEquals("local answer", svc.routeByCategory("brainiac", "sid", "hi"));
     }
 
@@ -653,7 +701,8 @@ class ClusterServiceTest {
     @DisplayName("provider=local always uses the local StrongAgent + verification pipeline")
     void localProviderUsesLocal() {
       ClusterService svc = build(false, false, null, "local");
-      when(strongAgent.chat("sid", "hi")).thenReturn("local only answer");
+      when(strongAgent.chat(eq("sid"), eq("hi"), any()))
+          .thenReturn(strongResult("local only answer"));
       assertEquals("local only answer", svc.routeByCategory("brainiac", "sid", "hi"));
       verifyNoInteractions(geminiService, anthropicCloudService);
     }
@@ -681,7 +730,7 @@ class ClusterServiceTest {
     void groqProviderFallsBackWhenNonNullDisabled() {
       ClusterService svc = build(false, false, groqVerifier, "groq");
       when(groqVerifier.isEnabled()).thenReturn(false);
-      when(strongAgent.chat("sid", "hi")).thenReturn("local answer");
+      when(strongAgent.chat(eq("sid"), eq("hi"), any())).thenReturn(strongResult("local answer"));
       assertEquals("local answer", svc.routeByCategory("brainiac", "sid", "hi"));
     }
 
@@ -689,7 +738,7 @@ class ClusterServiceTest {
     @DisplayName("provider=gemini falls back to local when GeminiCloudService bean is null")
     void geminiProviderFallsBackWhenServiceNull() {
       ClusterService svc = buildWithNullClouds("gemini");
-      when(strongAgent.chat("sid", "hi")).thenReturn("local answer");
+      when(strongAgent.chat(eq("sid"), eq("hi"), any())).thenReturn(strongResult("local answer"));
       assertEquals("local answer", svc.routeByCategory("brainiac", "sid", "hi"));
     }
 
@@ -697,7 +746,7 @@ class ClusterServiceTest {
     @DisplayName("provider=anthropic falls back to local when AnthropicCloudService bean is null")
     void anthropicProviderFallsBackWhenServiceNull() {
       ClusterService svc = buildWithNullClouds("anthropic");
-      when(strongAgent.chat("sid", "hi")).thenReturn("local answer");
+      when(strongAgent.chat(eq("sid"), eq("hi"), any())).thenReturn(strongResult("local answer"));
       assertEquals("local answer", svc.routeByCategory("brainiac", "sid", "hi"));
     }
 
@@ -927,6 +976,76 @@ class ClusterServiceTest {
     }
 
     @Test
+    @DisplayName("useClientHistory replaces the session's memory with the client's turns")
+    void clientHistoryReplacesMemory() throws Exception {
+      SessionMemoryStore store = new SessionMemoryStore(30);
+      store.updateMessages("hist-1", List.of(UserMessage.from("stale question")));
+      ClusterService svc = injectStore(store);
+      svc.useClientHistory(
+          "hist-1",
+          List.of(new ChatTurn("user", "What is JPA?"), new ChatTurn("assistant", "An ORM spec.")));
+      List<dev.langchain4j.data.message.ChatMessage> msgs = store.getMessages("hist-1");
+      assertAll(
+          () -> assertEquals(2, msgs.size()),
+          () -> assertEquals("What is JPA?", ((UserMessage) msgs.get(0)).singleText()),
+          () -> assertEquals("An ORM spec.", ((AiMessage) msgs.get(1)).text()));
+    }
+
+    @Test
+    @DisplayName("useClientHistory keeps only the most recent messages")
+    void clientHistoryTrimmed() throws Exception {
+      SessionMemoryStore store = new SessionMemoryStore(30);
+      ClusterService svc = injectStore(store);
+      List<ChatTurn> turns = new ArrayList<>();
+      for (int i = 0; i < ClusterService.CLIENT_HISTORY_LIMIT + 4; i++) {
+        turns.add(new ChatTurn(i % 2 == 0 ? "user" : "assistant", "turn " + i));
+      }
+      svc.useClientHistory("hist-2", turns);
+      List<dev.langchain4j.data.message.ChatMessage> msgs = store.getMessages("hist-2");
+      assertAll(
+          () -> assertEquals(ClusterService.CLIENT_HISTORY_LIMIT, msgs.size()),
+          () -> assertEquals("turn 4", ((UserMessage) msgs.get(0)).singleText()));
+    }
+
+    @Test
+    @DisplayName("useClientHistory is a no-op without a store, session or turns")
+    void clientHistoryNoOps() throws Exception {
+      SessionMemoryStore store = new SessionMemoryStore(30);
+      ClusterService svc = injectStore(store);
+      List<ChatTurn> one = List.of(new ChatTurn("user", "hi"));
+      assertAll(
+          () -> assertDoesNotThrow(() -> service.useClientHistory("hist-3", one)),
+          () -> assertDoesNotThrow(() -> svc.useClientHistory(null, one)),
+          () -> assertDoesNotThrow(() -> svc.useClientHistory("hist-3", null)),
+          () -> assertDoesNotThrow(() -> svc.useClientHistory("hist-3", List.of())));
+      assertEquals(0, store.activeSessionCount());
+    }
+
+    @Test
+    @DisplayName("a follow-up web search searches with the previous question")
+    void followUpWebSearchUsesPreviousQuestion() throws Exception {
+      SessionMemoryStore store = new SessionMemoryStore(30);
+      ClusterService svc = injectStore(store);
+      svc.useClientHistory(
+          "hist-ws",
+          List.of(
+              new ChatTurn("user", "What is the Kessel Run?"),
+              new ChatTurn("assistant", "A hyperspace route.")));
+      String prompt = "Who is famous for completing it?";
+      String joined = "What is the Kessel Run?\n" + prompt;
+      ObjectNode args = new ObjectMapper().createObjectNode();
+      ArrayNode toolResult = new ObjectMapper().createArrayNode();
+      when(mcpTools.findMcpTool(prompt)).thenReturn("web_search");
+      when(protocolUtils.buildToolArguments(any(), eq(mcpTools), eq("web_search"), eq(joined)))
+          .thenReturn(args);
+      when(mcpTools.dispatchToolCall("web_search", args, "hist-ws")).thenReturn(toolResult);
+      when(protocolUtils.extractTextFromToolResult(toolResult)).thenReturn("Han Solo");
+      when(fastAgent.chat(eq("hist-ws"), contains("Han Solo"))).thenReturn("Han Solo did.");
+
+      assertEquals("Han Solo did.", svc.routeByCategory("fast", "hist-ws", prompt));
+    }
+
+    @Test
     @DisplayName("writes user+assistant messages into session store")
     void writesMessagesToStore() throws Exception {
       SessionMemoryStore store = new SessionMemoryStore(30);
@@ -955,6 +1074,262 @@ class ClusterServiceTest {
     }
   }
 
+  // ── Brainiac: continuations, grounded answers, streaming ──────────────────
+
+  @Nested
+  @DisplayName("brainiac follow-ups, grounding and streaming")
+  class Brainiac {
+
+    private final List<String> pieces = new ArrayList<>();
+    private static final String PREVIOUS = "Summariize his main JPA course";
+    private static final String PROMPT = "Provide me a more detailed contents of the course";
+    private static final String JOINED = PREVIOUS + "\n" + PROMPT;
+    private static final String EXCHANGE = PREVIOUS + "\nLearn Spring Data JPA\n" + PROMPT;
+
+    private ClusterService withHistory(ClusterService svc) throws Exception {
+      Field f = ClusterService.class.getDeclaredField("sessionMemoryStore");
+      f.setAccessible(true);
+      f.set(svc, new SessionMemoryStore(30));
+      Field p = ClusterService.class.getDeclaredField("ragProbe");
+      p.setAccessible(true);
+      p.set(svc, ragProbe);
+      svc.useClientHistory(
+          "sess-c",
+          List.of(
+              new ChatTurn("user", PREVIOUS), new ChatTurn("assistant", "Learn Spring Data JPA")));
+      return svc;
+    }
+
+    private Content chunk() {
+      return Content.from(dev.langchain4j.data.segment.TextSegment.from("6 modules, 36 lessons"));
+    }
+
+    private ToolExecution tool(boolean failed) {
+      ToolExecution t = mock(ToolExecution.class);
+      when(t.hasFailed()).thenReturn(failed);
+      return t;
+    }
+
+    @Test
+    @DisplayName("a signal-less continuation is probed with the previous question → rag")
+    void continuationGoesToRag() throws Exception {
+      ClusterService svc = withHistory(build(false, false, null, "local"));
+      when(promptClassifier.isFallback(PROMPT)).thenReturn(true);
+      when(promptClassifier.classify(JOINED)).thenReturn("brainiac");
+      when(promptClassifier.isFallback(JOINED)).thenReturn(true);
+      when(ragProbe.hasRelevantDocuments(EXCHANGE)).thenReturn(true);
+
+      assertEquals("rag", svc.resolveStreamingCategory("auto", PROMPT, "sess-c"));
+    }
+
+    @Test
+    @DisplayName("a continuation the knowledge base doesn't cover stays on brainiac")
+    void continuationProbeMissStaysBrainiac() throws Exception {
+      ClusterService svc = withHistory(build(false, false, null, "local"));
+      when(promptClassifier.isFallback(PROMPT)).thenReturn(true);
+      when(promptClassifier.classify(JOINED)).thenReturn("brainiac");
+      when(promptClassifier.isFallback(JOINED)).thenReturn(true);
+
+      assertEquals("brainiac", svc.resolveStreamingCategory("auto", PROMPT, "sess-c"));
+    }
+
+    @Test
+    @DisplayName("a joined prompt with a real brainiac signal is not probed")
+    void joinedSignalNotProbed() throws Exception {
+      ClusterService svc = withHistory(build(false, false, null, "local"));
+      when(promptClassifier.isFallback(PROMPT)).thenReturn(true);
+      when(promptClassifier.classify(JOINED)).thenReturn("brainiac");
+
+      assertEquals("brainiac", svc.resolveStreamingCategory("auto", PROMPT, "sess-c"));
+      verify(ragProbe, never()).hasRelevantDocuments(anyString());
+    }
+
+    @Test
+    @DisplayName("RAG and StrongAgent search with the joined text for a continuation")
+    void agentsSearchWithJoinedText() throws Exception {
+      ClusterService svc = withHistory(build(false, false, null, "local"));
+      when(promptClassifier.isFallback(PROMPT)).thenReturn(true);
+      when(ragAgent.answer(eq("sess-c"), eq(PROMPT), any())).thenReturn("rag answer");
+      when(strongAgent.chat(eq("sess-c"), eq(PROMPT), any())).thenReturn(strongResult("strong"));
+
+      svc.routeByCategory("rag", "sess-c", PROMPT);
+      svc.routeByCategory("brainiac", "sess-c", PROMPT);
+
+      verify(ragAgent)
+          .answer(
+              eq("sess-c"), eq(PROMPT), argThat(p -> EXCHANGE.equals(p.get(FollowUp.SEARCH_TEXT))));
+      verify(strongAgent)
+          .chat(
+              eq("sess-c"), eq(PROMPT), argThat(p -> EXCHANGE.equals(p.get(FollowUp.SEARCH_TEXT))));
+    }
+
+    @Test
+    @DisplayName("a source question is searched by its topic")
+    void sourceQuestionSearchedByTopic() {
+      String q = "How does Memory Alpha describe the Borg Queen?";
+      when(ragAgent.answer(eq("sid"), eq(q), any())).thenReturn("x");
+      service.routeByCategory("rag", "sid", q);
+      verify(ragAgent)
+          .answer(
+              eq("sid"), eq(q), argThat(p -> "the Borg Queen".equals(p.get(FollowUp.SEARCH_TEXT))));
+    }
+
+    @Test
+    @DisplayName("an empty client history (a new conversation) clears the session")
+    void emptyHistoryClearsSession() throws Exception {
+      ClusterService svc = withHistory(build(false, false, null, "local"));
+      svc.useClientHistory("sess-c", List.of());
+      Field f = ClusterService.class.getDeclaredField("sessionMemoryStore");
+      f.setAccessible(true);
+      assertTrue(((SessionMemoryStore) f.get(svc)).getMessages("sess-c").isEmpty());
+    }
+
+    @Test
+    @DisplayName("a prompt that is not a continuation carries no search text")
+    void noSearchTextForFreshPrompt() {
+      when(ragAgent.answer(eq("sid"), eq("What is IDIC?"), any())).thenReturn("x");
+      service.routeByCategory("rag", "sid", "What is IDIC?");
+      verify(ragAgent)
+          .answer(
+              eq("sid"), eq("What is IDIC?"), argThat(p -> !p.containsKey(FollowUp.SEARCH_TEXT)));
+    }
+
+    @Test
+    @DisplayName("an answer grounded in retrieved chunks skips verification")
+    void groundedInChunksSkipsVerification() {
+      ClusterService svc = build(false, true, null, "local");
+      when(strongAgent.chat(eq("g"), eq("q"), any()))
+          .thenReturn(
+              Result.<String>builder()
+                  .content("grounded")
+                  .sources(List.of(chunk()))
+                  .toolExecutions(List.of())
+                  .build());
+
+      assertEquals("grounded", svc.routeByCategory("brainiac", "g", "q"));
+      verifyNoInteractions(critic1Agent);
+    }
+
+    @Test
+    @DisplayName("an answer built on a successful tool call skips verification")
+    void groundedInToolSkipsVerification() {
+      ClusterService svc = build(false, true, null, "local");
+      ToolExecution ok = tool(false);
+      when(strongAgent.chat(eq("g"), eq("q"), any()))
+          .thenReturn(
+              Result.<String>builder()
+                  .content("from the page")
+                  .sources(null)
+                  .toolExecutions(List.of(ok))
+                  .build());
+
+      assertEquals("from the page", svc.routeByCategory("brainiac", "g", "q"));
+      verifyNoInteractions(critic1Agent);
+    }
+
+    @Test
+    @DisplayName("only failed tool calls still get verified")
+    void failedToolsStillVerified() {
+      ClusterService svc = build(false, true, null, "local");
+      ToolExecution failed = tool(true);
+      when(strongAgent.chat(eq("g"), eq("q"), any()))
+          .thenReturn(
+              Result.<String>builder()
+                  .content("guess")
+                  .sources(List.of())
+                  .toolExecutions(List.of(failed))
+                  .build());
+      when(critic1Agent.verify(eq("g:verify"), anyString())).thenReturn("VERIFIED");
+
+      assertEquals("guess", svc.routeByCategory("brainiac", "g", "q"));
+      verify(critic1Agent).verify(eq("g:verify"), anyString());
+    }
+
+    @Test
+    @DisplayName("local brainiac streams each piece; a grounded answer gets no verification")
+    void streamsGroundedAnswer() {
+      ClusterService svc = build(false, true, null, "local");
+      when(strongAgent.chatStream(eq("st"), eq("q"), any()))
+          .thenReturn(TestTokenStream.grounded(List.of(chunk()), List.of(), "Six ", "modules."));
+
+      svc.streamByCategory("brainiac", "st", "q", pieces::add);
+
+      assertEquals(List.of("Six ", "modules."), pieces);
+      verifyNoInteractions(critic1Agent);
+    }
+
+    @Test
+    @DisplayName("an ungrounded streamed answer gets flagged claims appended as a note")
+    void streamedFlagsAppended() {
+      ClusterService svc = build(false, true, null, "local");
+      ToolExecution failed = tool(true);
+      when(strongAgent.chatStream(eq("st"), eq("q"), any()))
+          .thenReturn(TestTokenStream.grounded(List.of(), List.of(failed), "Answer."));
+      when(critic1Agent.verify(eq("st:verify"), contains("Answer."))).thenReturn("Date is wrong.");
+
+      svc.streamByCategory("brainiac", "st", "q", pieces::add);
+
+      assertAll(
+          () -> assertEquals("Answer.", pieces.get(0)),
+          () -> assertTrue(pieces.get(1).contains("Verification notes:** Date is wrong.")),
+          () -> verify(critic1Agent, never()).correct(anyString(), anyString()));
+    }
+
+    @Test
+    @DisplayName("a verified, failed or disabled check adds no note to a streamed answer")
+    void streamedNoNote() {
+      ClusterService verified = build(false, true, null, "local");
+      when(strongAgent.chatStream(anyString(), eq("q"), any()))
+          .thenAnswer(inv -> TestTokenStream.of("Answer."));
+      when(critic1Agent.verify(eq("a:verify"), anyString())).thenReturn("VERIFIED");
+      when(critic1Agent.verify(eq("b:verify"), anyString())).thenThrow(new RuntimeException("x"));
+
+      verified.streamByCategory("brainiac", "a", "q", pieces::add);
+      verified.streamByCategory("brainiac", "b", "q", pieces::add);
+      build(false, false, null, "local").streamByCategory("brainiac", "c", "q", pieces::add);
+
+      assertEquals(List.of("Answer.", "Answer.", "Answer."), pieces);
+    }
+
+    @Test
+    @DisplayName("Groq verifies streamed answers when it is enabled")
+    void streamedGroqVerifier() {
+      GroqService groq = mock(GroqService.class);
+      when(groq.isEnabled()).thenReturn(true);
+      when(groq.verify(anyString())).thenReturn("Check the year.");
+      when(strongAgent.chatStream(eq("gq"), eq("q"), any())).thenReturn(TestTokenStream.of("A."));
+
+      build(false, true, groq, "local").streamByCategory("brainiac", "gq", "q", pieces::add);
+
+      assertTrue(pieces.get(1).contains("Check the year."));
+    }
+
+    @Test
+    @DisplayName("a streamed brainiac failure surfaces as IllegalStateException")
+    void streamedFailure() {
+      ClusterService svc = build(false, false, null, "local");
+      when(strongAgent.chatStream(eq("f"), eq("q"), any()))
+          .thenReturn(TestTokenStream.failing(new RuntimeException("ollama down")));
+
+      IllegalStateException e =
+          assertThrows(
+              IllegalStateException.class,
+              () -> svc.streamByCategory("brainiac", "f", "q", pieces::add));
+      assertTrue(e.getMessage().contains("brainiac answer failed"));
+    }
+
+    @Test
+    @DisplayName("brainiac on a cloud provider is not streamed")
+    void cloudBrainiacNotStreamed() {
+      when(strongAgent.chat(eq("cl"), eq("q"), any())).thenReturn(strongResult("whole"));
+
+      service.streamByCategory("brainiac", "cl", "q", pieces::add);
+
+      assertEquals(List.of("whole"), pieces);
+      verify(strongAgent, never()).chatStream(anyString(), anyString(), any());
+    }
+  }
+
   // ── dispatch: MCP tool path ───────────────────────────────────────────────
 
   @Nested
@@ -976,6 +1351,7 @@ class ClusterServiceTest {
 
       String result = service.dispatch("what is the weather", "auto", "sess-tool");
       assertEquals("It is sunny.", result);
+      verify(fastAgent).chat(eq("sess-tool"), contains("Question: what is the weather"));
     }
 
     @Test
@@ -1310,12 +1686,13 @@ class ClusterServiceTest {
     void upgradesToStrong() {
       ClusterService svc = autoUpgradeService();
       when(promptClassifier.classify("complex prompt")).thenReturn("brainiac");
-      when(strongAgent.chat("sess-au1", "complex prompt")).thenReturn("strong reply");
+      when(strongAgent.chat(eq("sess-au1"), eq("complex prompt"), any()))
+          .thenReturn(strongResult("strong reply"));
 
       String result = svc.dispatch("complex prompt", null, "sess-au1");
       assertAll(
           () -> assertEquals("strong reply", result),
-          () -> verify(strongAgent).chat("sess-au1", "complex prompt"),
+          () -> verify(strongAgent).chat(eq("sess-au1"), eq("complex prompt"), any()),
           () -> verifyNoInteractions(fastAgent));
     }
 
@@ -1366,7 +1743,7 @@ class ClusterServiceTest {
       ClusterService svc = probeService();
       when(promptClassifier.classify("What is IDIC?")).thenReturn("probe");
       when(ragProbe.hasRelevantDocuments("What is IDIC?")).thenReturn(true);
-      when(ragAgent.answer("sess-p1", "What is IDIC?")).thenReturn("rag reply");
+      when(ragAgent.answer(eq("sess-p1"), eq("What is IDIC?"), any())).thenReturn("rag reply");
 
       assertAll(
           () -> assertEquals("rag reply", svc.dispatch("What is IDIC?", "auto", "sess-p1")),
@@ -1393,7 +1770,7 @@ class ClusterServiceTest {
       ClusterService svc = probeService();
       when(promptClassifier.classify("Who was Surak?")).thenReturn("probe");
       when(ragProbe.hasRelevantDocuments("Who was Surak?")).thenReturn(true);
-      when(ragAgent.answer("sess-p3", "Who was Surak?")).thenReturn("rag reply");
+      when(ragAgent.answer(eq("sess-p3"), eq("Who was Surak?"), any())).thenReturn("rag reply");
 
       assertEquals("rag reply", svc.dispatch("Who was Surak?", null, "sess-p3"));
     }
@@ -1418,7 +1795,8 @@ class ClusterServiceTest {
     @Test
     @DisplayName("strong category calls StrongAgent (covers agentLabel strong arm)")
     void strongCategory() {
-      when(strongAgent.chat("sid", "deep question")).thenReturn("strong out");
+      when(strongAgent.chat(eq("sid"), eq("deep question"), any()))
+          .thenReturn(strongResult("strong out"));
       assertEquals("strong out", service.routeByCategory("brainiac", "sid", "deep question"));
     }
   }
@@ -1439,7 +1817,8 @@ class ClusterServiceTest {
     void verifiedReturnsOriginal() {
       ClusterService svc = verifiedService();
       when(promptClassifier.classify("what is entropy")).thenReturn("brainiac");
-      when(strongAgent.chat("s1", "what is entropy")).thenReturn("Entropy is disorder.");
+      when(strongAgent.chat(eq("s1"), eq("what is entropy"), any()))
+          .thenReturn(strongResult("Entropy is disorder."));
       when(critic1Agent.verify(eq("s1:verify"), anyString())).thenReturn("VERIFIED");
 
       String result = svc.dispatch("what is entropy", null, "s1");
@@ -1453,7 +1832,8 @@ class ClusterServiceTest {
     void correctionApplied() {
       ClusterService svc = verifiedService();
       when(promptClassifier.classify("explain quantum tunneling")).thenReturn("brainiac");
-      when(strongAgent.chat("s2", "explain quantum tunneling")).thenReturn("Tunneling happens.");
+      when(strongAgent.chat(eq("s2"), eq("explain quantum tunneling"), any()))
+          .thenReturn(strongResult("Tunneling happens."));
       when(critic1Agent.verify(eq("s2:verify"), anyString()))
           .thenReturn("The probability formula cited may be inaccurate.");
       when(critic1Agent.correct(eq("s2:verify:correct"), anyString()))
@@ -1471,7 +1851,8 @@ class ClusterServiceTest {
     void correctionEmptyFallsBack() {
       ClusterService svc = verifiedService();
       when(promptClassifier.classify("explain quantum tunneling")).thenReturn("brainiac");
-      when(strongAgent.chat("s2b", "explain quantum tunneling")).thenReturn("original");
+      when(strongAgent.chat(eq("s2b"), eq("explain quantum tunneling"), any()))
+          .thenReturn(strongResult("original"));
       when(critic1Agent.verify(eq("s2b:verify"), anyString())).thenReturn("bad claim");
       when(critic1Agent.correct(eq("s2b:verify:correct"), anyString())).thenReturn("");
 
@@ -1483,7 +1864,8 @@ class ClusterServiceTest {
     void correctionExceptionFallsBack() {
       ClusterService svc = verifiedService();
       when(promptClassifier.classify("explain quantum tunneling")).thenReturn("brainiac");
-      when(strongAgent.chat("s2c", "explain quantum tunneling")).thenReturn("original");
+      when(strongAgent.chat(eq("s2c"), eq("explain quantum tunneling"), any()))
+          .thenReturn(strongResult("original"));
       when(critic1Agent.verify(eq("s2c:verify"), anyString())).thenReturn("bad claim");
       when(critic1Agent.correct(eq("s2c:verify:correct"), anyString()))
           .thenThrow(new RuntimeException("correction down"));
@@ -1496,7 +1878,8 @@ class ClusterServiceTest {
     void verifierExceptionReturnsOriginal() {
       ClusterService svc = verifiedService();
       when(promptClassifier.classify("risky question")).thenReturn("brainiac");
-      when(strongAgent.chat("s3", "risky question")).thenReturn("original answer");
+      when(strongAgent.chat(eq("s3"), eq("risky question"), any()))
+          .thenReturn(strongResult("original answer"));
       when(critic1Agent.verify(eq("s3:verify"), anyString()))
           .thenThrow(new RuntimeException("verifier down"));
 
@@ -1509,7 +1892,8 @@ class ClusterServiceTest {
     void disabledSkipsVerification() {
       ClusterService svc = autoUpgradeService();
       when(promptClassifier.classify("simple question")).thenReturn("brainiac");
-      when(strongAgent.chat("s4", "simple question")).thenReturn("direct answer");
+      when(strongAgent.chat(eq("s4"), eq("simple question"), any()))
+          .thenReturn(strongResult("direct answer"));
 
       String result = svc.dispatch("simple question", null, "s4");
       assertAll(
@@ -1551,13 +1935,14 @@ class ClusterServiceTest {
       ClusterService svc = verifiedGroqService();
       when(promptClassifier.classify("what is entropy")).thenReturn("brainiac");
       when(groqVerifier.generate(anyString())).thenThrow(new RuntimeException("rate limit"));
-      when(strongAgent.chat("g3", "what is entropy")).thenReturn("Entropy is disorder.");
+      when(strongAgent.chat(eq("g3"), eq("what is entropy"), any()))
+          .thenReturn(strongResult("Entropy is disorder."));
       when(groqVerifier.verify(anyString())).thenReturn("VERIFIED");
 
       String result = svc.dispatch("what is entropy", null, "g3");
       assertAll(
           () -> assertEquals("Entropy is disorder.", result),
-          () -> verify(strongAgent).chat("g3", "what is entropy"),
+          () -> verify(strongAgent).chat(eq("g3"), eq("what is entropy"), any()),
           () -> verify(groqVerifier).verify(anyString()),
           () -> verifyNoInteractions(critic1Agent));
     }
@@ -1567,7 +1952,8 @@ class ClusterServiceTest {
     void nullGroqFallsBackToCritic1() {
       ClusterService svc = verifiedService(); // groqVerifier=null
       when(promptClassifier.classify("what is entropy")).thenReturn("brainiac");
-      when(strongAgent.chat("g4", "what is entropy")).thenReturn("Entropy is disorder.");
+      when(strongAgent.chat(eq("g4"), eq("what is entropy"), any()))
+          .thenReturn(strongResult("Entropy is disorder."));
       when(critic1Agent.verify(eq("g4:verify"), anyString())).thenReturn("VERIFIED");
 
       String result = svc.dispatch("what is entropy", null, "g4");

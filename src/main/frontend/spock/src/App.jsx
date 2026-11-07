@@ -14,6 +14,10 @@ marked.setOptions({ breaks: true, gfm: true });
 
 const MOBILE_BREAKPOINT = 820;
 
+// Sent prompts, recalled with the arrow keys in the composer (like a shell history).
+const PROMPT_HISTORY_KEY = 'spock.promptHistory';
+const PROMPT_HISTORY_LIMIT = 100;
+
 const S = {
   shell: {
     display: 'flex',
@@ -227,6 +231,14 @@ export default class App extends React.Component {
   inputRef = React.createRef();
   fileRef = React.createRef();
 
+  // Arrow-key prompt history: sent prompts oldest first, the list being browsed (fixed while
+  // browsing), the entry being shown (-1 when not browsing), and what was in the composer before
+  // browsing started.
+  promptHistory = [];
+  historyList = [];
+  historyIndex = -1;
+  historyDraft = '';
+
   // ---------------------------------------------------------------- lifecycle
 
   componentDidMount() {
@@ -242,6 +254,12 @@ export default class App extends React.Component {
       if (localStorage.getItem('spock.sidebarCollapsed') === 'true') {
         this.setState({ sidebarCollapsed: true });
       }
+    } catch {
+      /* ignore malformed storage */
+    }
+    try {
+      const saved = JSON.parse(localStorage.getItem(PROMPT_HISTORY_KEY) || 'null');
+      if (Array.isArray(saved)) this.promptHistory = saved.filter((p) => typeof p === 'string');
     } catch {
       /* ignore malformed storage */
     }
@@ -400,11 +418,26 @@ export default class App extends React.Component {
 
   // --------------------------------------------------------------- navigation
 
-  newChat = () => this.setState({ activeId: null, sidebarOpen: false, usage: null });
+  newChat = () =>
+    this.setState({ activeId: null, sidebarOpen: false, usage: null }, this.focusComposer);
 
   selectConv = (id) => {
     this.forceScroll = true;
-    this.setState({ activeId: id, sidebarOpen: false });
+    this.setState({ activeId: id, sidebarOpen: false }, this.focusComposer);
+  };
+
+  /**
+   * After switching conversations, puts the cursor back in the message box (the sidebar entries
+   * aren't focusable, so a click otherwise leaves focus on the page and ↑/↓ scroll it) and ends
+   * any history browsing, putting back what you had typed rather than leaving a recalled prompt
+   * in the box. Focusing is skipped on phones, where it would pop up the keyboard.
+   */
+  focusComposer = () => {
+    if (this.historyIndex !== -1) {
+      this.historyIndex = -1;
+      this.setState({ input: this.historyDraft }, () => this.autoGrow());
+    }
+    if (!this.state.isMobile) this.inputRef.current?.focus();
   };
 
   toggleSidebar = () => {
@@ -478,6 +511,10 @@ export default class App extends React.Component {
   // ----------------------------------------------------------------- composer
 
   handleKeyDown = (e) => {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Escape') {
+      this.handleHistoryKey(e);
+      return;
+    }
     if (e.key !== 'Enter') return;
     const sendsOnEnter = this.props.enterToSend !== false;
     if (sendsOnEnter && !e.shiftKey) {
@@ -488,6 +525,73 @@ export default class App extends React.Component {
       this.send();
     }
   };
+
+  /**
+   * Up recalls the previous sent prompt, Down the next one and then the draft you were typing,
+   * Escape goes back to the draft. Up only acts with the caret on the first line and Down on the
+   * last, so the arrows still move around inside a multi-line prompt. A recalled prompt can be
+   * edited before sending; editing it ends browsing.
+   */
+  handleHistoryKey = (e) => {
+    if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.nativeEvent.isComposing) return;
+    const t = e.currentTarget;
+    const browsing = this.historyIndex !== -1;
+    if (!browsing) this.historyList = this.historyEntries();
+    const history = this.historyList;
+    let next;
+    if (e.key === 'Escape') {
+      if (!browsing) return;
+      next = -1;
+    } else if (e.key === 'ArrowUp') {
+      const onFirstLine = !t.value.slice(0, t.selectionStart).includes('\n');
+      if (!onFirstLine || t.selectionStart !== t.selectionEnd || history.length === 0) return;
+      if (!browsing) {
+        this.historyDraft = this.state.input;
+        next = history.length - 1;
+      } else {
+        next = Math.max(0, this.historyIndex - 1);
+      }
+    } else {
+      const onLastLine = !t.value.slice(t.selectionEnd).includes('\n');
+      if (!browsing || !onLastLine || t.selectionStart !== t.selectionEnd) return;
+      next = this.historyIndex + 1 < history.length ? this.historyIndex + 1 : -1;
+    }
+    e.preventDefault();
+    this.historyIndex = next;
+    const input = next === -1 ? this.historyDraft : history[next];
+    this.setState({ input }, () => {
+      this.autoGrow();
+      const el = this.inputRef.current;
+      if (el) el.setSelectionRange(input.length, input.length);
+    });
+  };
+
+  /**
+   * The prompts ↑ walks back through, oldest first: everything sent before, then the open
+   * conversation's own prompts last, so ↑ starts with this conversation (including ones sent
+   * before prompt history existed) and continues into earlier ones.
+   */
+  historyEntries() {
+    const conv = this.activeConv();
+    const own = (conv?.messages || [])
+      .filter((m) => m.role === 'user' && typeof m.content === 'string' && m.content.trim())
+      .map((m) => m.content);
+    const ownSet = new Set(own);
+    return [...this.promptHistory.filter((p) => !ownSet.has(p)), ...own];
+  }
+
+  /** Adds a sent prompt to the arrow-key history (skipping an immediate repeat) and saves it. */
+  recordPrompt(text) {
+    this.historyIndex = -1;
+    this.historyDraft = '';
+    if (!text || this.promptHistory[this.promptHistory.length - 1] === text) return;
+    this.promptHistory = [...this.promptHistory, text].slice(-PROMPT_HISTORY_LIMIT);
+    try {
+      localStorage.setItem(PROMPT_HISTORY_KEY, JSON.stringify(this.promptHistory));
+    } catch {
+      /* quota — non-fatal */
+    }
+  }
 
   handleFiles = (e) => {
     [...e.target.files].forEach((file) => {
@@ -522,6 +626,7 @@ export default class App extends React.Component {
       return;
     }
 
+    this.recordPrompt(text);
     const existing = this.activeConv();
     const conv = existing || { id: `c${Date.now()}`, title: (text || 'Image').slice(0, 44), messages: [] };
     const nextConv = {
@@ -1339,7 +1444,10 @@ export default class App extends React.Component {
             <textarea
               ref={this.inputRef}
               value={input}
-              onChange={(e) => this.setState({ input: e.target.value })}
+              onChange={(e) => {
+                this.historyIndex = -1;
+                this.setState({ input: e.target.value });
+              }}
               onKeyDown={this.handleKeyDown}
               placeholder={
                 this.isConfigured()

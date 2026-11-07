@@ -3,6 +3,7 @@ package com.lantz.airouter.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.agents.*;
+import com.lantz.airouter.classifier.FollowUp;
 import com.lantz.airouter.classifier.PromptClassifier;
 import com.lantz.airouter.memory.PendingToolCallStore;
 import com.lantz.airouter.memory.SessionMemoryStore;
@@ -13,6 +14,7 @@ import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.utils.ToolUtils;
 import com.lantz.mcpserver.config.McpToolProvider;
+import com.lantz.protocol.interfaces.ChatTurn;
 import com.lantz.protocol.interfaces.DispatchService;
 import com.lantz.protocol.interfaces.LocalConfig;
 import com.lantz.protocol.utils.MissingToolArgumentsException;
@@ -21,6 +23,10 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ChatMessageType;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.invocation.InvocationParameters;
+import dev.langchain4j.rag.content.Content;
+import dev.langchain4j.service.Result;
+import dev.langchain4j.service.tool.ToolExecution;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -28,6 +34,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import lombok.Getter;
@@ -63,6 +70,8 @@ import org.springframework.stereotype.Service;
 public class ClusterService implements DispatchService {
 
   private static final Logger log = LoggerFactory.getLogger(ClusterService.class);
+
+  private static final String WEB_SEARCH = "web_search";
 
   /**
    * Static role-alias map. These seven entries are the only hard-coded model name mappings in the
@@ -244,7 +253,10 @@ public class ClusterService implements DispatchService {
     log.info("Dispatch: MCP tool='{}' session={}", toolName, sid);
     final ObjectNode args;
     try {
-      args = protocolUtils.buildToolArguments(objectMapper, mcpTools, toolName, prompt);
+      // A web search for a follow-up ("who is famous for completing it?") searches with the
+      // question it refers back to; other tools read their arguments from the prompt alone.
+      final String argsText = WEB_SEARCH.equals(toolName) ? routingText(prompt, sid) : prompt;
+      args = protocolUtils.buildToolArguments(objectMapper, mcpTools, toolName, argsText);
     } catch (MissingToolArgumentsException e) {
       log.info(
           "Dispatch: MCP tool='{}' missing required params {} session={}",
@@ -273,7 +285,7 @@ public class ClusterService implements DispatchService {
     }
 
     try {
-      return Optional.of(executeMcpTool(toolName, args, sid));
+      return Optional.of(executeMcpTool(toolName, args, sid, prompt));
     } catch (Exception e) {
       log.error("Dispatch: MCP tool='{}' failed: {}", toolName, e.getMessage(), e);
       return Optional.empty(); // fall through to normal routing
@@ -287,8 +299,12 @@ public class ClusterService implements DispatchService {
    * through {@code marked}/DOMPurify, so no client-side changes are needed for this). Shared by the
    * immediate-execute path in {@link #dispatchMcpTool} and the confirmed-later-execute path in
    * {@link #resolvePendingConfirmation}.
+   *
+   * @param question the user's prompt, given to the narrating model so it answers that question;
+   *     {@code null} on the confirm-later path, where the current prompt is just "yes"
    */
-  private String executeMcpTool(final String toolName, final ObjectNode args, final String sid)
+  private String executeMcpTool(
+      final String toolName, final ObjectNode args, final String sid, final String question)
       throws Exception {
     final var result = mcpTools.dispatchToolCall(toolName, args, sid);
     final String toolText = protocolUtils.extractTextFromToolResult(result);
@@ -307,10 +323,7 @@ public class ClusterService implements DispatchService {
         toolName,
         toolText.length(),
         sid);
-    final String narration =
-        "The following information was retrieved:\n\n"
-            + toolText
-            + "\n\nPlease provide a concise, conversational response based on this data.";
+    final String narration = ProtocolUtils.narrationPrompt(question, toolText);
     try {
       return fastAgent.chat(sid, narration);
     } catch (Exception narrationEx) {
@@ -362,7 +375,7 @@ public class ClusterService implements DispatchService {
     }
     log.info("Dispatch: pending MCP tool='{}' confirmed session={}", call.toolName(), sid);
     try {
-      return Optional.of(executeMcpTool(call.toolName(), call.args(), sid));
+      return Optional.of(executeMcpTool(call.toolName(), call.args(), sid, null));
     } catch (Exception e) {
       log.error("Dispatch: confirmed MCP tool='{}' failed: {}", call.toolName(), e.getMessage(), e);
       return Optional.of("Sorry, running '" + call.toolName() + "' failed: " + e.getMessage());
@@ -395,7 +408,7 @@ public class ClusterService implements DispatchService {
       final String modelHint, final String prompt, final String sid) {
     final Role role = SHORT_ALIASES.get(modelHint.toLowerCase());
     if (role == Role.AUTO) {
-      final String category = classifyAuto(prompt);
+      final String category = classifyAuto(prompt, sid);
       log.info("Dispatch: auto → classifier='{}' session={}", category, sid);
       return Optional.of(routeByCategory(category, sid, prompt));
     }
@@ -482,7 +495,7 @@ public class ClusterService implements DispatchService {
           case "code" -> ToolUtils.collectStream(coderAgent.code(sid, prompt));
           case "plan" -> plannerAgent.plan(sid, prompt);
           case "review" -> parallelCriticReview(sid, prompt);
-          case "rag" -> ragAgent.answer(sid, prompt);
+          case "rag" -> ragAgent.answer(sid, prompt, searchParams(prompt, sid));
           case "brainiac" -> strongGenerate(sid, prompt);
           case "vision" ->
               throw new UnsupportedOperationException(
@@ -520,7 +533,9 @@ public class ClusterService implements DispatchService {
       final String prompt,
       final Consumer<String> onText) {
     final String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
-    if (!"rag".equals(category)) {
+    final boolean streamsRag = "rag".equals(category);
+    final boolean streamsStrong = "brainiac".equals(category) && "local".equals(brainiacProvider);
+    if (!streamsRag && !streamsStrong) {
       onText.accept(routeByCategory(category, sid, prompt));
       return;
     }
@@ -529,27 +544,70 @@ public class ClusterService implements DispatchService {
       onText.accept(handled.get());
       return;
     }
-    log.info("Dispatch: category='rag' → RagAgent (streaming) session={}", sid);
     final long t = System.currentTimeMillis();
+    if (streamsRag) {
+      log.info("Dispatch: category='rag' → RagAgent (streaming) session={}", sid);
+      final CompletableFuture<Void> done = new CompletableFuture<>();
+      ragAgent
+          .answerStream(sid, prompt, searchParams(prompt, sid))
+          .onPartialResponse(onText)
+          .onCompleteResponse(r -> done.complete(null))
+          .onError(done::completeExceptionally)
+          .start();
+      await(done, "RAG");
+    } else {
+      streamStrong(sid, prompt, onText);
+    }
+    log.info(
+        "Dispatch: category='{}' completed in {}ms (streamed) session={}",
+        category,
+        System.currentTimeMillis() - t,
+        sid);
+  }
+
+  /**
+   * Streams a local StrongAgent (gpt-oss) answer as it is written, instead of the whole answer
+   * after up to a minute. Verification can only judge a finished answer, so it runs afterwards: an
+   * answer grounded in retrieved chunks or tool results skips it (see {@link #isGrounded}), and
+   * otherwise any claims the verifier flags are appended as a short note rather than rewritten (the
+   * text has already been shown).
+   */
+  private void streamStrong(final String sid, final String prompt, final Consumer<String> onText) {
+    log.info("Dispatch: category='brainiac' → StrongAgent (streaming) session={}", sid);
+    final StringBuilder answer = new StringBuilder();
+    final List<Content> sources = new CopyOnWriteArrayList<>();
+    final List<ToolExecution> tools = new CopyOnWriteArrayList<>();
     final CompletableFuture<Void> done = new CompletableFuture<>();
-    ragAgent
-        .answerStream(sid, prompt)
-        .onPartialResponse(onText)
+    strongAgent
+        .chatStream(sid, prompt, searchParams(prompt, sid))
+        .onRetrieved(sources::addAll)
+        .onToolExecuted(tools::add)
+        .onPartialResponse(
+            text -> {
+              answer.append(text);
+              onText.accept(text);
+            })
         .onCompleteResponse(r -> done.complete(null))
         .onError(done::completeExceptionally)
         .start();
+    await(done, "brainiac");
+    if (isGrounded(sid, sources, tools)) return;
+    final String flagged = verifierFlags(sid, prompt, answer.toString());
+    if (flagged != null) onText.accept("\n\n---\n**Verification notes:** " + flagged);
+  }
+
+  /**
+   * Waits for a streamed answer to finish, turning a failure into an {@code IllegalStateException}.
+   */
+  private static void await(final CompletableFuture<Void> done, final String label) {
     try {
       done.get();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      throw new IllegalStateException("Interrupted while streaming the RAG answer", e);
+      throw new IllegalStateException("Interrupted while streaming the " + label + " answer", e);
     } catch (ExecutionException e) {
-      throw new IllegalStateException("RAG answer failed: " + e.getCause().getMessage(), e);
+      throw new IllegalStateException(label + " answer failed: " + e.getCause().getMessage(), e);
     }
-    log.info(
-        "Dispatch: category='rag' completed in {}ms (streamed) session={}",
-        System.currentTimeMillis() - t,
-        sid);
   }
 
   /**
@@ -673,13 +731,58 @@ public class ClusterService implements DispatchService {
    */
   @Override
   public String resolveStreamingCategory(final String modelHint, final String prompt) {
+    return resolveStreamingCategory(modelHint, prompt, null);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>With a session, a follow-up is classified and probed together with the question it refers
+   * back to (see {@link FollowUp}).
+   */
+  @Override
+  public String resolveStreamingCategory(
+      final String modelHint, final String prompt, final String sessionId) {
     if (modelHint != null && SHORT_ALIASES.get(modelHint.toLowerCase()) == Role.AUTO) {
-      final String category = classifyAuto(prompt);
+      final String category = classifyAuto(prompt, sessionId);
       log.info("Dispatch: streaming auto → classifier='{}'", category);
       return "fast".equals(category) ? null : category;
     }
     return resolveSpecialistCategory(modelHint);
   }
+
+  /**
+   * Replaces the session's chat memory with the turns the client sent. All agents share one memory
+   * per session, so RAG, brainiac and the other routes then answer with the same conversation the
+   * live fast stream sees. Before 2026-11-07 a turn answered by the fast stream never reached any
+   * agent's memory, so a brainiac follow-up asked "whose JPA course?". The client's copy is the
+   * full record, so it replaces whatever the session held (including RAG questions stored with
+   * their retrieved chunks attached). Only the most recent {@link #CLIENT_HISTORY_LIMIT} messages
+   * are kept.
+   */
+  @Override
+  public void useClientHistory(final String sessionId, final List<ChatTurn> turns) {
+    if (sessionMemoryStore == null || sessionId == null || turns == null) return;
+    if (turns.isEmpty()) {
+      // A new conversation: drop whatever an earlier one that opened the same way left behind.
+      sessionMemoryStore.deleteMessages(sessionId);
+      log.info("Memory: new conversation — cleared session={}", sessionId);
+      return;
+    }
+    final List<ChatMessage> messages = new java.util.ArrayList<>();
+    for (final ChatTurn turn :
+        turns.subList(Math.max(0, turns.size() - CLIENT_HISTORY_LIMIT), turns.size())) {
+      messages.add(
+          "assistant".equals(turn.role())
+              ? AiMessage.from(turn.text())
+              : UserMessage.from(turn.text()));
+    }
+    sessionMemoryStore.updateMessages(sessionId, messages);
+    log.info("Memory: loaded {} client turn(s) into session={}", messages.size(), sessionId);
+  }
+
+  /** Most recent client messages {@link #useClientHistory} keeps (20 exchanges). */
+  static final int CLIENT_HISTORY_LIMIT = 40;
 
   /**
    * Returns the model to stream live from the fast node for a model hint.
@@ -769,10 +872,65 @@ public class ClusterService implements DispatchService {
    * factual question) to {@code rag} when the knowledge base has a close match and {@code fast}
    * otherwise.
    */
-  private String classifyAuto(final String prompt) {
-    final String category = promptClassifier.classify(prompt);
-    if (!"probe".equals(category)) return category;
-    return ragProbe != null && ragProbe.hasRelevantDocuments(prompt) ? "rag" : "fast";
+  private String classifyAuto(final String prompt, final String sid) {
+    final String text = routingText(prompt, sid);
+    final boolean joined = !text.equals(prompt);
+    if (joined) {
+      log.info("Dispatch: follow-up — routing with the previous question session={}", sid);
+    }
+    final String category = promptClassifier.classify(text);
+    final String search = joined ? searchText(prompt, sid) : text;
+    if ("probe".equals(category)) return probe(search) ? "rag" : "fast";
+    // A follow-up that matches no signal even with its previous question ("provide me a more
+    // detailed contents of the course") would only reach brainiac by default; when the knowledge
+    // base covers it, RAG answers in seconds instead of a web-searching brainiac in a minute.
+    if (joined && "brainiac".equals(category) && promptClassifier.isFallback(text)) {
+      return probe(search) ? "rag" : "brainiac";
+    }
+    return category;
+  }
+
+  private boolean probe(final String text) {
+    return ragProbe != null && ragProbe.hasRelevantDocuments(text);
+  }
+
+  /**
+   * Returns the text to route a prompt by: a follow-up joined to the session's previous question
+   * (see {@link FollowUp}), anything else unchanged.
+   */
+  private String routingText(final String prompt, final String sid) {
+    if (sessionMemoryStore == null || sid == null) return prompt;
+    final List<ChatMessage> history = sessionMemoryStore.getMessages(sid);
+    if (FollowUp.isFollowUp(prompt)) return FollowUp.contextual(prompt, history);
+    // In a conversation, a prompt that matches no routing signal is usually a continuation too.
+    return promptClassifier.isFallback(prompt) ? FollowUp.withPrevious(prompt, history) : prompt;
+  }
+
+  /**
+   * Per-call agent parameters carrying the knowledge-base query when it differs from the prompt (a
+   * follow-up or continuation joined to its previous question), so retrieval searches for what the
+   * conversation is about rather than "the course" alone.
+   */
+  private InvocationParameters searchParams(final String prompt, final String sid) {
+    final InvocationParameters params = new InvocationParameters();
+    final String text = searchText(prompt, sid);
+    if (!text.equals(prompt)) params.put(FollowUp.SEARCH_TEXT, text);
+    return params;
+  }
+
+  /**
+   * The knowledge-base query for a prompt: for a follow-up or continuation, its previous question
+   * plus the opening of the answer to it (which often names the subject) plus the prompt; for "what
+   * does &lt;source&gt; say about &lt;topic&gt;", just the topic; anything else unchanged. Routing
+   * keeps using {@link #routingText}, without the answer, so wording in an answer can't pick the
+   * route.
+   */
+  private String searchText(final String prompt, final String sid) {
+    if (!routingText(prompt, sid).equals(prompt)) {
+      return FollowUp.withPreviousExchange(prompt, sessionMemoryStore.getMessages(sid));
+    }
+    final String topic = PromptClassifier.sourceTopic(prompt);
+    return topic != null ? topic : prompt;
   }
 
   /**
@@ -781,7 +939,7 @@ public class ClusterService implements DispatchService {
    */
   private String dispatchToFastOrStrong(final String sid, final String prompt) {
     if (autoUpgrade) {
-      final String category = classifyAuto(prompt);
+      final String category = classifyAuto(prompt, sid);
       if ("brainiac".equals(category)) {
         log.info("Dispatch: auto-upgrade → StrongAgent (classifier='brainiac') session={}", sid);
         return strongGenerate(sid, prompt);
@@ -820,7 +978,7 @@ public class ClusterService implements DispatchService {
               () -> anthropicCloudService.generate(prompt, sid),
               sid,
               prompt);
-      case "local" -> applyVerification(sid, prompt, strongAgent.chat(sid, prompt));
+      case "local" -> localStrong(sid, prompt);
       default ->
           generateViaCloud(
               "Groq",
@@ -853,7 +1011,65 @@ public class ClusterService implements DispatchService {
             e);
       }
     }
-    return applyVerification(sid, prompt, strongAgent.chat(sid, prompt));
+    return localStrong(sid, prompt);
+  }
+
+  /**
+   * Answers with the local StrongAgent. The verification pass (a critic check, plus a rewrite when
+   * it flags something: about 16 s) is skipped when the answer is grounded in retrieved chunks or
+   * tool results — the verifier only sees the question and the answer, so it can't check those, and
+   * second-guessing a fetched course outline from the critic's own knowledge only adds time.
+   */
+  private String localStrong(final String sid, final String prompt) {
+    final Result<String> result = strongAgent.chat(sid, prompt, searchParams(prompt, sid));
+    if (isGrounded(sid, result.sources(), result.toolExecutions())) return result.content();
+    return applyVerification(sid, prompt, result.content());
+  }
+
+  /**
+   * Returns whether a StrongAgent answer drew on retrieved knowledge-base chunks or a tool call
+   * that succeeded, logging the skip of the verification pass when it did.
+   */
+  private boolean isGrounded(
+      final String sid, final List<Content> sources, final List<ToolExecution> tools) {
+    final int chunks = sources == null ? 0 : sources.size();
+    final long toolsOk = tools == null ? 0 : tools.stream().filter(e -> !e.hasFailed()).count();
+    final boolean grounded = verifyStrong && (chunks > 0 || toolsOk > 0);
+    if (grounded) {
+      log.info(
+          "Verification: skipped — answer grounded in {} chunk(s) and {} tool result(s) session={}",
+          chunks,
+          toolsOk,
+          sid);
+    }
+    return grounded;
+  }
+
+  /**
+   * Runs only the verifier's check (no rewrite) on a streamed StrongAgent answer, returning the
+   * flagged claims, or {@code null} when it verified, verification is off, or the check failed.
+   */
+  private String verifierFlags(final String sid, final String prompt, final String response) {
+    if (!verifyStrong) return null;
+    final boolean useGroq = groqVerifier != null && groqVerifier.isEnabled();
+    log.info("Verification: starting {} pass session={}", useGroq ? "Groq" : "critic1", sid);
+    final String verifyPrompt =
+        "Question asked:\n" + prompt + "\n\nResponse to verify:\n" + response;
+    try {
+      final String verdict =
+          useGroq
+              ? groqVerifier.verify(verifyPrompt)
+              : critic1Agent.verify(sid + ":verify", verifyPrompt);
+      if (verdict == null || verdict.isBlank() || "VERIFIED".equalsIgnoreCase(verdict.strip())) {
+        log.info("Verification: VERIFIED session={}", sid);
+        return null;
+      }
+      log.info("Verification: flagged claims session={} — appended as a note", sid);
+      return verdict.strip();
+    } catch (Exception e) {
+      log.warn("Verification: verify pass failed session={} — no note", sid, e);
+      return null;
+    }
   }
 
   private GroqService requireGroq(final String sid) {

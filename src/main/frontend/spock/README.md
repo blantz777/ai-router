@@ -34,6 +34,16 @@ Open **Settings** in the sidebar and pick a provider:
 **Fetch list** pulls live models from the provider's `/models` endpoint. Settings and
 conversations persist in `localStorage` (`spock.settings`, `spock.conversations`).
 
+## Prompt history
+
+In the message box, **↑** recalls the previous prompt you sent and **↓** steps forward again,
+back to whatever you were typing; **Esc** returns to it directly. A recalled prompt can be
+edited before you send it. ↑ only acts with the cursor on the first line and ↓ on the last, so
+the arrows still move around a multi-line prompt. ↑ starts with the open conversation's own
+prompts, then continues into earlier ones from other conversations; picking a conversation or
+starting a new chat puts the cursor back in the message box. The last 100 sent prompts persist
+in `localStorage` (`spock.promptHistory`).
+
 ### CORS
 
 Requests go straight from the browser to the provider, so the provider must allow

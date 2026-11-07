@@ -2,6 +2,7 @@ package com.lantz.airouter.config;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lantz.airouter.agents.StrongAgent;
+import com.lantz.airouter.classifier.FollowUp;
 import com.lantz.airouter.rag.TeiScoringModel;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.utils.ClusterMcpTools;
@@ -466,6 +467,34 @@ public class ClusterConfig implements LocalConfig {
   }
 
   /**
+   * Streaming twin of {@link #strongModel()} (same backend and settings), so brainiac answers can
+   * stream instead of arriving whole after up to a minute.
+   *
+   * @return the strong {@link OllamaStreamingChatModel} bean used by {@code StrongAgent.chatStream}
+   */
+  @Bean
+  public OllamaStreamingChatModel strongStreamingModel() {
+    final BackendConfig.Entry backend =
+        backendConfig
+            .findByRole("brainiac")
+            .orElseThrow(
+                () ->
+                    new IllegalStateException(
+                        "No backend with role='brainiac' configured in backends[*].*"));
+    return OllamaStreamingChatModel.builder()
+        .baseUrl(backend.getUrl())
+        .modelName(backend.getDefaultModel())
+        .timeout(parseDuration(backend.getTimeout()))
+        .numCtx(32768)
+        .numPredict(4096)
+        .temperature(0.3)
+        .topP(0.85)
+        .logRequests(true)
+        .truncate(false)
+        .build();
+  }
+
+  /**
    * Builds the {@link StrongAgent} with a dynamically resolved tool list.
    *
    * <p>Tools are sourced from {@link ClusterMcpTools#llmTools()}: any {@code RouterTool} whose
@@ -480,6 +509,7 @@ public class ClusterConfig implements LocalConfig {
    * details (URLs, paths, downstream responses) — so the answer still completes without that tool.
    *
    * @param strongModel strong-model chat backend (qwen3:30b-a3b on Mac Studio)
+   * @param strongStreamingModel streaming twin of {@code strongModel}
    * @param strongMemoryProvider per-session memory for the strong agent
    * @param generalRetriever Qdrant-backed retriever shared with the strong agent
    * @param clusterMcpTools source of {@link ClusterMcpTools#llmTools()}
@@ -489,6 +519,8 @@ public class ClusterConfig implements LocalConfig {
   public StrongAgent strongAgent(
       @org.springframework.beans.factory.annotation.Qualifier("strongModel")
           OllamaChatModel strongModel,
+      @org.springframework.beans.factory.annotation.Qualifier("strongStreamingModel")
+          OllamaStreamingChatModel strongStreamingModel,
       @org.springframework.beans.factory.annotation.Qualifier("strongMemoryProvider")
           ChatMemoryProvider strongMemoryProvider,
       @org.springframework.beans.factory.annotation.Qualifier("generalRetriever")
@@ -501,6 +533,7 @@ public class ClusterConfig implements LocalConfig {
         tools.keySet().stream().map(ToolSpecification::name).toList());
     return AiServices.builder(StrongAgent.class)
         .chatModel(strongModel)
+        .streamingChatModel(strongStreamingModel)
         .chatMemoryProvider(strongMemoryProvider)
         .contentRetriever(generalRetriever)
         .tools(tools)
@@ -631,13 +664,25 @@ public class ClusterConfig implements LocalConfig {
   @Bean
   public ContentRetriever ragRetriever(
       final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
-    return buildRetriever(
-        qdrantClient,
-        embeddingModel,
-        retrieverConfig.getRag().getMaxResults(),
-        retrieverConfig.getRag().getMinScore(),
-        buildScoringModel());
+    final ContentRetriever retriever =
+        buildRetriever(
+            qdrantClient,
+            embeddingModel,
+            retrieverConfig.getRag().getMaxResults(),
+            retrieverConfig.getRag().getMinScore(),
+            buildScoringModel());
+    // With no chunks LangChain4j injects nothing, and the 4B model answered from memory — e.g.
+    // "Baeldung covers lifecycle annotations such as @New and @Inserted", which don't exist.
+    // Telling it explicitly lets RagAgent's "say so if it isn't in the documents" rule apply.
+    return query -> {
+      final List<Content> found = retriever.retrieve(query);
+      return found.isEmpty() ? List.of(Content.from(NO_MATCHING_DOCUMENTS)) : found;
+    };
   }
+
+  /** What RagAgent is given when no knowledge-base chunk survived retrieval and reranking. */
+  static final String NO_MATCHING_DOCUMENTS =
+      "No document in the knowledge base matched this question.";
 
   /**
    * General-purpose retriever using the {@code general} minScore/maxResults thresholds.
@@ -739,10 +784,28 @@ public class ClusterConfig implements LocalConfig {
       this.maxSurvivors = maxSurvivors;
     }
 
+    /**
+     * The text to search with: what the router passed as {@link FollowUp#SEARCH_TEXT} (a follow-up
+     * or continuation joined to its previous question), else the query itself — joined to the
+     * previous question when it is a pronoun follow-up, using the session messages in the query
+     * metadata.
+     */
+    static String searchText(final Query query) {
+      final dev.langchain4j.rag.query.Metadata meta = query.metadata();
+      if (meta == null) return query.text();
+      final dev.langchain4j.invocation.InvocationParameters params = meta.invocationParameters();
+      final Object routed = params == null ? null : params.get(FollowUp.SEARCH_TEXT);
+      if (routed instanceof String text && !text.isBlank()) return text;
+      return FollowUp.isFollowUp(query.text())
+          ? FollowUp.withPreviousExchange(query.text(), meta.chatMemory())
+          : query.text();
+    }
+
     @Override
     public List<Content> retrieve(final Query query) {
       try {
-        float[] vector = embeddingModel.embed(query.text()).content().vector();
+        final String searchText = searchText(query);
+        float[] vector = embeddingModel.embed(searchText).content().vector();
         log.info(
             "Qdrant retrieval: querying '{}' minScore={} maxResults={}",
             collectionName,
@@ -789,7 +852,7 @@ public class ClusterConfig implements LocalConfig {
               });
           contents.add(Content.from(TextSegment.from(text, metadata)));
         }
-        return applyReranking(contents, query.text());
+        return applyReranking(contents, searchText);
       } catch (Exception e) {
         log.warn(
             "Qdrant retrieval failed for collection '{}' — proceeding without context",

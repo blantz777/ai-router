@@ -1,5 +1,6 @@
 package com.lantz.airouter.agents;
 
+import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.SystemMessage;
 import dev.langchain4j.service.TokenStream;
@@ -17,8 +18,11 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  * maxResults=8}) so the model can synthezise answers from multiple document chunks. Qdrant is
  * queried via gRPC on port 6334 at {@code 10.0.0.254}.
  *
- * <p>The system message restricts the model to citing only injected documents — it must not answer
- * from training knowledge or hallucinate sources.
+ * <p>The system message restricts the model to the injected documents — it must not answer from
+ * training knowledge — and asks for the answer stated plainly as fact, without a "Based on the
+ * provided text…" opener, citations or quotes. It keeps the instruction to say so when the
+ * documents lack the answer: tested 2026-10-30 on qwen3.5:4b, prompts that also forbade mentioning
+ * the documents made it invent answers instead (IDIC → "Inertial Damping Inhibitor Constant").
  *
  * <p>Session memory is bounded by a {@code TokenWindowChatMemory} (4 096 tokens) defined in {@link
  * com.lantz.airouter.memory.ChatMemoryConfig#ragMemoryProvider}.
@@ -32,8 +36,10 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 @SystemMessage(
     """
         Answer questions using only the documents provided to you. Do not use prior knowledge.
-        Always cite the source document or section you are drawing from. If the answer is not
-        in the provided documents, say so explicitly rather than guessing.
+        Lead with the answer itself, stated plainly as fact. Do not open with a phrase like "Based
+        on the provided text" or "According to the documents", and do not cite or quote the
+        documents. If the answer is not in the provided documents, say so explicitly rather than
+        guessing.
         """)
 public interface RagAgent {
   /**
@@ -43,8 +49,11 @@ public interface RagAgent {
    * @param question user question to answer from the document store
    * @return an answer citing the relevant source documents, or an explicit statement that the
    *     answer is not present in the documents
+   * @param params per-call parameters; {@code searchText} replaces the question as the
+   *     knowledge-base query (see {@link com.lantz.airouter.classifier.FollowUp#SEARCH_TEXT})
    */
-  String answer(@MemoryId String sessionId, @UserMessage String question);
+  String answer(
+      @MemoryId String sessionId, @UserMessage String question, InvocationParameters params);
 
   /**
    * Streaming form of {@link #answer}: same retrieval, memory and instructions, with the answer
@@ -52,7 +61,9 @@ public interface RagAgent {
    *
    * @param sessionId LangChain4j memory key for conversation continuity
    * @param question user question to answer from the document store
+   * @param params per-call parameters, as for {@link #answer}
    * @return a token stream of the answer; nothing runs until {@link TokenStream#start()}
    */
-  TokenStream answerStream(@MemoryId String sessionId, @UserMessage String question);
+  TokenStream answerStream(
+      @MemoryId String sessionId, @UserMessage String question, InvocationParameters params);
 }

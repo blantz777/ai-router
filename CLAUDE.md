@@ -142,6 +142,10 @@ parallel, `rag` → RagAgent, `brainiac` → StrongAgent, anything else → Fast
 > Chain-of-thought reasoning is enabled (no `/no_think` directive). Uncertain claims are
 > self-qualified in the response, and a lightweight verification pass via FastAgent runs after
 > each StrongAgent response (controlled by `cluster.routing.verify-strong`, default `true`).
+> Since 2026-11-07 the pass is skipped when the answer is grounded in retrieved chunks or a
+> successful tool result (`StrongAgent.chat` returns a `Result` with `sources()` and
+> `toolExecutions()`): the verifier sees only the question and the answer, so it can't check
+> those, and the check plus rewrite cost ~16 s.
 
 `auto` is the recommended OpenWebUI/default model — it lets the `PromptClassifier` choose the route
 rather than always using FastAgent.
@@ -149,13 +153,26 @@ rather than always using FastAgent.
 **Factual questions → RAG probe.** A plain factual question ("what does IDIC stand for?") can't be
 sorted by wording alone — it may be about the knowledge base or general knowledge. The classifier
 returns `probe` for short questions (under 30 chars, ending in `?` or starting with a question word,
-not an image ask) and for longer "what is / who was / when did / how do I…" questions that match no
-stronger signal. `ClusterService.classifyAuto` then asks `RagProbe` (`com.lantz.airouter.rag`): one
+not an image ask) and for longer questions that match no stronger signal and either contain "what
+is / who was / when did / how do I…" or start with what/who/when/where/which/how/define (widened
+2026-10-30 — "who designed the Enterprise-D's warp core?" used to fall through to brainiac). Long
+"why…" and "explain…" prompts still go to brainiac. `ClusterService.classifyAuto` then asks `RagProbe` (`com.lantz.airouter.rag`): one
 top-1 Qdrant search on `documents_v2`, no reranker, about a second. A best chunk at or above
 `cluster.routing.rag-probe-min-score` (0.60) routes to `rag`, anything else (or a Qdrant error) to
 `fast`; `0` disables the probe. Calibrated 2026-10-29: wiki questions scored 0.63–0.76, general ones
 0.43–0.58. Before this, every short prompt and "what is…" question went to FastAgent, which made up
 answers about wiki topics (IDIC → "Intelligent Data Integration and Computing").
+
+**Asking what a source says → RAG directly** (since 2026-11-07). "What does Baeldung say about
+JPA?", "how does Memory Alpha describe the Borg?" and similar (`what/how do/does/did … say /
+write / describe / explain / recommend / cover`) are a `rag` signal, alongside "according to" and
+"based on the document". Such questions can sit far from the stored wording ("What does Baeldung
+Say about JPA?" probed 0.42), and the fast model then invented facts ("formerly Codewars"). The
+knowledge base is searched with just the topic (`PromptClassifier.sourceTopic`, passed as
+`searchText`): "How does Memory Alpha describe the Borg Queen?" kept 0 of 20 chunks through the
+reranker, "the Borg Queen" kept 6. When nothing survives, `ragRetriever` hands RagAgent the line
+"No document in the knowledge base matched this question." (`ClusterConfig.NO_MATCHING_DOCUMENTS`)
+so it says so; with no chunks at all the 4B model answered from memory and invented details.
 
 ## Streaming
 
@@ -173,6 +190,14 @@ structured-output meta-requests (`output_config`, e.g. title generation) skip cl
 stay on the fast path. Previously streaming `auto` always streamed from the fast model, bypassing
 the classifier.
 
+**OpenAI streaming runs MCP tools on the fast route** (since 2026-11-07). The live fast stream
+calls Ollama directly and skips tool detection, so `OpenAiService` now checks
+`dispatch.findMcpTool(prompt)` when the route is `fast`. On a match it sends the request through
+`streamByCategory("fast", …)` instead, whose `routeByCategory` runs the tool and returns the
+narrated answer as one piece. Before this, streaming OpenAI `auto` answered "what's the weather in
+Boston?" and "who is…" questions from the model's weights. The Ollama-format path already checked
+for tools first.
+
 **Ollama-format clients (`/api/chat`, `stream: true`):** specialist aliases run synchronously as
 above. `fast`, `auto` classified as fast, or a model served on the fast node stream live from the
 fast model (`DispatchService.fastStreamModel`). Any other model the registry knows goes through normal
@@ -188,7 +213,15 @@ instead of arriving whole. A prompt answered by an MCP tool or a pending confirm
 arrives as one piece. The Anthropic path keeps its single-payload specialist handling (and its
 duplicate-request dedup); Claude Code doesn't use `rag`/`auto`.
 
-**Other specialist paths (planner, coder, critics, brainiac):** Synchronous inference; the
+**Brainiac streams too** (local provider, OpenAI and Ollama formats, since 2026-11-07).
+`StrongAgent.chatStream` (on `strongStreamingModel`, the streaming twin of `strongModel`) sends
+text as gpt-oss writes it; its tool calls (web search, page fetch) run before the text starts.
+Verification can only judge a finished answer, so on this path it runs afterwards: an answer
+grounded in retrieved chunks or a successful tool call skips it, and otherwise any claims the
+verifier flags are appended as a "Verification notes" section rather than rewritten. A cloud
+brainiac provider (Groq/Gemini/Anthropic) still arrives as one piece.
+
+**Other specialist paths (planner, coder, critics):** Synchronous inference; the
 default `streamByCategory` hands the whole result over as one piece, wrapped as a single
 SSE/NDJSON payload with correct stop events — client format is valid even without progressive
 streaming.
@@ -209,6 +242,14 @@ Currently `needsNarration = true`: `get_weather_forecast` (structured markdown r
 loaded externally from the bundled `mcpsample` server). `needsNarration = false` for all
 internal cluster tools (`generate_image`, `deep_code_review`, `review_file`,
 `review_directory`, `generate_with_plan`, `web_search`, `activate_skill`).
+
+That flag governs Claude Code's `tool_result` follow-ups only. On the keyword-dispatch path every
+client hits (OpenAI/Ollama/Gemini, and `rag`/`auto` before RAG runs), `ClusterService.executeMcpTool`
+narrates every non-image tool result through FastAgent with `ProtocolUtils.narrationPrompt(question, toolText)` (frontend-protocols; the Ollama and Anthropic tool paths there use the same prompt).
+It passes the user's question and tells the model to lead with the answer. Before 2026-11-07 the
+prompt said "provide a concise, conversational response based on this data" without the question,
+and every web-search answer opened with "Based on the search results…". A prompt starting with
+"who is"/"who are" (over 20 chars) triggers `web_search` before the RAG probe's route runs.
 
 **Claude Code `<system-reminder>` stripping:** Claude Code injects its own meta-content
 (`<system-reminder>` blocks, `<session>` wrappers) into every user message. The Anthropic
@@ -501,7 +542,43 @@ Each agent holds per-session history in `SessionMemoryStore` (30-minute idle evi
 | OpenWebUI    | `id` field in the OpenAI request body      |
 | Claude Code  | SHA-256 hash of API key + hour bucket      |
 | React app    | `X-Session-Id` request header              |
-| Continue.dev | `null` — client sends full history inline  |
+| Other OpenAI clients (built-in `/chat` page, Continue.dev) | `openai:` + SHA-256 of client IP + the conversation's first user message |
+
+OpenAI clients that send no session id resend the whole conversation every turn, so the first user
+message identifies the conversation (`SessionIdExtractor.fromConversation`, since 2026-11-07).
+Before that each turn got a random session and the agents' memory started empty every time. The
+live fast stream on the OpenAI path also sends Ollama the earlier turns from the request body, not
+only the current prompt; earlier it was stateless, so a follow-up like "summarize that course" had
+nothing to refer to.
+
+All agents' memory providers write to the one `SessionMemoryStore` under the bare session id, so
+the agents share a single history per session. When an OpenAI request carries earlier turns,
+`OpenAiService` hands them to `ClusterService.useClientHistory`, which replaces that history with
+the client's copy (last 40 messages) before routing. RAG, brainiac and the other routes then see
+the same conversation as the fast stream, including turns the fast stream answered (it writes
+nothing to memory itself). The first turn of a conversation with a derived session hands over an
+empty history, which clears the session: a new conversation that opens with the same message would
+otherwise inherit the old one's memory. The Ollama-format path doesn't do this yet.
+
+**Follow-ups route with the previous question** (`classifier/FollowUp`, since 2026-11-07). A prompt
+of up to 120 characters that refers back ("it", "its", "that", "this", "they", "he", "his", "she",
+…) is joined to the session's previous user question for the `auto` classifier, the RAG probe,
+RAG/strong retrieval and a `web_search` query. So is a prompt that matches no routing signal at all
+(`PromptClassifier.isFallback`, e.g. "provide me a more detailed contents of the course"), which
+in a conversation is usually a continuation. If the joined text still matches no signal, it is
+probed: a knowledge-base match goes to `rag`, anything else stays on the `brainiac` default.
+For the probe and the knowledge-base search (not the classifier or web search), the joined text
+also carries the first sentence of the previous answer (`FollowUp.withPreviousExchange`, ≤200
+chars), which often names the subject the question didn't: the Baeldung continuation scored 0.58
+with question + prompt and 0.79 with the answer's opening, while a general follow-up stayed at
+0.43. `ClusterService` passes it to `RagAgent`/`StrongAgent` as the `searchText`
+`InvocationParameters` entry (`FollowUp.SEARCH_TEXT`), which `QdrantDirectRetriever` searches and
+reranks with; without it the retriever joins pronoun follow-ups itself from the query's chat
+memory. Tool detection still looks at the prompt alone, and the model answering gets the prompt as
+typed plus the history. Before this, "who is famous for completing it?" after a Kessel Run question
+web-searched the bare follow-up, "what does its symbol look like?" after IDIC missed the RAG probe,
+and "provide me a more detailed contents of the course" took 47 s on a web-searching brainiac
+although the course outline is in the knowledge base.
 
 Memory limits (`application.properties`): Planner/Coder/Critics/RAG use `TokenWindowChatMemory`
 (default 16 384 tokens, `memory.token-limit.*`); FastAgent and StrongAgent use

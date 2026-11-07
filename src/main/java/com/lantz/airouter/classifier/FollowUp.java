@@ -1,0 +1,155 @@
+package com.lantz.airouter.classifier;
+
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.UserMessage;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Recognises follow-ups that refer back to the previous question ("what does its symbol look
+ * like?", "summarize his main JPA course") and joins them to it for routing and search.
+ *
+ * <p>On their own such prompts route and search badly: "who is famous for completing it?" sent to
+ * web search came back with Francis Drake and steak challenges instead of Han Solo, and "what does
+ * its symbol look like?" missed the RAG probe because it never names IDIC. The model answering
+ * still sees the whole conversation; only the routing decisions (classifier, RAG probe, retrieval,
+ * web-search query) use the joined text.
+ */
+public final class FollowUp {
+
+  /**
+   * {@code InvocationParameters} key carrying the knowledge-base query for an agent call when it
+   * differs from the prompt (a follow-up joined to its previous question); read by the RAG
+   * retrievers.
+   */
+  public static final String SEARCH_TEXT = "searchText";
+
+  /** Longer prompts usually restate their subject; only short ones are treated as follow-ups. */
+  static final int MAX_LENGTH = 120;
+
+  private static final Pattern REFERRING =
+      Pattern.compile(
+          "\\b(it|its|that|this|these|those|they|them|their|he|him|his|she|her|hers)\\b",
+          Pattern.CASE_INSENSITIVE);
+
+  /** Longest answer opening {@link #withPreviousExchange} adds; it stops at a sentence end. */
+  static final int ANSWER_OPENING_MAX = 200;
+
+  /** A sentence end before this many characters doesn't end the opening ("Yes. …"). */
+  private static final int ANSWER_OPENING_MIN = 40;
+
+  private static final Pattern MARKDOWN = Pattern.compile("[*#|>`_]+");
+  private static final Pattern SENTENCE_END = Pattern.compile("[.!?](\\s|$)");
+
+  /** The text LangChain4j's content injector appends to a RAG question kept in chat memory. */
+  private static final String INJECTED = "\n\nAnswer using the following information:";
+
+  private FollowUp() {}
+
+  /**
+   * Returns whether a prompt is a short follow-up that refers back with a pronoun or "that/this".
+   *
+   * @param prompt the user prompt
+   * @return {@code true} for a follow-up
+   */
+  public static boolean isFollowUp(final String prompt) {
+    return prompt != null
+        && !prompt.isBlank()
+        && prompt.length() <= MAX_LENGTH
+        && REFERRING.matcher(prompt).find();
+  }
+
+  /**
+   * Returns the text to route and search a prompt by: for a follow-up, the most recent earlier user
+   * question in {@code history} plus the prompt; otherwise the prompt unchanged.
+   *
+   * @param prompt the user prompt
+   * @param history the session's messages, oldest first (may be {@code null}); may already end with
+   *     the current prompt, which is skipped
+   * @return the routing text
+   */
+  public static String contextual(final String prompt, final List<ChatMessage> history) {
+    return isFollowUp(prompt) ? withPrevious(prompt, history) : prompt;
+  }
+
+  /**
+   * Returns the most recent earlier user question in {@code history} plus the prompt, whatever the
+   * prompt's wording — for a continuation the caller recognised another way (a prompt that matched
+   * no routing signal, like "provide me a more detailed contents of the course"). The prompt alone
+   * when there is no earlier question.
+   *
+   * @param prompt the user prompt
+   * @param history the session's messages, oldest first (may be {@code null})
+   * @return the joined text, or the prompt
+   */
+  public static String withPrevious(final String prompt, final List<ChatMessage> history) {
+    if (prompt == null || history == null) return prompt;
+    final String previous = previousQuestion(prompt, history);
+    return previous == null ? prompt : previous + "\n" + prompt;
+  }
+
+  /**
+   * Like {@link #withPrevious}, but also puts the opening of the answer to that question between
+   * them — for the knowledge-base search, not for routing. The answer often names what the
+   * conversation is about when the question doesn't ("summarize his main JPA course" → "Baeldung
+   * offers a course titled Learn Spring Data JPA…"). Measured 2026-11-07 on {@code documents_v2}:
+   * "provide me a more detailed contents of the course" scored 0.58 joined to its question and 0.79
+   * with the answer's opening too, while a general follow-up (boiling an egg) stayed at 0.43.
+   *
+   * @param prompt the user prompt
+   * @param history the session's messages, oldest first (may be {@code null})
+   * @return question, answer opening and prompt on separate lines; fewer parts when missing
+   */
+  public static String withPreviousExchange(final String prompt, final List<ChatMessage> history) {
+    if (prompt == null || history == null) return prompt;
+    final int at = previousQuestionIndex(prompt, history);
+    if (at < 0) return prompt;
+    final String question = questionText(history.get(at));
+    final String answer = answerOpening(history, at);
+    return question + "\n" + (answer.isEmpty() ? "" : answer + "\n") + prompt;
+  }
+
+  /** Returns the most recent user question in {@code history} other than {@code prompt}. */
+  private static String previousQuestion(final String prompt, final List<ChatMessage> history) {
+    final int at = previousQuestionIndex(prompt, history);
+    return at < 0 ? null : questionText(history.get(at));
+  }
+
+  /** Index of the most recent user question other than {@code prompt}, or -1. */
+  private static int previousQuestionIndex(final String prompt, final List<ChatMessage> history) {
+    int found = -1;
+    for (int i = history.size() - 1; i >= 0 && found < 0; i--) {
+      final String text = questionText(history.get(i));
+      if (text != null && !text.isEmpty() && !text.equals(prompt.strip())) found = i;
+    }
+    return found;
+  }
+
+  /** A user message's question, without chunks LangChain4j appended; null for anything else. */
+  private static String questionText(final ChatMessage message) {
+    if (!(message instanceof UserMessage user) || !user.hasSingleText()) return null;
+    String text = user.singleText();
+    final int injected = text.indexOf(INJECTED);
+    if (injected >= 0) text = text.substring(0, injected);
+    return text.strip();
+  }
+
+  /**
+   * The first sentence (up to {@link #ANSWER_OPENING_MAX} characters, markdown removed) of the
+   * first answer after the question at {@code at}; empty when there is none.
+   */
+  private static String answerOpening(final List<ChatMessage> history, final int at) {
+    String text = "";
+    for (int i = at + 1; i < history.size() && text.isEmpty(); i++) {
+      if (history.get(i) instanceof AiMessage ai && ai.text() != null) text = ai.text();
+    }
+    text = MARKDOWN.matcher(text).replaceAll(" ").replaceAll("\\s+", " ").strip();
+    if (text.length() > ANSWER_OPENING_MAX) text = text.substring(0, ANSWER_OPENING_MAX);
+    final Matcher end = SENTENCE_END.matcher(text);
+    return text.length() > ANSWER_OPENING_MIN && end.find(ANSWER_OPENING_MIN)
+        ? text.substring(0, end.start() + 1)
+        : text;
+  }
+}

@@ -12,6 +12,9 @@ import com.lantz.airouter.skills.SkillRegistry;
 import com.lantz.mcpclient.ExternalMcpRegistry;
 import com.lantz.mcpserver.pojo.ToolDefinition;
 import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.rag.content.Content;
@@ -279,6 +282,21 @@ class ClusterConfigTest {
   }
 
   @Test
+  @DisplayName("strongStreamingModel is built from the brainiac backend")
+  void strongStreamingModelBean() {
+    when(backendConfig.findByRole("brainiac"))
+        .thenReturn(Optional.of(backend("http://strong:11434", "gpt-oss:120b", "300s")));
+    assertNotNull(config.strongStreamingModel());
+  }
+
+  @Test
+  @DisplayName("strongStreamingModel throws when no brainiac backend is configured")
+  void strongStreamingModelMissing() {
+    when(backendConfig.findByRole("brainiac")).thenReturn(Optional.empty());
+    assertThrows(IllegalStateException.class, () -> config.strongStreamingModel());
+  }
+
+  @Test
   @DisplayName("fastModel throws when no fast backend is configured")
   void fastModelMissing() {
     when(backendConfig.findByRole("fast")).thenReturn(Optional.empty());
@@ -507,6 +525,76 @@ class ClusterConfigTest {
     private void stubSearch(List<ScoredPoint> points) {
       when(qdrantClient.searchAsync(any(SearchPoints.class)))
           .thenReturn(Futures.immediateFuture(points));
+    }
+
+    private Query queryWith(String text, String searchText, List<ChatMessage> memory) {
+      dev.langchain4j.invocation.InvocationParameters params =
+          new dev.langchain4j.invocation.InvocationParameters();
+      if (searchText != null) params.put("searchText", searchText);
+      dev.langchain4j.invocation.InvocationContext ctx =
+          dev.langchain4j.invocation.InvocationContext.builder()
+              .invocationParameters(params)
+              .build();
+      return Query.from(
+          text,
+          new dev.langchain4j.rag.query.Metadata.Builder()
+              .chatMessage(UserMessage.from(text))
+              .chatMemory(memory)
+              .invocationContext(ctx)
+              .build());
+    }
+
+    @Test
+    @DisplayName(
+        "ragRetriever tells RagAgent when no chunk matched, and passes real chunks through")
+    void ragRetrieverNoMatchNotice() throws Exception {
+      stubEmbedding();
+      when(qdrantClient.searchAsync(any(SearchPoints.class)))
+          .thenReturn(Futures.immediateFuture(List.of()))
+          .thenReturn(Futures.immediateFuture(List.of(structPoint("Borg Queen", 0.9f))));
+      ContentRetriever rag = config.ragRetriever(qdrantClient, embeddingModel);
+
+      List<Content> none = rag.retrieve(Query.from("the Borg Queen"));
+      List<Content> some = rag.retrieve(Query.from("the Borg Queen"));
+
+      assertAll(
+          () -> assertEquals(1, none.size()),
+          () -> assertEquals(ClusterConfig.NO_MATCHING_DOCUMENTS, none.get(0).textSegment().text()),
+          () -> assertEquals("Borg Queen", some.get(0).textSegment().text()));
+    }
+
+    @Test
+    @DisplayName("searches with the router's searchText when one is passed")
+    void searchesWithRoutedText() throws Exception {
+      stubEmbedding();
+      stubSearch(List.of());
+      newRetriever(5, 0.3f).retrieve(queryWith("the course", "JPA course\nthe course", List.of()));
+      verify(embeddingModel).embed("JPA course\nthe course");
+    }
+
+    @Test
+    @DisplayName("without searchText, a pronoun follow-up is joined to the previous question")
+    void joinsPronounFollowUp() throws Exception {
+      stubEmbedding();
+      stubSearch(List.of());
+      newRetriever(5, 0.3f)
+          .retrieve(
+              queryWith(
+                  "What does its symbol look like?",
+                  "  ",
+                  List.of(
+                      UserMessage.from("What is IDIC?"), AiMessage.from("Infinite Diversity"))));
+      verify(embeddingModel)
+          .embed("What is IDIC?\nInfinite Diversity\nWhat does its symbol look like?");
+    }
+
+    @Test
+    @DisplayName("a query without metadata is searched as is")
+    void plainQuery() throws Exception {
+      stubEmbedding();
+      stubSearch(List.of());
+      newRetriever(5, 0.3f).retrieve(Query.from("What is IDIC?"));
+      verify(embeddingModel).embed("What is IDIC?");
     }
 
     @Test

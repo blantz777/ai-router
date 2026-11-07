@@ -123,7 +123,11 @@ fi
 # Background mode: see the Local Network privacy note at the top — LAN access ends when the SSH
 # session that ran this script logs out. stderr now goes to router.log too (it used to go to the
 # calling terminal, which also kept a non-interactive `ssh host run.sh` open).
-nohup "${JAVA_CMD[@]}" >$SCRIPT_DIR/router.log 2>&1 </dev/null &
+# The JVM also gets its own session and process group (perl's POSIX::setsid — macOS has no
+# setsid command), so whatever launched run.sh (a terminal, a tool, a script whose output is
+# piped) can exit or be stopped without taking the router down with it. exec keeps the pid.
+nohup /usr/bin/perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec failed: $!\n"' \
+    "${JAVA_CMD[@]}" >$SCRIPT_DIR/router.log 2>&1 </dev/null &
 
 pid=$!
 echo $pid >$SCRIPT_DIR/pid

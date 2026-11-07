@@ -1,6 +1,10 @@
 package com.lantz.airouter.classifier;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -209,6 +213,53 @@ class PromptClassifierTest {
     void ragKeywords(String prompt) {
       assertEquals("rag", classifier.classify(prompt));
     }
+
+    @ParameterizedTest(name = "source says → rag: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "What does Baeldung Say about JPA?",
+          "what do the Vulcan texts say about logic?",
+          "How does Memory Alpha describe the Borg Queen?",
+          "what did Surak write about emotions and control",
+          "What does Baeldung recommend for connection pooling?",
+          "How does the Spring guide explain transactions?"
+        })
+    @DisplayName("asking what a source says routes to rag")
+    void sourceSays(String prompt) {
+      assertEquals("rag", classifier.classify(prompt));
+    }
+
+    @Test
+    @DisplayName("sourceTopic returns what a source question asks about")
+    void sourceTopicExtracted() {
+      assertAll(
+          () ->
+              assertEquals(
+                  "JPA", PromptClassifier.sourceTopic("What does Baeldung Say about JPA?")),
+          () ->
+              assertEquals(
+                  "the Borg Queen",
+                  PromptClassifier.sourceTopic("How does Memory Alpha describe the Borg Queen?")),
+          () ->
+              assertEquals(
+                  "emotions and control",
+                  PromptClassifier.sourceTopic("what did Surak write about emotions and control")),
+          () -> assertNull(PromptClassifier.sourceTopic("What does Baeldung say?")),
+          () -> assertNull(PromptClassifier.sourceTopic("What does IDIC stand for?")),
+          () -> assertNull(PromptClassifier.sourceTopic(null)));
+    }
+
+    @ParameterizedTest(name = "not a source question: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "What does IDIC stand for in Vulcan philosophy?",
+          "how does a hash map handle collisions internally",
+          "What do you think about the new Star Trek series?"
+        })
+    @DisplayName("ordinary what/how questions don't match the source pattern")
+    void notSourceSays(String prompt) {
+      assertEquals("probe", classifier.classify(prompt));
+    }
   }
 
   // ── Strong ────────────────────────────────────────────────────────────────
@@ -308,6 +359,35 @@ class PromptClassifierTest {
     void questionKeywords(String prompt) {
       assertEquals("probe", classifier.classify(prompt));
     }
+
+    @ParameterizedTest(name = "question-word start → probe: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "Who designed the Enterprise-D's warp core?",
+          "what year did the Federation sign the Khitomer Accords",
+          "  When did Surak lead the Time of Awakening on Vulcan?",
+          "where did the Battle of Wolf 359 take place exactly?",
+          "which starship did Captain Pike command before Kirk?",
+          "how many parsecs long was the Kessel Run supposedly?",
+          "who's the founder of the Vulcan philosophy of logic?",
+          "what's the registry number of the USS Defiant again?",
+          "define the Prime Directive as Starfleet officers use it"
+        })
+    @DisplayName("a longer prompt starting with a factual question word routes to probe")
+    void factualQuestionStarts(String prompt) {
+      assertEquals("probe", classifier.classify(prompt));
+    }
+
+    @ParameterizedTest(name = "reasoning question → brainiac: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "why did the Romulans and Vulcans split into two peoples?",
+          "explain why warp travel damages subspace over time please"
+        })
+    @DisplayName("long \"why\"/\"explain\" questions stay on brainiac")
+    void reasoningQuestionsStayBrainiac(String prompt) {
+      assertEquals("brainiac", classifier.classify(prompt));
+    }
   }
 
   // ── Default ───────────────────────────────────────────────────────────────
@@ -349,6 +429,25 @@ class PromptClassifierTest {
       // Contains "design a" (plan) and "compare and contrast" (strong); plan is checked first.
       assertEquals(
           "plan", classifier.classify("design a service and compare and contrast the options"));
+    }
+  }
+
+  @Nested
+  @DisplayName("isFallback")
+  class Fallback {
+
+    @Test
+    @DisplayName("true only when no rule matched and brainiac is the default")
+    void fallbackOnlyForNoSignal() {
+      assertAll(
+          () ->
+              assertTrue(
+                  classifier.isFallback("Provide me a more detailed contents of the course")),
+          () -> assertFalse(classifier.isFallback("compare and contrast these two approaches now")),
+          () -> assertFalse(classifier.isFallback("What does IDIC stand for?")),
+          () ->
+              assertFalse(classifier.isFallback("who designed the warp core of the Enterprise-D")),
+          () -> assertFalse(classifier.isFallback(null)));
     }
   }
 }

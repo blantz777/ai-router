@@ -153,7 +153,7 @@
 <header>
   <h1>Private AI Cluster</h1>
   <div class="subtitle">Router: defiant.blantz.net:8080 &mdash; LangChain4j Spring Boot Router &mdash; <a href="http://10.0.1.248:8081/" target="_blank" rel="noopener" style="color:#93c5fd">Ingest Dashboard</a> &mdash; <a href="/chat/index.html" target="_blank" rel="noopener" style="color:#93c5fd">Chat</a></div>
-  <div class="last-checked" id="last-checked">Checking&hellip;</div>
+  <div class="last-checked"><span id="last-checked">Checking&hellip;</span><span id="up-since"></span></div>
 </header>
 
 <h2 class="section-title">Cluster Services</h2>
@@ -292,6 +292,7 @@
     try {
       const res = await fetch('/api/status');
       const data = await res.json();
+      showUpSince(data.router_started);
       services.forEach(s => {
         const d = document.getElementById('dot-' + s.key);
         if (d) d.className = 'dot ' + (data[s.key] === 'up' ? 'up' : 'down');
@@ -307,6 +308,19 @@
 
     document.getElementById('last-checked').textContent =
       'Last checked: ' + new Date().toLocaleTimeString();
+  }
+
+  // "Up since" from the router's JVM start time (ISO instant in /api/status), with the uptime.
+  function showUpSince(iso) {
+    const started = iso ? new Date(iso) : null;
+    if (!started || isNaN(started)) return;
+    const mins = Math.max(0, Math.floor((Date.now() - started) / 60000));
+    const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
+    const up = d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+    const when = started.toLocaleString([], {
+      weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    });
+    document.getElementById('up-since').textContent = ` \u00b7 Up since ${when} (${up})`;
   }
 
   refresh();

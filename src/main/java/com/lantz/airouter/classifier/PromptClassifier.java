@@ -1,5 +1,6 @@
 package com.lantz.airouter.classifier;
 
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -111,6 +112,36 @@ public class PromptClassifier {
     "based on the document", "from the knowledge base", "in the knowledge base"
   };
 
+  /**
+   * "What does Baeldung say about JPA?", "how does Memory Alpha describe the Borg?": asking what a
+   * source says is a knowledge-base question even when the wording sits far from the stored text
+   * (that Baeldung question scored 0.42 on the RAG probe, and the fast model invented "formerly
+   * Codewars"). When the knowledge base doesn't cover the source, RAG says so instead of guessing.
+   */
+  private static final Pattern SOURCE_SAYS =
+      Pattern.compile(
+          "\\b(?:what|how)\\s+(?:does|do|did)\\s+.{1,60}?\\s+"
+              + "(?:say|says|write|writes|describe|explain|recommend|cover)\\b"
+              + "\\s*(?:about|on|regarding|of)?\\s*(.*)",
+          Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+  /**
+   * Returns what a "what does &lt;source&gt; say about &lt;topic&gt;" question asks about ("the
+   * Borg Queen", "JPA"), or {@code null} for any other prompt. The knowledge base is searched with
+   * the topic alone: measured 2026-11-07, "How does Memory Alpha describe the Borg Queen?" kept 0
+   * of 20 chunks through the reranker and "the Borg Queen" kept 6 (top 0.99).
+   *
+   * @param prompt the user prompt
+   * @return the topic, or {@code null}
+   */
+  public static String sourceTopic(final String prompt) {
+    if (prompt == null) return null;
+    final java.util.regex.Matcher m = SOURCE_SAYS.matcher(prompt);
+    if (!m.find()) return null;
+    final String topic = m.group(1).replaceAll("[?.!\\s]+$", "").strip();
+    return topic.isEmpty() ? null : topic;
+  }
+
   // ── Strong (complex general) signals ─────────────────────────────────────
 
   private static final String[] STRONG_SIGNALS = {
@@ -169,6 +200,15 @@ public class PromptClassifier {
     "what does "
   };
 
+  /**
+   * Leading words that make a longer prompt a factual question ("who designed the warp core?").
+   * "why" and "explain" are left out: past 30 characters those usually ask for reasoning, which
+   * {@code brainiac} handles better than the fast model a probe miss falls back to.
+   */
+  private static final String[] FACTUAL_STARTS = {
+    "what ", "what's ", "who ", "who's ", "when ", "where ", "which ", "how ", "define "
+  };
+
   /** Leading words that make a short prompt a question even without a trailing "?". */
   private static final String[] QUESTION_STARTS = {
     "what ",
@@ -196,69 +236,59 @@ public class PromptClassifier {
    *     {@code rag}, {@code probe}
    */
   public String classify(final String prompt) {
-    if (prompt == null || prompt.isBlank()) {
-      log.info("PromptClassifier: blank prompt → fast");
-      return "fast";
+    final Decision decision = decide(prompt);
+    log.info("PromptClassifier: {} → {}", decision.reason(), decision.category());
+    return decision.category();
+  }
+
+  /**
+   * Returns whether {@link #classify} sends this prompt to {@code brainiac} only by default — it
+   * matched no signal at all. In a conversation such a prompt is usually a continuation ("provide
+   * me a more detailed contents of the course"), which the caller can route with the previous
+   * question instead.
+   *
+   * @param prompt the user prompt
+   * @return {@code true} when no rule matched
+   */
+  public boolean isFallback(final String prompt) {
+    return decide(prompt).fallback();
+  }
+
+  /** A routing category, why it was chosen (for the log), and whether no rule matched. */
+  private record Decision(String category, String reason, boolean fallback) {
+    Decision(final String category, final String reason) {
+      this(category, reason, false);
     }
+  }
+
+  private Decision decide(final String prompt) {
+    if (prompt == null || prompt.isBlank()) return new Decision("fast", "blank prompt");
 
     final String lower = prompt.toLowerCase();
     final int len = prompt.length();
 
     // ── Very short prompts: conversational, or a quick factual question ───
     if (len < 30) {
-      if (isQuestion(lower) && !containsAny(lower, IMAGE_SIGNALS)) {
-        log.info("PromptClassifier: short question ({} chars) → probe", len);
-        return "probe";
-      }
-      log.info("PromptClassifier: short prompt ({} chars) → fast", len);
-      return "fast";
+      return isQuestion(lower) && !containsAny(lower, IMAGE_SIGNALS)
+          ? new Decision("probe", "short question (" + len + " chars)")
+          : new Decision("fast", "short prompt (" + len + " chars)");
     }
-
-    // ── Code ──────────────────────────────────────────────────────────────
     if (containsAny(lower, CODE_STRONG) || hasCodeBlock(prompt)) {
-      log.info("PromptClassifier: code signal → code");
-      return "code";
+      return new Decision("code", "code signal");
     }
-
-    // ── Plan ──────────────────────────────────────────────────────────────
-    if (containsAny(lower, PLAN_STRONG)) {
-      log.info("PromptClassifier: plan signal → plan");
-      return "plan";
-    }
-
-    // ── Review ────────────────────────────────────────────────────────────
-    if (containsAny(lower, REVIEW_STRONG)) {
-      log.info("PromptClassifier: review signal → review");
-      return "review";
-    }
-
-    // ── RAG ───────────────────────────────────────────────────────────────
-    if (containsAny(lower, RAG_SIGNALS)) {
-      log.info("PromptClassifier: rag signal → rag");
-      return "rag";
-    }
-
-    // ── Strong (complex general) ──────────────────────────────────────────
+    if (containsAny(lower, PLAN_STRONG)) return new Decision("plan", "plan signal");
+    if (containsAny(lower, REVIEW_STRONG)) return new Decision("review", "review signal");
+    if (containsAny(lower, RAG_SIGNALS)) return new Decision("rag", "rag signal");
+    if (SOURCE_SAYS.matcher(lower).find()) return new Decision("rag", "source-says signal");
     if (containsAny(lower, STRONG_SIGNALS) || len > 300) {
-      log.info("PromptClassifier: brainiac signal (len={}) → brainiac", len);
-      return "brainiac";
+      return new Decision("brainiac", "brainiac signal (len=" + len + ")");
     }
-
-    // ── Fast image ────────────────────────────────────────────────────────
-    if (containsAny(lower, IMAGE_SIGNALS)) {
-      log.info("PromptClassifier: image signal → fast");
-      return "fast";
+    if (containsAny(lower, IMAGE_SIGNALS)) return new Decision("fast", "image signal");
+    if (containsAny(lower, QUESTION_SIGNALS) || startsWithAny(lower, FACTUAL_STARTS)) {
+      return new Decision("probe", "question signal");
     }
-
-    // ── Simple factual question ───────────────────────────────────────────
-    if (containsAny(lower, QUESTION_SIGNALS)) {
-      log.info("PromptClassifier: question signal → probe");
-      return "probe";
-    }
-
     // ── Default: strong (conservative — unknown prompts get the better model) ──
-    log.info("PromptClassifier: no signal matched (len={}) → brainiac (default)", len);
-    return "brainiac";
+    return new Decision("brainiac", "no signal matched (len=" + len + ") (default)", true);
   }
 
   // ── Private helpers ───────────────────────────────────────────────────────
@@ -272,9 +302,13 @@ public class PromptClassifier {
 
   /** Returns true if the lower-cased prompt ends with "?" or starts with a question word. */
   private static boolean isQuestion(final String lower) {
+    return lower.strip().endsWith("?") || startsWithAny(lower, QUESTION_STARTS);
+  }
+
+  /** Returns true if the lower-cased prompt, leading whitespace removed, starts with any word. */
+  private static boolean startsWithAny(final String lower, final String... starts) {
     final String trimmed = lower.strip();
-    if (trimmed.endsWith("?")) return true;
-    for (final String start : QUESTION_STARTS) {
+    for (final String start : starts) {
       if (trimmed.startsWith(start)) return true;
     }
     return false;

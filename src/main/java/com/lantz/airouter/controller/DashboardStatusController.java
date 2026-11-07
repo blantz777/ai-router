@@ -3,11 +3,13 @@ package com.lantz.airouter.controller;
 import com.lantz.airouter.plugins.PluginRegistry;
 import com.lantz.mcpclient.ExternalMcpRegistry;
 import com.lantz.mcpclient.McpClientSupport;
+import java.lang.management.ManagementFactory;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -61,6 +63,10 @@ public class DashboardStatusController {
           Map.entry("qdrant", "http://10.0.0.254:6333/healthz"),
           Map.entry("ingest_watcher", "http://10.0.1.248:8081/actuator/health"),
           Map.entry("searxng", "http://10.0.1.248:8888"));
+
+  /** When this router's JVM started; the dashboard shows it as "Up since". */
+  private final Instant startedAt =
+      Instant.ofEpochMilli(ManagementFactory.getRuntimeMXBean().getStartTime());
 
   private final HttpClient http;
   private final ExternalMcpRegistry mcpRegistry;
@@ -121,6 +127,7 @@ public class DashboardStatusController {
     for (final Map.Entry<String, CompletableFuture<String>> entry : futures.entrySet()) {
       result.put(entry.getKey(), entry.getValue().join());
     }
+    result.put("router_started", startedAt.toString());
     return result;
   }
 

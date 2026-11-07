@@ -1,0 +1,178 @@
+package com.lantz.airouter.classifier;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ImageContent;
+import dev.langchain4j.data.message.TextContent;
+import dev.langchain4j.data.message.UserMessage;
+import java.util.List;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class FollowUpTest {
+
+  @ParameterizedTest(name = "follow-up: \"{0}\"")
+  @ValueSource(
+      strings = {
+        "What does its symbol look like?",
+        "Who is famous for completing it?",
+        "Summariize his main JPA course",
+        "Summarize that course",
+        "Where do they live?"
+      })
+  @DisplayName("short prompts that refer back are follow-ups")
+  void followUps(String prompt) {
+    assertTrue(FollowUp.isFollowUp(prompt));
+  }
+
+  @ParameterizedTest(name = "not a follow-up: \"{0}\"")
+  @NullAndEmptySource
+  @ValueSource(strings = {"   ", "What does IDIC stand for?", "Who was Surak?", "Hithere"})
+  @DisplayName("blank prompts and prompts that name their subject are not follow-ups")
+  void notFollowUps(String prompt) {
+    assertFalse(FollowUp.isFollowUp(prompt));
+  }
+
+  @Test
+  @DisplayName("a long prompt is not a follow-up even with a pronoun")
+  void longPromptNotFollowUp() {
+    String prompt = "Explain it " + "in great detail ".repeat(10);
+    assertTrue(prompt.length() > FollowUp.MAX_LENGTH);
+    assertFalse(FollowUp.isFollowUp(prompt));
+  }
+
+  @Test
+  @DisplayName("a follow-up is joined to the most recent earlier user question")
+  void joinsPreviousQuestion() {
+    List<ChatMessage> history =
+        List.of(
+            UserMessage.from("What is the Kessel Run?"),
+            AiMessage.from("A hyperspace route."),
+            UserMessage.from("What does IDIC stand for?"),
+            AiMessage.from("Infinite Diversity in Infinite Combinations."));
+    assertEquals(
+        "What does IDIC stand for?\nWhat does its symbol look like?",
+        FollowUp.contextual("What does its symbol look like?", history));
+  }
+
+  @Test
+  @DisplayName("the current prompt already in history is skipped")
+  void skipsCurrentPrompt() {
+    List<ChatMessage> history =
+        List.of(
+            UserMessage.from("What does IDIC stand for?"),
+            AiMessage.from("Infinite Diversity."),
+            UserMessage.from("What does its symbol look like?"));
+    assertEquals(
+        "What does IDIC stand for?\nWhat does its symbol look like?",
+        FollowUp.contextual("What does its symbol look like?", history));
+  }
+
+  @Test
+  @DisplayName("retrieved chunks LangChain4j stored with a RAG question are dropped")
+  void stripsInjectedContent() {
+    List<ChatMessage> history =
+        List.of(
+            UserMessage.from(
+                "What does IDIC stand for?\n\nAnswer using the following information:\nchunk"),
+            AiMessage.from("Infinite Diversity."));
+    assertEquals(
+        "What does IDIC stand for?\nWhat does its symbol look like?",
+        FollowUp.contextual("What does its symbol look like?", history));
+  }
+
+  @Test
+  @DisplayName("image-only and blank user messages are skipped")
+  void skipsNonTextMessages() {
+    List<ChatMessage> history =
+        List.of(
+            UserMessage.from("Who was Surak?"),
+            UserMessage.from(TextContent.from("look"), ImageContent.from("http://x/i.png")),
+            UserMessage.from("   "));
+    assertEquals(
+        "Who was Surak?\nWhere was he born?", FollowUp.contextual("Where was he born?", history));
+  }
+
+  @Test
+  @DisplayName("no earlier question, no history or not a follow-up → prompt unchanged")
+  void unchanged() {
+    assertAll(
+        () -> assertEquals("Where was he born?", FollowUp.contextual("Where was he born?", null)),
+        () ->
+            assertEquals(
+                "Where was he born?",
+                FollowUp.contextual("Where was he born?", List.of(AiMessage.from("hi")))),
+        () ->
+            assertEquals(
+                "Who was Surak?",
+                FollowUp.contextual("Who was Surak?", List.of(UserMessage.from("What is IDIC?")))));
+  }
+
+  @Test
+  @DisplayName("withPrevious joins the previous question whatever the prompt's wording")
+  void withPreviousJoinsAnyPrompt() {
+    List<ChatMessage> history =
+        List.of(
+            UserMessage.from("Summariize his main JPA course"),
+            AiMessage.from("Learn Spring Data JPA"));
+    assertAll(
+        () ->
+            assertEquals(
+                "Summariize his main JPA course\nProvide more detail",
+                FollowUp.withPrevious("Provide more detail", history)),
+        () ->
+            assertEquals("Provide more detail", FollowUp.withPrevious("Provide more detail", null)),
+        () -> assertNull(FollowUp.withPrevious(null, history)),
+        () ->
+            assertEquals(
+                "Provide more detail", FollowUp.withPrevious("Provide more detail", List.of())));
+  }
+
+  @Test
+  @DisplayName(
+      "withPreviousExchange adds the first sentence of the previous answer, markdown removed")
+  void exchangeAddsAnswerOpening() {
+    List<ChatMessage> history =
+        List.of(
+            UserMessage.from("Summariize his main JPA course"),
+            AiMessage.from(
+                "**Baeldung** offers a course titled \"Learn Spring Data JPA\". It covers repositories."));
+    assertEquals(
+        "Summariize his main JPA course\nBaeldung offers a course titled \"Learn Spring Data JPA\".\n"
+            + "Provide more detail",
+        FollowUp.withPreviousExchange("Provide more detail", history));
+  }
+
+  @Test
+  @DisplayName("withPreviousExchange caps a long opening and skips a short first sentence")
+  void exchangeCapsOpening() {
+    String longAnswer = "Yes. " + "word ".repeat(80);
+    List<ChatMessage> history = List.of(UserMessage.from("Q?"), AiMessage.from(longAnswer));
+    String opening = FollowUp.withPreviousExchange("more", history).split("\n")[1];
+    assertAll(
+        () -> assertTrue(opening.startsWith("Yes. word")),
+        () -> assertTrue(opening.length() <= FollowUp.ANSWER_OPENING_MAX));
+  }
+
+  @Test
+  @DisplayName("withPreviousExchange without an answer, question or history")
+  void exchangeMissingParts() {
+    assertAll(
+        () ->
+            assertEquals(
+                "Q?\nmore", FollowUp.withPreviousExchange("more", List.of(UserMessage.from("Q?")))),
+        () ->
+            assertEquals(
+                "Q?\nmore",
+                FollowUp.withPreviousExchange(
+                    "more", List.of(UserMessage.from("Q?"), AiMessage.from("   ")))),
+        () -> assertEquals("more", FollowUp.withPreviousExchange("more", List.of())),
+        () -> assertEquals("more", FollowUp.withPreviousExchange("more", null)),
+        () -> assertNull(FollowUp.withPreviousExchange(null, List.of())));
+  }
+}

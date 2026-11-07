@@ -20,6 +20,10 @@ public class TestTokenStream implements TokenStream {
   private Consumer<String> partialHandler;
   private Consumer<ChatResponse> completeHandler;
   private Consumer<Throwable> errorHandler;
+  private Consumer<List<Content>> retrievedHandler;
+  private Consumer<ToolExecution> toolHandler;
+  private List<Content> sources = List.of();
+  private List<ToolExecution> tools = List.of();
 
   private TestTokenStream(String[] pieces, Throwable failure, boolean finishes) {
     this.pieces = pieces;
@@ -38,6 +42,15 @@ public class TestTokenStream implements TokenStream {
   }
 
   /** Returns a {@link TokenStream} that starts but never completes or fails. */
+  /** A stream that first reports these retrieved chunks and tool calls, then the pieces. */
+  public static TokenStream grounded(
+      List<Content> sources, List<ToolExecution> tools, String... pieces) {
+    TestTokenStream stream = new TestTokenStream(pieces, null, true);
+    stream.sources = sources;
+    stream.tools = tools;
+    return stream;
+  }
+
   public static TokenStream pending() {
     return new TestTokenStream(new String[0], null, false);
   }
@@ -62,11 +75,13 @@ public class TestTokenStream implements TokenStream {
 
   @Override
   public TokenStream onRetrieved(Consumer<List<Content>> handler) {
+    this.retrievedHandler = handler;
     return this;
   }
 
   @Override
   public TokenStream onToolExecuted(Consumer<ToolExecution> handler) {
+    this.toolHandler = handler;
     return this;
   }
 
@@ -82,6 +97,8 @@ public class TestTokenStream implements TokenStream {
       if (errorHandler != null) errorHandler.accept(failure);
       return;
     }
+    if (retrievedHandler != null && !sources.isEmpty()) retrievedHandler.accept(sources);
+    if (toolHandler != null) tools.forEach(toolHandler);
     for (String piece : pieces) {
       if (partialHandler != null) partialHandler.accept(piece);
     }

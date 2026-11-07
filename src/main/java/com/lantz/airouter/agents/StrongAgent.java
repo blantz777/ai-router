@@ -1,7 +1,10 @@
 package com.lantz.airouter.agents;
 
+import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.Result;
 import dev.langchain4j.service.SystemMessage;
+import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.UserMessage;
 
 /**
@@ -44,7 +47,23 @@ public interface StrongAgent {
    *
    * @param sessionId LangChain4j memory key for conversation continuity
    * @param prompt user message
-   * @return the model's text response
+   * @param params per-call parameters; {@code searchText} replaces the prompt as the knowledge-base
+   *     query (see {@link com.lantz.airouter.classifier.FollowUp#SEARCH_TEXT})
+   * @return the answer plus the retrieved chunks and tool calls behind it, which decide whether it
+   *     still needs a verification pass
    */
-  String chat(@MemoryId String sessionId, @UserMessage String prompt);
+  Result<String> chat(
+      @MemoryId String sessionId, @UserMessage String prompt, InvocationParameters params);
+
+  /**
+   * Streaming twin of {@link #chat}, on the strong model's streaming bean. Tool calls run before
+   * the answer text starts.
+   *
+   * @param sessionId LangChain4j memory key for conversation continuity
+   * @param prompt user message
+   * @param params per-call parameters, as for {@link #chat}
+   * @return a token stream of the answer; nothing runs until {@link TokenStream#start()}
+   */
+  TokenStream chatStream(
+      @MemoryId String sessionId, @UserMessage String prompt, InvocationParameters params);
 }

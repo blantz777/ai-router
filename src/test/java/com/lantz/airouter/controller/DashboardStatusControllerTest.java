@@ -56,12 +56,24 @@ class DashboardStatusControllerTest {
   }
 
   @Test
+  @DisplayName("status reports when the router started, as an ISO instant in the past")
+  void statusReportsStartTime() {
+    when(mcpRegistry.clients()).thenReturn(List.of());
+    when(pluginRegistry.clients()).thenReturn(List.of());
+
+    java.time.Instant started = java.time.Instant.parse(controller.status().get("router_started"));
+
+    assertTrue(!started.isAfter(java.time.Instant.now()));
+  }
+
+  @Test
   @DisplayName("status returns 'up' or 'down' for each cluster node key")
   void nodeValuesAreUpOrDown() {
     when(mcpRegistry.clients()).thenReturn(List.of());
     when(pluginRegistry.clients()).thenReturn(List.of());
 
     Map<String, String> result = controller.status();
+    result.remove("router_started"); // a timestamp, not a probe
 
     List<String> expected = List.of("up", "down");
     result.forEach(
