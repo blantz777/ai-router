@@ -1,0 +1,96 @@
+package com.lantz.airouter.service;
+
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+/**
+ * Answers duplicate specialist requests once.
+ *
+ * <p>Claude Code routinely sends two parallel {@code /v1/messages} requests for one prompt. On a
+ * specialist route both would call the same agent with the same session, appending each turn's user
+ * and AI messages to the session memory twice — halving the effective context and producing
+ * incoherent history. The first request for a (session, category) runs the route; a second one that
+ * arrives while it runs (or within {@link #WINDOW_MS} of its start) waits for it and gets the same
+ * answer — or the same failure. Keyed on session and category only: the two requests carry slightly
+ * different histories and system reminders, so the prompt can't be part of the key.
+ *
+ * <p>Moved here from {@code AnthropicService} in frontend-protocols 3.0: whether two requests are
+ * the same route, and the memory it protects, are the router's.
+ */
+@Component
+public class SpecialistCoalescer {
+
+  private static final Logger log = LoggerFactory.getLogger(SpecialistCoalescer.class);
+
+  /** How long after it starts an in-flight answer is shared with a duplicate. */
+  static final long WINDOW_MS = 3_000;
+
+  /** How long a duplicate waits for the original's answer. */
+  static final long WAIT_SECONDS = 300;
+
+  private record InFlight(long startedAt, CompletableFuture<String> answer) {}
+
+  private final Map<String, InFlight> inFlight = new ConcurrentHashMap<>();
+  private LongSupplier clock = System::currentTimeMillis;
+  private long waitMillis = TimeUnit.SECONDS.toMillis(WAIT_SECONDS);
+
+  /** Creates the coalescer. */
+  public SpecialistCoalescer() {}
+
+  /** Replaces the millisecond clock and the duplicate's wait (for tests). */
+  void useClock(final LongSupplier millis, final long waitForDuplicateMillis) {
+    this.clock = millis;
+    this.waitMillis = waitForDuplicateMillis;
+  }
+
+  /**
+   * Returns the answer for {@code key}: runs {@code route} unless a duplicate of this request is
+   * already running, in which case waits for that one's answer.
+   *
+   * @param key the session and category
+   * @param route produces the answer
+   * @return the answer
+   */
+  // Reference identity (winner == mine) is intentional: it tells whether THIS call's entry won the
+  // atomic computeIfAbsent race; equals() would be semantically wrong here.
+  @SuppressWarnings("PMD.CompareObjectsWithEquals")
+  public String answer(final String key, final Supplier<String> route) {
+    final long now = clock.getAsLong();
+    inFlight.entrySet().removeIf(e -> now - e.getValue().startedAt() > WINDOW_MS);
+    final InFlight mine = new InFlight(now, new CompletableFuture<>());
+    final InFlight winner = inFlight.computeIfAbsent(key, k -> mine);
+    if (winner == mine) {
+      try {
+        final String answer = route.get();
+        mine.answer().complete(answer);
+        return answer;
+      } catch (RuntimeException e) {
+        mine.answer().completeExceptionally(e);
+        throw e;
+      } finally {
+        inFlight.remove(key, mine);
+      }
+    }
+    log.info("Dispatch: duplicate request — waiting on the in-flight answer for {}", key);
+    try {
+      return winner.answer().get(waitMillis, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Interrupted waiting for the duplicate's answer", e);
+    } catch (ExecutionException e) {
+      // The original's own failure (only a RuntimeException completes the future exceptionally).
+      throw (RuntimeException) e.getCause(); // NOPMD - PreserveStackTrace: the cause is the error
+    } catch (TimeoutException e) {
+      throw new IllegalStateException("Timed out waiting for the duplicate's answer", e);
+    }
+  }
+}

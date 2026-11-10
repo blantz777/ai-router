@@ -1,0 +1,316 @@
+# Semantic router route examples: <route> TAB <example prompt>. Read by SemanticRouter at startup
+# and embedded once with AllMiniLmL6V2; a prompt goes to the route whose closest examples it is
+# most similar to (see SemanticRouter for the scoring, threshold and margin).
+#
+# Routes:
+#   fast      chit-chat and small self-contained tasks the fast model answers (no knowledge-base probe)
+#   probe     a factual question: RagProbe decides rag (knowledge base hit) or fast (miss)
+#   rag       explicitly asks what a document / source / the knowledge base says
+#   brainiac  multi-step reasoning, analysis, comparison, explanation in depth
+#   plan      planning, design, breaking work into steps
+#   code      writing, fixing or changing code
+#   review    critiquing existing code or configuration
+#   tool:<n>  the MCP tool <n> answers it (get_weather_forecast, generate_image, web_search, fetch_page)
+#
+# Keep these disjoint from src/test/resources/routing/eval.tsv: the eval measures how well the
+# examples generalise, so never copy or lightly reword an eval row into this file.
+
+fast	hello there
+fast	good morning!
+fast	hey, how's it going?
+fast	thank you, that helped
+fast	ok cool
+fast	never mind
+fast	Tell me something funny
+fast	Write a haiku about autumn leaves
+fast	Give me three rhymes for "orange"
+fast	What's an antonym of generous?
+fast	Translate "where is the train station" into French
+fast	How do you say thank you in Japanese?
+fast	Convert 5 miles to kilometers
+fast	How many teaspoons are in a tablespoon?
+fast	What is 15 percent of 80?
+fast	Add 345 and 678
+fast	Round 3.14159 to two decimal places
+fast	Suggest a title for my blog post about sourdough
+fast	Give me a fun fact about octopuses
+fast	Recommend a board game for four players
+fast	Write a two-line birthday message for my sister
+fast	Make this sentence sound more polite: send me the file now
+fast	Fix the grammar in: me and him goes to the store
+fast	Summarize this in one sentence: the meeting moved to Thursday because the room was booked
+fast	Pick a random number between 1 and 50
+fast	What rhymes with moon?
+fast	Spell the word "rhythm" backwards
+fast	Name a few good dog names for a beagle
+fast	How do I pronounce quinoa?
+fast	Is it rude to reply all to a company-wide email?
+fast	What day of the week was July 4, 1976?
+fast	Write a limerick about a cat who loves coffee
+
+probe	What is the capital of Canada?
+probe	Who painted the Mona Lisa?
+probe	When did World War II end?
+probe	Where is Mount Kilimanjaro?
+probe	How tall is the Eiffel Tower?
+probe	What does NASA stand for?
+probe	Which planet has the most moons?
+probe	How many bones are in the human body?
+probe	Who invented the telephone?
+probe	What is photosynthesis?
+probe	What language is spoken in Brazil?
+probe	Who composed the Four Seasons?
+probe	How do I reset a forgotten Wi-Fi password on my router?
+probe	What is the melting point of iron?
+probe	Who is Jean-Luc Picard?
+probe	What is a tricorder?
+probe	Who founded the Federation?
+probe	What is the Romulan Neutral Zone?
+probe	Who was Captain Sisko's first officer?
+probe	What planet is Worf from?
+probe	What is a lightsaber made of?
+probe	Who trained Obi-Wan Kenobi?
+probe	What is the Death Star?
+probe	Who is Ahsoka Tano?
+probe	Which actor played Tony Stark?
+probe	Who is the villain in the first Avengers movie?
+probe	Who is Barry Allen's mentor?
+probe	What is dependency injection in Spring?
+probe	How do I enable virtual threads in Spring Boot?
+probe	What is a vector store in LangChain4j?
+probe	How do I create a collection in Qdrant?
+probe	What is an embedding model?
+probe	How does Spring Data JPA derive a query from a method name?
+probe	What is the Claude Messages API?
+probe	What is Hibernate's first-level cache?
+probe	Define the term idempotent
+probe	What does the warp drive do?
+probe	Which episode did the Ferengi first appear in?
+
+rag	What does Wookieepedia say about the Clone Wars?
+rag	According to Memory Alpha, who built the first warp engine?
+rag	Based on the documents, how many Jedi survived Order 66?
+rag	What does the Spring Boot reference say about profiles?
+rag	Search the knowledge base for Spring Security filter chains
+rag	Look in my documents for the LangChain4j tool calling guide
+rag	According to the LangChain4j docs, how do AI services handle memory?
+rag	What do the Anthropic docs recommend for tool use?
+rag	How does the Marvel wiki describe Wanda Maximoff?
+rag	Find the Baeldung article on Spring WebClient in my documents
+rag	What do my notes say about Qdrant snapshots?
+rag	From the knowledge base, what is a Constitution-class starship?
+rag	Using the documentation, explain how Spring AI chat clients are built
+rag	What does the IMDB page say about the cast of Daredevil?
+rag	In the Qdrant docs, how are collections sharded?
+rag	Check the docs: what does Spring's @Async annotation require?
+rag	Quote the knowledge base on the Treaty of Algeron
+rag	What does Baeldung recommend for testing Spring controllers?
+rag	According to the Spring AI reference, what is a ChatClient advisor chain?
+rag	Search the indexed documents for anything about the Dominion War
+rag	What does the documentation say about Anthropic message batches?
+rag	How does Memory Alpha describe the Q Continuum?
+
+brainiac	Explain why quantum computers threaten RSA but not AES as much
+brainiac	Analyze the long-term consequences of the printing press on European politics
+brainiac	Why do interest rate hikes reduce inflation? Walk me through the mechanism.
+brainiac	Compare functional and object-oriented programming, with the strengths of each in large codebases
+brainiac	What are the arguments for and against a universal basic income? Weigh them carefully.
+brainiac	Reason through whether it is better to rent or buy a house in a high-cost city
+brainiac	Explain Gödel's incompleteness theorems and why they matter
+brainiac	Why did the Roman Empire fall? Give the competing theories and the evidence for each.
+brainiac	Derive the formula for the sum of a geometric series and explain each step
+brainiac	How would you decide between Kafka and RabbitMQ for an event-driven system? Discuss the tradeoffs.
+brainiac	Explain the Monty Hall problem and why switching doors wins two thirds of the time
+brainiac	Critically assess the claim that remote work lowers productivity
+brainiac	What are the implications of the halting problem for static analysis tools?
+brainiac	Solve this logic puzzle and explain your reasoning: three boxes are all mislabeled, you may draw one fruit from one box
+brainiac	Explain in depth how garbage collection works in the JVM and the tradeoffs of G1 versus ZGC
+brainiac	Why do some economists argue minimum wage increases do not cause unemployment?
+brainiac	Discuss the philosophical problem of personal identity with the ship of Theseus
+brainiac	What caused the 1918 flu pandemic to be so deadly? Analyze the factors.
+brainiac	Explain how public-key cryptography works from first principles
+brainiac	Is it ethical to use AI to write school essays? Present both sides thoroughly.
+brainiac	Estimate how many piano tuners work in Chicago and explain your assumptions
+brainiac	Explain why the speed of light is a universal speed limit
+brainiac	Evaluate the risks and benefits of nuclear power compared with solar
+brainiac	Describe the causes of the French Revolution and how they interacted
+
+plan	Create a plan to migrate our database from MySQL to PostgreSQL
+plan	Break this feature into tasks: user notifications by email and push
+plan	Design the architecture for a URL shortener service
+plan	Lay out the steps to set up CI/CD for a Spring Boot app
+plan	Give me a phased rollout plan for a new payments API
+plan	How should I structure a multi-module Gradle project for three services?
+plan	Draw up a schedule for learning Rust in eight weeks
+plan	Plan a weekend move to a new apartment
+plan	Outline the milestones for launching a mobile app
+plan	Design a database schema for a library lending system
+plan	What steps do I need to take to containerize this app and deploy it to Kubernetes?
+plan	Write a project plan for adding full-text search to our site
+plan	Plan the work to upgrade from Java 17 to Java 25 across all repositories
+plan	Decompose the task of building a recommendation engine into milestones
+plan	Propose an implementation approach for rate limiting in our API gateway
+plan	Create a checklist for preparing a production release
+plan	Plan a meal prep schedule for the week
+plan	Design the module boundaries for splitting a monolith into services
+plan	Organize a sprint plan for a team of four building a chat feature
+plan	Map out a migration path from REST polling to WebSockets
+plan	How should we roll out feature flags across the platform? Give me the steps.
+plan	Plan a birthday party for twenty kids
+
+code	Write a function in Go that checks whether a string is a palindrome
+code	Implement a thread-safe LRU cache in Java
+code	Fix the bug in this code: for (int i = 0; i <= arr.length; i++) sum += arr[i];
+code	Write a SQL query that returns the top 5 customers by revenue
+code	Convert this JavaScript function to TypeScript with types
+code	Write a regular expression that matches US phone numbers
+code	Refactor this class to use dependency injection
+code	Create a Dockerfile for a Node.js app
+code	Write unit tests for this method using Mockito
+code	Implement quicksort in C
+code	Add logging to this Spring service method
+code	Write a Python function to parse a CSV file into a list of dicts
+code	Why does this throw a ClassCastException? Object o = "x"; Integer i = (Integer) o;
+code	Write a shell script that backs up a directory to a dated tar file
+code	Make this method async with CompletableFuture
+code	Write a React component that shows a list of todos with a delete button
+code	Generate a Kotlin data class for a User with name, email and age
+code	```python\ndef add(a, b):\n    return a - b\n``` fix this
+code	Implement pagination for this JPA repository query
+code	Write a Gradle task that copies the jar into a dist folder
+code	Code a simple REST client in Python using requests
+code	Write a Java record and a Jackson test that round-trips it to JSON
+code	Help me debug this stack trace: java.lang.IllegalStateException: Failed to load ApplicationContext
+code	Rewrite this nested if-else as a switch expression
+
+review	Review this code and point out any bugs
+review	Can you critique my implementation of this cache?
+review	Check this function for edge cases it doesn't handle
+review	Is this code thread-safe? public void inc() { count++; }
+review	Look over this pull request and tell me what to change
+review	Audit this Spring controller for security vulnerabilities
+review	What's wrong with this code? ```js\nconst x = await fetch(url).json();\n```
+review	Give me feedback on the readability of this Python module
+review	Review my Kubernetes deployment YAML for mistakes
+review	Do a code review of this method and suggest improvements
+review	Find problems in this SQL: SELECT * FROM orders o, customers c
+review	Critique the error handling in this service
+review	Review this bash script for portability issues
+review	Assess the test coverage gaps in these unit tests
+review	Is there a race condition in this code?
+review	Check my regex for catastrophic backtracking: (a+)+$
+review	Review this GitHub Actions workflow for problems
+review	Spot the security issues in this login handler
+review	Does this implementation follow SOLID principles? Review it.
+review	Please review this diff before I merge it
+
+tool:get_weather_forecast	What's the weather like today?
+tool:get_weather_forecast	weather forecast for Austin
+tool:get_weather_forecast	Do I need an umbrella in London today?
+tool:get_weather_forecast	Is it going to be hot in Phoenix this week?
+tool:get_weather_forecast	What's the temperature in Miami?
+tool:get_weather_forecast	Will there be thunderstorms in Atlanta tonight?
+tool:get_weather_forecast	How windy is it in San Francisco?
+tool:get_weather_forecast	Should I wear a jacket in New York tomorrow?
+tool:get_weather_forecast	What's the high temperature in Dallas tomorrow?
+tool:get_weather_forecast	Is it raining in Portland?
+tool:get_weather_forecast	Any chance of snow in Salt Lake City this weekend?
+tool:get_weather_forecast	Give me the 5-day forecast for Orlando, FL
+tool:get_weather_forecast	How humid is it in Houston today?
+tool:get_weather_forecast	Is it freezing in Anchorage?
+tool:get_weather_forecast	Will it be sunny in San Diego on Saturday?
+tool:get_weather_forecast	What's the weather going to be in Tampa?
+tool:get_weather_forecast	Is a storm coming to Kansas City?
+tool:get_weather_forecast	What should I expect weather-wise in Nashville tomorrow?
+tool:get_weather_forecast	How hot will it get in Las Cruces today?
+tool:get_weather_forecast	Is it nice out in Boulder?
+
+tool:generate_image	Generate a picture of a dragon flying over mountains
+tool:generate_image	Create an image of a cozy cabin in the woods
+tool:generate_image	Draw a cartoon robot waving
+tool:generate_image	Paint a watercolor of a harbor at dawn
+tool:generate_image	Make an image of a cat wearing a space helmet
+tool:generate_image	Render a 3D scene of a futuristic car
+tool:generate_image	Sketch a portrait of an old sailor
+tool:generate_image	Design an icon for a weather app
+tool:generate_image	Create artwork of a forest spirit in anime style
+tool:generate_image	Produce a photo-realistic image of a bowl of ramen
+tool:generate_image	Illustrate a children's book page with a bear having a picnic
+tool:generate_image	Make a poster of a retro sci-fi movie
+tool:generate_image	Draw me a map of a fantasy kingdom
+tool:generate_image	Generate a wallpaper of the northern lights
+tool:generate_image	Create a pixel art sprite of a knight
+tool:generate_image	Make a picture of a sunflower field under a stormy sky
+tool:generate_image	Draw a sketch of the Golden Gate Bridge in fog
+tool:generate_image	Generate concept art for a desert city
+tool:generate_image	Design a mascot for a hiking club
+tool:generate_image	Paint an oil painting of a lighthouse keeper
+
+tool:web_search	Search the web for the best budget mechanical keyboards
+tool:web_search	What's the latest news on the James Webb telescope?
+tool:web_search	Look up the current price of Bitcoin
+tool:web_search	What are today's top headlines?
+tool:web_search	Google the release date of the next iPhone
+tool:web_search	Who won the game last night?
+tool:web_search	Find the current exchange rate from dollars to euros
+tool:web_search	What's happening with the stock market today?
+tool:web_search	Search online for reviews of the new Pixel phone
+tool:web_search	Who is the current CEO of Intel?
+tool:web_search	What is the newest version of Kotlin?
+tool:web_search	Find me the latest articles on fusion energy
+tool:web_search	Search for recent changes to the Java release cadence
+tool:web_search	What did the Fed announce this week?
+tool:web_search	What's the score of the Lakers game?
+tool:web_search	Look up recent benchmarks for the Snapdragon X Elite
+tool:web_search	Search the internet for open source alternatives to Notion
+tool:web_search	What are people saying online about the new Zelda game?
+tool:web_search	Find up-to-date information on the SpaceX Starship launch
+tool:web_search	Who is leading the election polls right now?
+
+tool:fetch_page	Fetch https://news.ycombinator.com and list the top stories
+tool:fetch_page	Summarize this article: https://www.example.org/blog/post-42
+tool:fetch_page	Open the link https://docs.example.com/guide and explain it
+tool:fetch_page	What does this page say? https://example.net/faq
+tool:fetch_page	Read https://github.com/example/repo/blob/main/README.md and summarize it
+tool:fetch_page	Get the contents of https://example.com/changelog
+tool:fetch_page	Go to https://www.example.edu/syllabus and tell me the due dates
+tool:fetch_page	Can you read this URL for me: https://example.io/announcement
+tool:fetch_page	Pull the text from https://example.com/terms and summarize the key points
+tool:fetch_page	Visit https://blog.example.com/release and give me the highlights
+tool:fetch_page	Look at https://example.com/pricing and tell me the cheapest plan
+tool:fetch_page	Fetch the page at https://example.org/status
+tool:fetch_page	Download and summarize https://example.com/whitepaper.html
+tool:fetch_page	Check https://example.com/jobs for any Java openings
+tool:fetch_page	Tell me what's on https://example.dev/docs/getting-started
+tool:fetch_page	Open https://example.com/news/today and summarize it
+tool:fetch_page	Read the page https://wiki.example.com/Main_Page
+tool:fetch_page	Summarize the content of https://example.com/about
+tool:fetch_page	Extract the main points from https://example.com/article
+tool:fetch_page	What's at this link? https://example.com/x
+
+# Confusable negatives: prompts with tool-like words (temperatures, cities, "draw", news-ish
+# phrasing, "what does X mean") that want no tool.
+fast	Is 20 degrees Celsius warm or cold?
+fast	How many liters are in a gallon?
+fast	What's 100 kilometers in miles?
+fast	Is Arizona on daylight saving time?
+fast	How many hours behind London is Los Angeles?
+fast	What does the abbreviation EST stand for?
+fast	What does "deprecated" mean?
+fast	What does the idiom "under the weather" mean?
+fast	Give me a word that means stormy
+fast	Write a short poem about a rainy day
+probe	What does the word "monsoon" mean?
+probe	What is the average annual rainfall in Ireland?
+probe	What is the hottest temperature ever recorded on Earth?
+probe	Which city has the most sunny days per year?
+probe	What is the population of Toronto?
+probe	What does a barometer measure?
+brainiac	Walk me through the physics of hurricane formation and rapid intensification
+brainiac	Why does the jet stream affect winter temperatures in Europe? Explain the physics.
+brainiac	Explain the greenhouse effect and how it differs from the ozone hole
+brainiac	Draw a comparison between Stoic and Epicurean ethics and argue which holds up better
+brainiac	Explain why weather forecasts become unreliable beyond about ten days
+code	Implement a unit conversion helper in Java for pounds and kilograms
+code	Write Java code that draws a rectangle on a canvas
+review	Review this function that formats temperatures: def fmt(t): return str(t) + "F"

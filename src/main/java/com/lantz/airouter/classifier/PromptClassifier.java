@@ -34,7 +34,7 @@ import org.springframework.stereotype.Component;
  *
  * The classifier is only consulted when the client sends {@code auto} as the model hint. Explicit
  * model names and short role aliases (e.g. {@code coder}, {@code planner}) bypass it entirely via
- * {@link com.lantz.airouter.service.ClusterService#SHORT_ALIASES}.
+ * {@link com.lantz.airouter.service.RouteResolver#SHORT_ALIASES}.
  */
 @Component
 public class PromptClassifier {
@@ -236,9 +236,20 @@ public class PromptClassifier {
    *     {@code rag}, {@code probe}
    */
   public String classify(final String prompt) {
-    final Decision decision = decide(prompt);
+    return announce(decide(prompt)).category();
+  }
+
+  /**
+   * Logs a decision {@link #decide} made, as {@link #classify} does, and returns it. Lets a caller
+   * that already decided a prompt (to check {@link Decision#fallback()}) classify it without
+   * deciding it again.
+   *
+   * @param decision a decision from {@link #decide}
+   * @return {@code decision}
+   */
+  public Decision announce(final Decision decision) {
     log.info("PromptClassifier: {} → {}", decision.reason(), decision.category());
-    return decision.category();
+    return decision;
   }
 
   /**
@@ -254,14 +265,27 @@ public class PromptClassifier {
     return decide(prompt).fallback();
   }
 
-  /** A routing category, why it was chosen (for the log), and whether no rule matched. */
-  private record Decision(String category, String reason, boolean fallback) {
+  /**
+   * A routing category, why it was chosen (for the log), and whether no rule matched.
+   *
+   * @param category one of the categories {@link #classify} returns
+   * @param reason why the category was chosen, for the log
+   * @param fallback {@code true} when no rule matched (see {@link #isFallback})
+   */
+  public record Decision(String category, String reason, boolean fallback) {
     Decision(final String category, final String reason) {
       this(category, reason, false);
     }
   }
 
-  private Decision decide(final String prompt) {
+  /**
+   * Decides a prompt's route without logging it: {@link #classify} is this plus the log line, and
+   * {@link #isFallback} is this decision's {@link Decision#fallback()}.
+   *
+   * @param prompt the user prompt
+   * @return the decision
+   */
+  public Decision decide(final String prompt) {
     if (prompt == null || prompt.isBlank()) return new Decision("fast", "blank prompt");
 
     final String lower = prompt.toLowerCase();

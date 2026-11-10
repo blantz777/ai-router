@@ -1,0 +1,73 @@
+package com.lantz.airouter.service;
+
+import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * {@code groq} / {@code gemini} / {@code anthropic}: a directly-selected cloud provider, bypassing
+ * the {@code brainiac} provider switch. Fails when the provider is not configured (see {@link
+ * CloudRouteHandlers}).
+ */
+public class CloudRouteHandler implements RouteHandler {
+
+  private static final Logger log = LoggerFactory.getLogger(CloudRouteHandler.class);
+
+  private final Role role;
+  private final String label;
+  private final String apiKeyName;
+  private final BooleanSupplier enabled;
+  private final BiFunction<String, String, String> generate;
+
+  /**
+   * Creates the handler.
+   *
+   * @param role the provider's role
+   * @param label the provider's name in the dispatch log
+   * @param apiKeyName the setting that enables it, for the error message
+   * @param enabled whether the provider is configured
+   * @param generate the provider's {@code generate(prompt, sid)}
+   */
+  public CloudRouteHandler(
+      final Role role,
+      final String label,
+      final String apiKeyName,
+      final BooleanSupplier enabled,
+      final BiFunction<String, String, String> generate) {
+    this.role = role;
+    this.label = label;
+    this.apiKeyName = apiKeyName;
+    this.enabled = enabled;
+    this.generate = generate;
+  }
+
+  @Override
+  public Role role() {
+    return role;
+  }
+
+  @Override
+  public String label() {
+    return label;
+  }
+
+  /**
+   * Answers with the provider.
+   *
+   * @throws IllegalStateException when the provider is not configured
+   */
+  @Override
+  public String answer(final RouteDecision decision, final String sid, final String prompt) {
+    if (!enabled.getAsBoolean()) {
+      log.warn("Dispatch: '{}' model requested but disabled session={}", role.key(), sid);
+      throw new IllegalStateException(
+          "The '"
+              + role.key()
+              + "' model requires "
+              + apiKeyName
+              + " to be configured on the router.");
+    }
+    return generate.apply(prompt, sid);
+  }
+}

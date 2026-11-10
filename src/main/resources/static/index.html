@@ -172,86 +172,29 @@
 <button class="refresh-btn" onclick="refresh()">Refresh Now</button>
 
 <script>
-  const services = [
-    {
-      key: 'actuator',
-      name: 'Router Health (Actuator)',
-      desc: 'Spring Boot router health, bean status, JVM metrics. Hosted on the M1 Ultra 128GB (defiant.blantz.net).',
-      url: 'http://defiant.blantz.net:8080/actuator/health'
-    },
-    {
-      key: 'ollama_m4',
-      name: 'Ollama — Fast/RAG (M1 Ultra 128)',
-      desc: 'Fast &amp; RAG agent (qwen3.5:4b), on the same Ollama as gpt-oss:120b. The router runs on this machine too.',
-      url: 'http://defiant.blantz.net:11434/api/tags'
-    },
-    {
-      key: 'ollama_ultra128',
-      name: 'Ollama — Mac Studio M1 Ultra 128',
-      desc: 'Strong agent (gpt-oss:120b). Primary high-capability node.',
-      url: 'http://defiant.blantz.net:11434/api/tags'
-    },
-    {
-      key: 'ollama_ultra',
-      name: 'Ollama — Mac Studio M1 Ultra',
-      desc: 'Planner agent (qwen3.6:35b-mlx), coder agent (qwen3.8:27b-mlx).',
-      url: 'http://10.0.1.246:11434/api/tags'
-    },
-    {
-      key: 'ollama_m2max',
-      name: 'Ollama — Mac Studio M2 Max',
-      desc: 'Critic 1 &amp; 2 and vision agents (qwen3.6:35b-mlx, shared; vision for OCR / image understanding). Also hosts Whisper audio transcription.',
-      url: 'http://10.0.1.247:11434/api/tags'
-    },
-    {
-      key: 'tei_reranker',
-      name: 'Reranker (M1 Ultra 128GB)',
-      desc: 'bge-reranker-v2-m3 cross-encoder reranker (PyTorch, GPU). Stage 2 of the RAG pipeline — scores query+chunk pairs.',
-      url: 'http://defiant.blantz.net:8090/health'
-    },
-    {
-      key: 'whisper',
-      name: 'Whisper (M2 Max)',
-      desc: 'Audio transcription service. Used by Mealie for extracting recipes from audio/video sources.',
-      url: 'http://10.0.1.247:9000/health'
-    },
-    {
-      key: 'qdrant',
-      name: 'Qdrant Dashboard (NAS)',
-      desc: 'Vector collections, point counts, search test console.',
-      url: 'http://10.0.0.254:6333/dashboard'
-    },
-    {
-      key: 'ingest_watcher',
-      name: 'Ingest Watcher (2018 Mini)',
-      desc: 'Document ingestion pipeline — file watcher, Tika parser, Qdrant upsert.',
-      url: 'http://10.0.1.248:8081/actuator/health',
-      dashboard: 'http://10.0.1.248:8081/'
-    },
-    {
-      key: 'searxng',
-      name: 'SearXNG (2018 Mini)',
-      desc: 'Self-hosted metasearch engine. Aggregates Google, Bing, DuckDuckGo, Wikipedia, Stack Overflow.',
-      url: 'http://10.0.1.248:8888'
-    },
-  ];
+  // Cards come from the router (dashboard.properties), so hosts live in cluster.properties.
+  let services = [];
 
-  // Build service cards
-  const grid = document.getElementById('grid');
-  services.forEach(svc => {
-    const card = document.createElement('div');
-    card.className = 'card';
-    card.innerHTML = `
-      <div class="card-header">
-        <span class="card-title">${svc.name}</span>
-        <span class="dot checking" id="dot-${svc.key}"></span>
-      </div>
-      <div class="card-desc">${svc.desc}</div>
-      <a href="${svc.url}" target="_blank" rel="noopener">${svc.url}</a>
-      ${svc.dashboard ? `<a href="${svc.dashboard}" target="_blank" rel="noopener" style="margin-top:0.4rem;display:block">Dashboard &rarr;</a>` : ''}
-    `;
-    grid.appendChild(card);
-  });
+  async function loadServices() {
+    const res = await fetch('/api/services');
+    services = await res.json();
+    const grid = document.getElementById('grid');
+    grid.innerHTML = '';
+    services.forEach(svc => {
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `
+        <div class="card-header">
+          <span class="card-title">${svc.name}</span>
+          <span class="dot checking" id="dot-${svc.key}"></span>
+        </div>
+        <div class="card-desc">${svc.desc}</div>
+        <a href="${svc.url}" target="_blank" rel="noopener">${svc.url}</a>
+        ${svc.dashboard ? `<a href="${svc.dashboard}" target="_blank" rel="noopener" style="margin-top:0.4rem;display:block">Dashboard &rarr;</a>` : ''}
+      `;
+      grid.appendChild(card);
+    });
+  }
 
   function formatUtc(iso) {
     if (!iso || iso === 'unknown') return null;
@@ -323,7 +266,7 @@
     document.getElementById('up-since').textContent = ` \u00b7 Up since ${when} (${up})`;
   }
 
-  refresh();
+  loadServices().catch(() => {}).then(refresh);
   setInterval(refresh, 30_000);
 </script>
 </body>

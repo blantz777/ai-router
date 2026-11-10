@@ -1,6 +1,7 @@
 package com.lantz.airouter.service;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,14 +28,15 @@ class GroqServiceTest {
 
   @BeforeEach
   void setUp() {
-    wireMock = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    wireMock =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
     wireMock.start();
 
     service =
         new GroqService(
             "test-key",
             "llama-3.3-70b-versatile",
-            "http://localhost:" + wireMock.port() + "/openai/v1",
+            "http://" + LOOPBACK + ":" + wireMock.port() + "/openai/v1",
             Duration.ofSeconds(10),
             MAPPER,
             java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
@@ -65,7 +67,7 @@ class GroqServiceTest {
         new GroqService(
             "",
             "llama-3.3-70b-versatile",
-            "http://localhost:" + wireMock.port() + "/openai/v1",
+            "http://" + LOOPBACK + ":" + wireMock.port() + "/openai/v1",
             Duration.ofSeconds(10),
             MAPPER,
             java.net.http.HttpClient.newBuilder().build());
@@ -79,7 +81,7 @@ class GroqServiceTest {
         new GroqService(
             null,
             "llama-3.3-70b-versatile",
-            "http://localhost:" + wireMock.port() + "/openai/v1",
+            "http://" + LOOPBACK + ":" + wireMock.port() + "/openai/v1",
             Duration.ofSeconds(10),
             MAPPER,
             java.net.http.HttpClient.newBuilder().build());
@@ -215,5 +217,46 @@ class GroqServiceTest {
         post(urlEqualTo("/openai/v1/chat/completions"))
             .willReturn(aResponse().withStatus(503).withBody("{\"error\":\"unavailable\"}")));
     assertThrows(RuntimeException.class, () -> service.generate("question", "sess-err"));
+  }
+
+  @Test
+  @DisplayName("timeout is a 'timed out' error")
+  void timeout() {
+    wireMock.stubFor(
+        post(urlEqualTo("/openai/v1/chat/completions"))
+            .willReturn(okJson("{\"choices\":[]}").withFixedDelay(2000)));
+    GroqService slow =
+        new GroqService(
+            "test-key",
+            "llama",
+            "http://" + LOOPBACK + ":" + wireMock.port() + "/openai/v1",
+            Duration.ofMillis(300),
+            MAPPER,
+            java.net.http.HttpClient.newBuilder().build());
+    RuntimeException ex = assertThrows(RuntimeException.class, () -> slow.generate("q"));
+    assertTrue(ex.getMessage().startsWith("Groq API error (timed out"), ex.getMessage());
+  }
+
+  @Test
+  @DisplayName("malformed body is an error; an HTTP error never carries the raw body")
+  void malformedAndHttpError() {
+    wireMock.stubFor(post(urlEqualTo("/openai/v1/chat/completions")).willReturn(okJson("{oops")));
+    assertEquals(
+        "Groq API error (malformed response body)",
+        assertThrows(RuntimeException.class, () -> service.verify("x")).getMessage());
+
+    wireMock.stubFor(
+        post(urlEqualTo("/openai/v1/chat/completions"))
+            .willReturn(aResponse().withStatus(500).withBody("java.lang.NullPointerException at")));
+    assertEquals(
+        "Groq API error (HTTP 500)",
+        assertThrows(RuntimeException.class, () -> service.correct("x")).getMessage());
+  }
+
+  @Test
+  @DisplayName("an empty verdict is an error, not a blank flagged-claims list")
+  void emptyVerdict() {
+    stubCompletion("");
+    assertThrows(RuntimeException.class, () -> service.verify("x"));
   }
 }

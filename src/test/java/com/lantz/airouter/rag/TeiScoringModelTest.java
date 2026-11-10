@@ -1,6 +1,7 @@
 package com.lantz.airouter.rag;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -32,9 +33,10 @@ class TeiScoringModelTest {
 
     @BeforeEach
     void setUp() {
-      wireMock = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+      wireMock =
+          new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
       wireMock.start();
-      model = new TeiScoringModel("http://localhost:" + wireMock.port());
+      model = new TeiScoringModel("http://" + LOOPBACK + ":" + wireMock.port());
     }
 
     @AfterEach

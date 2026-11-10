@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
+import com.lantz.rag.RagModels;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
 import java.io.IOException;
@@ -105,7 +106,7 @@ public class ModelWarmupService {
               log.info("ModelWarmup: pre-initializing ONNX embedding model (AllMiniLmL6V2)");
               try {
                 long t = System.currentTimeMillis();
-                AllMiniLmL6V2EmbeddingModel model = new AllMiniLmL6V2EmbeddingModel();
+                AllMiniLmL6V2EmbeddingModel model = RagModels.embeddingModel();
                 model.embed(TextSegment.from("warmup"));
                 log.info("ModelWarmup: ONNX ready in {}ms", System.currentTimeMillis() - t);
               } catch (Exception e) {
@@ -134,7 +135,9 @@ public class ModelWarmupService {
       String label = backend.label() + " (" + backend.defaultModel() + ")";
       modelFutures.add(
           CompletableFuture.runAsync(
-              () -> warmUpModel(http, label, backend.url(), backend.defaultModel()), executor));
+              () ->
+                  warmUpModel(http, label, backend.url(), backend.defaultModel(), backend.numCtx()),
+              executor));
     }
 
     // Warm up the image model via /api/generate
@@ -160,7 +163,8 @@ public class ModelWarmupService {
    * endpoint. The {@code -1} value keeps the model in GPU memory indefinitely, preventing Ollama's
    * 5-minute idle eviction.
    */
-  private void warmUpModel(HttpClient http, String label, String baseUrl, String modelName) {
+  private void warmUpModel(
+      HttpClient http, String label, String baseUrl, String modelName, int numCtx) {
     long t = System.currentTimeMillis();
     try {
       ObjectNode message = mapper.createObjectNode();
@@ -175,6 +179,9 @@ public class ModelWarmupService {
       body.set("messages", messages);
       body.put("stream", false);
       body.put("keep_alive", -1);
+      // Load the model with the context size the agents use; without it Ollama loads its
+      // default and then reloads on the first real request (~5 s for gpt-oss:120b).
+      if (numCtx > 0) body.putObject("options").put("num_ctx", numCtx);
 
       HttpRequest request =
           HttpRequest.newBuilder()

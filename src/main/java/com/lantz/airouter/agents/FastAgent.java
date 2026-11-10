@@ -10,7 +10,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for general-purpose chat and prompt classification.
  *
- * <p>Backed by {@code qwen3.5:4b} on the M1 Ultra 128GB (defiant.blantz.net:11434). This is the
+ * <p>Backed by the {@code role=fast} backend in {@code backends.properties} (host and model from
+ * {@code cluster.ollama.*} / {@code cluster.model.fast} in {@code cluster.properties}). This is the
  * default routing target for all requests that do not map to a specialist agent.
  *
  * <p>All {@code @Tool} wiring was removed: small models (llama3.2:3b/8b, qwen2.5:7b) cannot
@@ -18,9 +19,9 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  * visual concepts triggered image generation and directory review unexpectedly. Tool calls now go
  * through the MCP path only, where Claude Code supplies all inputs explicitly before dispatch.
  *
- * <p>Session memory uses a {@code MessageWindowChatMemory} (6 messages) defined in {@link
- * com.lantz.airouter.memory.ChatMemoryConfig#fastMemoryProvider} — short window because responses
- * are typically brief and long context wastes the model's effective window.
+ * <p>Session memory uses a {@code MessageWindowChatMemory} ({@code memory.message-limit.fast})
+ * defined in {@link com.lantz.airouter.memory.ChatMemoryConfig#fastMemoryProvider} — short window
+ * because responses are typically brief and long context wastes the model's effective window.
  */
 @AiService(
     wiringMode = AiServiceWiringMode.EXPLICIT,

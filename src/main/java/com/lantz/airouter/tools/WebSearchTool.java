@@ -6,8 +6,8 @@ import static com.lantz.airouter.utils.ClusterMcpTools.textContent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lantz.airouter.utils.ToolMode;
-import com.lantz.mcpserver.ToolExecutor;
-import com.lantz.mcpserver.pojo.ToolParameter;
+import com.lantz.mcp.api.ToolExecutor;
+import com.lantz.mcp.api.ToolParameter;
 import dev.langchain4j.agent.tool.Tool;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -17,7 +17,9 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -133,25 +135,41 @@ public class WebSearchTool implements RouterTool {
   }
 
   /**
-   * Heuristically decides whether a prompt should trigger a live web search.
+   * Time words that make a question about the present or the news ("who won the game last night",
+   * "the latest Kotlin release", "what happened in the markets today"), matched as whole words.
+   */
+  private static final Pattern RECENCY =
+      Pattern.compile(
+          "\\b(?:current|currently|latest|newest|recent|recently|breaking|today|today's|tonight"
+              + "|yesterday|right now|as of today|last night|this (?:week|weekend|morning|month"
+              + "|year))\\b");
+
+  /**
+   * Decides whether a prompt should trigger a live web search: only for explicit web/search intent
+   * or a question about the present.
    *
-   * <p>Returns true for prompts with explicit search intent (e.g. "search the web", "look up"),
-   * requests for current or recent information (news, "latest", "right now"), inherently real-time
-   * topics (prices, stock quotes, sports scores), and sufficiently long "who/what is the
-   * current/latest…" questions about real-world entities a static model is unlikely to answer
-   * accurately. All matching is case-insensitive. Weather/forecast prompts are deliberately
-   * excluded so they route to the dedicated {@code get_weather_forecast} tool instead.
+   * <p>Matches explicit search intent ("search the web", "look up", "google ..."), the news,
+   * questions carrying a recency word (current, latest, recent, today, last night, this week, ...),
+   * inherently real-time topics (prices, stock quotes, exchange rates, sports scores) and "who is
+   * the new/current/next ..." questions. A plain knowledge question does not match: "Who is Grand
+   * Admiral Thrawn?" and "What happened at the Battle of Scarif?" are for the {@code auto}
+   * classifier and the RAG probe (before 2026-11-07 every "who is ..." over 20 characters and every
+   * "what happened" was web-searched before the knowledge base was asked). Weather and forecast
+   * prompts never match (unless they ask to search the web outright): web_search precedes the
+   * external {@code get_weather_forecast} tool in the tool list, so matching them here would shadow
+   * it. Matching is case-insensitive.
    *
    * @param prompt the user prompt
    * @return {@code true} if the prompt warrants a web search, {@code false} otherwise
    */
   public static boolean isWebSearchRequest(String prompt) {
-    String lower = prompt.toLowerCase();
+    String lower = prompt.toLowerCase(Locale.ROOT);
 
     // Explicit search intent
     if (lower.contains("search the web")
         || lower.contains("web search")
         || lower.contains("search online")
+        || lower.contains("search the internet")
         || lower.contains("look up online")
         || lower.contains("search for")
         || lower.contains("look up")
@@ -159,21 +177,16 @@ public class WebSearchTool implements RouterTool {
         || lower.contains("google ")
         || lower.contains("look it up")) return true;
 
-    // Requests for current / recent information
-    if (lower.contains("current news")
-        || lower.contains("latest news")
-        || lower.contains("recent news")
-        || lower.contains("today's news")
-        || lower.contains("in the news")
+    // Weather/forecast belongs to get_weather_forecast (see above).
+    if (lower.contains("weather") || lower.contains("forecast")) return false;
+
+    // The news and the present
+    if (lower.contains("in the news")
+        || lower.contains("news about")
+        || lower.contains("headlines")
         || lower.contains("what's happening")
         || lower.contains("what is happening")
-        || lower.contains("what happened")
-        || lower.contains("right now")
-        || lower.contains("as of today")
-        || lower.contains("currently")
-        || lower.contains("latest ")
-        || lower.contains("recent ")
-        || lower.contains("breaking")) return true;
+        || RECENCY.matcher(lower).find()) return true;
 
     // Prices, stocks, sports scores — inherently real-time
     if (lower.contains("price of")
@@ -184,20 +197,11 @@ public class WebSearchTool implements RouterTool {
         || lower.contains("game score")
         || lower.contains("sports score")) return true;
 
-    // Weather/forecast prompts are intentionally NOT matched here: web_search precedes the external
-    // get_weather_forecast tool in the tool list, so matching "weather"/"forecast" here would
-    // shadow
-    // the dedicated weather tool. Letting them fall through routes them to get_weather_forecast.
-
-    // "Who is", "what is", "where is" questions about real-world entities
-    // that a static model is unlikely to answer accurately
-    return (lower.startsWith("who is ")
-            || lower.startsWith("who are ")
-            || lower.startsWith("what is the current")
-            || lower.startsWith("what is the latest")
-            || lower.startsWith("what is the status")
-            || lower.startsWith("what is the score")
-            || lower.startsWith("what is the price"))
-        && lower.length() > 20;
+    // "Who is the new CEO of ...", "what is the status of ..."
+    return lower.startsWith("who is the new ")
+        || lower.startsWith("who is the next ")
+        || lower.startsWith("who are the new ")
+        || lower.startsWith("what is the status")
+        || lower.startsWith("what is the score");
   }
 }

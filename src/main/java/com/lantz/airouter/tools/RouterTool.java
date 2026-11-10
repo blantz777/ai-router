@@ -1,8 +1,8 @@
 package com.lantz.airouter.tools;
 
 import com.lantz.airouter.utils.ToolMode;
-import com.lantz.mcpserver.ToolExecutor;
-import com.lantz.mcpserver.pojo.ToolParameter;
+import com.lantz.mcp.api.ToolExecutor;
+import com.lantz.mcp.api.ToolParameter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;

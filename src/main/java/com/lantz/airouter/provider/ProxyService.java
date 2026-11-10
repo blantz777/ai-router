@@ -5,10 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendType;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import com.lantz.cloudchat.AnthropicMessagesChatProvider;
+import com.lantz.cloudchat.CloudChatProvider;
+import com.lantz.cloudchat.CloudChatRequest;
+import com.lantz.cloudchat.CloudHttp;
+import com.lantz.cloudchat.OpenAiCompatibleChatProvider;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -21,12 +22,14 @@ import org.springframework.stereotype.Service;
  *
  * <p>Handles {@link BackendType#OPENAI}, {@link BackendType#ANTHROPIC}, and {@link
  * BackendType#OLLAMA} backends using synchronous (non-streaming) HTTP calls; the full response is
- * buffered before returning. Streaming passthrough is a future enhancement.
+ * buffered before returning. Streaming passthrough is a future enhancement. OpenAI and Anthropic
+ * backends go through the shared {@link CloudChatProvider} implementations; all calls share one
+ * {@link CloudHttp} (one HTTP client, one error format).
  *
  * <p>{@link BackendType#GEMINI} forwarding is not yet implemented.
  *
- * <p>Called by {@code ClusterService.dispatchToBackend()} when the resolved backend model is not
- * the backend's primary model (i.e. direct forwarding is required rather than routing through a
+ * <p>Called by {@code RegistryDispatcher.dispatchToBackend()} when the resolved backend model is
+ * not the backend's primary model (i.e. direct forwarding is required rather than routing through a
  * LangChain4j specialist agent).
  */
 @Service
@@ -36,17 +39,15 @@ public class ProxyService {
 
   private static final String MODEL = "model";
   private static final String REASONING_EFFORT = "reasoning_effort";
-  private static final String MESSAGES = "messages";
-  private static final String CONTENT = "content";
-  private static final String CONTENT_TYPE = "Content-Type";
-  private static final String APPLICATION_JSON = "application/json";
 
-  private final HttpClient http;
-  private final ObjectMapper mapper = new ObjectMapper();
+  /** Request timeout used when a backend's {@code timeout} is not of the form {@code "Ns"}. */
+  static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(120);
+
+  private final CloudHttp http;
 
   /** Creates a {@code ProxyService} and initializes the shared HTTP client. */
   public ProxyService() {
-    this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    this.http = new CloudHttp(new ObjectMapper());
   }
 
   /**
@@ -90,128 +91,46 @@ public class ProxyService {
   // ── OpenAI-compatible (Groq, DeepSeek, Together AI, real OpenAI, …) ──────
 
   private String forwardOpenAi(String prompt, BackendEntry backend, String modelName) {
-    try {
-      String body =
-          mapper.writeValueAsString(
-              Map.of(MODEL, modelName, MESSAGES, List.of(Map.of("role", "user", CONTENT, prompt))));
-
-      HttpRequest req =
-          HttpRequest.newBuilder()
-              .uri(URI.create(backend.url() + "/chat/completions"))
-              .header(CONTENT_TYPE, APPLICATION_JSON)
-              .header("Authorization", "Bearer " + backend.apiKey())
-              .timeout(parseDuration(backend.timeout()))
-              .POST(HttpRequest.BodyPublishers.ofString(body))
-              .build();
-
-      HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-      if (resp.statusCode() != 200) {
-        throw new RuntimeException(
-            "HTTP "
-                + resp.statusCode()
-                + ": "
-                + resp.body().substring(0, Math.min(300, resp.body().length())));
-      }
-
-      return mapper
-          .readTree(resp.body())
-          .path("choices")
-          .path(0)
-          .path("message")
-          .path(CONTENT)
-          .asText();
-
-    } catch (RuntimeException e) {
-      throw e;
-    } catch (Exception e) {
-      throw new RuntimeException(
-          "OpenAI proxy to '" + backend.id() + "' failed: " + e.getMessage(), e);
-    }
+    return new OpenAiCompatibleChatProvider(
+            "OpenAI proxy to '" + backend.id() + "'",
+            backend.url() + "/chat/completions",
+            backend.apiKey(),
+            parseDuration(backend.timeout()),
+            http)
+        .answer(CloudChatRequest.of(modelName, null, List.of(), prompt));
   }
 
   // ── Anthropic ─────────────────────────────────────────────────────────────
 
   private String forwardAnthropic(String prompt, BackendEntry backend, String modelName) {
-    try {
-      String body =
-          mapper.writeValueAsString(
-              Map.of(
-                  MODEL,
-                  modelName,
-                  "max_tokens",
-                  4096,
-                  MESSAGES,
-                  List.of(Map.of("role", "user", CONTENT, prompt))));
-
-      HttpRequest req =
-          HttpRequest.newBuilder()
-              .uri(URI.create(backend.url() + "/v1/messages"))
-              .header(CONTENT_TYPE, APPLICATION_JSON)
-              .header("x-api-key", backend.apiKey())
-              .header("anthropic-version", "2023-06-01")
-              .timeout(parseDuration(backend.timeout()))
-              .POST(HttpRequest.BodyPublishers.ofString(body))
-              .build();
-
-      HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-      if (resp.statusCode() != 200) {
-        throw new RuntimeException(
-            "HTTP "
-                + resp.statusCode()
-                + ": "
-                + resp.body().substring(0, Math.min(300, resp.body().length())));
-      }
-
-      // Anthropic response: {"content":[{"type":"text","text":"..."}],...}
-      return mapper.readTree(resp.body()).path(CONTENT).path(0).path("text").asText();
-
-    } catch (RuntimeException e) {
-      throw e;
-    } catch (Exception e) {
-      throw new RuntimeException(
-          "Anthropic proxy to '" + backend.id() + "' failed: " + e.getMessage(), e);
-    }
+    return new AnthropicMessagesChatProvider(
+            "Anthropic proxy to '" + backend.id() + "'",
+            backend.url() + "/v1/messages",
+            backend.apiKey(),
+            parseDuration(backend.timeout()),
+            Map.of(),
+            http)
+        .answer(
+            CloudChatRequest.of(modelName, null, List.of(), prompt)
+                .withMaxTokens(AnthropicMessagesChatProvider.DEFAULT_MAX_TOKENS));
   }
 
   // ── Ollama ────────────────────────────────────────────────────────────────
 
   private String forwardOllama(String prompt, BackendEntry backend, String modelName) {
-    try {
-      String body =
-          mapper.writeValueAsString(
-              Map.of(
-                  MODEL,
-                  modelName,
-                  MESSAGES,
-                  List.of(Map.of("role", "user", CONTENT, prompt)),
-                  "stream",
-                  false));
-
-      HttpRequest req =
-          HttpRequest.newBuilder()
-              .uri(URI.create(backend.url() + "/api/chat"))
-              .header(CONTENT_TYPE, APPLICATION_JSON)
-              .timeout(parseDuration(backend.timeout()))
-              .POST(HttpRequest.BodyPublishers.ofString(body))
-              .build();
-
-      HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-      if (resp.statusCode() != 200) {
-        throw new RuntimeException(
-            "HTTP "
-                + resp.statusCode()
-                + ": "
-                + resp.body().substring(0, Math.min(300, resp.body().length())));
-      }
-
-      return mapper.readTree(resp.body()).path("message").path(CONTENT).asText();
-
-    } catch (RuntimeException e) {
-      throw e;
-    } catch (Exception e) {
-      throw new RuntimeException(
-          "Ollama proxy to '" + backend.id() + "' failed: " + e.getMessage(), e);
-    }
+    final ObjectNode body = http.mapper().createObjectNode();
+    body.put(MODEL, modelName);
+    body.putArray("messages").addObject().put("role", "user").put("content", prompt);
+    body.put("stream", false);
+    return http.postJson(
+            "Ollama proxy to '" + backend.id() + "'",
+            backend.url() + "/api/chat",
+            Map.of(),
+            body,
+            parseDuration(backend.timeout()))
+        .path("message")
+        .path("content")
+        .asText();
   }
 
   // ── Raw multimodal passthrough (vision) ─────────────────────────────────────
@@ -240,45 +159,28 @@ public class ProxyService {
   public JsonNode forwardRawOpenAi(JsonNode requestBody, BackendEntry backend) {
     log.info("ProxyService: raw multimodal passthrough → backend='{}'", backend.id());
     long t = System.currentTimeMillis();
-    try {
-      ObjectNode body = ((ObjectNode) requestBody).deepCopy();
-      body.put(MODEL, backend.defaultModel());
-      if (!body.has(REASONING_EFFORT)) {
-        body.put(REASONING_EFFORT, "none");
-      }
-
-      HttpRequest req =
-          HttpRequest.newBuilder()
-              .uri(URI.create(backend.url() + "/v1/chat/completions"))
-              .header(CONTENT_TYPE, APPLICATION_JSON)
-              .timeout(parseDuration(backend.timeout()))
-              .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
-              .build();
-
-      HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-      if (resp.statusCode() != 200) {
-        throw new RuntimeException(
-            "HTTP "
-                + resp.statusCode()
-                + ": "
-                + resp.body().substring(0, Math.min(300, resp.body().length())));
-      }
-      log.info(
-          "ProxyService: backend='{}' raw passthrough responded in {}ms",
-          backend.id(),
-          System.currentTimeMillis() - t);
-      return mapper.readTree(resp.body());
-    } catch (RuntimeException e) {
-      throw e;
-    } catch (Exception e) {
-      throw new RuntimeException(
-          "Raw multimodal passthrough to '" + backend.id() + "' failed: " + e.getMessage(), e);
+    final ObjectNode body = ((ObjectNode) requestBody).deepCopy();
+    body.put(MODEL, backend.defaultModel());
+    if (!body.has(REASONING_EFFORT)) {
+      body.put(REASONING_EFFORT, "none");
     }
+    final JsonNode response =
+        http.postJson(
+            "Raw multimodal passthrough to '" + backend.id() + "'",
+            backend.url() + "/v1/chat/completions",
+            Map.of(),
+            body,
+            parseDuration(backend.timeout()));
+    log.info(
+        "ProxyService: backend='{}' raw passthrough responded in {}ms",
+        backend.id(),
+        System.currentTimeMillis() - t);
+    return response;
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 
-  private Duration parseDuration(String value) {
+  private static Duration parseDuration(String value) {
     if (value != null && value.endsWith("s")) {
       try {
         return Duration.ofSeconds(Long.parseLong(value.substring(0, value.length() - 1)));
@@ -286,6 +188,6 @@ public class ProxyService {
         // falls thru to default
       }
     }
-    return Duration.ofSeconds(120);
+    return DEFAULT_TIMEOUT;
   }
 }

@@ -5,10 +5,6 @@ javadoc/
 .DS_Store
 .idea/
 
-# Mealie frontend
-src/main/frontend/mealie/node_modules/
-src/main/frontand/mealie/src/
-
 # Spock chat frontend
 src/main/frontend/spock/node_modules/
 
@@ -21,3 +17,5 @@ deploy.sh
 .ua/tmp/
 .ua/.trash-*/
 
+# Built by deploy.sh from ../mcpsample on every deploy; never commit it (24 MB per version).
+src/main/resources/mcp/*.jar

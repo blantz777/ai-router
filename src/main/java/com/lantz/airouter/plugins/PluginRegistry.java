@@ -1,7 +1,7 @@
 package com.lantz.airouter.plugins;
 
+import com.lantz.mcp.api.ToolDefinition;
 import com.lantz.mcpclient.McpClientSupport;
-import com.lantz.mcpserver.pojo.ToolDefinition;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.nio.file.Path;

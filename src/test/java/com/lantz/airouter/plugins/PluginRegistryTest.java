@@ -3,8 +3,8 @@ package com.lantz.airouter.plugins;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.lantz.mcp.api.ToolDefinition;
 import com.lantz.mcpclient.McpClientSupport;
-import com.lantz.mcpserver.pojo.ToolDefinition;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.mcp.client.McpClient;
 import java.lang.reflect.Constructor;

@@ -92,7 +92,8 @@ public class ToolConfig {
    *   <li>Every tool not matching a {@link #READ_ONLY_PREFIXES} prefix has {@code
    *       requiresConfirmation} set to {@code true} — every tool here comes from an external MCP
    *       server or plugin this app doesn't control, so a matched call is held for user
-   *       confirmation before {@code ClusterService} auto-executes it, unless it looks read-only.
+   *       confirmation before {@code KeywordToolDispatcher} auto-executes it, unless it looks
+   *       read-only.
    *   <li>Tools whose final {@code usage} is {@link ToolMode#NONE} are removed (defensive — none of
    *       the current mappings produce this; on/off is normally handled by {@link
    *       #isDisabled(String)} instead).

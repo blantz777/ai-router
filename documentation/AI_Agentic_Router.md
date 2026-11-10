@@ -1,5 +1,5 @@
 # AI Agentic Router
-*As of June 24, 2026*
+*Overview. Current hosts and models: `~/git/ai/cluster-build/config/cluster.properties` (the values below were current on 2026-11-07).*
 
 ## Overview
 
@@ -7,7 +7,7 @@ The AI Agentic Router is a self-hosted Spring Boot service that acts as the sing
 
 The guiding design principle is that **clients stay dumb and the router stays smart.** A chat client, an IDE plugin, and a CLI agent all connect to the same URL with the same API key. The router classifies the request, selects the right agent and model, manages memory and RAG context, and returns results in whatever wire format the client speaks.
 
-The router runs on the M1 Ultra 128GB Mac Studio (`defiant.blantz.net:8080`) and is always on. Inference is distributed across a cluster of Apple Silicon Mac Studios; supporting services run on Intel Mac Minis and a Synology NAS. Cloud backends (OpenAI, Anthropic, Gemini) can be added as additional routing targets and are reached through the same proxy layer.
+The router runs on the M1 Ultra 128GB Mac Studio (`defiant.blantz.net:8080`) and is always on. Inference is distributed across a cluster of Apple Silicon Mac Studios; supporting services run on an Intel Mac Mini (mini3) and a Synology NAS. Cloud backends (OpenAI, Anthropic, Gemini) can be added as additional routing targets and are reached through the same proxy layer.
 
 ---
 
@@ -19,7 +19,7 @@ The router accepts four wire formats simultaneously on the same port. No configu
 |---|---|---|
 | **Anthropic** | `/v1/messages`, `/v1/messages/count_tokens` | Claude Code, custom apps |
 | **OpenAI** | `/v1/chat/completions`, `/v1/models` | Continue.dev, React apps, anything OpenAI-compatible |
-| **Ollama** | `/api/chat`, `/api/tags`, `/ollama/api/*` | OpenWebUI, Ollama CLI |
+| **Ollama** | `/api/chat`, `/api/generate`, `/api/tags`, `/api/version` | OpenWebUI, Ollama CLI |
 | **Gemini** | `/v1beta/models/{model}:generateContent` (sync + SSE) | Gemini clients |
 | **MCP** | `/mcp` (JSON-RPC 2.0) | Claude Code tool calls |
 
@@ -37,10 +37,10 @@ The router maintains a live registry of all configured backends, discovered at s
 
 | Node | Role | Models |
 |---|---|---|
-| Mac Studio M1 Ultra 64GB (10.0.1.246) | Strong inference, planning, coding | `qwen3:32b` (strong/plan), `qwen3.8:27b-mlx` (code) |
-| Mac Studio M2 Max (10.0.1.247) | Code review critics | `qwen2.5:32b` (Critic 1 + Critic 2) |
-| Mac Studio M1 Ultra 128GB (defiant.blantz.net) | Router host, fast chat, RAG, strong, image generation (:11435) | `qwen3.5:4b`, `gpt-oss:120b`, `x/flux2-klein:4b` |
-| Intel Mac Mini #1 (10.0.1.252) | RAG ingest, TEI reranker, SearXNG | `bge-reranker-v2-m3` (TEI :8090), SearXNG (:8888) |
+| Mac Studio M1 Ultra 128GB (defiant.blantz.net, 10.0.0.247) | Router host, brainiac/strong, fast chat + RAG, image generation (:11435), reranker (:8090) | `gpt-oss:120b`, `qwen3.5:4b`, `x/flux2-klein:4b`, `bge-reranker-v2-m3` |
+| Mac Studio M1 Ultra 64GB (10.0.1.246) | Planning, coding | `qwen3.6:35b-mlx` (plan), `qwen3.8:27b-mlx` (code) |
+| Mac Studio M2 Max (10.0.1.247) | Code review critics, vision, Whisper | `qwen3.6:35b-mlx` (Critic 1 + Critic 2 + vision) |
+| Intel Mac Mini (mini3, 10.0.1.248) | RAG ingest, SearXNG | ingest-watcher (:8081), SearXNG (:8888) |
 | Synology NAS (10.0.0.254) | Vector store | Qdrant (gRPC port 6334) |
 
 Failover iterates the ordered candidate list and marks failing backends unhealthy automatically. Cloud backends can be appended to the same registry and are proxied transparently.
@@ -56,7 +56,7 @@ This is where the router goes beyond a simple proxy. Requests are classified and
 Every request passes through a multi-step routing strategy:
 
 1. **MCP tool detection** — checked first across all protocols. If the prompt matches a registered tool's detection predicate, the router emits a synthetic `tool_use` response so Claude Code calls `/mcp` correctly, even when the underlying model doesn't natively support Anthropic tool-use format.
-2. **Role alias** — nine short names (`strong`, `planner`, `coder`, `critic`, `review`, `rag`, `documents`, `fast`, `auto`) map directly to an agent category.
+2. **Role alias** — nine short names (`brainiac`, `planner`, `coder`, `critic`, `review`, `rag`, `documents`, `fast`, `auto`) map directly to an agent category.
 3. **Dynamic model lookup** — if the requested model name matches a backend in the registry, it routes there directly.
 4. **Auto-classification** — unmatched requests (including Claude Code's own `claude-*` model strings) go to the `PromptClassifier`, which inspects the prompt and selects the best agent. When `auto-upgrade` is enabled (the default), simple queries go to FastAgent; complex or code-related prompts are upgraded to StrongAgent, CoderAgent, or PlannerAgent automatically.
 
@@ -64,17 +64,17 @@ Every request passes through a multi-step routing strategy:
 
 Each agent is a LangChain4j `@AiService` wired to a specific model, memory store, and optional RAG retriever. Per-session memory uses a 30-minute idle eviction window; all agents maintain independent session histories.
 
-**FastAgent** — the always-on workhorse for general chat and quick queries. Runs `qwen3.5:4b` on the M1 Ultra 128GB (thinking disabled). Message-window memory (40 messages). Serves the majority of routine traffic including OpenWebUI sessions. Has a system-prompt catalogue of available Agent Skills and an `activate_skill` tool to load them on demand.
+**FastAgent** — the always-on workhorse for general chat and quick queries. Runs the fast model (`role=fast`) with thinking disabled. Message-window memory (40 messages). Serves the majority of routine traffic including OpenWebUI sessions. Its system prompt carries a catalogue of available Agent Skills (the `activate_skill` tool itself is MCP-only).
 
-**StrongAgent** — high-capability reasoning for complex questions, analysis, and anything the classifier deems non-trivial. Runs `qwen3:32b` on the M2 Ultra with `/no_think` directive (fast, direct responses). Token-window memory (16 384 tokens). Also wired to a general-purpose RAG retriever so relevant documentation surfaces automatically.
+**StrongAgent** — high-capability reasoning for complex questions, analysis, and anything the classifier deems non-trivial. Runs the brainiac model (`role=brainiac`) with chain-of-thought reasoning; can call `web_search` and `fetch_page` itself. Token-window memory (8 192 tokens). Also wired to a general-purpose RAG retriever so relevant documentation surfaces automatically. `cluster.brainiac.provider` can send brainiac to a cloud provider instead.
 
-**PlannerAgent** — architectural planning and multi-step breakdown. Same model as StrongAgent (`qwen3:32b` on M2 Ultra) but with a `/think` directive, activating extended chain-of-thought reasoning before responding. Outputs numbered implementation plans rather than prose. Wired to a RAG retriever with a lower similarity threshold than other agents to surface broader context.
+**PlannerAgent** — architectural planning and multi-step breakdown. Runs the plan model (`role=plan`) with a `/think` directive, activating extended chain-of-thought reasoning before responding. Outputs numbered implementation plans rather than prose. Wired to a RAG retriever with a lower similarity threshold than other agents to surface broader context.
 
-**CoderAgent** — code generation and implementation. Runs `qwen3.8:27b-mlx` on the M1 Ultra 64GB, with thinking disabled. 16 k context window; wired to RAG so existing codebase context informs generated code. Used as the Coder stage in all multi-agent pipelines.
+**CoderAgent** — code generation and implementation. Runs the code model (`role=code`), with thinking disabled; wired to RAG so existing codebase context informs generated code. Used as the Coder stage in all multi-agent pipelines.
 
-**Critic1Agent / Critic2Agent** — parallel code review. Both run `qwen2.5:32b` on the M2 Max. Critic 1 reviews for correctness, logic errors, edge cases, and null risks. Critic 2 reviews for design quality, SOLID/DRY violations, security, and performance. Always invoked in parallel; results are independent.
+**Critic1Agent / Critic2Agent** — parallel code review. Both run the critic model (`role=review`) with thinking disabled. Critic 1 reviews for correctness, logic errors, edge cases, and null risks. Critic 2 reviews for design quality, SOLID/DRY violations, security, and performance. Always invoked in parallel; results are independent.
 
-**RagAgent** — document retrieval and Q&A over the Qdrant vector store. Runs `qwen3.5:4b` with the lowest Qdrant minimum-score threshold (0.30) and a result count of 20 (the highest of any agent), maximising recall before the cross-encoder reranker filters for true relevance. Invoked when the prompt is explicitly document or knowledge-base oriented.
+**RagAgent** — document retrieval and Q&A over the Qdrant vector store. Runs the fast model with the lowest Qdrant minimum-score threshold (0.30) and a result count of 20 (the highest of any agent), maximising recall before the cross-encoder reranker filters for true relevance. Invoked when the prompt is explicitly document or knowledge-base oriented.
 
 ### MCP Tools
 
@@ -83,6 +83,10 @@ Tools are callable by any MCP client (Claude Code, or any other MCP-capable appl
 ---
 
 #### Code Tools
+
+> These pipelines are git-agent's MCP tools now (see `~/git/ai/git-agent`); the router's own copies
+> were removed. The router connects to git-agent through `mcp.http.servers[0]` in
+> `mcp.properties` (currently `enabled=false`). The descriptions below are kept for reference.
 
 **`review_file`** — reads a file from the local filesystem (path as input), passes it to CoderAgent for a full revised version, runs the diff through Critic 1 and Critic 2 in parallel, and returns a Markdown report with the diff and both critic assessments. Replaces the need to paste file content manually into a chat session.
 
@@ -94,7 +98,7 @@ Tools are callable by any MCP client (Claude Code, or any other MCP-capable appl
 
 ---
 
-#### Git-Aware Code Tools *(pending deployment — git-agent service)*
+#### Git-Aware Code Tools (git-agent service)
 
 An upgrade to the file-based tools above. These accept a git reference (`repo:branch:filepath`) instead of a local path, check out a real worktree from the local git server, and write results back to proposal branches rather than returning raw text. All tools follow a **propose-don't-commit-to-source** model: changes land on a `git-agent/{tool}/{branch}/{timestamp}` branch that the user merges or discards with a single git command.
 
@@ -139,9 +143,9 @@ Description
 
 #### Image Tools
 
-**`generate_image`** — generates an image from a text prompt. Before sending to the image model, the prompt is enriched via a Subject-Context-Style (SCS) enhancement pass through FastAgent to produce a detailed, structured description. The enriched prompt is sent to `flux2-klein:4b` on the M4 Mini; the result is saved as a PNG and returned as an HTTP URL (`http://defiant.blantz.net:8080/images/{uuid}.png`).
+**`generate_image`** — generates an image from a text prompt. Before sending to the image model, the prompt is enriched via a Subject-Context-Style (SCS) enhancement pass through FastAgent to produce a detailed, structured description. The enriched prompt is sent to the image model (`x/flux2-klein:4b`) on the image-only Ollama on defiant (:11435); the result is saved as a PNG and returned as an HTTP URL (`http://defiant.blantz.net:8080/images/{uuid}.png`).
 
-**`describe_image`** *(pending implementation)* — accepts an image URL (`http://`, `https://`, or `file://` for files already on the router host) and returns a text description from `moondream2` running on Intel Mini #1. Useful for OCR, screenshot analysis, diagram reading, and sanity-checking generated images.
+**`describe_image`** *(pending implementation)* — accepts an image URL (`http://`, `https://`, or `file://` for files already on the router host) and returns a text description (originally planned with `moondream2`; a `vision` backend now exists on the M2 Max). Useful for OCR, screenshot analysis, diagram reading, and sanity-checking generated images.
 
 **`generate_described_image`** *(pending implementation)* — runs `generate_image` followed immediately by `describe_image` in a single tool call. Returns both the image URL and a description of what was generated.
 
@@ -149,9 +153,11 @@ Description
 
 #### Search & Information Tools
 
-**`web_search`** — accepts a search query, calls the self-hosted SearXNG instance on Intel Mini #1, and returns the top five results as Markdown with titles, URLs, and snippets. Intentionally does not match weather or forecast prompts — those fall through to the external `get_weather_forecast` tool.
+**`web_search`** — accepts a search query, calls the self-hosted SearXNG instance on mini3 (`cluster.searxng.url`), and returns the top five results as Markdown with titles, URLs, and snippets. Intentionally does not match weather or forecast prompts — those fall through to the external `get_weather_forecast` tool.
 
 **`get_weather_forecast`** — provided by the bundled `mcpsample` subprocess (launched at router startup over stdio). Returns a structured weather forecast for a given location. Results are passed through a narration step (FastAgent) before being returned, so the output is conversational rather than raw JSON.
+
+**`fetch_page`** — fetches a web page by URL and returns its main readable text. Like `web_search`, StrongAgent can also call it directly.
 
 **`activate_skill`** — returns the full instruction body of a named Agent Skill loaded from the router's classpath (`src/main/resources/skills/`). Allows Claude Code to load a skill's prompt on demand without it being baked into every system message.
 
@@ -169,7 +175,7 @@ PlannerAgent, CoderAgent, StrongAgent, and RagAgent each have a `ContentRetrieve
 
 **Stage 1 — Bi-encoder (Qdrant):** the current user message is embedded with `AllMiniLmL6V2` (384-dim ONNX model bundled in the router JAR) and used to search the Qdrant vector store on the NAS. Up to 20 candidate chunks that exceed a per-agent cosine similarity threshold are returned. This is fast but imprecise — a collection dominated by a few topics can return plausible-looking chunks that are topically wrong.
 
-**Stage 2 — Cross-encoder reranker (TEI):** the 20 candidates are passed to `bge-reranker-v2-m3` running via Text Embeddings Inference (TEI) on Intel Mini #1 (`10.0.1.252:8090`). Unlike a bi-encoder, the cross-encoder scores each query–chunk pair jointly, producing true relevance probabilities rather than geometric proximity. Chunks scoring below 0.5 are dropped. When all chunks are filtered out, the agent receives no RAG context at all and answers from its training weights — correct behaviour when the collection holds nothing relevant to the query (e.g. "Flash TV series" against a collection that only contains Star Trek and Star Wars content).
+**Stage 2 — Cross-encoder reranker:** the 20 candidates are passed to `bge-reranker-v2-m3` in the `reranker` service (TEI-compatible `/rerank`, on defiant's GPU, `cluster.reranker.url`). Unlike a bi-encoder, the cross-encoder scores each query–chunk pair jointly, producing true relevance probabilities rather than geometric proximity. Chunks scoring below `cluster.reranker.min-score` (0.7) are dropped. When all chunks are filtered out, the agent receives no RAG context (RagAgent is told no document matched) and answers from its training weights — correct behaviour when the collection holds nothing relevant to the query (e.g. "Flash TV series" against a collection that only contains Star Trek and Star Wars content).
 
 The two-stage design keeps Qdrant search fast while adding a precise relevance gate that eliminates the false-positive injection that a bi-encoder alone cannot prevent.
 
@@ -180,6 +186,6 @@ Per-agent minimum similarity scores and result counts are tuned independently:
 | PlannerAgent | 0.40 | 20 | 0.7 |
 | CoderAgent   | 0.40 | 20 | 0.7 |
 | RagAgent     | 0.30 | 20 | 0.7 |
-| StrongAgent  | 0.25 | 20 | 0.7 |
+| StrongAgent  | 0.40 | 20 | 0.7 |
 
-Document ingestion runs as a separate pipeline on Intel Mini #1 and writes vectors into the `documents_v2` Qdrant collection. The router consumes them read-only. The TEI reranker service runs alongside ingest on the same host (`docker compose up -d tei-reranker`); it can be disabled without a code change via `cluster.reranker.enabled=false` in `application.properties`.
+Document ingestion runs as a separate pipeline (ingest-watcher on mini3) and writes vectors into the `documents_v2` Qdrant collection. The router consumes them read-only. Reranking can be disabled without a code change via `cluster.reranker.enabled=false` in `reranker.properties`.

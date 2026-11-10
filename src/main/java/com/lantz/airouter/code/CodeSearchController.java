@@ -1,0 +1,87 @@
+package com.lantz.airouter.code;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * {@code /api/code}: search the code index, see its state, and ask for a re-index (what the
+ * post-commit hook calls).
+ */
+@RestController
+@RequestMapping("/api/code")
+@ConditionalOnBooleanProperty(name = "cluster.code-search.enabled", matchIfMissing = true)
+public class CodeSearchController {
+
+  private final CodeSearchService search;
+  private final CodeIndexer indexer;
+  private final CodeSearchProperties properties;
+
+  /**
+   * Creates the controller.
+   *
+   * @param search the code search
+   * @param indexer the indexer
+   * @param properties the defaults
+   */
+  public CodeSearchController(
+      final CodeSearchService search,
+      final CodeIndexer indexer,
+      final CodeSearchProperties properties) {
+    this.search = search;
+    this.indexer = indexer;
+    this.properties = properties;
+  }
+
+  /**
+   * Searches the code.
+   *
+   * @param q what to look for
+   * @param repo only this repo
+   * @param tests whether test code may be returned
+   * @param limit number of results
+   * @return the hits, best first
+   * @throws ExecutionException if Qdrant fails
+   * @throws InterruptedException if interrupted
+   */
+  @GetMapping("/search")
+  public List<CodeSearchService.CodeHit> search(
+      @RequestParam final String q,
+      @RequestParam(required = false) final String repo,
+      @RequestParam(defaultValue = "false") final boolean tests,
+      @RequestParam(required = false) final Integer limit)
+      throws ExecutionException, InterruptedException {
+    final int n = limit == null ? properties.getSearch().getMaxResults() : limit;
+    return search.search(
+        q, repo, tests, Math.clamp(n, 1, 50), properties.getSearch().getMinScore());
+  }
+
+  /**
+   * Returns the indexer's state.
+   *
+   * @return the status
+   */
+  @GetMapping("/status")
+  public CodeIndexer.Status status() {
+    return indexer.status();
+  }
+
+  /**
+   * Queues an index run (only changed files are re-embedded).
+   *
+   * @return 202 once queued
+   */
+  @PostMapping("/index")
+  public ResponseEntity<Map<String, Object>> index() {
+    indexer.requestRun();
+    return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of("queued", true));
+  }
+}

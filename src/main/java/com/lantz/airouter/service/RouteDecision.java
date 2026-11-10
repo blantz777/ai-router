@@ -1,0 +1,142 @@
+package com.lantz.airouter.service;
+
+import com.lantz.airouter.classifier.FollowUp;
+import com.lantz.airouter.classifier.PromptClassifier;
+import dev.langchain4j.invocation.InvocationParameters;
+
+/**
+ * Everything routing works out about one request, computed once by {@link RouteResolver} and handed
+ * to every step that needs it, so no step re-reads memory, re-classifies or re-detects tools.
+ *
+ * <p>The {@code auto} classification (classifier plus RAG probe) is the only expensive part and is
+ * filled in lazily by {@link RouteResolver#classified}: a request answered by a tool, or one routed
+ * by alias or registry, never pays for it.
+ *
+ * @param prompt the user prompt
+ * @param sessionId the session the decision was made for ({@code null} for a sessionless streaming
+ *     resolve)
+ * @param modelHint the model the client asked for (may be {@code null})
+ * @param role the short alias the hint names, or {@code null} for a registry model or no hint
+ * @param routingText the text to route by: the prompt, or a follow-up joined to its previous
+ *     question
+ * @param searchText the knowledge-base query (see {@link ConversationMemoryService#searchText})
+ * @param promptVerdict the classifier's decision on the prompt alone (no log line written)
+ * @param directTool the MCP tool the prompt names by keyword, or {@code null}
+ * @param contextTool the MCP tool the prompt names together with the session's previous user turn,
+ *     or {@code null} (only looked for when there is no direct match)
+ * @param confirmationReply whether this prompt answers a pending tool confirmation affirmatively,
+ *     as of resolution (the pending call is consumed only when the route executes)
+ * @param category the resolved routing category: the alias's category, the classifier's choice once
+ *     {@link RouteResolver#classified classified}, or {@code null}
+ * @param verdict the classifier's decision on {@link #routingText} once classified, else {@code
+ *     null}
+ * @param toolStepDone whether this request's keyword-tool step has already run (and did not
+ *     answer): later steps then route straight to the agent, so a pending confirmation is never
+ *     consumed twice and a failed tool never runs a second time
+ */
+public record RouteDecision(
+    String prompt,
+    String sessionId,
+    String modelHint,
+    Role role,
+    String routingText,
+    String searchText,
+    PromptClassifier.Decision promptVerdict,
+    String directTool,
+    String contextTool,
+    boolean confirmationReply,
+    String category,
+    PromptClassifier.Decision verdict,
+    boolean toolStepDone) {
+
+  /** Session-id suffix of Gemini complexity-rubric scorer calls, which are never tool-routed. */
+  static final String SCORER_SUFFIX = ":scorer";
+
+  /**
+   * Whether this is a scorer session (Gemini complexity rubric), excluded from tool routing.
+   *
+   * @return {@code true} for a {@code :scorer} session
+   */
+  public boolean isScorer() {
+    return sessionId != null && sessionId.endsWith(SCORER_SUFFIX);
+  }
+
+  /**
+   * Whether the {@code auto} classification has run.
+   *
+   * @return {@code true} once {@link RouteResolver#classified} filled in {@link #category}
+   */
+  public boolean isClassified() {
+    return verdict != null;
+  }
+
+  /**
+   * Whether the routing text joins the prompt to its previous question.
+   *
+   * @return {@code true} for a follow-up or continuation
+   */
+  public boolean isJoined() {
+    return !routingText.equals(prompt);
+  }
+
+  /**
+   * Per-call agent parameters carrying the knowledge-base query when it differs from the prompt (a
+   * follow-up or continuation joined to its previous question, or a source question's topic), so
+   * retrieval searches for what the conversation is about rather than "the course" alone. A new
+   * instance each call: agents may add their own entries.
+   *
+   * @return the invocation parameters
+   */
+  public InvocationParameters searchParams() {
+    final InvocationParameters params = new InvocationParameters();
+    if (!searchText.equals(prompt)) params.put(FollowUp.SEARCH_TEXT, searchText);
+    return params;
+  }
+
+  /**
+   * Returns this decision with the {@code auto} classification filled in.
+   *
+   * @param resolved the routing category
+   * @param decided the classifier's decision on the routing text
+   * @return the classified decision
+   */
+  RouteDecision classifiedAs(final String resolved, final PromptClassifier.Decision decided) {
+    return new RouteDecision(
+        prompt,
+        sessionId,
+        modelHint,
+        role,
+        routingText,
+        searchText,
+        promptVerdict,
+        directTool,
+        contextTool,
+        confirmationReply,
+        resolved,
+        decided,
+        toolStepDone);
+  }
+
+  /**
+   * Returns this decision marked as past the keyword-tool step.
+   *
+   * @return the marked decision ({@code this} when already marked)
+   */
+  RouteDecision afterToolStep() {
+    if (toolStepDone) return this;
+    return new RouteDecision(
+        prompt,
+        sessionId,
+        modelHint,
+        role,
+        routingText,
+        searchText,
+        promptVerdict,
+        directTool,
+        contextTool,
+        confirmationReply,
+        category,
+        verdict,
+        true);
+  }
+}

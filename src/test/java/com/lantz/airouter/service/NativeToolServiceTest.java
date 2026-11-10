@@ -1,0 +1,259 @@
+package com.lantz.airouter.service;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.lantz.airouter.TestNet.LOOPBACK;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.registry.BackendEntry;
+import com.lantz.airouter.registry.BackendRegistry;
+import com.lantz.airouter.registry.BackendType;
+import com.lantz.protocol.backend.ChatEvent;
+import com.lantz.protocol.backend.ChatRequest;
+import com.lantz.protocol.backend.ClientDisconnectedException;
+import com.lantz.protocol.backend.Message;
+import com.lantz.protocol.backend.Protocol;
+import com.lantz.protocol.backend.ToolCall;
+import com.lantz.protocol.backend.ToolSpec;
+import java.net.http.HttpClient;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+@DisplayName("NativeToolService")
+class NativeToolServiceTest {
+
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+
+  private WireMockServer ollama;
+  private BackendRegistry registry;
+  private BackendEntry code;
+  private NativeToolService service;
+  private final List<ChatEvent> events = new ArrayList<>();
+
+  @BeforeEach
+  void setUp() {
+    ollama =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
+    ollama.start();
+    final String url = "http://" + LOOPBACK + ":" + ollama.port();
+    code =
+        new BackendEntry(
+            "ultra-code", url, BackendType.OLLAMA, "code", "", "c", "coder:27b", "30s", 32768);
+    registry = mock(BackendRegistry.class);
+    when(registry.findByRole("code")).thenReturn(Optional.of(code));
+    when(registry.findByRole("plan")).thenReturn(Optional.empty());
+    when(registry.resolve(anyString())).thenReturn(List.of());
+    service =
+        new NativeToolService(registry, true, "code", false, 4096, HttpClient.newHttpClient());
+  }
+
+  @AfterEach
+  void tearDown() {
+    ollama.stop();
+  }
+
+  private static ChatRequest request(final String model) throws Exception {
+    final List<Message> conversation =
+        List.of(
+            Message.system("You are a coding agent."),
+            Message.user("Fix it", List.of("QUJD")),
+            Message.assistant(
+                "",
+                List.of(new ToolCall("c1", "Read", MAPPER.readTree("{\"file_path\":\"A.java\"}")))),
+            Message.tool("c1", "Read", "class A {}"));
+    return ChatRequest.builder(Protocol.ANTHROPIC, "Fix it").model(model).stream(true)
+        .clientTools(
+            List.of(new ToolSpec("Read", "Read a file", MAPPER.readTree("{\"type\":\"object\"}"))),
+            conversation)
+        .build();
+  }
+
+  private void stub(final String... lines) {
+    ollama.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(aResponse().withStatus(200).withBody(String.join("\n", lines) + "\n")));
+  }
+
+  @Test
+  @DisplayName("handles only tool-offering requests that are not side requests, when enabled")
+  void handles() throws Exception {
+    final NativeToolService off =
+        new NativeToolService(registry, false, "code", false, 1, HttpClient.newHttpClient());
+    final ChatRequest plain = ChatRequest.builder(Protocol.OPENAI, "hi").build();
+    final ChatRequest structured =
+        ChatRequest.builder(Protocol.ANTHROPIC, "t")
+            .clientTools(request(null).tools(), List.of())
+            .flag(ChatRequest.Flag.STRUCTURED_OUTPUT)
+            .build();
+    final ChatRequest auxiliary =
+        ChatRequest.builder(Protocol.GEMINI, "t")
+            .clientTools(request(null).tools(), List.of())
+            .flag(ChatRequest.Flag.AUXILIARY)
+            .build();
+    assertAll(
+        () -> assertTrue(service.handles(request(null))),
+        () -> assertFalse(off.handles(request(null))),
+        () -> assertFalse(service.handles(plain)),
+        () -> assertFalse(service.handles(structured)),
+        () -> assertFalse(service.handles(auxiliary)));
+  }
+
+  @Test
+  @DisplayName("streams text, then the model's tool calls; sends tools, conversation and options")
+  void toolCalls() throws Exception {
+    stub(
+        "{\"message\":{\"role\":\"assistant\",\"content\":\"Reading.\"},\"done\":false}",
+        "",
+        "{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":["
+            + "{\"id\":\"call_9\",\"function\":{\"name\":\"Read\",\"arguments\":{\"file_path\":\"B.java\"}}},"
+            + "{\"function\":{\"name\":\"Bash\",\"arguments\":\"oops\"}}]},\"done\":false}",
+        "{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"eval_count\":21,\"prompt_eval_count\":900}");
+
+    service.answer(request(null), events::add);
+
+    assertEquals(new ChatEvent.Text("Reading."), events.get(0));
+    final ChatEvent.ToolCalls calls = assertInstanceOf(ChatEvent.ToolCalls.class, events.get(1));
+    assertAll(
+        () -> assertEquals(2, events.size()),
+        () -> assertEquals(21, calls.outputTokens()),
+        () -> assertEquals("call_9", calls.calls().get(0).id()),
+        () -> assertEquals("B.java", calls.calls().get(0).arguments().path("file_path").asText()),
+        () -> assertTrue(calls.calls().get(1).arguments().isEmpty()));
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(
+                equalToJson(
+                    """
+                    {"model":"coder:27b","stream":true,"think":false,"truncate":false,
+                     "options":{"num_ctx":32768,"num_predict":4096},
+                     "tools":[{"type":"function","function":{"name":"Read","description":"Read a file",
+                       "parameters":{"type":"object"}}}],
+                     "messages":[
+                       {"role":"system","content":"You are a coding agent."},
+                       {"role":"user","content":"Fix it","images":["QUJD"]},
+                       {"role":"assistant","content":"","tool_calls":[
+                         {"function":{"name":"Read","arguments":{"file_path":"A.java"}}}]},
+                       {"role":"tool","content":"class A {}","tool_name":"Read"}]}""")));
+  }
+
+  @Test
+  @DisplayName("a plain answer ends with Done")
+  void plainAnswer() throws Exception {
+    stub(
+        "{\"message\":{\"content\":\"All good.\"},\"done\":false}",
+        "{\"message\":{\"content\":\"\"},\"done\":true}");
+    service.answer(request(null), events::add);
+    assertEquals(List.of(new ChatEvent.Text("All good."), new ChatEvent.Done(null)), events);
+  }
+
+  @Test
+  @DisplayName("model choice: role alias, a served model, else the default role")
+  void target() throws Exception {
+    final BackendEntry plan =
+        new BackendEntry(
+            "ultra-plan", code.url(), BackendType.OLLAMA, "plan", "", "p", "planner:35b", "30s", 0);
+    final BackendEntry cloud =
+        new BackendEntry(
+            "groq", "http://x", BackendType.OPENAI, "brainiac", "k", "g", "llama", "30s");
+    when(registry.findByRole("plan")).thenReturn(Optional.of(plan));
+    when(registry.resolve("planner:35b")).thenReturn(List.of(plan));
+    when(registry.resolve("other:7b")).thenReturn(List.of(plan));
+    when(registry.resolve("llama")).thenReturn(List.of(cloud));
+    when(registry.findByRole("brainiac")).thenReturn(Optional.of(cloud));
+    assertAll(
+        () -> assertEquals("planner:35b", service.target("Planner").model()),
+        () -> assertEquals(32768, service.target("planner").numCtx(), "unset num_ctx → default"),
+        () -> assertEquals("planner:35b", service.target("planner:35b").model()),
+        () -> assertEquals(32768, service.target("other:7b").numCtx(), "non-primary model"),
+        () -> assertEquals("other:7b", service.target("other:7b").model()),
+        () -> assertEquals("coder:27b", service.target("llama").model(), "cloud models skipped"),
+        () -> assertEquals("coder:27b", service.target(null).model()),
+        () -> assertEquals("coder:27b", service.target("claude-sonnet-5-5").model()),
+        () -> assertThrows(IllegalStateException.class, () -> service.target("brainiac")));
+  }
+
+  @Test
+  @DisplayName("errors name the context window when the conversation does not fit")
+  void errors() throws Exception {
+    ollama.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(
+                aResponse()
+                    .withStatus(400)
+                    .withBody("{\"error\":\"input length exceeds the context length\"}")));
+    final IllegalStateException tooLong =
+        assertThrows(IllegalStateException.class, () -> service.answer(request(null), events::add));
+    assertTrue(tooLong.getMessage().contains("num_ctx 32768"), tooLong.getMessage());
+
+    ollama.resetAll();
+    stub("{\"error\":\"model crashed\"}");
+    final IllegalStateException inBand =
+        assertThrows(IllegalStateException.class, () -> service.answer(request(null), events::add));
+    assertTrue(inBand.getMessage().contains("model crashed"), inBand.getMessage());
+
+    ollama.resetAll();
+    ollama.stubFor(post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(500)));
+    assertTrue(
+        assertThrows(IllegalStateException.class, () -> service.answer(request(null), events::add))
+            .getMessage()
+            .contains("HTTP 500"));
+
+    ollama.resetAll();
+    ollama.stubFor(
+        post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(502).withBody("not json")));
+    assertTrue(
+        assertThrows(IllegalStateException.class, () -> service.answer(request(null), events::add))
+            .getMessage()
+            .contains("not json"));
+  }
+
+  @Test
+  @DisplayName("a client that goes away stops the call; a dead backend is an error")
+  void disconnectAndDeadBackend() throws Exception {
+    stub("{\"message\":{\"content\":\"x\"},\"done\":false}");
+    assertThrows(
+        ClientDisconnectedException.class,
+        () ->
+            service.answer(
+                request(null),
+                e -> {
+                  throw new ClientDisconnectedException(new java.io.IOException("gone"));
+                }));
+    ollama.stop();
+    assertThrows(IllegalStateException.class, () -> service.answer(request(null), events::add));
+  }
+
+  @Test
+  @DisplayName("an interrupted call keeps the interrupt flag")
+  void interrupted() throws Exception {
+    stub("{\"message\":{\"content\":\"x\"},\"done\":true}");
+    Thread.currentThread().interrupt();
+    try {
+      final JsonNode unused = MAPPER.createObjectNode();
+      assertThrows(IllegalStateException.class, () -> service.answer(request(null), events::add));
+      assertTrue(Thread.interrupted(), "interrupt flag restored " + unused);
+    } finally {
+      Thread.interrupted();
+    }
+  }
+}

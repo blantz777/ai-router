@@ -1,6 +1,7 @@
 package com.lantz.airouter.service;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,14 +28,15 @@ class AnthropicCloudServiceTest {
 
   @BeforeEach
   void setUp() {
-    wireMock = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    wireMock =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
     wireMock.start();
 
     service =
         new AnthropicCloudService(
             "test-key",
             "claude-sonnet-5-5",
-            "http://localhost:" + wireMock.port(),
+            "http://" + LOOPBACK + ":" + wireMock.port(),
             16000,
             "high",
             Duration.ofSeconds(10),
@@ -64,7 +66,7 @@ class AnthropicCloudServiceTest {
         new AnthropicCloudService(
             "",
             "claude-sonnet-5-5",
-            "http://localhost:" + wireMock.port(),
+            "http://" + LOOPBACK + ":" + wireMock.port(),
             16000,
             "high",
             Duration.ofSeconds(10),
@@ -80,7 +82,7 @@ class AnthropicCloudServiceTest {
         new AnthropicCloudService(
             null,
             "claude-sonnet-5-5",
-            "http://localhost:" + wireMock.port(),
+            "http://" + LOOPBACK + ":" + wireMock.port(),
             16000,
             "high",
             Duration.ofSeconds(10),
@@ -227,7 +229,7 @@ class AnthropicCloudServiceTest {
         new AnthropicCloudService(
             "test-key",
             "claude-sonnet-5-5",
-            "http://localhost:" + wireMock.port(),
+            "http://" + LOOPBACK + ":" + wireMock.port(),
             16000,
             "",
             Duration.ofSeconds(10),
@@ -294,5 +296,31 @@ class AnthropicCloudServiceTest {
     stubBody("{\"stop_reason\":\"end_turn\",\"content\":[]}");
     RuntimeException ex = assertThrows(RuntimeException.class, () -> service.generate("x"));
     assertTrue(ex.getMessage().contains("no answer text"));
+  }
+
+  @Test
+  @DisplayName("timeout and malformed body are errors")
+  void timeoutAndMalformed() {
+    wireMock.stubFor(
+        post(urlEqualTo("/v1/messages"))
+            .willReturn(okJson("{\"content\":[]}").withFixedDelay(2000)));
+    AnthropicCloudService slow =
+        new AnthropicCloudService(
+            "test-key",
+            "claude-sonnet-5-5",
+            "http://" + LOOPBACK + ":" + wireMock.port(),
+            100,
+            "",
+            Duration.ofMillis(300),
+            MAPPER,
+            java.net.http.HttpClient.newBuilder().build());
+    RuntimeException ex = assertThrows(RuntimeException.class, () -> slow.generate("q"));
+    assertTrue(ex.getMessage().startsWith("Anthropic API error (timed out"), ex.getMessage());
+
+    wireMock.resetAll();
+    wireMock.stubFor(post(urlEqualTo("/v1/messages")).willReturn(okJson("[[")));
+    assertEquals(
+        "Anthropic API error (malformed response body)",
+        assertThrows(RuntimeException.class, () -> service.generate("q")).getMessage());
   }
 }

@@ -3,6 +3,7 @@ package com.lantz.airouter.controller;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.lantz.airouter.config.DashboardProperties;
 import com.lantz.airouter.plugins.PluginRegistry;
 import com.lantz.mcpclient.ExternalMcpRegistry;
 import com.lantz.mcpclient.McpClientSupport;
@@ -29,9 +30,57 @@ class DashboardStatusControllerTest {
 
   private DashboardStatusController controller;
 
+  private static DashboardProperties.Service service(
+      String key, String probe, String link, String dashboard) {
+    DashboardProperties.Service s = new DashboardProperties.Service();
+    s.setKey(key);
+    s.setName(key + " name");
+    s.setDesc(key + " desc");
+    s.setProbe(probe);
+    s.setLink(link);
+    s.setDashboard(dashboard);
+    return s;
+  }
+
   @BeforeEach
   void setUp() {
-    controller = new DashboardStatusController(mcpRegistry, pluginRegistry);
+    // Port 9 (discard) on localhost: refused at once, so probes report "down" quickly.
+    DashboardProperties props = new DashboardProperties();
+    props.setServices(
+        List.of(
+            service("actuator", "http://127.0.0.1:9/actuator/health", null, null),
+            service("qdrant", "http://127.0.0.1:9/healthz", "http://127.0.0.1:9/dashboard", null),
+            service("ingest_watcher", "http://127.0.0.1:9/health", " ", "http://127.0.0.1:9/")));
+    props.setIngestStatusUrl("http://127.0.0.1:9/ingest/status");
+    controller = new DashboardStatusController(props, mcpRegistry, pluginRegistry);
+  }
+
+  @Test
+  @DisplayName("services lists the configured cards with link fallback and optional dashboard")
+  void servicesListsConfiguredCards() {
+    List<Map<String, String>> cards = controller.services();
+
+    assertAll(
+        () -> assertEquals(3, cards.size()),
+        () -> assertEquals("actuator", cards.get(0).get("key")),
+        () -> assertEquals("actuator name", cards.get(0).get("name")),
+        () -> assertEquals("actuator desc", cards.get(0).get("desc")),
+        () -> assertEquals("http://127.0.0.1:9/actuator/health", cards.get(0).get("url")),
+        () -> assertFalse(cards.get(0).containsKey("dashboard")),
+        () -> assertEquals("http://127.0.0.1:9/dashboard", cards.get(1).get("url")),
+        () -> assertEquals("http://127.0.0.1:9/health", cards.get(2).get("url")),
+        () -> assertEquals("http://127.0.0.1:9/", cards.get(2).get("dashboard")));
+  }
+
+  @Test
+  @DisplayName("a blank dashboard link is left off the card")
+  void blankDashboardLinkOmitted() {
+    DashboardProperties props = new DashboardProperties();
+    props.setServices(List.of(service("x", "http://127.0.0.1:9/", null, "")));
+    DashboardStatusController c = new DashboardStatusController(props, mcpRegistry, pluginRegistry);
+
+    assertFalse(c.services().get(0).containsKey("dashboard"));
+    assertEquals("", new DashboardProperties().getIngestStatusUrl());
   }
 
   @Test
@@ -45,14 +94,8 @@ class DashboardStatusControllerTest {
     assertAll(
         () -> assertNotNull(result),
         () -> assertTrue(result.containsKey("actuator")),
-        () -> assertTrue(result.containsKey("ollama_m4")),
-        () -> assertTrue(result.containsKey("ollama_ultra")),
-        () -> assertTrue(result.containsKey("ollama_m2max")),
-        () -> assertTrue(result.containsKey("tei_reranker")),
-        () -> assertTrue(result.containsKey("whisper")),
         () -> assertTrue(result.containsKey("qdrant")),
-        () -> assertTrue(result.containsKey("ingest_watcher")),
-        () -> assertTrue(result.containsKey("searxng")));
+        () -> assertTrue(result.containsKey("ingest_watcher")));
   }
 
   @Test

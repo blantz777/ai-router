@@ -1,0 +1,107 @@
+# Labelled routing eval set: <expected route> TAB <prompt>.
+# Routes: fast, rag, brainiac, plan, code, review, tool:<mcp tool name>.
+# rag = the answer is in the knowledge base (Memory Alpha, Wookieepedia, Marvel/Arrowverse/IMDB
+# wikis, Baeldung, Spring / Spring AI / LangChain4j / Qdrant / Anthropic docs).
+# Sources: real Spock prompts (2026-11), PromptClassifierTest cases, hand-written examples.
+fast	How do I boil an egg?
+fast	What is the capital of Australia?
+fast	Convert 72 degrees Fahrenheit to Celsius
+fast	hi
+fast	thanks!
+fast	What's 17 times 23?
+fast	Give me a synonym for happy
+fast	Translate "good morning" into Spanish
+fast	What year did the Berlin Wall fall?
+fast	Tell me a short joke
+fast	How many ounces are in a pound?
+fast	What does HTTP stand for?
+fast	Spell "necessary"
+fast	Is a tomato a fruit?
+fast	Suggest a name for a golden retriever puppy
+fast	How long should I steep green tea?
+fast	What time zone is Denver in?
+fast	Who wrote Pride and Prejudice?
+fast	Define the word ephemeral
+fast	What is the boiling point of water at sea level?
+rag	What does IDIC stand for?
+rag	Who was Surak?
+rag	What is the Kessel Run?
+rag	Which starship did Captain Pike command before Kirk?
+rag	Who commanded the Enterprise before Pike?
+rag	Who are the primary stars of the Marvel TV series VisionQuest?
+rag	How does Baeldung describe JPA?
+rag	What does Baeldung say about JPA?
+rag	According to Baeldung, what does @Transactional readOnly do?
+rag	According to the source documents, who is the Borg Queen?
+rag	What does Memory Alpha say about the Battle of Wolf 359?
+rag	Who is Grand Admiral Thrawn?
+rag	What happened at the Battle of Scarif?
+rag	What is the Prime Directive?
+rag	How do I configure a ChatMemoryProvider in LangChain4j?
+rag	What does the Qdrant documentation say about payload indexes?
+rag	How does Spring AI define an Advisor?
+rag	What is prompt caching in the Anthropic docs?
+rag	In the Spring docs, how do @ConfigurationProperties records bind?
+rag	Who played the Flash in the Arrowverse?
+rag	What species is Garak?
+rag	Search my documents for Baeldung's guide to Spring Boot actuator
+rag	What does the knowledge base say about Qdrant scalar quantization?
+rag	Which episode introduced the Borg?
+rag	Who is Mon Mothma?
+brainiac	Explain the trade-offs between eventual and strong consistency in distributed databases, with examples
+brainiac	Why does the CAP theorem not apply to single-node systems? Reason it through carefully.
+brainiac	Compare the economic causes of the 2008 financial crisis with those of the Great Depression
+brainiac	Prove that there are infinitely many prime numbers
+brainiac	What are the ethical arguments for and against autonomous weapons? Give a balanced analysis.
+brainiac	Explain how transformers use attention, step by step, as if to a strong undergraduate
+brainiac	A bat and a ball cost $1.10 in total. The bat costs $1.00 more than the ball. How much does the ball cost? Explain why the intuitive answer is wrong.
+brainiac	Analyze why Raft is easier to understand than Paxos and where that simplicity costs performance
+brainiac	What would happen to Earth's climate if the Moon disappeared? Walk through the effects.
+brainiac	Explain the difference between correlation and causation with three realistic examples and how to test each
+brainiac	Why is the sky blue, and why are sunsets red? Explain the physics in detail.
+brainiac	Evaluate the pros and cons of microservices versus a modular monolith for a five-person team
+plan	Plan the migration of our Gradle builds to a composite build with convention plugins
+plan	Create a step-by-step plan to add OAuth login to the router
+plan	Outline a project plan for building a home media server
+plan	Break down the work to add streaming to every specialist route
+plan	What are the steps to move the router from launchd to Docker?
+plan	Draft a roadmap for splitting mealie out of the router into its own service
+plan	Design an implementation plan for a semantic router with an eval set
+plan	Plan a three-day trip itinerary for Yellowstone
+code	Write a Java method that reverses a linked list
+code	Fix this NullPointerException: String s = map.get(key).trim();
+code	Implement a Spring Boot REST controller for /api/todos with CRUD endpoints
+code	```java\npublic int div(int a, int b) { return a / b; }\n``` add input validation
+code	Write a Python script that renames all .jpeg files in a folder to .jpg
+code	Generate a JUnit 5 test for a Stack class with push, pop and peek
+code	Refactor this loop into a stream: for (String s : list) { if (s.isEmpty()) continue; out.add(s.trim()); }
+code	Write a bash one-liner to find the 10 largest files under my home directory
+code	Implement binary search in TypeScript
+code	Add a retry with exponential backoff to this HttpClient call
+review	Review this Java: public int div(int a,int b){return a/b;}
+review	Code review please: ```java\nif (user == null) return; user.save();\n```
+review	Can you review my pull request diff for security issues?
+review	Critique this function for bugs and design problems: def avg(xs): return sum(xs)/len(xs)
+review	Do a code review of this SQL query for injection risks: "SELECT * FROM users WHERE name = '" + name + "'"
+review	Review this Dockerfile for best practices
+tool:get_weather_forecast	What's the weather in Boston?
+tool:get_weather_forecast	weather in Denver
+tool:get_weather_forecast	Will it rain in Seattle tomorrow?
+tool:get_weather_forecast	What's the forecast for Las Vegas, NV this weekend?
+tool:get_weather_forecast	How cold is it in Chicago right now?
+tool:get_weather_forecast	Is it going to snow in Minneapolis?
+tool:generate_image	Draw a picture of a red fox in the snow
+tool:generate_image	Generate an image of a lighthouse at sunset
+tool:generate_image	Create an illustration of a cyberpunk city street at night
+tool:generate_image	Make me a logo of a coffee cup with steam
+tool:web_search	Search the web for the latest Spring Boot release
+tool:web_search	What's in the news today about the Mars mission?
+tool:web_search	Look up current reviews of the M5 MacBook Pro
+tool:web_search	Find recent articles about Qdrant 2.0
+tool:fetch_page	Fetch https://spring.io/blog and summarize it
+tool:fetch_page	Read this page and tell me what it says: https://example.com/release-notes
+# Negative traps from the substring rules ("draw " in "withdraw", "architect" in architecture).
+fast	How do I withdraw money from a 401k early?
+rag	Describe the architecture of the Enterprise-D
+fast	What does "architect" mean?
+brainiac	Explain why withdrawing troops from a region can destabilize it, with historical examples

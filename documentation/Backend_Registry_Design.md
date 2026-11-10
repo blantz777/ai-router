@@ -1,5 +1,12 @@
 # Backend Registry Design
 
+> **Historical design document.** The registry was implemented as described, but the examples
+> below use the cluster topology and models of the time (Mac Pro, M4 Mini, 2018 Mac Mini — none of
+> which are in the cluster now) and the pre-3.0 `DispatchService` seam, which frontend-protocols
+> 3.0 replaced with the `ChatBackend` SPI. For the current configuration see
+> `src/main/resources/backends.properties` and `~/git/ai/cluster-build/config/cluster.properties`;
+> roles are `brainiac | plan | code | review | rag | fast | vision`.
+
 *Replaces the static `modelAliasRegistry` bean with a dynamic, backend-aware model
 index that discovers available models at runtime, supports multiple backend types
 (Ollama, OpenAI-compatible, Anthropic, Gemini), and routes with ordered failover.*

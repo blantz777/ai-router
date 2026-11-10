@@ -15,7 +15,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  * present in the user message, and injecting past-session chunks adds noise and an extra Qdrant
  * round-trip per chunk.
  *
- * <p>Session memory is bounded by a {@code TokenWindowChatMemory} (6 144 tokens) defined in {@link
+ * <p>Session memory is bounded by a {@code TokenWindowChatMemory} ({@code
+ * memory.token-limit.coder}) defined in {@link
  * com.lantz.airouter.memory.ChatMemoryConfig#coderMemoryProvider}.
  */
 @AiService(

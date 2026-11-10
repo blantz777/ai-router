@@ -7,8 +7,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.lantz.mcpserver.ToolExecutor;
-import com.lantz.mcpserver.pojo.ToolParameter;
+import com.lantz.mcp.api.ToolExecutor;
+import com.lantz.mcp.api.ToolParameter;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -24,6 +24,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -37,7 +38,7 @@ import org.springframework.stereotype.Component;
  * (OllamaImageModel is not available in langchain4j-ollama:1.0.0-beta1). The PNG is decoded from
  * the base64 {@code response} field and saved under {@link #IMAGE_DIR}.
  *
- * <p>Prompt enhancement uses the Subject-Context-Style framework via qwen3.5:4b (fastModel) before
+ * <p>Prompt enhancement uses the Subject-Context-Style framework via the fast model before
  * dispatching to the image model. Controlled by {@code cluster.image.enhance-prompt}.
  *
  * <p>Two independent, mutually exclusive ways to condition generation on an existing image:
@@ -71,12 +72,12 @@ public class GenerateImageTool implements RouterTool {
   private static final String EDIT_IMAGE_URL = "edit_image_url";
 
   /**
-   * Marker prefix used by the OpenAI-compatible auto-execute path (which has no real LLM deciding
-   * tool arguments) to smuggle a derived "edit this previous image" URL through the single-string
-   * {@code DispatchService} prompt pipeline. See {@code ProtocolUtils.buildToolArguments} in {@code
-   * com.lantz:frontend-protocols}, which emits and strips this marker. Real MCP clients (Claude
-   * Code) never see or need this — they pass {@code edit_image_url} directly as a normal tool
-   * argument, since the calling model already has the prior image URL in its own context.
+   * Marker prefix used by the keyword auto-execute path (which has no real LLM deciding tool
+   * arguments) to smuggle a derived "edit this previous image" URL through the single-string prompt
+   * pipeline. {@code ToolCallSupport.withImageEdit} adds it and {@code
+   * ToolCallSupport.buildToolArguments} strips it. Real MCP clients (Claude Code) never see or need
+   * this — they pass {@code edit_image_url} directly as a normal tool argument, since the calling
+   * model already has the prior image URL in its own context.
    */
   private static final String EDIT_MARKER_PREFIX = "[[EDIT_IMAGE_URL:";
 
@@ -478,9 +479,9 @@ public class GenerateImageTool implements RouterTool {
   }
 
   /**
-   * Enhances a bare image prompt using the Subject-Context-Style framework via qwen3.5:4b
-   * (fastModel). Thinking is disabled so reasoning can't consume the 256-token budget. Returns the
-   * original prompt unchanged on any failure.
+   * Enhances a bare image prompt using the Subject-Context-Style framework via the fast model
+   * ({@code role=fast}). Thinking is disabled so reasoning can't consume the 256-token budget.
+   * Returns the original prompt unchanged on any failure.
    */
   private String enhanceImagePrompt(String rawPrompt) {
     try {
@@ -567,6 +568,22 @@ public class GenerateImageTool implements RouterTool {
   }
 
   /**
+   * Image-request verbs, matched as whole words: "withdraw", "makeup" or "reproduce" must not count
+   * ("explain why withdrawing troops..." used to generate an image, "drawing" in "withdrawing"
+   * supplying the noun).
+   */
+  private static final Pattern IMAGE_VERB =
+      Pattern.compile(
+          "\\b(?:generate|create|draw|make|paint|render|produce)\\b", Pattern.CASE_INSENSITIVE);
+
+  /** Image nouns (singular or plural), matched as whole words. */
+  private static final Pattern IMAGE_NOUN =
+      Pattern.compile(
+          "\\b(?:image|picture|photo|photograph|illustration|artwork|painting|drawing|portrait"
+              + "|landscape)s?\\b",
+          Pattern.CASE_INSENSITIVE);
+
+  /**
    * Returns {@code true} if the prompt appears to be an image-generation request (requires both an
    * action verb and an image-type noun), or carries the {@link #EDIT_MARKER_PREFIX} the
    * OpenAI-compatible auto-execute path uses to force-route a detected "edit the previous image"
@@ -577,27 +594,7 @@ public class GenerateImageTool implements RouterTool {
    */
   public static boolean isImageRequest(final String prompt) {
     if (prompt == null || prompt.isBlank()) return false;
-    if (prompt.startsWith(EDIT_MARKER_PREFIX)) return true;
-    final String lower = prompt.toLowerCase();
-    final boolean hasVerb =
-        lower.contains("generate")
-            || lower.contains("create")
-            || lower.contains("draw")
-            || lower.contains("make")
-            || lower.contains("paint")
-            || lower.contains("render")
-            || lower.contains("produce");
-    final boolean hasNoun =
-        lower.contains(IMAGE)
-            || lower.contains("picture")
-            || lower.contains("photo")
-            || lower.contains("photograph")
-            || lower.contains("illustration")
-            || lower.contains("artwork")
-            || lower.contains("painting")
-            || lower.contains("drawing")
-            || lower.contains("portrait")
-            || lower.contains("landscape");
-    return hasVerb && hasNoun;
+    return prompt.startsWith(EDIT_MARKER_PREFIX)
+        || IMAGE_VERB.matcher(prompt).find() && IMAGE_NOUN.matcher(prompt).find();
   }
 }

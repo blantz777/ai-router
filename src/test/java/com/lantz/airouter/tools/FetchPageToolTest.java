@@ -1,6 +1,7 @@
 package com.lantz.airouter.tools;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -25,9 +26,10 @@ class FetchPageToolTest {
 
     @BeforeEach
     void setUp() {
-      wireMock = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+      wireMock =
+          new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
       wireMock.start();
-      baseUrl = "http://localhost:" + wireMock.port();
+      baseUrl = "http://" + LOOPBACK + ":" + wireMock.port();
     }
 
     @AfterEach

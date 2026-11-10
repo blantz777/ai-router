@@ -3,14 +3,18 @@ package com.lantz.airouter.config;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lantz.airouter.agents.StrongAgent;
 import com.lantz.airouter.classifier.FollowUp;
+import com.lantz.airouter.code.CodeContextRetriever;
+import com.lantz.airouter.config.OllamaModelFactory.Role;
 import com.lantz.airouter.rag.TeiScoringModel;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.utils.ClusterMcpTools;
+import com.lantz.mcp.api.ToolDefinition;
 import com.lantz.mcpclient.ExternalMcpRegistry;
-import com.lantz.mcpserver.pojo.ToolDefinition;
-import com.lantz.protocol.interfaces.LocalConfig;
+import com.lantz.rag.QdrantSearcher;
+import com.lantz.rag.RagContract;
+import com.lantz.rag.RagModels;
+import com.lantz.rag.ScoredSegment;
 import dev.langchain4j.agent.tool.ToolSpecification;
-import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
@@ -25,10 +29,6 @@ import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutor;
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.QdrantGrpcClient;
-import io.qdrant.client.grpc.Points.ScoredPoint;
-import io.qdrant.client.grpc.Points.SearchPoints;
-import io.qdrant.client.grpc.Points.WithPayloadSelector;
-import io.qdrant.client.grpc.Points.WithVectorsSelector;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -68,9 +69,9 @@ public class ClusterConfig implements LocalConfig {
   public ClusterConfig() {}
 
   private static final Logger log = LoggerFactory.getLogger(ClusterConfig.class);
-  private static final int REQUIRED_REVIEW_BACKENDS = 2;
 
   private static final String REVIEW = "review";
+  private static final String BRAINIAC = "brainiac";
 
   /** Message StrongAgent's model sees when a tool fails (the exception text is not exposed). */
   static final String STRONG_TOOL_FAILED =
@@ -100,7 +101,7 @@ public class ClusterConfig implements LocalConfig {
     // Live models from registry
     final List<String[]> models = new java.util.ArrayList<>(backendRegistry.allModels());
 
-    // Static role shortcuts — always advertise these (must mirror SHORT_ALIASES in ClusterService)
+    // Static role shortcuts — always advertise these (must mirror RouteResolver.SHORT_ALIASES)
     models.add(new String[] {"planner", "Shortcut → Planner agent (plan role)"});
     models.add(new String[] {"coder", "Shortcut → Coder agent (code role)"});
     models.add(new String[] {"critic", "Shortcut → parallel Critic (review role)"});
@@ -195,303 +196,105 @@ public class ClusterConfig implements LocalConfig {
   }
 
   // ── OllamaChatModel beans ─────────────────────────────────────────────────
+  // Each role's options live in OllamaModelFactory.Role, so a chat bean and its streaming twin
+  // are built from one definition. Bean names are what the agents and tests wire by.
 
   /**
-   * Planner: derived from the backend with {@code role=plan}. Mac Pro (10.0.1.250:11434) — default
-   * model: llama3.2
+   * Planner: the backend with {@code role=plan}.
    *
    * @return the planner {@link OllamaChatModel} bean
    */
   @Bean
   public OllamaChatModel plannerModel() {
-    final BackendConfig.Entry backend =
-        backendConfig
-            .findByRole("plan")
-            .orElseThrow(
-                () ->
-                    new IllegalStateException(
-                        "No backend with role='plan' configured in backends[*].*"));
-    log.info("ClusterConfig: plannerModel → {} @ {}", backend.getDefaultModel(), backend.getUrl());
-    return OllamaChatModel.builder()
-        .baseUrl(backend.getUrl())
-        .modelName(backend.getDefaultModel())
-        .timeout(parseDuration(backend.getTimeout()))
-        .temperature(0.3)
-        .topP(0.85)
-        .truncate(false)
-        .build();
+    return OllamaModelFactory.chat("plannerModel", backendForRole("plan"), Role.PLANNER);
   }
 
   /**
-   * Coder: derived from the backend with {@code role=code}. M1 Ultra 64GB (10.0.1.246:11434) —
-   * default model: qwen3.8:27b-mlx
-   *
-   * <p>Thinking is disabled: qwen3.8 thinks by default, and reasoning tokens would count against
-   * numPredict and truncate the answer. Harmless on non-thinking models.
+   * Coder: the backend with {@code role=code} (thinking off, numPredict=4096).
    *
    * @return the coder {@link OllamaChatModel} bean
    */
   @Bean
   public OllamaChatModel coderModel() {
-    final BackendConfig.Entry backend =
-        backendConfig
-            .findByRole("code")
-            .orElseThrow(
-                () ->
-                    new IllegalStateException(
-                        "No backend with role='code' configured in backends[*].*"));
-    log.info("ClusterConfig: coderModel → {} @ {}", backend.getDefaultModel(), backend.getUrl());
-    return OllamaChatModel.builder()
-        .baseUrl(backend.getUrl())
-        .modelName(backend.getDefaultModel())
-        .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(16384)
-        .numPredict(4096)
-        .think(false)
-        .temperature(0.1)
-        .logRequests(true)
-        .truncate(false)
-        .build();
+    return OllamaModelFactory.chat("coderModel", backendForRole("code"), Role.CODER);
   }
 
   /**
-   * Streaming variant of {@link #coderModel()} — same node, model, and options but returns a {@link
-   * OllamaStreamingChatModel}. Used by {@link com.lantz.airouter.agents.CoderAgent} so that tokens
-   * flow back to the router as they are generated; this prevents read-timeout failures on long
-   * generations and allows Ollama to detect a dropped connection promptly.
-   *
-   * <p>numCtx=16384 gives room for the 6 144-token session memory + system prompt + full source
-   * file + response. numPredict=4096 fits a full class plus its tests; qwen3.8 is more thorough
-   * than qwen2.5-coder and hit the old 1536 cap mid-test-class in the side-by-side smoke test.
+   * Streaming twin of {@link #coderModel()}, used by {@link com.lantz.airouter.agents.CoderAgent}
+   * so tokens flow back as they are generated (no read timeouts on long generations, and Ollama
+   * notices a dropped connection promptly).
    *
    * @return the coder {@link OllamaStreamingChatModel} bean
    */
   @Bean
   public OllamaStreamingChatModel coderStreamingModel() {
-    final BackendConfig.Entry backend =
-        backendConfig
-            .findByRole("code")
-            .orElseThrow(
-                () ->
-                    new IllegalStateException(
-                        "No backend with role='code' configured in backends[*].*"));
-    log.info(
-        "ClusterConfig: coderStreamingModel → {} @ {}",
-        backend.getDefaultModel(),
-        backend.getUrl());
-    return OllamaStreamingChatModel.builder()
-        .baseUrl(backend.getUrl())
-        .modelName(backend.getDefaultModel())
-        .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(16384)
-        .numPredict(4096)
-        .think(false)
-        .temperature(0.1)
-        .logRequests(true)
-        .truncate(false)
-        .build();
+    return OllamaModelFactory.streaming("coderStreamingModel", backendForRole("code"), Role.CODER);
   }
 
   /**
-   * Critic 1: derived from the first backend with {@code role=review}. M2 Max (10.0.1.247:11434) —
-   * default model: qwen3.6:35b-mlx
-   *
-   * <p>Thinking is disabled: qwen3.6 reasons by default, and with numPredict=2048 the reasoning
-   * used the whole budget — every review came back empty ({@code done_reason=length}, no content).
-   * Harmless on non-thinking models.
+   * Critic 1: the first Ollama backend with {@code role=review} (thinking off, numPredict=2048).
    *
    * @return the critic-1 {@link OllamaChatModel} bean
    */
   @Bean
   public OllamaChatModel critic1Model() {
-    final BackendConfig.Entry backend =
-        backendConfig
-            .findByRole(REVIEW)
-            .orElseThrow(
-                () ->
-                    new IllegalStateException(
-                        "No backend with role='review' configured in backends[*].*"));
-    log.info("ClusterConfig: critic1Model → {} @ {}", backend.getDefaultModel(), backend.getUrl());
-    return OllamaChatModel.builder()
-        .baseUrl(backend.getUrl())
-        .modelName(backend.getDefaultModel())
-        .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(8192)
-        .numPredict(2048)
-        .think(false)
-        .temperature(0.1)
-        .logRequests(true)
-        .truncate(false)
-        .build();
+    return OllamaModelFactory.chat("critic1Model", reviewBackend(0, "critic1Model"), Role.CRITIC);
   }
 
   /**
-   * Streaming variant of {@link #critic1Model()} — same node and model. Used by {@link
-   * com.lantz.airouter.agents.Critic1Agent} to prevent read-timeout failures on slow hardware.
-   *
-   * <p>numCtx=8192 gives room for the system prompt + full source file + response. numPredict=2048
-   * allows a thorough multi-issue review with severity labels and suggested fixes; thinking is off
-   * so the budget goes to the review itself.
+   * Streaming twin of {@link #critic1Model()}, used by {@link
+   * com.lantz.airouter.agents.Critic1Agent}.
    *
    * @return the critic-1 {@link OllamaStreamingChatModel} bean
    */
   @Bean
   public OllamaStreamingChatModel critic1StreamingModel() {
-    final BackendConfig.Entry backend =
-        backendConfig
-            .findByRole(REVIEW)
-            .orElseThrow(
-                () ->
-                    new IllegalStateException(
-                        "No backend with role='review' configured in backends[*].*"));
-    log.info(
-        "ClusterConfig: critic1StreamingModel → {} @ {}",
-        backend.getDefaultModel(),
-        backend.getUrl());
-    return OllamaStreamingChatModel.builder()
-        .baseUrl(backend.getUrl())
-        .modelName(backend.getDefaultModel())
-        .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(8192)
-        .numPredict(2048)
-        .think(false)
-        .temperature(0.1)
-        .logRequests(true)
-        .truncate(false)
-        .build();
+    return OllamaModelFactory.streaming(
+        "critic1StreamingModel", reviewBackend(0, "critic1StreamingModel"), Role.CRITIC);
   }
 
   /**
-   * Critic 2: derived from the second backend with {@code role=review}. M2 Max (10.0.1.247:11434) —
-   * default model: qwen3.6:35b-mlx
-   *
-   * <p>Thinking is disabled: qwen3.6 reasons by default, and with numPredict=2048 the reasoning
-   * used the whole budget — every review came back empty ({@code done_reason=length}, no content).
-   * Harmless on non-thinking models.
+   * Critic 2: the second Ollama backend with {@code role=review}.
    *
    * @return the critic-2 {@link OllamaChatModel} bean
    */
   @Bean
   public OllamaChatModel critic2Model() {
-    final List<BackendConfig.Entry> reviewBackends =
-        backendConfig.findByType("ollama").stream()
-            .filter(backend -> REVIEW.equals(backend.getRole()))
-            .toList();
-    if (reviewBackends.size() < REQUIRED_REVIEW_BACKENDS) {
-      throw new IllegalStateException(
-          "critic2Model requires at least two backends with role='review' in backends[*].*");
-    }
-    final BackendConfig.Entry backend = reviewBackends.get(1);
-    log.info("ClusterConfig: critic2Model → {} @ {}", backend.getDefaultModel(), backend.getUrl());
-    return OllamaChatModel.builder()
-        .baseUrl(backend.getUrl())
-        .modelName(backend.getDefaultModel())
-        .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(8192)
-        .numPredict(2048)
-        .think(false)
-        .temperature(0.1)
-        .logRequests(true)
-        .truncate(false)
-        .build();
+    return OllamaModelFactory.chat("critic2Model", reviewBackend(1, "critic2Model"), Role.CRITIC);
   }
 
   /**
-   * Streaming variant of {@link #critic2Model()} — same node and model. Used by {@link
-   * com.lantz.airouter.agents.Critic2Agent} to prevent read-timeout failures on slow hardware.
-   *
-   * <p>numCtx=8192 gives room for the system prompt + full source file + response. numPredict=2048
-   * allows a thorough multi-issue review with severity labels and suggested fixes; thinking is off
-   * so the budget goes to the review itself.
+   * Streaming twin of {@link #critic2Model()}, used by {@link
+   * com.lantz.airouter.agents.Critic2Agent}.
    *
    * @return the critic-2 {@link OllamaStreamingChatModel} bean
    */
   @Bean
   public OllamaStreamingChatModel critic2StreamingModel() {
-    final List<BackendConfig.Entry> reviewBackends =
-        backendConfig.findByType("ollama").stream()
-            .filter(backend -> REVIEW.equals(backend.getRole()))
-            .toList();
-    if (reviewBackends.size() < REQUIRED_REVIEW_BACKENDS) {
-      throw new IllegalStateException(
-          "critic2StreamingModel requires at least two backends with role='review' in backends[*].*");
-    }
-    final BackendConfig.Entry backend = reviewBackends.get(1);
-    log.info(
-        "ClusterConfig: critic2StreamingModel → {} @ {}",
-        backend.getDefaultModel(),
-        backend.getUrl());
-    return OllamaStreamingChatModel.builder()
-        .baseUrl(backend.getUrl())
-        .modelName(backend.getDefaultModel())
-        .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(8192)
-        .numPredict(2048)
-        .think(false)
-        .temperature(0.1)
-        .logRequests(true)
-        .truncate(false)
-        .build();
+    return OllamaModelFactory.streaming(
+        "critic2StreamingModel", reviewBackend(1, "critic2StreamingModel"), Role.CRITIC);
   }
 
   /**
-   * Strong: derived from the backend with {@code role=strong}. Mac Studio (10.0.1.247:11434) —
-   * default model: qwen3:30b-a3b.
+   * Strong: the backend with {@code role=brainiac}, used by StrongAgent.
    *
-   * <p>Higher token budget (numCtx=32768) to support deep reasoning chains and long context inputs.
-   * numPredict=4096 allows thorough multi-step analysis.
-   *
-   * @return the strong {@link OllamaChatModel} bean used by StrongAgent
+   * @return the strong {@link OllamaChatModel} bean
    */
   @Bean
   public OllamaChatModel strongModel() {
-    final BackendConfig.Entry backend =
-        backendConfig
-            .findByRole("brainiac")
-            .orElseThrow(
-                () ->
-                    new IllegalStateException(
-                        "No backend with role='brainiac' configured in backends[*].*"));
-    log.info("ClusterConfig: strongModel → {} @ {}", backend.getDefaultModel(), backend.getUrl());
-    return OllamaChatModel.builder()
-        .baseUrl(backend.getUrl())
-        .modelName(backend.getDefaultModel())
-        .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(32768)
-        .numPredict(4096)
-        .temperature(0.3)
-        .topP(0.85)
-        .logRequests(true)
-        .truncate(false)
-        .build();
+    return OllamaModelFactory.chat("strongModel", backendForRole(BRAINIAC), Role.STRONG);
   }
 
   /**
-   * Streaming twin of {@link #strongModel()} (same backend and settings), so brainiac answers can
-   * stream instead of arriving whole after up to a minute.
+   * Streaming twin of {@link #strongModel()}, so brainiac answers can stream instead of arriving
+   * whole after up to a minute.
    *
    * @return the strong {@link OllamaStreamingChatModel} bean used by {@code StrongAgent.chatStream}
    */
   @Bean
   public OllamaStreamingChatModel strongStreamingModel() {
-    final BackendConfig.Entry backend =
-        backendConfig
-            .findByRole("brainiac")
-            .orElseThrow(
-                () ->
-                    new IllegalStateException(
-                        "No backend with role='brainiac' configured in backends[*].*"));
-    return OllamaStreamingChatModel.builder()
-        .baseUrl(backend.getUrl())
-        .modelName(backend.getDefaultModel())
-        .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(32768)
-        .numPredict(4096)
-        .temperature(0.3)
-        .topP(0.85)
-        .logRequests(true)
-        .truncate(false)
-        .build();
+    return OllamaModelFactory.streaming(
+        "strongStreamingModel", backendForRole(BRAINIAC), Role.STRONG);
   }
 
   /**
@@ -508,7 +311,7 @@ public class ClusterConfig implements LocalConfig {
    * sends the model a generic message rather than the raw exception text — which can carry internal
    * details (URLs, paths, downstream responses) — so the answer still completes without that tool.
    *
-   * @param strongModel strong-model chat backend (qwen3:30b-a3b on Mac Studio)
+   * @param strongModel strong-model chat backend (the {@code role=brainiac} backend)
    * @param strongStreamingModel streaming twin of {@code strongModel}
    * @param strongMemoryProvider per-session memory for the strong agent
    * @param generalRetriever Qdrant-backed retriever shared with the strong agent
@@ -544,34 +347,17 @@ public class ClusterConfig implements LocalConfig {
   }
 
   /**
-   * Fast / RAG: derived from the backend with {@code role=fast}. M1 Ultra 128GB Ollama
-   * (defiant.blantz.net:11434) — default model: qwen3.5:4b
-   *
-   * <p>numCtx=8192 gives room for the system prompt + RAG chunks + user turn + response. Thinking
-   * is disabled: this is the latency-sensitive path, and qwen3.5 would otherwise reason before
-   * answering. Harmless on non-thinking models.
+   * Fast / RAG: the backend with {@code role=fast} (thinking off: the latency-sensitive path).
    *
    * @return the fast {@link OllamaChatModel} bean (shared by FastAgent and RagAgent)
    */
   @Bean
   public OllamaChatModel fastModel() {
-    final BackendConfig.Entry backend = fastBackend();
-    log.info("ClusterConfig: fastModel → {} @ {}", backend.getDefaultModel(), backend.getUrl());
-    return OllamaChatModel.builder()
-        .baseUrl(backend.getUrl())
-        .modelName(backend.getDefaultModel())
-        .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(8192)
-        .numPredict(2048)
-        .think(false)
-        .temperature(0.5)
-        .logRequests(true)
-        .truncate(false)
-        .build();
+    return OllamaModelFactory.chat("fastModel", fastBackend(), Role.FAST);
   }
 
   /**
-   * Streaming twin of {@link #fastModel()} — same backend, model and settings — for {@link
+   * Streaming twin of {@link #fastModel()} for {@link
    * com.lantz.airouter.agents.RagAgent#answerStream}, so a RAG answer reaches streaming clients as
    * it is written instead of all at once.
    *
@@ -579,20 +365,7 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaStreamingChatModel fastStreamingModel() {
-    final BackendConfig.Entry backend = fastBackend();
-    log.info(
-        "ClusterConfig: fastStreamingModel → {} @ {}", backend.getDefaultModel(), backend.getUrl());
-    return OllamaStreamingChatModel.builder()
-        .baseUrl(backend.getUrl())
-        .modelName(backend.getDefaultModel())
-        .timeout(parseDuration(backend.getTimeout()))
-        .numCtx(8192)
-        .numPredict(2048)
-        .think(false)
-        .temperature(0.5)
-        .logRequests(true)
-        .truncate(false)
-        .build();
+    return OllamaModelFactory.streaming("fastStreamingModel", fastBackend(), Role.FAST);
   }
 
   // ── Qdrant ────────────────────────────────────────────────────────────────
@@ -607,7 +380,7 @@ public class ClusterConfig implements LocalConfig {
   public AllMiniLmL6V2EmbeddingModel embeddingModel() {
     log.info("ClusterConfig: initializing AllMiniLmL6V2 embedding model");
     long t = System.currentTimeMillis();
-    AllMiniLmL6V2EmbeddingModel model = new AllMiniLmL6V2EmbeddingModel();
+    AllMiniLmL6V2EmbeddingModel model = RagModels.embeddingModel();
     float[] test = model.embed("warmup").content().vector();
     log.info(
         "ClusterConfig: embedding model ready — vector dim={} in {}ms",
@@ -635,26 +408,54 @@ public class ClusterConfig implements LocalConfig {
   }
 
   /**
-   * Planner retriever — minScore=0.72, maxResults=5.
+   * Planner retriever — {@code retriever.planner.max-results} / {@code .min-score}.
    *
    * @param qdrantClient the shared Qdrant client
    * @param embeddingModel the embedding model used to vectorise the query when retrieving planner
    *     context
+   * @param codeContext the code-search retriever, when code search is enabled: its matches follow
+   *     the documents
    * @return the planner {@link ContentRetriever} bean
    */
   @Bean
   public ContentRetriever plannerRetriever(
-      final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
-    return buildRetriever(
-        qdrantClient,
-        embeddingModel,
-        retrieverConfig.getPlanner().getMaxResults(),
-        retrieverConfig.getPlanner().getMinScore(),
-        buildScoringModel());
+      final QdrantClient qdrantClient,
+      final AllMiniLmL6V2EmbeddingModel embeddingModel,
+      final ObjectProvider<CodeContextRetriever> codeContext) {
+    final ContentRetriever documents =
+        buildRetriever(
+            qdrantClient,
+            embeddingModel,
+            retrieverConfig.getPlanner().getMaxResults(),
+            retrieverConfig.getPlanner().getMinScore(),
+            buildScoringModel());
+    final CodeContextRetriever code = codeContext.getIfAvailable();
+    if (code == null) return documents;
+    // Documents first, then the user's own code that matches (none when nothing scores high).
+    return query -> {
+      final List<Content> found = new ArrayList<>(documents.retrieve(query));
+      found.addAll(code.retrieve(query));
+      return found;
+    };
   }
 
   /**
-   * RAG retriever — minScore=0.65, maxResults=8.
+   * Coder retriever: the user's own code that matches the request ({@code
+   * cluster.code-search.context.*}); nothing when code search is off. Knowledge-base documents are
+   * left out on purpose: the coder works from the specification and the code.
+   *
+   * @param codeContext the code-search retriever, when code search is enabled
+   * @return the coder {@link ContentRetriever} bean
+   */
+  @Bean
+  public ContentRetriever coderRetriever(final ObjectProvider<CodeContextRetriever> codeContext) {
+    final CodeContextRetriever code = codeContext.getIfAvailable();
+    // A wrapper, not the bean itself: Spring would otherwise see two CodeContextRetriever beans.
+    return code != null ? code::retrieve : query -> List.of();
+  }
+
+  /**
+   * RAG retriever — {@code retriever.rag.max-results} / {@code .min-score}.
    *
    * @param qdrantClient the shared Qdrant client
    * @param embeddingModel the embedding model used to vectorise the query when retrieving
@@ -711,12 +512,37 @@ public class ClusterConfig implements LocalConfig {
 
   /** Returns the first backend configured with {@code role=fast}. */
   private BackendConfig.Entry fastBackend() {
+    return backendForRole("fast");
+  }
+
+  /** Returns the first backend (of any type) with the given role, or fails startup. */
+  private BackendConfig.Entry backendForRole(final String role) {
     return backendConfig
-        .findByRole("fast")
+        .findByRole(role)
         .orElseThrow(
             () ->
                 new IllegalStateException(
-                    "No backend with role='fast' configured in backends[*].*"));
+                    "No backend with role='" + role + "' configured in backends[*].*"));
+  }
+
+  /**
+   * Returns the Ollama backend with {@code role=review} at {@code index} (0 = critic 1, 1 = critic
+   * 2), in declaration order, or fails startup. Cloud backends are never critics.
+   */
+  private BackendConfig.Entry reviewBackend(final int index, final String beanName) {
+    final List<BackendConfig.Entry> reviewBackends =
+        backendConfig.findByType("ollama").stream()
+            .filter(backend -> REVIEW.equals(backend.getRole()))
+            .toList();
+    if (reviewBackends.size() <= index) {
+      throw new IllegalStateException(
+          beanName
+              + " requires at least "
+              + (index == 0 ? "one" : "two")
+              + " backend(s) with type=ollama and role='review' in backends[*].*, found "
+              + reviewBackends.size());
+    }
+    return reviewBackends.get(index);
   }
 
   /** Returns a {@link TeiScoringModel} when reranking is enabled, or {@code null} otherwise. */
@@ -750,14 +576,14 @@ public class ClusterConfig implements LocalConfig {
   }
 
   /**
-   * Direct Qdrant retriever that explicitly requests vectors back (withVectors=true).
-   * QdrantEmbeddingStore.search() omits this flag, causing CosineSimilarity to fail with "vector
-   * length 0" when Qdrant returns points without embedded vectors.
+   * Direct Qdrant retriever over the gRPC client (LangChain4j's QdrantEmbeddingStore search needed
+   * vectors returned for its own re-scoring; this reads Qdrant's scores and payload only).
+   *
+   * <p>Payload contract (written by ingest-watcher) lives in rag-common: {@link RagContract} for
+   * the keys, {@link QdrantSearcher} for the search and payload decoding.
    */
   private static class QdrantDirectRetriever implements ContentRetriever {
-    private static final String PAYLOAD_TEXT_KEY = "text_segment";
-    private final QdrantClient qdrantClient;
-    private final AllMiniLmL6V2EmbeddingModel embeddingModel;
+    private final QdrantSearcher searcher;
     private final String collectionName;
     private final int maxResults;
     private final float minScore;
@@ -774,8 +600,7 @@ public class ClusterConfig implements LocalConfig {
         final TeiScoringModel scoringModel,
         final double rerankerMinScore,
         final int maxSurvivors) {
-      this.qdrantClient = qdrantClient;
-      this.embeddingModel = embeddingModel;
+      this.searcher = new QdrantSearcher(qdrantClient, collectionName, embeddingModel);
       this.collectionName = collectionName;
       this.maxResults = maxResults;
       this.minScore = minScore;
@@ -805,53 +630,17 @@ public class ClusterConfig implements LocalConfig {
     public List<Content> retrieve(final Query query) {
       try {
         final String searchText = searchText(query);
-        float[] vector = embeddingModel.embed(searchText).content().vector();
         log.info(
             "Qdrant retrieval: querying '{}' minScore={} maxResults={}",
             collectionName,
             minScore,
             maxResults);
-
-        List<Float> vectorList = new ArrayList<>(vector.length);
-        for (float v : vector) vectorList.add(v);
-
-        SearchPoints request =
-            SearchPoints.newBuilder()
-                .setCollectionName(collectionName)
-                .addAllVector(vectorList)
-                .setLimit(maxResults)
-                .setScoreThreshold(minScore)
-                .setWithPayload(WithPayloadSelector.newBuilder().setEnable(true).build())
-                .setWithVectors(WithVectorsSelector.newBuilder().setEnable(true).build())
-                .build();
-
-        List<ScoredPoint> points = qdrantClient.searchAsync(request).get();
+        final List<ScoredSegment> hits = searcher.search(searchText, maxResults, minScore);
         log.info(
             "Qdrant retrieval: got {} results — scores: {}",
-            points.size(),
-            points.stream().map(p -> String.format("%.4f", p.getScore())).toList());
-
-        List<Content> contents = new ArrayList<>();
-        for (ScoredPoint point : points) {
-          Map<String, io.qdrant.client.grpc.JsonWithInt.Value> payload = point.getPayloadMap();
-          io.qdrant.client.grpc.JsonWithInt.Value textValue = payload.get(PAYLOAD_TEXT_KEY);
-          if (textValue == null) continue;
-          // LangChain4j stores text_segment as a JSON struct {"text": "...", "metadata": {...}}
-          String text =
-              textValue.hasStructValue()
-                  ? textValue
-                      .getStructValue()
-                      .getFieldsOrDefault(
-                          "text", io.qdrant.client.grpc.JsonWithInt.Value.getDefaultInstance())
-                      .getStringValue()
-                  : textValue.getStringValue();
-          Metadata metadata = new Metadata();
-          payload.forEach(
-              (k, v) -> {
-                if (!PAYLOAD_TEXT_KEY.equals(k)) metadata.put(k, v.getStringValue());
-              });
-          contents.add(Content.from(TextSegment.from(text, metadata)));
-        }
+            hits.size(),
+            hits.stream().map(h -> String.format("%.4f", h.score())).toList());
+        final List<Content> contents = hits.stream().map(h -> Content.from(h.segment())).toList();
         return applyReranking(contents, searchText);
       } catch (Exception e) {
         log.warn(
@@ -887,21 +676,5 @@ public class ClusterConfig implements LocalConfig {
           maxSurvivors > 0 ? maxSurvivors : "none");
       return filtered.stream().map(Scored::content).toList();
     }
-  }
-
-  /**
-   * Parses a duration string in the form {@code "Ns"} (e.g. {@code "60s"}) into a {@link Duration}.
-   * Falls back to 60 seconds on parse failure.
-   */
-  private Duration parseDuration(final String value) {
-    Duration result = Duration.ofSeconds(60);
-    if (value != null && value.endsWith("s")) {
-      try {
-        result = Duration.ofSeconds(Long.parseLong(value.substring(0, value.length() - 1)));
-      } catch (NumberFormatException ignored) {
-        // return default
-      }
-    }
-    return result;
   }
 }

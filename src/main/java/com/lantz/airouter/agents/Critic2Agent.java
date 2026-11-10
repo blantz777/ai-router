@@ -10,13 +10,16 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for design-quality and security-focused code review.
  *
- * <p>Backed by {@code qwen3.6:35b-mlx} on the M2 Max (10.0.1.247:11434). Focuses on SOLID/DRY/KISS
- * violations, design patterns, security vulnerabilities, performance, and maintainability. Runs in
- * parallel with {@link Critic1Agent} during the review pipeline.
+ * <p>Backed by the second {@code role=review} backend in {@code backends.properties} (host and
+ * model from {@code cluster.ollama.*} / {@code cluster.model.critic} in {@code
+ * cluster.properties}). Focuses on SOLID/DRY/KISS violations, design patterns, security
+ * vulnerabilities, performance, and maintainability. Runs in parallel with {@link Critic1Agent}
+ * during the review pipeline.
  *
  * <p>No {@code @Tool} wiring is included — tool use is handled upstream by the router.
  *
- * <p>Session memory is bounded by a {@code TokenWindowChatMemory} (4 096 tokens) defined in {@link
+ * <p>Session memory is bounded by a {@code TokenWindowChatMemory} ({@code
+ * memory.token-limit.critic}) defined in {@link
  * com.lantz.airouter.memory.ChatMemoryConfig#critic2MemoryProvider}.
  */
 @AiService(

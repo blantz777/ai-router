@@ -1,0 +1,326 @@
+package com.lantz.airouter.service;
+
+import com.lantz.airouter.classifier.FollowUp;
+import com.lantz.airouter.classifier.PromptClassifier;
+import com.lantz.airouter.classifier.SemanticRouter;
+import com.lantz.airouter.rag.RagProbe;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongSupplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
+import org.springframework.stereotype.Component;
+
+/**
+ * Builds the {@link RouteDecision} for a request: the short-alias lookup, the follow-up-aware
+ * routing and search text, the MCP tool the prompt names, and — on demand — the {@code auto}
+ * classification (the {@link PromptClassifier} plus the {@link RagProbe}).
+ *
+ * <h2>Sharing a decision across the {@code ClusterService} calls</h2>
+ *
+ * {@code dispatch} resolves once and threads the decision through every step. A streaming chat
+ * ({@code ClusterService.chat}) makes two calls for one request: {@code resolveStreamingCategory}
+ * (which classifies {@code auto}) and then {@code streamByCategory} or {@code routeByCategory}. A
+ * classified {@code auto} decision made for a session is therefore remembered under (session,
+ * prompt) and taken — removed — by the next {@link #decisionFor} for the same pair, so the second
+ * call neither re-classifies nor re-reads memory. An entry nobody takes (the live fast stream needs
+ * no second call) expires after {@link #CACHE_TTL_MS}, and {@link #forget} drops a session's
+ * entries when its memory changes. Sessionless resolves are not remembered: the following call
+ * carries a session id the decision didn't see, so it resolves afresh with that session's memory;
+ * the classifier and probe still ran only once.
+ *
+ * <h2>Keyword or semantic classification</h2>
+ *
+ * With {@code cluster.routing.classifier=semantic} a {@link SemanticRouter} is wired in: it decides
+ * the {@code auto} route (falling back to the {@link PromptClassifier} when unsure) and combines
+ * its tool routes with the keyword tool match. Without it (the {@code keyword} setting) routing is
+ * the {@link PromptClassifier} and the keyword tool predicates alone.
+ */
+@Component
+public class RouteResolver {
+
+  private static final Logger log = LoggerFactory.getLogger(RouteResolver.class);
+
+  /**
+   * Static role-alias map. These are the only hard-coded model name mappings in the system. Every
+   * other model name is resolved dynamically by {@link
+   * com.lantz.airouter.registry.BackendRegistry}. Claude Code model names ({@code
+   * claude-sonnet-4-6}, etc.) are intentionally absent — they fall through to FastAgent.
+   */
+  public static final Map<String, Role> SHORT_ALIASES =
+      Map.ofEntries(
+          Map.entry("planner", Role.PLAN),
+          Map.entry("coder", Role.CODE),
+          Map.entry("critic", Role.REVIEW),
+          Map.entry("review", Role.REVIEW),
+          Map.entry("rag", Role.RAG),
+          Map.entry("documents", Role.RAG),
+          Map.entry("brainiac", Role.STRONG),
+          Map.entry("fast", Role.FAST),
+          Map.entry("vision", Role.VISION),
+          Map.entry("groq", Role.GROQ),
+          Map.entry("gemini", Role.GEMINI),
+          Map.entry("anthropic", Role.ANTHROPIC),
+          Map.entry("auto", Role.AUTO));
+
+  /** How long a remembered streaming decision waits for the call that uses it. */
+  static final long CACHE_TTL_MS = 30_000;
+
+  private record Remembered(RouteDecision decision, long at) {}
+
+  private final PromptClassifier promptClassifier;
+  private final RagProbe ragProbe;
+  private final ConversationMemoryService memory;
+  private final KeywordToolDispatcher tools;
+  private final SemanticRouter semantic;
+  private final Map<String, Remembered> remembered = new ConcurrentHashMap<>();
+  private LongSupplier clock = System::currentTimeMillis;
+
+  /**
+   * Creates the resolver.
+   *
+   * @param promptClassifier heuristic classifier for {@code auto}
+   * @param ragProbe resolves the classifier's {@code probe}, or {@code null} (then {@code probe}
+   *     means fast)
+   * @param memory session memory, for the follow-up-aware texts
+   * @param tools MCP tool detection
+   */
+  public RouteResolver(
+      final PromptClassifier promptClassifier,
+      @Nullable final RagProbe ragProbe,
+      final ConversationMemoryService memory,
+      final KeywordToolDispatcher tools) {
+    this(promptClassifier, ragProbe, memory, tools, null);
+  }
+
+  /**
+   * Creates the resolver, with the semantic router when {@code
+   * cluster.routing.classifier=semantic}.
+   *
+   * @param promptClassifier heuristic classifier for {@code auto} (the semantic router's fallback)
+   * @param ragProbe resolves the classifier's {@code probe}, or {@code null} (then {@code probe}
+   *     means fast)
+   * @param memory session memory, for the follow-up-aware texts
+   * @param tools MCP tool detection
+   * @param semantic the semantic router, or {@code null} for keyword routing
+   */
+  @Autowired
+  public RouteResolver(
+      final PromptClassifier promptClassifier,
+      @Nullable final RagProbe ragProbe,
+      final ConversationMemoryService memory,
+      final KeywordToolDispatcher tools,
+      @Nullable final SemanticRouter semantic) {
+    this.promptClassifier = promptClassifier;
+    this.ragProbe = ragProbe;
+    this.memory = memory;
+    this.tools = tools;
+    this.semantic = semantic;
+  }
+
+  /**
+   * Returns the short alias a model hint names, ignoring case.
+   *
+   * @param modelHint the model name from the request (may be {@code null})
+   * @return the alias's role, or {@code null}
+   */
+  public static Role aliasRole(final String modelHint) {
+    return modelHint == null ? null : SHORT_ALIASES.get(modelHint.toLowerCase());
+  }
+
+  /**
+   * Resolves a request without classifying it: alias, routing and search text, tool matches.
+   *
+   * @param prompt the user prompt
+   * @param modelHint the model name from the request (may be {@code null})
+   * @param sessionId the session id (may be {@code null}: no memory, no context tool match)
+   * @return the decision; {@link RouteDecision#category} is set for a non-{@code auto} alias
+   */
+  public RouteDecision resolve(
+      final String prompt, final String modelHint, final String sessionId) {
+    final Role role = aliasRole(modelHint);
+    final PromptClassifier.Decision promptVerdict = promptClassifier.decide(prompt);
+    final String routingText = memory.routingText(prompt, sessionId, promptVerdict.fallback());
+    final String searchText = memory.searchText(prompt, sessionId, routingText);
+    final boolean scorer = sessionId != null && sessionId.endsWith(RouteDecision.SCORER_SUFFIX);
+    String directTool = null;
+    String contextTool = null;
+    boolean confirmationReply = false;
+    if (!scorer) {
+      directTool = tools.findTool(prompt);
+      boolean notATool = false;
+      if (semantic != null) {
+        final SemanticRouter.ToolChoice choice = semantic.tool(prompt, directTool);
+        directTool = choice.tool();
+        notATool = choice.confidentNonTool();
+      }
+      if (sessionId != null) {
+        if (directTool == null && !notATool) {
+          contextTool = tools.findToolInContext(prompt, sessionId);
+        }
+        confirmationReply = tools.isConfirmationReply(prompt, sessionId);
+      }
+    }
+    final String category = role == null || role == Role.AUTO ? null : role.key();
+    final RouteDecision decision =
+        new RouteDecision(
+            prompt,
+            sessionId,
+            modelHint,
+            role,
+            routingText,
+            searchText,
+            promptVerdict,
+            directTool,
+            contextTool,
+            confirmationReply,
+            category,
+            null,
+            false);
+    log.debug(
+        "Route: resolved hint='{}' role={} joined={} tool={} contextTool={} confirmation={}"
+            + " session={}",
+        modelHint,
+        role,
+        decision.isJoined(),
+        directTool,
+        contextTool,
+        confirmationReply,
+        sessionId);
+    return decision;
+  }
+
+  /**
+   * Returns the decision with its {@code auto} classification, running the classifier and the RAG
+   * probe at most once per decision. The classifier's {@code probe} (a factual question) becomes
+   * {@code rag} when the knowledge base has a close match and {@code fast} otherwise; a follow-up
+   * that matches no signal even with its previous question is probed too, going to {@code rag} on a
+   * match and staying on the {@code brainiac} default otherwise.
+   *
+   * @param decision a resolved decision
+   * @return the classified decision ({@code decision} itself when already classified)
+   */
+  public RouteDecision classified(final RouteDecision decision) {
+    if (decision.isClassified()) return decision;
+    final boolean joined = decision.isJoined();
+    if (joined) {
+      log.info(
+          "Dispatch: follow-up — routing with the previous question session={}",
+          decision.sessionId());
+    }
+    final PromptClassifier.Decision keywordVerdict =
+        joined ? promptClassifier.decide(decision.routingText()) : decision.promptVerdict();
+    final PromptClassifier.Decision verdict =
+        semantic == null
+            ? promptClassifier.announce(keywordVerdict)
+            : semantic.decide(decision.routingText(), keywordVerdict);
+    final String search = joined ? decision.searchText() : decision.prompt();
+    String category = verdict.category();
+    if ("probe".equals(category)) {
+      category = probe(search) ? "rag" : "fast";
+    } else if (joined && "brainiac".equals(category) && verdict.fallback()) {
+      // A follow-up that matches no signal even with its previous question ("provide me a more
+      // detailed contents of the course") would only reach brainiac by default; when the knowledge
+      // base covers it, RAG answers in seconds instead of a web-searching brainiac in a minute.
+      category = probe(search) ? "rag" : "brainiac";
+    }
+    return decision.classifiedAs(category, verdict);
+  }
+
+  private boolean probe(final String text) {
+    return ragProbe != null && ragProbe.hasRelevantDocuments(text);
+  }
+
+  /**
+   * Returns the specialist routing category for a model hint, or {@code null} if the hint should
+   * fall through to FastAgent: {@code "auto"} (classified at dispatch time), {@code "fast"}, and
+   * any unrecognised model name — including Claude model names used by Claude Code for
+   * self-identification.
+   *
+   * @param modelHint the model name from the request (may be {@code null})
+   * @return a specialist category, or {@code null} for the fast path
+   */
+  public String specialistCategory(final String modelHint) {
+    final Role role = aliasRole(modelHint);
+    if (role == null || role == Role.FAST || role == Role.AUTO) return null;
+    return role.key();
+  }
+
+  /**
+   * Resolves the route for a streaming request. {@code auto} is classified (and, with a session,
+   * remembered for the call that runs the route): a {@code fast} result returns {@code null} so the
+   * caller streams live from the fast model, anything else names the specialist to run. Every other
+   * hint resolves as {@link #specialistCategory}. With a session, a follow-up is classified and
+   * probed together with the question it refers back to (see {@link FollowUp}).
+   *
+   * @param modelHint the model name from the request (may be {@code null})
+   * @param prompt the user prompt
+   * @param sessionId the session id (may be {@code null})
+   * @return the specialist category, or {@code null} for the live fast stream
+   */
+  public String streamingCategory(
+      final String modelHint, final String prompt, final String sessionId) {
+    if (aliasRole(modelHint) != Role.AUTO) return specialistCategory(modelHint);
+    final RouteDecision decision = classified(resolve(prompt, modelHint, sessionId));
+    remember(decision);
+    log.info("Dispatch: streaming auto → classifier='{}'", decision.category());
+    return "fast".equals(decision.category()) ? null : decision.category();
+  }
+
+  /**
+   * Returns the decision for a category route: the one {@link #streamingCategory} just made for
+   * this session and prompt, if it is still fresh, else a new (unclassified) resolve.
+   *
+   * @param sessionId the session id
+   * @param prompt the user prompt
+   * @return the decision
+   */
+  public RouteDecision decisionFor(final String sessionId, final String prompt) {
+    if (sessionId != null) {
+      final Remembered entry = remembered.remove(key(sessionId, prompt));
+      if (entry != null && !isExpired(entry, clock.getAsLong())) {
+        log.debug("Route: reusing the streaming decision session={}", sessionId);
+        return entry.decision();
+      }
+    }
+    return resolve(prompt, null, sessionId);
+  }
+
+  /**
+   * Drops the decisions remembered for a session, whose memory just changed.
+   *
+   * @param sessionId the session id (no-op when {@code null})
+   */
+  public void forget(final String sessionId) {
+    if (sessionId == null) return;
+    final String prefix = sessionId + '\u0000';
+    remembered.keySet().removeIf(k -> k.startsWith(prefix));
+  }
+
+  /** Replaces the millisecond clock the remembered decisions expire by (for tests). */
+  void useClock(final LongSupplier millis) {
+    this.clock = millis;
+  }
+
+  /** Number of remembered decisions (for tests). */
+  int rememberedCount() {
+    return remembered.size();
+  }
+
+  private void remember(final RouteDecision decision) {
+    if (decision.sessionId() == null) return;
+    final long now = clock.getAsLong();
+    remembered.values().removeIf(e -> isExpired(e, now));
+    remembered.put(key(decision.sessionId(), decision.prompt()), new Remembered(decision, now));
+  }
+
+  private static boolean isExpired(final Remembered entry, final long now) {
+    return now - entry.at() > CACHE_TTL_MS;
+  }
+
+  private static String key(final String sessionId, final String prompt) {
+    return sessionId + '\u0000' + prompt;
+  }
+}

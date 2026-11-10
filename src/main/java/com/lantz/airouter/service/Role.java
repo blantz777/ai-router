@@ -19,7 +19,7 @@ public enum Role {
   FAST("fast"),
   /**
    * Vision/OCR requests. Never routed through a text-only agent — handled as a raw multimodal
-   * passthrough to the vision backend; see {@link ClusterService#tryRawMultimodalPassthrough}.
+   * passthrough to the vision backend; see {@link VisionRouteHandler#passthrough}.
    */
   VISION("vision"),
   /**
@@ -47,11 +47,24 @@ public enum Role {
   }
 
   /**
-   * Returns the routing category string used by {@link ClusterService#routeByCategory}.
+   * Returns the routing category string used by {@link CategoryRouter#route}.
    *
    * @return the lowercase routing key (e.g. {@code "plan"}, {@code "code"})
    */
   public String key() {
     return key;
+  }
+
+  /**
+   * Returns the role whose {@link #key()} is {@code key}, or {@code null} when none is.
+   *
+   * @param key a routing category (may be {@code null})
+   * @return the matching role, or {@code null}
+   */
+  public static Role fromKey(final String key) {
+    for (final Role role : values()) {
+      if (role.key.equals(key)) return role;
+    }
+    return null;
   }
 }

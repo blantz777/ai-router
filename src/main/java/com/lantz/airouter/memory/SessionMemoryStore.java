@@ -61,10 +61,29 @@ public class SessionMemoryStore implements ChatMemoryStore {
    */
   @Override
   public List<ChatMessage> getMessages(final Object memoryId) {
-    final Session session = store.get(memoryId);
-    if (session == null) return new ArrayList<>();
-    store.put(memoryId, new Session(session.messages(), Instant.now()));
-    return new ArrayList<>(session.messages());
+    // computeIfPresent, not get-then-put: a put of the list read here could overwrite an update
+    // another thread stored in between, silently dropping its messages.
+    final Session session =
+        store.computeIfPresent(memoryId, (k, s) -> new Session(s.messages(), Instant.now()));
+    return session == null ? new ArrayList<>() : new ArrayList<>(session.messages());
+  }
+
+  /**
+   * Atomically appends messages to the session, creating it if needed. Use this instead of {@code
+   * getMessages} + {@code updateMessages}, which loses one of two concurrent appends.
+   *
+   * @param memoryId the session key
+   * @param messages the messages to append, in order
+   */
+  public void append(final Object memoryId, final List<ChatMessage> messages) {
+    store.compute(
+        memoryId,
+        (k, s) -> {
+          final List<ChatMessage> next =
+              s == null ? new ArrayList<>() : new ArrayList<>(s.messages());
+          next.addAll(messages);
+          return new Session(next, Instant.now());
+        });
   }
 
   /**

@@ -1,0 +1,209 @@
+package com.lantz.airouter.service;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.lantz.airouter.TestNet.LOOPBACK;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.protocol.backend.ChatEvent;
+import com.lantz.protocol.backend.ClientDisconnectedException;
+import com.lantz.protocol.backend.CompletionRequest;
+import com.lantz.protocol.backend.Protocol;
+import java.net.http.HttpClient;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+@DisplayName("CompletionService")
+class CompletionServiceTest {
+
+  private static final String TEMPLATE = "<P>{prefix}<S>{suffix}<M>";
+
+  private WireMockServer ollama;
+  private CompletionService service;
+  private final List<ChatEvent> events = new ArrayList<>();
+
+  @BeforeEach
+  void setUp() {
+    ollama =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
+    ollama.start();
+    service =
+        new CompletionService(
+            new CompletionService.Settings(
+                "http://" + LOOPBACK + ":" + ollama.port(),
+                "coder:30b",
+                8192,
+                "30m",
+                128,
+                0.2,
+                TEMPLATE,
+                List.of("<END>"),
+                10),
+            HttpClient.newHttpClient());
+  }
+
+  @AfterEach
+  void tearDown() {
+    ollama.stop();
+  }
+
+  private static CompletionRequest fim(
+      final String prefix,
+      final String suffix,
+      final Integer maxTokens,
+      final Double temperature,
+      final boolean raw) {
+    return new CompletionRequest(
+        Protocol.OPENAI,
+        "gpt-x",
+        prefix,
+        suffix,
+        maxTokens,
+        temperature,
+        List.of("\n\n"),
+        true,
+        raw);
+  }
+
+  private void stub(final int status, final String... lines) {
+    ollama.stubFor(
+        post(urlEqualTo("/api/generate"))
+            .willReturn(aResponse().withStatus(status).withBody(String.join("\n", lines) + "\n")));
+  }
+
+  @Test
+  @DisplayName("prompt: FIM template filled; raw prompts as is; no suffix is an empty one")
+  void prompt() {
+    assertAll(
+        () -> assertEquals("<P>a<S>b<M>", service.prompt(fim("a", "b", null, null, false))),
+        () -> assertEquals("<P>a<S><M>", service.prompt(fim("a", null, null, null, false))),
+        () -> assertEquals("mine", service.prompt(fim("mine", "x", null, null, true))),
+        () ->
+            assertEquals(
+                "<P>use {suffix} here<S>$1<M>",
+                service.prompt(fim("use {suffix} here", "$1", null, null, false)),
+                "the prefix and suffix are inserted literally"));
+  }
+
+  @Test
+  @DisplayName("streams the model's pieces and its token count; sends raw FIM with options")
+  void streams() {
+    stub(
+        200,
+        "{\"response\":\"a \",\"done\":false}",
+        "",
+        "{\"response\":\"+ b\",\"done\":false}",
+        "{\"response\":\"\",\"done\":true,\"eval_count\":3}");
+
+    service.complete(fim("return ", ";", 16, 0.0, false), events::add);
+
+    assertEquals(
+        List.of(new ChatEvent.Text("a "), new ChatEvent.Text("+ b"), new ChatEvent.Done(3)),
+        events);
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/generate"))
+            .withRequestBody(
+                equalToJson(
+                    """
+                    {"model":"coder:30b","prompt":"<P>return <S>;<M>","raw":true,"stream":true,
+                     "keep_alive":"30m",
+                     "options":{"num_ctx":8192,"num_predict":16,"temperature":0.0,
+                                "stop":["<END>","\\n\\n"]}}""")));
+  }
+
+  @Test
+  @DisplayName("defaults: max tokens and temperature from settings; no token count is fine")
+  void defaults() {
+    stub(200, "{\"response\":\"x\",\"done\":true}");
+    service.complete(fim("a", "b", null, null, false), events::add);
+    assertEquals(List.of(new ChatEvent.Text("x"), new ChatEvent.Done(null)), events);
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/generate"))
+            .withRequestBody(
+                equalToJson(
+                    "{\"options\":{\"num_predict\":128,\"temperature\":0.2}}", true, true)));
+  }
+
+  @Test
+  @DisplayName("Ollama errors: HTTP status, in-band error, unparseable body")
+  void errors() {
+    stub(404, "{\"error\":\"model 'coder:30b' not found\"}");
+    final IllegalStateException missing =
+        assertThrows(
+            IllegalStateException.class,
+            () -> service.complete(fim("a", "b", null, null, false), events::add));
+    assertTrue(missing.getMessage().contains("not found"), missing.getMessage());
+
+    ollama.resetAll();
+    stub(200, "{\"error\":\"out of memory\"}");
+    assertTrue(
+        assertThrows(
+                IllegalStateException.class,
+                () -> service.complete(fim("a", "b", null, null, false), events::add))
+            .getMessage()
+            .contains("out of memory"));
+
+    ollama.resetAll();
+    stub(500, "boom");
+    assertTrue(
+        assertThrows(
+                IllegalStateException.class,
+                () -> service.complete(fim("a", "b", null, null, false), events::add))
+            .getMessage()
+            .contains("boom"));
+
+    ollama.resetAll();
+    ollama.stubFor(post(urlEqualTo("/api/generate")).willReturn(aResponse().withStatus(503)));
+    assertTrue(
+        assertThrows(
+                IllegalStateException.class,
+                () -> service.complete(fim("a", "b", null, null, false), events::add))
+            .getMessage()
+            .contains("HTTP 503"));
+  }
+
+  @Test
+  @DisplayName("an editor that cancels stops the call; a dead host is an error")
+  void cancelAndDeadHost() {
+    stub(200, "{\"response\":\"x\",\"done\":false}");
+    assertThrows(
+        ClientDisconnectedException.class,
+        () ->
+            service.complete(
+                fim("a", "b", null, null, false),
+                e -> {
+                  throw new ClientDisconnectedException(new java.io.IOException("cancelled"));
+                }));
+    ollama.stop();
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.complete(fim("a", "b", null, null, false), events::add));
+  }
+
+  @Test
+  @DisplayName("an interrupted call keeps the interrupt flag")
+  void interrupted() {
+    stub(200, "{\"response\":\"x\",\"done\":true}");
+    Thread.currentThread().interrupt();
+    try {
+      assertThrows(
+          IllegalStateException.class,
+          () -> service.complete(fim("a", "b", null, null, false), events::add));
+      assertTrue(Thread.interrupted(), "interrupt flag restored");
+    } finally {
+      Thread.interrupted();
+    }
+  }
+}

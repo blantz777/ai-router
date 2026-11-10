@@ -28,6 +28,7 @@ class ChatMemoryConfigTest {
     ReflectionTestUtils.setField(config, "plannerTokenLimit", 6144);
     ReflectionTestUtils.setField(config, "coderTokenLimit", 6144);
     ReflectionTestUtils.setField(config, "defaultTokenLimit", 4096);
+    ReflectionTestUtils.setField(config, "criticTokenLimit", 3072);
     ReflectionTestUtils.setField(config, "fastMessageLimit", 6);
     store = new SessionMemoryStore(30);
   }

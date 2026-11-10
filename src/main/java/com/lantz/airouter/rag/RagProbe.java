@@ -1,12 +1,9 @@
 package com.lantz.airouter.rag;
 
 import com.lantz.airouter.config.QdrantConfig;
+import com.lantz.rag.QdrantSearcher;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
 import io.qdrant.client.QdrantClient;
-import io.qdrant.client.grpc.Points.ScoredPoint;
-import io.qdrant.client.grpc.Points.SearchPoints;
-import java.util.ArrayList;
-import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -31,9 +28,7 @@ public class RagProbe {
 
   private static final Logger log = LoggerFactory.getLogger(RagProbe.class);
 
-  private final QdrantClient qdrantClient;
-  private final AllMiniLmL6V2EmbeddingModel embeddingModel;
-  private final QdrantConfig qdrantConfig;
+  private final QdrantSearcher searcher;
   private final double minScore;
 
   /**
@@ -50,9 +45,7 @@ public class RagProbe {
       final AllMiniLmL6V2EmbeddingModel embeddingModel,
       final QdrantConfig qdrantConfig,
       @Value("${cluster.routing.rag-probe-min-score:0.60}") final double minScore) {
-    this.qdrantClient = qdrantClient;
-    this.embeddingModel = embeddingModel;
-    this.qdrantConfig = qdrantConfig;
+    this.searcher = new QdrantSearcher(qdrantClient, qdrantConfig.getCollection(), embeddingModel);
     this.minScore = minScore;
   }
 
@@ -67,17 +60,7 @@ public class RagProbe {
     if (minScore <= 0 || prompt == null || prompt.isBlank()) return false;
     final long t = System.currentTimeMillis();
     try {
-      final float[] vector = embeddingModel.embed(prompt).content().vector();
-      final List<Float> vectorList = new ArrayList<>(vector.length);
-      for (final float v : vector) vectorList.add(v);
-      final SearchPoints request =
-          SearchPoints.newBuilder()
-              .setCollectionName(qdrantConfig.getCollection())
-              .addAllVector(vectorList)
-              .setLimit(1)
-              .build();
-      final List<ScoredPoint> points = qdrantClient.searchAsync(request).get();
-      final double top = points.isEmpty() ? 0 : points.get(0).getScore();
+      final double top = searcher.topScore(prompt);
       final boolean match = top >= minScore;
       log.info(
           "RagProbe: top score {} {} {} → {} in {}ms",

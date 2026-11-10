@@ -1,5 +1,6 @@
 package com.lantz.airouter.controller;
 
+import com.lantz.airouter.config.DashboardProperties;
 import com.lantz.airouter.plugins.PluginRegistry;
 import com.lantz.mcpclient.ExternalMcpRegistry;
 import com.lantz.mcpclient.McpClientSupport;
@@ -11,6 +12,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -49,37 +51,27 @@ public class DashboardStatusController {
 
   private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(2);
 
-  private static final String INGEST_STATUS_URL = "http://10.0.1.248:8081/ingest/status";
-
-  private static final Map<String, String> ENDPOINTS =
-      Map.ofEntries(
-          Map.entry("actuator", "http://defiant.blantz.net:8080/actuator/health"),
-          Map.entry("ollama_m4", "http://defiant.blantz.net:11434/api/tags"),
-          Map.entry("ollama_ultra128", "http://defiant.blantz.net:11434/api/tags"),
-          Map.entry("ollama_ultra", "http://10.0.1.246:11434/api/tags"),
-          Map.entry("ollama_m2max", "http://10.0.1.247:11434/api/tags"),
-          Map.entry("tei_reranker", "http://defiant.blantz.net:8090/health"),
-          Map.entry("whisper", "http://10.0.1.247:9000/health"),
-          Map.entry("qdrant", "http://10.0.0.254:6333/healthz"),
-          Map.entry("ingest_watcher", "http://10.0.1.248:8081/actuator/health"),
-          Map.entry("searxng", "http://10.0.1.248:8888"));
-
   /** When this router's JVM started; the dashboard shows it as "Up since". */
   private final Instant startedAt =
       Instant.ofEpochMilli(ManagementFactory.getRuntimeMXBean().getStartTime());
 
   private final HttpClient http;
+  private final DashboardProperties dashboard;
   private final ExternalMcpRegistry mcpRegistry;
   private final PluginRegistry pluginRegistry;
 
   /**
    * Creates a {@code DashboardStatusController} with the given MCP and plugin registries.
    *
+   * @param dashboard the configured service cards and probe URLs
    * @param mcpRegistry the registry used to enumerate and probe connected external MCP servers
    * @param pluginRegistry the registry used to enumerate and probe connected plugin MCP servers
    */
   public DashboardStatusController(
-      final ExternalMcpRegistry mcpRegistry, final PluginRegistry pluginRegistry) {
+      final DashboardProperties dashboard,
+      final ExternalMcpRegistry mcpRegistry,
+      final PluginRegistry pluginRegistry) {
+    this.dashboard = dashboard;
     this.mcpRegistry = mcpRegistry;
     this.pluginRegistry = pluginRegistry;
     this.http = HttpClient.newBuilder().connectTimeout(PROBE_TIMEOUT).build();
@@ -95,10 +87,9 @@ public class DashboardStatusController {
     final Map<String, CompletableFuture<String>> futures = new LinkedHashMap<>();
 
     // ── HTTP probes (cluster nodes) ───────────────────────────────────────
-    for (final Map.Entry<String, String> entry : ENDPOINTS.entrySet()) {
-      final String key = entry.getKey();
-      final String url = entry.getValue();
-      futures.put(key, CompletableFuture.supplyAsync(() -> probe(url)));
+    for (final DashboardProperties.Service service : dashboard.getServices()) {
+      final String url = service.getProbe();
+      futures.put(service.getKey(), CompletableFuture.supplyAsync(() -> probe(url)));
     }
 
     // ── MCP live probes ───────────────────────────────────────────────────
@@ -132,6 +123,29 @@ public class DashboardStatusController {
   }
 
   /**
+   * The dashboard's service cards, in display order (from {@code dashboard.properties}).
+   *
+   * @return one entry per card: key, name, desc, link and the optional dashboard link
+   */
+  @GetMapping(value = "/api/services", produces = MediaType.APPLICATION_JSON_VALUE)
+  public List<Map<String, String>> services() {
+    return dashboard.getServices().stream()
+        .map(
+            s -> {
+              final Map<String, String> card = new LinkedHashMap<>();
+              card.put("key", s.getKey());
+              card.put("name", s.getName());
+              card.put("desc", s.getDesc());
+              card.put("url", s.getLink());
+              if (s.getDashboard() != null && !s.getDashboard().isBlank()) {
+                card.put("dashboard", s.getDashboard());
+              }
+              return card;
+            })
+        .toList();
+  }
+
+  /**
    * Proxies the ingest watcher's feed last-run status to avoid CORS issues on the dashboard.
    *
    * @return raw JSON from the ingest watcher, or an empty object if unreachable
@@ -141,7 +155,7 @@ public class DashboardStatusController {
     try {
       final HttpRequest request =
           HttpRequest.newBuilder()
-              .uri(URI.create(INGEST_STATUS_URL))
+              .uri(URI.create(dashboard.getIngestStatusUrl()))
               .timeout(PROBE_TIMEOUT)
               .GET()
               .build();

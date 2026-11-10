@@ -1,0 +1,227 @@
+package com.lantz.airouter.service;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
+import static com.github.tomakehurst.wiremock.client.WireMock.notMatching;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.lantz.airouter.TestNet.LOOPBACK;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.config.LocalConfig;
+import com.lantz.protocol.backend.ChatTurn;
+import com.lantz.protocol.backend.ClientDisconnectedException;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/** The live fast stream against a WireMock Ollama. */
+@DisplayName("FastStreamService")
+class FastStreamServiceTest {
+
+  private static WireMockServer ollama;
+
+  private final LocalConfig localConfig = mock(LocalConfig.class);
+  private FastStreamService service;
+  private final List<String> tokens = new ArrayList<>();
+
+  @BeforeAll
+  static void start() {
+    ollama =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
+    ollama.start();
+  }
+
+  @AfterAll
+  static void stop() {
+    ollama.stop();
+  }
+
+  @BeforeEach
+  void setUp() {
+    ollama.resetAll();
+    when(localConfig.getDefaultModelUrl()).thenReturn("http://" + LOOPBACK + ":" + ollama.port());
+    when(localConfig.getDefaultModelName()).thenReturn("qwen-fast");
+    when(localConfig.getDefaultModelTimeout()).thenReturn("30s");
+    when(localConfig.getSystemMessage()).thenReturn("SYS");
+    service = new FastStreamService(localConfig, 30, 8192);
+  }
+
+  private static String line(final String content, final boolean done) {
+    return "{\"message\":{\"role\":\"assistant\",\"content\":\""
+        + content
+        + "\"},\"done\":"
+        + done
+        + "}\n";
+  }
+
+  private void respond(final int status, final String body) {
+    ollama.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(
+                aResponse()
+                    .withStatus(status)
+                    .withHeader("Content-Type", "application/x-ndjson")
+                    .withBody(body)));
+  }
+
+  private int stream(final List<ChatTurn> history, final String model) {
+    return service.stream(history, "hello", List.of(), model, tokens::add);
+  }
+
+  @Test
+  @DisplayName("hands over each non-empty token and returns the count")
+  void streamsTokens() {
+    respond(200, line("Hel", false) + line("", false) + line("lo", false) + line("", true));
+    assertAll(
+        () -> assertEquals(2, stream(List.of(), null)),
+        () -> assertEquals(List.of("Hel", "lo"), tokens));
+  }
+
+  @Test
+  @DisplayName("sends the system message, history, prompt and the fast options")
+  void requestShape() {
+    respond(200, line("", true));
+    service.stream(
+        List.of(new ChatTurn("user", "earlier"), new ChatTurn("assistant", "reply")),
+        "now",
+        List.of("aW1n"),
+        null,
+        tokens::add);
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("qwen-fast")))
+            .withRequestBody(matchingJsonPath("$.messages[0].content", equalTo("SYS")))
+            .withRequestBody(matchingJsonPath("$.messages[1].content", equalTo("earlier")))
+            .withRequestBody(matchingJsonPath("$.messages[3].content", equalTo("now")))
+            .withRequestBody(matchingJsonPath("$.messages[3].images[0]", equalTo("aW1n")))
+            .withRequestBody(notMatching("(?s).*\"content\":\"reply\",\"images\".*"))
+            .withRequestBody(matchingJsonPath("$.think", equalTo("false")))
+            .withRequestBody(matchingJsonPath("$.stream", equalTo("true")))
+            .withRequestBody(matchingJsonPath("$.options.num_ctx", equalTo("8192")))
+            .withRequestBody(matchingJsonPath("$.options.num_predict", equalTo("2048"))));
+  }
+
+  @Test
+  @DisplayName("a model override replaces the default; a blank one does not")
+  void modelOverride() {
+    respond(200, line("", true));
+    stream(List.of(), "llama3:8b");
+    stream(List.of(), "  ");
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("llama3:8b"))));
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("qwen-fast"))));
+  }
+
+  @Test
+  @DisplayName("a history longer than max-turns keeps an even tail ending with the prompt")
+  void trimsHistory() {
+    respond(200, line("", true));
+    final List<ChatTurn> history = new ArrayList<>();
+    for (int i = 0; i < 34; i++) {
+      history.add(new ChatTurn(i % 2 == 0 ? "user" : "assistant", "h" + i));
+    }
+    // 34 turns + the prompt = 35 > 30: drop 5, bumped to 6 → the oldest kept turn is h6.
+    stream(history, null);
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(matchingJsonPath("$.messages[1].content", equalTo("h6")))
+            .withRequestBody(notMatching("(?s).*\"content\":\"h0\".*")));
+  }
+
+  @Test
+  @DisplayName("skips blank lines and malformed chunks")
+  void skipsMalformed() {
+    respond(200, "\nnot-json\n" + line("good", false) + line("", true));
+    assertEquals(1, stream(List.of(), null));
+  }
+
+  @Test
+  @DisplayName("an error status fails the stream")
+  void errorStatus() {
+    respond(503, "Service unavailable");
+    final IllegalStateException e =
+        assertThrows(IllegalStateException.class, () -> stream(List.of(), null));
+    assertTrue(e.getMessage().contains("HTTP 503"));
+  }
+
+  @Test
+  @DisplayName("an in-stream Ollama error fails the stream")
+  void inStreamError() {
+    respond(200, line("Hi", false) + "{\"error\":\"model unloaded\"}\n");
+    final IllegalStateException e =
+        assertThrows(IllegalStateException.class, () -> stream(List.of(), null));
+    assertTrue(e.getMessage().contains("model unloaded"));
+  }
+
+  @Test
+  @DisplayName("a disconnected client stops the stream at the next token")
+  void disconnectStops() {
+    respond(200, line("first", false) + line("second", false) + line("", true));
+    final ClientDisconnectedException gone = new ClientDisconnectedException(null);
+    final List<String> seen = new ArrayList<>();
+    final ClientDisconnectedException thrown =
+        assertThrows(
+            ClientDisconnectedException.class,
+            () ->
+                service.stream(
+                    List.of(),
+                    "hello",
+                    List.of(),
+                    null,
+                    t -> {
+                      seen.add(t);
+                      throw gone;
+                    }));
+    assertAll(() -> assertSame(gone, thrown), () -> assertEquals(List.of("first"), seen));
+  }
+
+  @Test
+  @DisplayName("an unreachable node fails the stream")
+  void unreachable() {
+    when(localConfig.getDefaultModelUrl()).thenReturn("http://localhost:1");
+    final IllegalStateException e =
+        assertThrows(IllegalStateException.class, () -> stream(List.of(), null));
+    assertTrue(e.getMessage().startsWith("Fast stream failed"));
+  }
+
+  @Test
+  @DisplayName("an interrupted caller fails the stream and keeps its interrupt flag")
+  void interrupted() {
+    respond(200, line("", true));
+    Thread.currentThread().interrupt();
+    try {
+      assertThrows(IllegalStateException.class, () -> stream(List.of(), null));
+      assertTrue(Thread.interrupted());
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
+  @DisplayName("timeouts parse '<n>s', anything else is 180 s")
+  void timeouts() {
+    assertAll(
+        () -> assertEquals(30, FastStreamService.timeoutSecs("30s")),
+        () -> assertEquals(180, FastStreamService.timeoutSecs("120")),
+        () -> assertEquals(180, FastStreamService.timeoutSecs("xs")),
+        () -> assertEquals(180, FastStreamService.timeoutSecs(null)));
+  }
+}

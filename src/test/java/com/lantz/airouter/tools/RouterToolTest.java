@@ -3,8 +3,8 @@ package com.lantz.airouter.tools;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.lantz.airouter.utils.ToolMode;
-import com.lantz.mcpserver.ToolExecutor;
-import com.lantz.mcpserver.pojo.ToolParameter;
+import com.lantz.mcp.api.ToolExecutor;
+import com.lantz.mcp.api.ToolParameter;
 import java.util.List;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.DisplayName;

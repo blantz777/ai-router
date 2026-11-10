@@ -1,20 +1,15 @@
 package com.lantz.airouter.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.memory.SessionMemoryStore;
-import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.data.message.ChatMessageType;
-import dev.langchain4j.data.message.UserMessage;
-import java.net.URI;
+import com.lantz.airouter.provider.ChatTurns;
+import com.lantz.cloudchat.ChatTurn;
+import com.lantz.cloudchat.CloudChatProvider;
+import com.lantz.cloudchat.CloudChatRequest;
+import com.lantz.cloudchat.CloudHttp;
+import com.lantz.cloudchat.OpenAiCompatibleChatProvider;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,7 +21,8 @@ import org.springframework.stereotype.Service;
  * Directly-selectable "brainiac" provider backed by Google Gemini's OpenAI-compatible API.
  *
  * <p>Uses Gemini's {@code /v1beta/openai} shim, which accepts the same OpenAI chat-completions
- * request/response shape as Groq — see {@link GroqService} for the sibling implementation.
+ * request/response shape as Groq — both run on {@link OpenAiCompatibleChatProvider}. An empty
+ * answer (reasoning that used up {@code max_tokens}, or a safety block) is an error.
  *
  * <p>Disabled automatically when {@code gemini.api-key} is blank — {@link #isEnabled()} returns
  * {@code false}.
@@ -36,27 +32,12 @@ public class GeminiCloudService {
 
   private static final Logger log = LoggerFactory.getLogger(GeminiCloudService.class);
 
-  private static final String GENERATE_SYSTEM =
-      """
-          You are a highly capable assistant specialising in complex analysis, reasoning, and \
-          detailed explanations. Answer thoroughly and precisely.
-
-          Rules:
-          - Respond with your actual answer only. Never include phrases like "Here's an example of \
-          how you could respond" or any meta-commentary about your response.
-          - Do not show example responses or hypothetical responses — just give your real answer.
-          - Do not describe what you are about to do; just do it.
-          - Do not mention that you are an AI or a language model unless directly asked.
-          - For technical questions, be specific: include relevant details, trade-offs, and caveats.
-          """;
+  private static final double TEMPERATURE = 0.1;
 
   private final String apiKey;
   private final String model;
-  private final String baseUrl;
   private final int maxTokens;
-  private final Duration timeout;
-  private final HttpClient http;
-  private final ObjectMapper objectMapper;
+  private final CloudChatProvider provider;
 
   @Autowired(required = false)
   private SessionMemoryStore sessionMemoryStore;
@@ -91,8 +72,7 @@ public class GeminiCloudService {
         baseUrl,
         maxTokens,
         Duration.ofSeconds(timeoutSeconds),
-        objectMapper,
-        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build());
+        new CloudHttp(objectMapper));
   }
 
   /**
@@ -114,17 +94,25 @@ public class GeminiCloudService {
       Duration timeout,
       ObjectMapper objectMapper,
       HttpClient http) {
+    this(apiKey, model, baseUrl, maxTokens, timeout, new CloudHttp(http, objectMapper));
+  }
+
+  private GeminiCloudService(
+      String apiKey,
+      String model,
+      String baseUrl,
+      int maxTokens,
+      Duration timeout,
+      CloudHttp http) {
     this.apiKey = apiKey;
     this.model = model;
-    this.baseUrl = baseUrl;
     this.maxTokens = maxTokens;
-    this.timeout = timeout;
-    this.objectMapper = objectMapper;
-    this.http = http;
-    boolean enabled = apiKey != null && !apiKey.isBlank();
+    this.provider =
+        new OpenAiCompatibleChatProvider(
+            "Gemini API", baseUrl + "/chat/completions", apiKey, timeout, http);
     log.info(
         "GeminiCloudService: initialized — enabled={} model={} baseUrl={}",
-        enabled,
+        apiKey != null && !apiKey.isBlank(),
         model,
         baseUrl);
   }
@@ -146,7 +134,7 @@ public class GeminiCloudService {
    */
   public String generate(String prompt) {
     log.info("GeminiCloudService: generating response model={}", model);
-    return chat(GENERATE_SYSTEM, List.of(), prompt);
+    return chat(List.of(), prompt);
   }
 
   /**
@@ -161,64 +149,14 @@ public class GeminiCloudService {
   public String generate(String prompt, String sid) {
     log.info(
         "GeminiCloudService: generating response with history model={} session={}", model, sid);
-    List<ChatMessage> history =
-        sessionMemoryStore != null ? sessionMemoryStore.getMessages(sid) : List.of();
-    String response = chat(GENERATE_SYSTEM, history, prompt);
-    if (sessionMemoryStore != null) {
-      List<ChatMessage> updated = new ArrayList<>(history);
-      updated.add(UserMessage.from(prompt));
-      updated.add(AiMessage.from(response));
-      sessionMemoryStore.updateMessages(sid, updated);
-    }
-    return response;
+    return ChatTurns.withSessionHistory(
+        sessionMemoryStore, sid, prompt, history -> chat(history, prompt));
   }
 
-  private String chat(String systemMessage, List<ChatMessage> history, String userPrompt) {
-    try {
-      ObjectNode payload = objectMapper.createObjectNode();
-      payload.put("model", model);
-      payload.put("temperature", 0.1);
-      payload.put("max_tokens", maxTokens);
-      ArrayNode messages = payload.putArray("messages");
-      messages.addObject().put("role", "system").put("content", systemMessage);
-      for (ChatMessage msg : history) {
-        if (msg.type() == ChatMessageType.USER) {
-          messages.addObject().put("role", "user").put("content", ((UserMessage) msg).singleText());
-        } else if (msg.type() == ChatMessageType.AI) {
-          messages.addObject().put("role", "assistant").put("content", ((AiMessage) msg).text());
-        }
-      }
-      messages.addObject().put("role", "user").put("content", userPrompt);
-
-      HttpRequest request =
-          HttpRequest.newBuilder()
-              .uri(URI.create(baseUrl + "/chat/completions"))
-              .header("Authorization", "Bearer " + apiKey)
-              .header("Content-Type", "application/json")
-              .timeout(timeout)
-              .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
-              .build();
-
-      HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-      if (response.statusCode() != 200) {
-        throw new RuntimeException(
-            "Gemini API error (" + response.statusCode() + "): " + response.body());
-      }
-
-      JsonNode choice = objectMapper.readTree(response.body()).path("choices").path(0);
-      String answer = choice.path("message").path("content").asText("").strip();
-      if (answer.isEmpty()) {
-        // Reasoning that uses up max_tokens, or a safety block, leaves content empty.
-        throw new RuntimeException(
-            "Gemini response contained no answer text (finish_reason="
-                + choice.path("finish_reason").asText("unknown")
-                + ")");
-      }
-      return answer;
-    } catch (RuntimeException e) {
-      throw e;
-    } catch (Exception e) {
-      throw new RuntimeException("Gemini API call failed: " + e.getMessage(), e);
-    }
+  private String chat(List<ChatTurn> history, String userPrompt) {
+    return provider.answer(
+        CloudChatRequest.of(model, CloudPrompts.GENERATE_SYSTEM, history, userPrompt)
+            .withMaxTokens(maxTokens)
+            .withTemperature(TEMPERATURE));
   }
 }

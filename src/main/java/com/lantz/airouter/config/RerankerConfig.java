@@ -21,7 +21,7 @@ public class RerankerConfig {
    */
   public RerankerConfig() {}
 
-  /** Base URL of the TEI reranker service (e.g. {@code http://10.0.1.252:8090}). */
+  /** Base URL of the TEI reranker service ({@code cluster.reranker.url}). */
   @Getter @Setter private String baseUrl = "";
 
   /** Minimum reranker score; chunks below this threshold are dropped before the agent sees them. */

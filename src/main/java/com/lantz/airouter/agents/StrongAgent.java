@@ -11,10 +11,10 @@ import dev.langchain4j.service.UserMessage;
  * LangChain4j AI service for high-complexity general chat.
  *
  * <p>Intended for prompts that require deep reasoning, multi-step analysis, or broad knowledge —
- * cases where {@link FastAgent} (7b) would produce shallow or incomplete answers.
+ * cases where the small {@link FastAgent} model would produce shallow or incomplete answers.
  *
- * <p>Backed by {@code qwen3:32b} on the Mac Studio M1 Ultra (64GB). Uses the {@code /no_think}
- * directive for direct, fast responses without chain-of-thought output.
+ * <p>Backed by the {@code role=brainiac} backend in {@code backends.properties} (host and model
+ * from {@code cluster.ollama.*} / {@code cluster.model.brainiac} in {@code cluster.properties}).
  *
  * <p>Wired programmatically in {@code ClusterConfig} so that the set of LangChain4j-callable tools
  * can be derived dynamically from {@link com.lantz.airouter.utils.ClusterMcpTools#llmTools()}.

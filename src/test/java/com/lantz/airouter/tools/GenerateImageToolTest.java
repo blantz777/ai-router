@@ -1,6 +1,7 @@
 package com.lantz.airouter.tools;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -33,9 +34,10 @@ class GenerateImageToolTest {
 
   @BeforeEach
   void setUp() {
-    wireMock = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    wireMock =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
     wireMock.start();
-    baseUrl = "http://localhost:" + wireMock.port();
+    baseUrl = "http://" + LOOPBACK + ":" + wireMock.port();
     tool = new GenerateImageTool();
     // Image-generation config
     ReflectionTestUtils.setField(tool, "imageUrl", baseUrl);
@@ -436,7 +438,13 @@ class GenerateImageToolTest {
     "create a landscape, true",
     "generate a poem, false",
     "describe this scenery, false",
-    "show me a tutorial, false"
+    "show me a tutorial, false",
+    "Explain why withdrawing troops can destabilize a region, false",
+    "How do I withdraw money from my savings account?, false",
+    "Draw a comparison between Stoic and Epicurean ethics, false",
+    "make up a story about a photographer, false",
+    "Generate three pictures of foxes, true",
+    "DRAW A PORTRAIT, true"
   })
   @DisplayName("isImageRequest requires both a verb and an image noun")
   void isImageRequestMatrix(String prompt, boolean expected) {

@@ -1,10 +1,7 @@
 plugins {
-    id 'org.springframework.boot' version '3.5.16'    // was 3.5.3 (latest 3.x; Boot 4 deferred — LangChain4j still requires Jackson 2)
+    id 'org.springframework.boot' version '3.5.16'    // latest 3.x; Boot 4 deferred — LangChain4j still requires Jackson 2
     id 'io.spring.dependency-management' version '1.1.7'
-    id 'java'
-    id 'jacoco'
-    id 'pmd'
-    id 'com.diffplug.spotless'     version '8.6.0'
+    id 'lantz.app-conventions'    // Java 21, Spotless, PMD, JaCoCo 95% gate (../build-logic)
     id 'org.owasp.dependencycheck' version '12.1.3'
 }
 
@@ -18,41 +15,16 @@ dependencyCheck {
     formats         = ['HTML', 'JSON']
 }
 
-// ── Spotless code formatting ──────────────────────────────────────────────────
-// Auto-formats main and test sources before every compileJava.
-spotless {
-    java {
-        removeUnusedImports()
-        googleJavaFormat()
-    }
-}
-tasks.named('compileJava') { dependsOn 'spotlessApply' }
-
-// ── PMD static analysis ───────────────────────────────────────────────────────
-// Runs on main sources as part of every build (wired into 'check' → 'build').
-// Runs after tests so it appears at the end of the build output.
-pmd {
-    toolVersion   = '7.3.0'
-    consoleOutput = true
-    ruleSets      = []
-    ruleSetFiles  = files('pmd-ruleset.xml')
-}
-tasks.named('pmdTest') { enabled = false }
-tasks.named('pmdMain') {
-    mustRunAfter test
-}
-
 group = 'com.lantz'
 version = '0.0.1-SNAPSHOT'
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
     withJavadocJar()
 }
 
 
 repositories {
-    mavenLocal()    // picks up com.lantz:mcpserver published via ./gradlew publishToMavenLocal
+    mavenLocal()    // com.lantz:* libraries when built on its own (cluster-build substitutes source)
     mavenCentral()
 }
 
@@ -76,10 +48,11 @@ dependencyManagement {
     imports {
         mavenBom "dev.langchain4j:langchain4j-bom:1.21.0"
     }
-    // LangChain4j BOM 1.0.0-beta1 hard-codes logback-classic:1.3.14, which is
-    // incompatible with logback-core:1.5.34 managed by Spring Boot 3.5.16.
-    // PatternLayoutBase.getDefaultConverterSupplierMap() is abstract in core 1.5.x
-    // but not implemented in classic 1.3.14 → AbstractMethodError at startup.
+    // Guard against a logback-classic/logback-core mismatch: the old LangChain4j BOM
+    // (1.0.0-beta1) hard-coded logback-classic:1.3.14, and PatternLayoutBase.
+    // getDefaultConverterSupplierMap() is abstract in core 1.5.x but not implemented in
+    // classic 1.3.14 → AbstractMethodError at startup. The 1.21.0 BOM no longer manages
+    // logback; the pin stays so nothing transitive can reintroduce the mismatch.
     // Explicit dependency declarations take precedence over all BOM imports in the
     // Spring Dependency Management plugin, so this pins both artifacts to 1.5.34 (Boot 3.5.16's version).
     dependencies {
@@ -97,10 +70,14 @@ dependencies {
     implementation 'dev.langchain4j:langchain4j-embeddings-all-minilm-l6-v2'
     implementation 'dev.langchain4j:langchain4j-qdrant'
     implementation 'com.fasterxml.jackson.core:jackson-databind'
-    implementation 'com.lantz:mcpserver:1.6.0'
-    implementation 'com.lantz:frontend-protocols:1.0.0'
+    implementation 'com.lantz:mcpserver:2.1.0'
+    implementation 'com.lantz:mcpclient:2.0.0'    // external MCP servers (ExternalMcpRegistry)
+    implementation 'com.lantz:frontend-protocols:3.2.0'
+    implementation 'com.lantz:rag-common:1.0.0'    // Qdrant contract shared with ingest-watcher
+    implementation 'com.lantz:cloud-chat:1.0.0'    // OpenAI-compatible + Anthropic Messages clients
     implementation 'dev.langchain4j:langchain4j-mcp'
     implementation 'org.jsoup:jsoup:1.20.1'
+    implementation 'com.github.javaparser:javaparser-core:3.28.2'   // code search: Java chunking
 
     // Lombok — generates simple accessors (annotated @lombok.Generated so JaCoCo skips them).
     compileOnly 'org.projectlombok:lombok:1.18.34'
@@ -146,49 +123,15 @@ tasks.named('bootRun') {
 }
 
 tasks.named('test') {
-    useJUnitPlatform()
     jvmArgs jvmFlags
     jvmArgs '-Dnet.bytebuddy.experimental=true'
-    finalizedBy jacocoTestReport
 }
 
-jacocoTestReport {
-    dependsOn test
-    reports {
-        xml.required = true
-        html.required = true
-    }
-    // Only analyze project classes — exclude Spring Boot fat-jar nested jars
-    // that cause "Can't add different class with same name" errors in JaCoCo.
-    classDirectories.setFrom(files(
-            fileTree(dir: "${buildDir}/classes/java/main",
-                     excludes: ['**/AiRouterApplication.class', '**/agents/**'])
-    ))
+// The Spring Boot bootstrap class and the @AiService interfaces (no code of their own) are left
+// out of coverage.
+appConventions {
+    coverageExcludes = ['**/AiRouterApplication.class', '**/agents/**']
 }
-
-jacocoTestCoverageVerification {
-    // Same class scope as the report (exclude the Spring Boot bootstrap class).
-    classDirectories.setFrom(files(
-            fileTree(dir: "${buildDir}/classes/java/main",
-                     excludes: ['**/AiRouterApplication.class', '**/agents/**'])
-    ))
-    violationRules {
-        rule {
-            limit {
-                counter = 'LINE'
-                value = 'COVEREDRATIO'
-                minimum = 0.95
-            }
-            limit {
-                counter = 'BRANCH'
-                value = 'COVEREDRATIO'
-                minimum = 0.95
-            }
-        }
-    }
-}
-
-check.dependsOn jacocoTestCoverageVerification
 
 // ── Javadoc expansion ─────────────────────────────────────────────────────────
 // After the javadoc JAR is built, expand it into javadoc/ at the project root so
@@ -209,119 +152,5 @@ tasks.named('javadocJar') { finalizedBy expandJavadoc }
 
 clean.dependsOn tasks.named('cleanJavadocDir')
 
-// ── Mealie frontend dev server ────────────────────────────────────────────────
-// Runs `npm install && npm run dev` in the mealie frontend source tree.
-// The Vite dev server proxies /mealie/api to localhost:8080 (the Spring Boot backend).
-//
-// Usage:
-//   Terminal 1: ./gradlew bootRun          (Spring Boot backend)
-//   Terminal 2: ./gradlew mealieDevFrontend (Vite dev server on port 5173)
-//
-// Or both together (Ctrl-C kills both):
-//   ./gradlew mealieDev
-//
-def mealieFrontendDir = file("${projectDir}/src/main/frontend/mealie")
-
-tasks.register('mealieInstall', Exec) {
-    description = 'Install mealie frontend npm dependencies'
-    workingDir mealieFrontendDir
-    commandLine 'npm', 'install'
-}
-
-tasks.register('mealieDevFrontend', Exec) {
-    description = 'Start the Vite dev server for the mealie frontend (port 5173)'
-    dependsOn 'mealieInstall'
-    workingDir mealieFrontendDir
-    commandLine 'npm', 'run', 'dev'
-}
-
-tasks.register('mealieBuildFrontend', Exec) {
-    description = 'Build the mealie frontend into src/main/resources/static/mealie'
-    dependsOn 'mealieInstall'
-    workingDir mealieFrontendDir
-    commandLine 'npm', 'run', 'build'
-}
-
-// Runs Spring Boot backend + Vite dev server together.
-// The npm subprocess inherits stdio so both servers log to the same terminal.
-// Ctrl-C sends SIGINT to the JVM; the shutdown hook destroys the npm child process.
-tasks.register('mealieDev') {
-    description = 'Start Spring Boot backend and Vite frontend dev server together'
-    dependsOn 'mealieInstall', 'classes'
-    doLast {
-        def npmProc = new ProcessBuilder('npm', 'run', 'dev')
-                .directory(mealieFrontendDir)
-                .inheritIO()
-                .start()
-
-        Runtime.runtime.addShutdownHook(new Thread({ npmProc.destroyForcibly() }))
-
-        // javaexec blocks until the JVM exits (Ctrl-C), then the hook kills npm.
-        project.javaexec {
-            classpath = sourceSets.main.runtimeClasspath
-            mainClass = 'com.lantz.airouter.AiRouterApplication'
-            jvmArgs = jvmFlags
-        }
-
-        npmProc.waitFor()
-    }
-}
-
-// ── Spock chat frontend ─────────────────────────────────────────────────────
-// Runs `npm install && npm run dev` in the spock frontend source tree.
-// The compiled chat client previously lived only as a hand-edited static export at
-// src/main/resources/static/chat/index.html; this is the real, editable source.
-//
-// Usage:
-//   Terminal 1: ./gradlew bootRun         (Spring Boot backend)
-//   Terminal 2: ./gradlew spockDevFrontend (Vite dev server on port 5173)
-//
-// Or both together (Ctrl-C kills both):
-//   ./gradlew spockDev
-//
-def spockFrontendDir = file("${projectDir}/src/main/frontend/spock")
-
-tasks.register('spockInstall', Exec) {
-    description = 'Install spock frontend npm dependencies'
-    workingDir spockFrontendDir
-    commandLine 'npm', 'install'
-}
-
-tasks.register('spockDevFrontend', Exec) {
-    description = 'Start the Vite dev server for the spock frontend (port 5173)'
-    dependsOn 'spockInstall'
-    workingDir spockFrontendDir
-    commandLine 'npm', 'run', 'dev'
-}
-
-tasks.register('spockBuildFrontend', Exec) {
-    description = 'Build the spock frontend into src/main/resources/static/chat'
-    dependsOn 'spockInstall'
-    workingDir spockFrontendDir
-    commandLine 'npm', 'run', 'build'
-}
-
-// Runs Spring Boot backend + Vite dev server together.
-// The npm subprocess inherits stdio so both servers log to the same terminal.
-// Ctrl-C sends SIGINT to the JVM; the shutdown hook destroys the npm child process.
-tasks.register('spockDev') {
-    description = 'Start Spring Boot backend and Vite frontend dev server together'
-    dependsOn 'spockInstall', 'classes'
-    doLast {
-        def npmProc = new ProcessBuilder('npm', 'run', 'dev')
-                .directory(spockFrontendDir)
-                .inheritIO()
-                .start()
-
-        Runtime.runtime.addShutdownHook(new Thread({ npmProc.destroyForcibly() }))
-
-        // javaexec blocks until the JVM exits (Ctrl-C), then the hook kills npm.
-        project.javaexec {
-            classpath = sourceSets.main.runtimeClasspath
-            mainClass = 'com.lantz.airouter.AiRouterApplication'
-            jvmArgs = jvmFlags
-        }
-
-        npmProc.waitFor()
-    }
-}
+// Spock (the chat web app) moved to its own repo and service: ~/git/ai/spock (port 8083).
+// The Mealie recipe helper did too: ~/git/ai/mealie-helper (port 8084).

@@ -1,0 +1,234 @@
+package com.lantz.airouter.service;
+
+import static com.lantz.airouter.service.RoutingFixture.plain;
+import static com.lantz.airouter.service.RoutingFixture.strongResult;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.lantz.airouter.TestTokenStream;
+import com.lantz.airouter.memory.SessionMemoryStore;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+@DisplayName("CategoryRouter")
+class CategoryRouterTest {
+
+  private final RoutingFixture f = new RoutingFixture();
+  private final List<String> pieces = new ArrayList<>();
+
+  /** Stubs {@code draw a cat} as an image-tool request. */
+  private void imageTool() throws Exception {
+    ArrayNode toolResult = new ObjectMapper().createArrayNode();
+    when(f.mcpTools.findMcpTool("draw a cat")).thenReturn("generate_image");
+    when(f.toolCalls.buildToolArguments(any(), any(), any(), any()))
+        .thenReturn(new ObjectMapper().createObjectNode());
+    when(f.mcpTools.dispatchToolCall(any(), any(), any())).thenReturn(toolResult);
+    when(f.toolCalls.extractTextFromToolResult(toolResult))
+        .thenReturn("Image generated successfully\nURL: http://host/img.png");
+  }
+
+  @Nested
+  @DisplayName("construction")
+  class Construction {
+
+    @Test
+    @DisplayName("rejects two handlers for one role, and a missing FastAgent handler")
+    void invalidHandlers() {
+      f.build();
+      RouteHandler fast = f.router.handler("fast");
+      RouteHandler plan = f.router.handler("plan");
+      assertAll(
+          () ->
+              assertThrows(
+                  IllegalArgumentException.class,
+                  () ->
+                      new CategoryRouter(
+                          List.of(fast, fast),
+                          f.tools,
+                          f.resolver,
+                          f.strong,
+                          f.localConfig,
+                          false)),
+          () ->
+              assertThrows(
+                  IllegalArgumentException.class,
+                  () ->
+                      new CategoryRouter(
+                          List.of(plan), f.tools, f.resolver, f.strong, f.localConfig, false)));
+    }
+
+    @Test
+    @DisplayName("a role without a handler, an unknown or null category goes to FastAgent")
+    void missingRoleIsFast() {
+      f.build();
+      RouteHandler fast = f.router.handler("fast");
+      CategoryRouter onlyFast =
+          new CategoryRouter(List.of(fast), f.tools, f.resolver, f.strong, f.localConfig, false);
+      assertAll(
+          () -> assertSame(fast, onlyFast.handler("plan")),
+          () -> assertSame(fast, onlyFast.handler("auto")),
+          () -> assertSame(fast, onlyFast.handler("other")),
+          () -> assertSame(fast, onlyFast.handler(null)));
+    }
+  }
+
+  @Nested
+  @DisplayName("route")
+  class Route {
+
+    @Test
+    @DisplayName("unknown category falls back to fastAgent")
+    void unknownCategory() {
+      f.build();
+      when(f.fastAgent.chat("sid", "hello")).thenReturn("fast out");
+      assertEquals("fast out", f.router.route(plain("hello", "sid"), "other", "sid", "hello"));
+    }
+
+    @Test
+    @DisplayName("a prompt answered by an MCP tool never reaches the category's agent")
+    void toolAnswers() throws Exception {
+      f.build();
+      imageTool();
+      RouteDecision d = f.resolver.resolve("draw a cat", null, "sid");
+      assertTrue(f.router.route(d, "plan", "sid", "draw a cat").contains("http://host/img.png"));
+      verifyNoInteractions(f.plannerAgent);
+    }
+
+    @Test
+    @DisplayName("a context-matched tool answers a brainiac follow-up")
+    void contextMatchAnswersBrainiac() throws Exception {
+      SessionMemoryStore store = new SessionMemoryStore(30);
+      f.store(store).build();
+      f.memory.recordToMemory("what is the weather in new york?", "# Weather", "sess-ctx");
+      when(f.mcpTools.findMcpTool("what about in Tampa?")).thenReturn(null);
+      when(f.mcpTools.findMcpTool("what is the weather in new york?\nwhat about in Tampa?"))
+          .thenReturn("get_weather_forecast");
+      ArrayNode toolResult = new ObjectMapper().createArrayNode();
+      when(f.toolCalls.buildToolArguments(any(), any(), eq("get_weather_forecast"), any()))
+          .thenReturn(new ObjectMapper().createObjectNode().put("location", "Tampa"));
+      when(f.mcpTools.dispatchToolCall(eq("get_weather_forecast"), any(), eq("sess-ctx")))
+          .thenReturn(toolResult);
+      when(f.toolCalls.extractTextFromToolResult(any())).thenReturn("Tampa weather data");
+      when(f.fastAgent.chat(eq("sess-ctx"), anyString())).thenReturn("It is sunny in Tampa.");
+
+      assertEquals(
+          "It is sunny in Tampa.",
+          f.service.routeByCategory("brainiac", "sess-ctx", "what about in Tampa?"));
+      verifyNoInteractions(f.strongAgent);
+    }
+  }
+
+  @Nested
+  @DisplayName("stream")
+  class Stream {
+
+    @Test
+    @DisplayName("rag streams each piece; nothing else is called")
+    void ragStreams() {
+      f.build();
+      when(f.ragAgent.answerStream(eq("sid"), eq("q"), any()))
+          .thenReturn(TestTokenStream.of("a", "b"));
+      f.router.stream(plain("q", "sid"), "rag", "sid", "q", pieces::add);
+      assertEquals(List.of("a", "b"), pieces);
+    }
+
+    @Test
+    @DisplayName("other categories go through route as one piece")
+    void otherCategoryIsOnePiece() {
+      f.build();
+      when(f.plannerAgent.plan("sid", "task")).thenReturn("plan out");
+      f.router.stream(plain("task", "sid"), "plan", "sid", "task", pieces::add);
+      assertAll(
+          () -> assertEquals(List.of("plan out"), pieces), () -> verifyNoInteractions(f.ragAgent));
+    }
+
+    @Test
+    @DisplayName("a prompt answered by an MCP tool arrives as one piece, without RagAgent")
+    void toolResultIsOnePiece() throws Exception {
+      f.build();
+      imageTool();
+      f.router.stream(
+          f.resolver.resolve("draw a cat", null, "sid"), "rag", "sid", "draw a cat", pieces::add);
+      assertAll(
+          () -> assertEquals(1, pieces.size()),
+          () -> assertTrue(pieces.get(0).contains("http://host/img.png")),
+          () -> verifyNoInteractions(f.ragAgent));
+    }
+
+    @Test
+    @DisplayName("brainiac on a cloud provider is not streamed")
+    void cloudBrainiacNotStreamed() {
+      f.build();
+      when(f.strongAgent.chat(eq("cl"), eq("q"), any())).thenReturn(strongResult("whole"));
+      f.router.stream(plain("q", "cl"), "brainiac", "cl", "q", pieces::add);
+      assertEquals(List.of("whole"), pieces);
+      verify(f.strongAgent, never()).chatStream(anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("a local brainiac streams")
+    void localBrainiacStreams() {
+      f.provider("local").build();
+      when(f.strongAgent.chatStream(eq("st"), eq("q"), any()))
+          .thenReturn(TestTokenStream.of("Six ", "modules."));
+      f.router.stream(plain("q", "st"), "brainiac", "st", "q", pieces::add);
+      assertEquals(List.of("Six ", "modules."), pieces);
+    }
+  }
+
+  @Nested
+  @DisplayName("fastOrStrong (the default route)")
+  class FastOrStrong {
+
+    @Test
+    @DisplayName("without auto-upgrade, FastAgent answers without classifying")
+    void noUpgrade() {
+      f.build();
+      when(f.localConfig.getDefaultModelName()).thenReturn("qwen3.5:4b");
+      when(f.fastAgent.chat("s", "complex prompt")).thenReturn("fast");
+      assertEquals(
+          "fast", f.router.fastOrStrong(plain("complex prompt", "s"), "s", "complex prompt"));
+      verify(f.classifier, never()).announce(any());
+    }
+
+    @Test
+    @DisplayName("classifier 'brainiac' upgrades to StrongAgent without a tool step")
+    void upgradesToStrong() {
+      f.autoUpgrade().decides("complex prompt", "brainiac").build();
+      when(f.strongAgent.chat(eq("s"), eq("complex prompt"), any()))
+          .thenReturn(strongResult("strong reply"));
+      RouteDecision d = f.resolver.resolve("complex prompt", null, "s");
+      assertEquals("strong reply", f.router.fastOrStrong(d, "s", "complex prompt"));
+      verifyNoInteractions(f.fastAgent);
+    }
+
+    @Test
+    @DisplayName("classifier specialist category is honoured (code)")
+    void upgradesToSpecialist() {
+      f.autoUpgrade().decides("write a function", "code").build();
+      when(f.coderAgent.code("s", "write a function")).thenReturn(TestTokenStream.of("code out"));
+      RouteDecision d = f.resolver.resolve("write a function", null, "s");
+      assertEquals("code out", f.router.fastOrStrong(d, "s", "write a function"));
+    }
+
+    @Test
+    @DisplayName("classifier 'fast' stays on FastAgent")
+    void staysFast() {
+      f.autoUpgrade().decides("hello there", "fast").build();
+      when(f.localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
+      when(f.fastAgent.chat("s", "hello there")).thenReturn("fast reply");
+      RouteDecision d = f.resolver.resolve("hello there", null, "s");
+      assertEquals("fast reply", f.router.fastOrStrong(d, "s", "hello there"));
+      verifyNoInteractions(f.strongAgent);
+    }
+  }
+}

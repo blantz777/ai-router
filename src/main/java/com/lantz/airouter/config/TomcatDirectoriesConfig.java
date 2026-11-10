@@ -42,7 +42,7 @@ public class TomcatDirectoriesConfig {
    */
   @Bean
   public WebServerFactoryCustomizer<TomcatServletWebServerFactory> tomcatDirectories(
-      @Value("${router.tomcat.dir:${user.home}/.ai-router/tomcat}") final String dir,
+      @Value("${router.tomcat.dir:${user.home}/ai-env/router/tomcat}") final String dir,
       @Value("${server.port:8080}") final int port) {
     return factory -> {
       final Path root = Path.of(dir);

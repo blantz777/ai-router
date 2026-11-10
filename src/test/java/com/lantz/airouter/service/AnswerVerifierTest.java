@@ -1,0 +1,185 @@
+package com.lantz.airouter.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import com.lantz.airouter.agents.Critic1Agent;
+import com.lantz.airouter.memory.SessionMemoryStore;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+@DisplayName("AnswerVerifier")
+class AnswerVerifierTest {
+
+  @Mock private Critic1Agent critic1Agent;
+  @Mock private GroqService groq;
+
+  private final ConversationMemoryService noMemory = new ConversationMemoryService(null);
+
+  private AnswerVerifier critic1Verifier() {
+    return new AnswerVerifier(null, critic1Agent, noMemory, true);
+  }
+
+  private AnswerVerifier groqVerifier() {
+    when(groq.isEnabled()).thenReturn(true);
+    return new AnswerVerifier(groq, critic1Agent, noMemory, true);
+  }
+
+  @Nested
+  @DisplayName("apply (verify, then correct)")
+  class Apply {
+
+    @Test
+    @DisplayName("VERIFIED verdict returns original response unchanged")
+    void verifiedReturnsOriginal() {
+      when(critic1Agent.verify(startsWith("s1:verify:"), anyString())).thenReturn("VERIFIED");
+      assertEquals(
+          "Entropy is disorder.", critic1Verifier().apply("s1", "q", "Entropy is disorder."));
+      verify(critic1Agent).verify(startsWith("s1:verify:"), contains("Entropy is disorder."));
+    }
+
+    @Test
+    @DisplayName("a blank or null verdict counts as verified")
+    void blankVerdictVerified() {
+      when(critic1Agent.verify(startsWith("a:verify:"), anyString())).thenReturn("  ");
+      when(critic1Agent.verify(startsWith("b:verify:"), anyString())).thenReturn(null);
+      AnswerVerifier v = critic1Verifier();
+      assertAll(
+          () -> assertEquals("orig", v.apply("a", "q", "orig")),
+          () -> assertEquals("orig", v.apply("b", "q", "orig")));
+    }
+
+    @Test
+    @DisplayName("non-VERIFIED verdict triggers correction pass and returns corrected response")
+    void correctionApplied() {
+      when(critic1Agent.verify(startsWith("s2:verify:"), anyString()))
+          .thenReturn("The probability formula cited may be inaccurate.");
+      when(critic1Agent.correct(startsWith("s2:correct:"), contains("Flagged claims")))
+          .thenReturn("Tunneling happens, though the exact formula should be verified.");
+      assertTrue(critic1Verifier().apply("s2", "q", "Tunneling happens.").contains("formula"));
+    }
+
+    @Test
+    @DisplayName("verify and correct run on one-shot memory ids that are deleted afterwards")
+    void oneShotMemoryDeleted() {
+      SessionMemoryStore store = spy(new SessionMemoryStore(30));
+      AnswerVerifier v =
+          new AnswerVerifier(null, critic1Agent, new ConversationMemoryService(store), true);
+      when(critic1Agent.verify(startsWith("s5:verify:"), anyString())).thenReturn("bad claim");
+      when(critic1Agent.correct(startsWith("s5:correct:"), anyString())).thenReturn("fixed");
+
+      assertAll(
+          () -> assertEquals("fixed", v.apply("s5", "q", "original")),
+          () -> verify(store).deleteMessages(startsWith("s5:verify:")),
+          () -> verify(store).deleteMessages(startsWith("s5:correct:")));
+    }
+
+    @Test
+    @DisplayName("correction pass returning empty or null falls back to original response")
+    void correctionEmptyFallsBack() {
+      when(critic1Agent.verify(anyString(), anyString())).thenReturn("bad claim");
+      when(critic1Agent.correct(startsWith("e:correct:"), anyString())).thenReturn("");
+      when(critic1Agent.correct(startsWith("n:correct:"), anyString())).thenReturn(null);
+      AnswerVerifier v = critic1Verifier();
+      assertAll(
+          () -> assertEquals("original", v.apply("e", "q", "original")),
+          () -> assertEquals("original", v.apply("n", "q", "original")));
+    }
+
+    @Test
+    @DisplayName("correction pass exception falls back to original response")
+    void correctionExceptionFallsBack() {
+      when(critic1Agent.verify(anyString(), anyString())).thenReturn("bad claim");
+      when(critic1Agent.correct(anyString(), anyString()))
+          .thenThrow(new RuntimeException("correction down"));
+      assertEquals("original", critic1Verifier().apply("s2c", "q", "original"));
+    }
+
+    @Test
+    @DisplayName("verifier exception returns original response")
+    void verifierExceptionReturnsOriginal() {
+      when(critic1Agent.verify(anyString(), anyString()))
+          .thenThrow(new RuntimeException("verifier down"));
+      assertEquals("original answer", critic1Verifier().apply("s3", "q", "original answer"));
+    }
+
+    @Test
+    @DisplayName("verify-strong=false skips verification entirely")
+    void disabledSkipsVerification() {
+      AnswerVerifier off = new AnswerVerifier(groq, critic1Agent, noMemory, false);
+      assertAll(
+          () -> assertFalse(off.isEnabled()),
+          () -> assertEquals("direct answer", off.apply("s4", "q", "direct answer")),
+          () -> assertNull(off.flags("s4", "q", "direct answer")));
+      verifyNoInteractions(critic1Agent, groq);
+    }
+
+    @Test
+    @DisplayName("Groq, when enabled, verifies and corrects instead of critic1")
+    void groqVerifiesAndCorrects() {
+      AnswerVerifier v = groqVerifier();
+      when(groq.verify(anyString())).thenReturn("wrong year");
+      when(groq.correct(contains("wrong year"))).thenReturn("fixed year");
+      assertEquals("fixed year", v.apply("g", "q", "answer"));
+      verifyNoInteractions(critic1Agent);
+    }
+
+    @Test
+    @DisplayName("Groq VERIFIED keeps the answer")
+    void groqVerified() {
+      AnswerVerifier v = groqVerifier();
+      when(groq.verify(anyString())).thenReturn("verified");
+      assertEquals("answer", v.apply("g3", "q", "answer"));
+      verifyNoInteractions(critic1Agent);
+    }
+
+    @Test
+    @DisplayName("a disabled Groq bean falls back to critic1")
+    void disabledGroqUsesCritic1() {
+      when(groq.isEnabled()).thenReturn(false);
+      when(critic1Agent.verify(startsWith("g4:verify:"), anyString())).thenReturn("VERIFIED");
+      assertEquals(
+          "a", new AnswerVerifier(groq, critic1Agent, noMemory, true).apply("g4", "q", "a"));
+    }
+  }
+
+  @Nested
+  @DisplayName("flags (check only, for streamed answers)")
+  class Flags {
+
+    @Test
+    @DisplayName("flagged claims are returned stripped")
+    void flagged() {
+      when(critic1Agent.verify(startsWith("st:verify:"), contains("Answer.")))
+          .thenReturn(" Date is wrong. ");
+      assertEquals("Date is wrong.", critic1Verifier().flags("st", "q", "Answer."));
+      verify(critic1Agent, never()).correct(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("a verified or failed check flags nothing")
+    void noFlags() {
+      when(critic1Agent.verify(startsWith("a:verify:"), anyString())).thenReturn("VERIFIED");
+      when(critic1Agent.verify(startsWith("b:verify:"), anyString()))
+          .thenThrow(new RuntimeException("x"));
+      AnswerVerifier v = critic1Verifier();
+      assertAll(
+          () -> assertNull(v.flags("a", "q", "Answer.")),
+          () -> assertNull(v.flags("b", "q", "Answer.")));
+    }
+
+    @Test
+    @DisplayName("Groq checks streamed answers when it is enabled")
+    void groqFlags() {
+      AnswerVerifier v = groqVerifier();
+      when(groq.verify(anyString())).thenReturn("Check the year.");
+      assertEquals("Check the year.", v.flags("gq", "q", "A."));
+    }
+  }
+}

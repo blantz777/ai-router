@@ -24,13 +24,19 @@ import org.springframework.context.annotation.Configuration;
  * <p>Memory strategy by agent:
  *
  * <ul>
- *   <li><strong>Planner, Coder</strong> — {@code TokenWindowChatMemory} at 6 144 tokens
- *       (configurable via {@code memory.token-limit.planner} / {@code .coder})
- *   <li><strong>Critic1, Critic2, RAG</strong> — {@code TokenWindowChatMemory} at 4 096 tokens
- *       (configurable via {@code memory.token-limit.default})
- *   <li><strong>Fast</strong> — {@code MessageWindowChatMemory} at 6 messages; responses are short
- *       so a token window is unnecessary overhead
+ *   <li><strong>Planner, Coder, RAG, Strong</strong> — {@code TokenWindowChatMemory} at 8 192
+ *       tokens ({@code memory.token-limit.planner} / {@code .coder} / {@code .default})
+ *   <li><strong>Critic1, Critic2</strong> — {@code TokenWindowChatMemory} at 3 072 tokens ({@code
+ *       memory.token-limit.critic}), on their own memory ids ({@code sid:c1}, {@code sid:c2})
+ *   <li><strong>Fast</strong> — {@code MessageWindowChatMemory} at 40 messages ({@code
+ *       memory.message-limit.fast}); responses are short so a token window is unnecessary overhead
  * </ul>
+ *
+ * <p>The agents that use the conversation's own session id all read and write one shared list in
+ * {@link SessionMemoryStore}, and a token window trims that shared list when it overflows. So the
+ * shared windows must fit the smallest model that reads the conversation (the 16 384-token
+ * fast/RAG, planner and coder models, which run with {@code truncate(false)}) with room left for
+ * the system prompt, retrieved chunks and the reply — hence 8 192, not the model's full window.
  *
  * <p>Token estimation is handled by a local {@code SimpleTokenizer} (1 token ≈ 4 characters)
  * because no client-side BPE tokenizer is available for the Ollama models used here.
@@ -41,14 +47,17 @@ public class ChatMemoryConfig {
   /** Required by Spring for {@code @Value} injection. */
   public ChatMemoryConfig() {}
 
-  @Value("${memory.token-limit.planner:16384}")
+  @Value("${memory.token-limit.planner:8192}")
   private int plannerTokenLimit;
 
-  @Value("${memory.token-limit.coder:16384}")
+  @Value("${memory.token-limit.coder:8192}")
   private int coderTokenLimit;
 
-  @Value("${memory.token-limit.default:16384}")
+  @Value("${memory.token-limit.default:8192}")
   private int defaultTokenLimit;
+
+  @Value("${memory.token-limit.critic:3072}")
+  private int criticTokenLimit;
 
   @Value("${memory.message-limit.fast:40}")
   private int fastMessageLimit;
@@ -57,7 +66,7 @@ public class ChatMemoryConfig {
    * Per-session memory provider for {@link com.lantz.airouter.agents.PlannerAgent}.
    *
    * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.planner} (default:
-   * 6 144 tokens). The bean name {@code "plannerMemoryProvider"} is referenced by the
+   * 8 192 tokens). The bean name {@code "plannerMemoryProvider"} is referenced by the
    * {@code @AiService(chatMemoryProvider = "plannerMemoryProvider")} annotation on {@code
    * PlannerAgent}.
    *
@@ -77,8 +86,8 @@ public class ChatMemoryConfig {
   /**
    * Per-session memory provider for {@link com.lantz.airouter.agents.CoderAgent}.
    *
-   * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.coder} (default: 6
-   * 144 tokens).
+   * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.coder} (default: 8
+   * 192 tokens).
    *
    * @param store the shared backing store for all session memories
    * @return a provider that constructs a new memory window per session ID
@@ -96,8 +105,8 @@ public class ChatMemoryConfig {
   /**
    * Per-session memory provider for {@link com.lantz.airouter.agents.Critic1Agent}.
    *
-   * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.default} (default:
-   * 4 096 tokens).
+   * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.critic} (default:
+   * 3 072 tokens).
    *
    * @param store the shared backing store for all session memories
    * @return a provider that constructs a new memory window per session ID
@@ -107,7 +116,7 @@ public class ChatMemoryConfig {
     return sessionId ->
         TokenWindowChatMemory.builder()
             .id(sessionId)
-            .maxTokens(defaultTokenLimit, new SimpleTokenizer())
+            .maxTokens(criticTokenLimit, new SimpleTokenizer())
             .chatMemoryStore(store)
             .build();
   }
@@ -115,8 +124,8 @@ public class ChatMemoryConfig {
   /**
    * Per-session memory provider for {@link com.lantz.airouter.agents.Critic2Agent}.
    *
-   * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.default} (default:
-   * 4 096 tokens).
+   * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.critic} (default:
+   * 3 072 tokens).
    *
    * @param store the shared backing store for all session memories
    * @return a provider that constructs a new memory window per session ID
@@ -126,7 +135,7 @@ public class ChatMemoryConfig {
     return sessionId ->
         TokenWindowChatMemory.builder()
             .id(sessionId)
-            .maxTokens(defaultTokenLimit, new SimpleTokenizer())
+            .maxTokens(criticTokenLimit, new SimpleTokenizer())
             .chatMemoryStore(store)
             .build();
   }
@@ -135,7 +144,7 @@ public class ChatMemoryConfig {
    * Per-session memory provider for {@link com.lantz.airouter.agents.RagAgent}.
    *
    * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.default} (default:
-   * 4 096 tokens).
+   * 8 192 tokens).
    *
    * @param store the shared backing store for all session memories
    * @return a provider that constructs a new memory window per session ID
@@ -154,7 +163,7 @@ public class ChatMemoryConfig {
    * Per-session memory provider for {@link com.lantz.airouter.agents.StrongAgent}.
    *
    * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.default} (default:
-   * 16 384 tokens). Strong prompts tend to be long and multi-turn, so a generous token window is
+   * 8 192 tokens). Strong prompts tend to be long and multi-turn, so a generous token window is
    * appropriate.
    *
    * @param store the shared backing store for all session memories
@@ -173,9 +182,9 @@ public class ChatMemoryConfig {
   /**
    * Per-session memory provider for {@link com.lantz.airouter.agents.FastAgent}.
    *
-   * <p>Uses a {@code MessageWindowChatMemory} capped at 6 messages. Fast-agent responses are
-   * typically short and conversational, so a message window is sufficient and avoids the overhead
-   * of token counting.
+   * <p>Uses a {@code MessageWindowChatMemory} capped at {@code memory.message-limit.fast} messages
+   * (default 40). Fast-agent responses are typically short and conversational, so a message window
+   * is sufficient and avoids the overhead of token counting.
    *
    * @param store the shared backing store for all session memories
    * @return a provider that constructs a new message window per session ID

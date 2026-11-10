@@ -1,0 +1,53 @@
+package com.lantz.airouter.config;
+
+import java.util.ArrayList;
+import java.util.List;
+import lombok.Getter;
+import lombok.Setter;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * The dashboard's service cards and health probes ({@code dashboard.*} in {@code
+ * dashboard.properties}), so hosts come from {@code cluster.properties} rather than from code.
+ */
+@Configuration
+@ConfigurationProperties(prefix = "dashboard")
+@Getter
+@Setter
+public class DashboardProperties {
+
+  /** Creates the container; Spring binds {@code dashboard.*} into it. */
+  public DashboardProperties() {}
+
+  /** Cards in display order. */
+  private List<Service> services = new ArrayList<>();
+
+  /** Ingest watcher's feed status endpoint, proxied for the feed table. */
+  private String ingestStatusUrl = "";
+
+  /** One dashboard card and the URL probed for its health. */
+  @Getter
+  @Setter
+  public static class Service {
+
+    /** Creates an empty card; Spring binds {@code dashboard.services[N].*} into it. */
+    public Service() {}
+
+    private String key;
+    private String name;
+    private String desc = "";
+    private String probe;
+    private String link;
+    private String dashboard;
+
+    /**
+     * The URL shown on the card: {@code link} when set, else the probe URL.
+     *
+     * @return the card's link
+     */
+    public String getLink() {
+      return link == null || link.isBlank() ? probe : link;
+    }
+  }
+}

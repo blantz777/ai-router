@@ -1,6 +1,7 @@
 package com.lantz.airouter.service;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,14 +28,15 @@ class GeminiServiceTest {
 
   @BeforeEach
   void setUp() {
-    wireMock = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    wireMock =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
     wireMock.start();
 
     service =
         new GeminiCloudService(
             "test-key",
             "gemini-3.8-flash",
-            "http://localhost:" + wireMock.port() + "/v1beta/openai",
+            "http://" + LOOPBACK + ":" + wireMock.port() + "/v1beta/openai",
             16000,
             Duration.ofSeconds(10),
             MAPPER,
@@ -66,7 +68,7 @@ class GeminiServiceTest {
         new GeminiCloudService(
             "",
             "gemini-3.8-flash",
-            "http://localhost:" + wireMock.port() + "/v1beta/openai",
+            "http://" + LOOPBACK + ":" + wireMock.port() + "/v1beta/openai",
             16000,
             Duration.ofSeconds(10),
             MAPPER,
@@ -81,7 +83,7 @@ class GeminiServiceTest {
         new GeminiCloudService(
             null,
             "gemini-3.8-flash",
-            "http://localhost:" + wireMock.port() + "/v1beta/openai",
+            "http://" + LOOPBACK + ":" + wireMock.port() + "/v1beta/openai",
             16000,
             Duration.ofSeconds(10),
             MAPPER,
@@ -216,7 +218,7 @@ class GeminiServiceTest {
                         "{\"choices\":[{\"finish_reason\":\"length\","
                             + "\"message\":{\"role\":\"assistant\",\"content\":null}}]}")));
     RuntimeException ex = assertThrows(RuntimeException.class, () -> service.generate("x"));
-    assertTrue(ex.getMessage().contains("finish_reason=length"));
+    assertTrue(ex.getMessage().contains("stop_reason=length"));
   }
 
   @Test
@@ -230,6 +232,31 @@ class GeminiServiceTest {
                     .withHeader("Content-Type", "application/json")
                     .withBody("{}")));
     RuntimeException ex = assertThrows(RuntimeException.class, () -> service.generate("x"));
-    assertTrue(ex.getMessage().contains("finish_reason=unknown"));
+    assertTrue(ex.getMessage().contains("stop_reason=unknown"));
+  }
+
+  @Test
+  @DisplayName("timeout and malformed body are errors")
+  void timeoutAndMalformed() {
+    wireMock.stubFor(
+        post(urlPathMatching(".*/chat/completions"))
+            .willReturn(okJson("{\"choices\":[]}").withFixedDelay(2000)));
+    GeminiCloudService slow =
+        new GeminiCloudService(
+            "test-key",
+            "gemini",
+            "http://" + LOOPBACK + ":" + wireMock.port() + "/v1beta/openai",
+            100,
+            Duration.ofMillis(300),
+            MAPPER,
+            java.net.http.HttpClient.newBuilder().build());
+    RuntimeException ex = assertThrows(RuntimeException.class, () -> slow.generate("q"));
+    assertTrue(ex.getMessage().startsWith("Gemini API error (timed out"), ex.getMessage());
+
+    wireMock.resetAll();
+    wireMock.stubFor(post(urlPathMatching(".*/chat/completions")).willReturn(okJson("nope")));
+    assertEquals(
+        "Gemini API error (malformed response body)",
+        assertThrows(RuntimeException.class, () -> service.generate("q")).getMessage());
   }
 }

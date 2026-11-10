@@ -9,15 +9,17 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for high-level planning and task decomposition.
  *
- * <p>Backed by {@code qwen3:32b} on the Mac Studio M1 Ultra (64GB) — same model as StrongAgent,
- * differentiated by the {@code /think} directive which activates extended chain-of-thought
- * reasoning before the response.
+ * <p>Backed by the {@code role=plan} backend in {@code backends.properties} (host and model from
+ * {@code cluster.ollama.*} / {@code cluster.model.plan} in {@code cluster.properties}). The system
+ * message's {@code /think} directive asks for extended chain-of-thought reasoning before the
+ * response.
  *
- * <p>The {@code plannerRetriever} injects RAG context with {@code minScore=0.40} and {@code
- * maxResults=20} — broad enough to surface relevant project context while the reranker filters for
- * true relevance before the plan is written.
+ * <p>The {@code plannerRetriever} injects RAG context with the {@code retriever.planner.*} settings
+ * in {@code retriever.properties} — broad enough to surface relevant project context while the
+ * reranker filters for true relevance before the plan is written.
  *
- * <p>Session memory is bounded by a {@code TokenWindowChatMemory} (16 384 tokens) defined in {@link
+ * <p>Session memory is bounded by a {@code TokenWindowChatMemory} ({@code
+ * memory.token-limit.planner}) defined in {@link
  * com.lantz.airouter.memory.ChatMemoryConfig#plannerMemoryProvider}.
  */
 @AiService(

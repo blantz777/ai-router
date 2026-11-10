@@ -1,9 +1,9 @@
 package com.lantz.airouter.tools;
 
 import com.lantz.airouter.utils.ToolMode;
-import com.lantz.mcpserver.ToolExecutor;
-import com.lantz.mcpserver.pojo.ToolDefinition;
-import com.lantz.mcpserver.pojo.ToolParameter;
+import com.lantz.mcp.api.ToolDefinition;
+import com.lantz.mcp.api.ToolExecutor;
+import com.lantz.mcp.api.ToolParameter;
 import java.util.List;
 import java.util.function.Predicate;
 
@@ -121,7 +121,7 @@ public final class ClusterToolDefinition extends ToolDefinition {
    * <p>Claude Code and other real Anthropic-API clients already gate MCP tool calls behind their
    * own permission UI, so this only matters for the auto-execute keyword-dispatch path used by
    * clients with no such step (OpenWebUI, Ollama CLI, Continue.dev, the React app, and the
-   * non-streaming Anthropic path) — see {@code ClusterService#dispatchMcpTool}.
+   * non-streaming Anthropic path) — see {@code KeywordToolDispatcher#dispatchMcpTool}.
    *
    * @return the confirmation flag set at construction time
    */

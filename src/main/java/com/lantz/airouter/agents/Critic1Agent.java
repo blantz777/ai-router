@@ -10,13 +10,15 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for correctness-focused code review.
  *
- * <p>Backed by {@code qwen3.6:35b-mlx} on the M2 Max (10.0.1.247:11434). Focuses on logic bugs,
- * edge cases, null-pointer risks, and incorrect input assumptions. Runs in parallel with {@link
- * Critic2Agent} during the review pipeline.
+ * <p>Backed by the first {@code role=review} backend in {@code backends.properties} (host and model
+ * from {@code cluster.ollama.*} / {@code cluster.model.critic} in {@code cluster.properties}).
+ * Focuses on logic bugs, edge cases, null-pointer risks, and incorrect input assumptions. Runs in
+ * parallel with {@link Critic2Agent} during the review pipeline.
  *
  * <p>No {@code @Tool} wiring is included — tool use is handled upstream by the router.
  *
- * <p>Session memory is bounded by a {@code TokenWindowChatMemory} (4 096 tokens) defined in {@link
+ * <p>Session memory is bounded by a {@code TokenWindowChatMemory} ({@code
+ * memory.token-limit.critic}) defined in {@link
  * com.lantz.airouter.memory.ChatMemoryConfig#critic1MemoryProvider}.
  */
 @AiService(

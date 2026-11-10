@@ -4,7 +4,6 @@ import com.lantz.airouter.agents.CoderReviewAgent;
 import com.lantz.airouter.agents.Critic1Agent;
 import com.lantz.airouter.agents.Critic2Agent;
 import com.lantz.airouter.agents.FastAgent;
-import com.lantz.protocol.interfaces.ProgressContext;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.TokenStream;
 import java.io.IOException;
@@ -25,7 +24,7 @@ import org.springframework.stereotype.Component;
  *
  * <ul>
  *   <li>{@link #parallelCriticReview} — runs Critic 1 and Critic 2 concurrently; called by {@link
- *       com.lantz.airouter.service.ClusterService} for the {@code "review"} route.
+ *       com.lantz.airouter.service.ReviewRouteHandler} for the {@code "review"} route.
  *   <li>{@link #collectStream} — blocks on a {@link TokenStream} until generation completes; used
  *       broadly including from {@link com.lantz.airouter.service.ClusterService}.
  *   <li>{@link #runReviewPipeline} and {@link #buildChunks} — Coder+Critics pipeline and
@@ -58,7 +57,7 @@ public class ToolUtils {
    * @param coderAgent used for the coder suggestion pass in the review pipeline (no RAG)
    * @param critic1Agent correctness reviewer, runs in parallel in {@link #parallelCriticReview}
    * @param critic2Agent design/security reviewer, runs in parallel in {@link #parallelCriticReview}
-   * @param fastAgent fast 7b model used for lightweight analysis
+   * @param fastAgent fast model used for lightweight analysis
    */
   public ToolUtils(
       CoderReviewAgent coderAgent,
@@ -105,9 +104,9 @@ public class ToolUtils {
 
   /**
    * Runs the Coder and both Critics concurrently on the same source code, then merges their
-   * reports. All three agents start simultaneously — Coder on the M1 Ultra (qwen3.8:27b-mlx,
-   * 10.0.1.246) and Critics on the M2 Max (qwen3.6:35b-mlx, 10.0.1.247) — so wall-clock time is
-   * bounded by the slowest of the three rather than their sum.
+   * reports. All three agents start simultaneously — the Coder on the {@code role=code} node and
+   * the Critics on the {@code role=review} node (see {@code backends.properties}) — so wall-clock
+   * time is bounded by the slowest of the three rather than their sum.
    *
    * <p>Not currently wired to any route (see the class-level note); covered by {@code
    * ToolUtilsTest}.
@@ -127,8 +126,8 @@ public class ToolUtils {
 
     // Each agent gets a unique memory key suffix to prevent concurrent chat-memory collisions.
     //
-    // Coder runs streaming on one ForkJoin thread (plan/code node: 10.0.1.246).
-    // Critics run streaming SEQUENTIALLY on a second ForkJoin thread (same node: 10.0.1.247).
+    // Coder runs streaming on one ForkJoin thread (the plan/code node).
+    // Critics run streaming SEQUENTIALLY on a second ForkJoin thread (both on the review node).
     // Running both critics streaming-concurrently caused LangChain4j callback cross-wiring
     // (tokens from different streams written to the wrong StringBuilder). Running them
     // sequentially on one thread avoids that while matching what Ollama does anyway
@@ -237,7 +236,7 @@ public class ToolUtils {
   /**
    * Runs Critic1 and Critic2 concurrently and merges their reports. Total latency is bounded by the
    * slower critic, not their sum. Called by {@link #runReviewPipeline} and by {@link
-   * com.lantz.airouter.service.ClusterService} for the {@code "review"} route.
+   * com.lantz.airouter.service.ReviewRouteHandler} for the {@code "review"} route.
    *
    * <p>The {@code progress} consumer is captured on the calling thread. The critic tasks run on
    * ForkJoin threads where the ThreadLocal ProgressContext is not set; passing the consumer

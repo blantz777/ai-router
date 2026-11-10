@@ -233,7 +233,7 @@ httrack "https://memory-alpha.fandom.com/wiki/Main_Page" \
 
 ## 1.7 Ingestion Watcher — Spring Boot Project
 
-This is a **new, separate Spring Boot project** — not part of Ai-Router. Create it at `~/git/ingest-watcher/`.
+This is a **new, separate Spring Boot project** — not part of Ai-Router. Create it at `~/git/ai/ingest-watcher/`.
 
 ### Project Structure
 

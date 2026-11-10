@@ -220,9 +220,9 @@ public class BackendRegistry {
   /**
    * Immediately marks a backend as unhealthy.
    *
-   * <p>Called by {@code ClusterService} when a request to a backend fails at dispatch time (i.e.
-   * the backend went down between refresh cycles). The next refresh cycle will either restore the
-   * healthy flag (if the backend recovered) or leave it false (if it's still down).
+   * <p>Called by {@code RegistryDispatcher} when a request to a backend fails at dispatch time
+   * (i.e. the backend went down between refresh cycles). The next refresh cycle will either restore
+   * the healthy flag (if the backend recovered) or leave it false (if it's still down).
    *
    * @param backendId the ID of the backend that failed
    */

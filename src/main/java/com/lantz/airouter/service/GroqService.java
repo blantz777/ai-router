@@ -1,20 +1,15 @@
 package com.lantz.airouter.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.memory.SessionMemoryStore;
-import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.data.message.ChatMessageType;
-import dev.langchain4j.data.message.UserMessage;
-import java.net.URI;
+import com.lantz.airouter.provider.ChatTurns;
+import com.lantz.cloudchat.ChatTurn;
+import com.lantz.cloudchat.CloudChatProvider;
+import com.lantz.cloudchat.CloudChatRequest;
+import com.lantz.cloudchat.CloudHttp;
+import com.lantz.cloudchat.OpenAiCompatibleChatProvider;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,14 +18,15 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
- * Fact-verification service backed by Groq's OpenAI-compatible API.
+ * Fact-verification service backed by Groq's OpenAI-compatible API (an {@link
+ * OpenAiCompatibleChatProvider}).
  *
  * <p>Uses a Llama model (different training lineage from Qwen) to cross-check StrongAgent
  * responses. Different model families have different blind spots, so Llama verifying Qwen output
  * catches hallucinations that a second Qwen model would miss.
  *
  * <p>Disabled automatically when {@code groq.api-key} is blank — {@link #isEnabled()} returns
- * {@code false} and {@link ClusterService} falls back to the {@code critic1Agent} verifier.
+ * {@code false} and {@link AnswerVerifier} falls back to the {@code critic1Agent} verifier.
  */
 @Service
 public class GroqService {
@@ -89,11 +85,16 @@ public class GroqService {
           - Return only the corrected response. No preamble, no commentary.
           """;
 
+  /** Sampling temperature for every Groq call. */
+  static final double TEMPERATURE = 0.1;
+
+  private static final int VERIFY_MAX_TOKENS = 512;
+  private static final int LONG_MAX_TOKENS = 4096;
+
   private final String apiKey;
   private final String model;
   private final String baseUrl;
-  private final Duration timeout;
-  private final HttpClient http;
+  private final CloudChatProvider provider;
 
   @Autowired(required = false)
   private SessionMemoryStore sessionMemoryStore;
@@ -101,8 +102,6 @@ public class GroqService {
   void setSessionMemoryStore(SessionMemoryStore store) {
     this.sessionMemoryStore = store;
   }
-
-  private final ObjectMapper objectMapper;
 
   /**
    * Production constructor — builds its own {@link HttpClient}.
@@ -120,13 +119,7 @@ public class GroqService {
       @Value("${groq.base-url:https://api.groq.com/openai/v1}") String baseUrl,
       @Value("${groq.timeout-seconds:60}") int timeoutSeconds,
       ObjectMapper objectMapper) {
-    this(
-        apiKey,
-        model,
-        baseUrl,
-        Duration.ofSeconds(timeoutSeconds),
-        objectMapper,
-        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build());
+    this(apiKey, model, baseUrl, Duration.ofSeconds(timeoutSeconds), new CloudHttp(objectMapper));
   }
 
   /**
@@ -146,14 +139,22 @@ public class GroqService {
       Duration timeout,
       ObjectMapper objectMapper,
       HttpClient http) {
+    this(apiKey, model, baseUrl, timeout, new CloudHttp(http, objectMapper));
+  }
+
+  private GroqService(
+      String apiKey, String model, String baseUrl, Duration timeout, CloudHttp http) {
     this.apiKey = apiKey;
     this.model = model;
     this.baseUrl = baseUrl;
-    this.timeout = timeout;
-    this.objectMapper = objectMapper;
-    this.http = http;
-    boolean enabled = apiKey != null && !apiKey.isBlank();
-    log.info("GroqService: initialized — enabled={} model={} baseUrl={}", enabled, model, baseUrl);
+    this.provider =
+        new OpenAiCompatibleChatProvider(
+            "Groq API", baseUrl + "/chat/completions", apiKey, timeout, http);
+    log.info(
+        "GroqService: initialized — enabled={} model={} baseUrl={}",
+        apiKey != null && !apiKey.isBlank(),
+        model,
+        baseUrl);
   }
 
   /**
@@ -173,7 +174,7 @@ public class GroqService {
    */
   public String verify(String verifyPrompt) {
     log.debug("GroqService.verify: calling {} model={}", baseUrl, model);
-    return chat(VERIFY_SYSTEM, verifyPrompt, 512);
+    return chat(VERIFY_SYSTEM, List.of(), verifyPrompt, VERIFY_MAX_TOKENS);
   }
 
   /**
@@ -185,7 +186,7 @@ public class GroqService {
    */
   public String correct(String correctionPrompt) {
     log.debug("GroqService.correct: calling {} model={}", baseUrl, model);
-    return chat(CORRECT_SYSTEM, correctionPrompt, 4096);
+    return chat(CORRECT_SYSTEM, List.of(), correctionPrompt, LONG_MAX_TOKENS);
   }
 
   /**
@@ -197,7 +198,7 @@ public class GroqService {
    */
   public String generate(String prompt) {
     log.info("GroqService: generating response model={}", model);
-    return chat(GENERATE_SYSTEM, prompt, 4096);
+    return chat(GENERATE_SYSTEM, List.of(), prompt, LONG_MAX_TOKENS);
   }
 
   /**
@@ -211,77 +212,18 @@ public class GroqService {
    */
   public String generate(String prompt, String sid) {
     log.info("GroqService: generating response with history model={} session={}", model, sid);
-    List<ChatMessage> history =
-        sessionMemoryStore != null ? sessionMemoryStore.getMessages(sid) : List.of();
-    String response = chatWithHistory(GENERATE_SYSTEM, history, prompt, 4096);
-    if (sessionMemoryStore != null) {
-      List<ChatMessage> updated = new ArrayList<>(history);
-      updated.add(UserMessage.from(prompt));
-      updated.add(AiMessage.from(response));
-      sessionMemoryStore.updateMessages(sid, updated);
-    }
-    return response;
+    return ChatTurns.withSessionHistory(
+        sessionMemoryStore,
+        sid,
+        prompt,
+        history -> chat(GENERATE_SYSTEM, history, prompt, LONG_MAX_TOKENS));
   }
 
-  private String chatWithHistory(
-      String systemMessage, List<ChatMessage> history, String userPrompt, int maxTokens) {
-    try {
-      ObjectNode payload = objectMapper.createObjectNode();
-      payload.put("model", model);
-      payload.put("temperature", 0.1);
-      payload.put("max_tokens", maxTokens);
-      ArrayNode messages = payload.putArray("messages");
-      messages.addObject().put("role", "system").put("content", systemMessage);
-      for (ChatMessage msg : history) {
-        if (msg.type() == ChatMessageType.USER) {
-          messages.addObject().put("role", "user").put("content", ((UserMessage) msg).singleText());
-        } else if (msg.type() == ChatMessageType.AI) {
-          messages.addObject().put("role", "assistant").put("content", ((AiMessage) msg).text());
-        }
-      }
-      messages.addObject().put("role", "user").put("content", userPrompt);
-      return executeChat(payload);
-    } catch (RuntimeException e) {
-      throw e;
-    } catch (Exception e) {
-      throw new RuntimeException("Groq API call failed: " + e.getMessage(), e);
-    }
-  }
-
-  private String chat(String systemMessage, String userMessage, int maxTokens) {
-    try {
-      ObjectNode payload = objectMapper.createObjectNode();
-      payload.put("model", model);
-      payload.put("temperature", 0.1);
-      payload.put("max_tokens", maxTokens);
-      ArrayNode messages = payload.putArray("messages");
-      messages.addObject().put("role", "system").put("content", systemMessage);
-      messages.addObject().put("role", "user").put("content", userMessage);
-      return executeChat(payload);
-    } catch (RuntimeException e) {
-      throw e;
-    } catch (Exception e) {
-      throw new RuntimeException("Groq API call failed: " + e.getMessage(), e);
-    }
-  }
-
-  private String executeChat(ObjectNode payload) throws Exception {
-    HttpRequest request =
-        HttpRequest.newBuilder()
-            .uri(URI.create(baseUrl + "/chat/completions"))
-            .header("Authorization", "Bearer " + apiKey)
-            .header("Content-Type", "application/json")
-            .timeout(timeout)
-            .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
-            .build();
-
-    HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-    if (response.statusCode() != 200) {
-      throw new RuntimeException(
-          "Groq API error (" + response.statusCode() + "): " + response.body());
-    }
-
-    JsonNode root = objectMapper.readTree(response.body());
-    return root.path("choices").path(0).path("message").path("content").asText().strip();
+  private String chat(
+      String systemMessage, List<ChatTurn> history, String userPrompt, int maxTokens) {
+    return provider.answer(
+        CloudChatRequest.of(model, systemMessage, history, userPrompt)
+            .withMaxTokens(maxTokens)
+            .withTemperature(TEMPERATURE));
   }
 }

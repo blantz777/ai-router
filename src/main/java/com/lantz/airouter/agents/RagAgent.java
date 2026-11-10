@@ -11,12 +11,13 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for document-grounded question answering (RAG).
  *
- * <p>Backed by {@code qwen3.5:4b} on the M1 Ultra 128GB (defiant.blantz.net:11434), the same model
- * as {@link FastAgent} but with a dedicated memory provider and content retriever.
+ * <p>Backed by the {@code role=fast} backend, the same model as {@link FastAgent} (see {@code
+ * backends.properties} / {@code cluster.properties}), but with a dedicated memory provider and
+ * content retriever.
  *
- * <p>The {@code ragRetriever} uses the broadest settings ({@code minScore=0.65}, {@code
- * maxResults=8}) so the model can synthezise answers from multiple document chunks. Qdrant is
- * queried via gRPC on port 6334 at {@code 10.0.0.254}.
+ * <p>The {@code ragRetriever} uses the broadest settings ({@code retriever.rag.*} in {@code
+ * retriever.properties}) so the model can synthesize answers from multiple document chunks. Qdrant
+ * is queried via gRPC at {@code cluster.qdrant.host} / {@code cluster.qdrant.grpc-port}.
  *
  * <p>The system message restricts the model to the injected documents — it must not answer from
  * training knowledge — and asks for the answer stated plainly as fact, without a "Based on the
@@ -24,7 +25,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  * documents lack the answer: tested 2026-10-30 on qwen3.5:4b, prompts that also forbade mentioning
  * the documents made it invent answers instead (IDIC → "Inertial Damping Inhibitor Constant").
  *
- * <p>Session memory is bounded by a {@code TokenWindowChatMemory} (4 096 tokens) defined in {@link
+ * <p>Session memory is bounded by a {@code TokenWindowChatMemory} ({@code
+ * memory.token-limit.default}) defined in {@link
  * com.lantz.airouter.memory.ChatMemoryConfig#ragMemoryProvider}.
  */
 @AiService(

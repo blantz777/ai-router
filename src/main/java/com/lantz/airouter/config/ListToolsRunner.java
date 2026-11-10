@@ -2,7 +2,7 @@ package com.lantz.airouter.config;
 
 import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.utils.ClusterMcpTools;
-import com.lantz.mcpserver.pojo.ToolDefinition;
+import com.lantz.mcp.api.ToolDefinition;
 import java.io.PrintStream;
 import java.util.List;
 import java.util.Map;

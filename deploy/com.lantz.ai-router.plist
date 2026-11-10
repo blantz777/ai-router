@@ -9,14 +9,14 @@
   by the kernel (NECP → "No route to host"). See the note at the top of run.sh.
 
   Install (once, on the router host):
-    sudo cp ~/router/com.lantz.ai-router.plist /Library/LaunchDaemons/
+    sudo cp ~/git/ai/Ai-router/deploy/com.lantz.ai-router.plist /Library/LaunchDaemons/
     sudo chown root:wheel /Library/LaunchDaemons/com.lantz.ai-router.plist
     sudo chmod 644 /Library/LaunchDaemons/com.lantz.ai-router.plist
-    kill "$(cat ~/router/pid)"; rm -f ~/router/pid     # stop the ssh-started instance first
+    kill "$(cat ~/ai-env/router/pid)"; rm -f ~/ai-env/router/pid     # stop any run.sh-started instance first
     sudo launchctl bootstrap system /Library/LaunchDaemons/com.lantz.ai-router.plist
 
-  Restart after deploying a new jar:
-    sudo launchctl kickstart -k system/com.lantz.ai-router
+  Deploy (builds, copies to ~/ai-env/router, restarts): ~/git/ai/Ai-router/deploy.sh
+  Restart: ~/git/ai/Ai-router/restart.sh  (or sudo launchctl kickstart -k system/com.lantz.ai-router)
   Stop / uninstall:
     sudo launchctl bootout system/com.lantz.ai-router
 -->
@@ -31,12 +31,12 @@
   <string>staff</string>
 
   <key>WorkingDirectory</key>
-  <string>/Users/brian/router</string>
+  <string>/Users/brian/ai-env/router</string>
 
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
-    <string>/Users/brian/router/run.sh</string>
+    <string>/Users/brian/ai-env/router/run.sh</string>
   </array>
 
   <key>EnvironmentVariables</key>
@@ -65,8 +65,8 @@
 
   <!-- run.sh sends the JVM's output to router.log; this only catches run.sh's own messages. -->
   <key>StandardOutPath</key>
-  <string>/Users/brian/router/launchd.log</string>
+  <string>/Users/brian/ai-env/router/launchd.log</string>
   <key>StandardErrorPath</key>
-  <string>/Users/brian/router/launchd.log</string>
+  <string>/Users/brian/ai-env/router/launchd.log</string>
 </dict>
 </plist>

@@ -9,8 +9,8 @@ import com.lantz.airouter.plugins.PluginRegistry;
 import com.lantz.airouter.rag.TeiScoringModel;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.skills.SkillRegistry;
+import com.lantz.mcp.api.ToolDefinition;
 import com.lantz.mcpclient.ExternalMcpRegistry;
-import com.lantz.mcpserver.pojo.ToolDefinition;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -186,6 +186,27 @@ class ClusterConfigTest {
   }
 
   @Test
+  @DisplayName("numCtx returns the backend's num_ctx when set, else null (Ollama default)")
+  void numCtxHelper() {
+    BackendConfig.Entry unset = backend("http://plan:11434", "llama3.2", "60s");
+    BackendConfig.Entry set = backend("http://plan:11434", "llama3.2", "60s");
+    set.setNumCtx(16384);
+    assertAll(
+        () -> assertNull(OllamaModelFactory.numCtx(unset)),
+        () -> assertEquals(16384, OllamaModelFactory.numCtx(set)));
+  }
+
+  @Test
+  @DisplayName("plannerModel sends the plan backend's num_ctx")
+  void plannerModelUsesNumCtx() {
+    BackendConfig.Entry b = backend("http://plan:11434", "llama3.2", "60s");
+    b.setNumCtx(8192);
+    when(backendConfig.findByRole("plan")).thenReturn(Optional.of(b));
+    dev.langchain4j.model.ollama.OllamaChatModel model = config.plannerModel();
+    assertEquals(8192, model.defaultRequestParameters().numCtx());
+  }
+
+  @Test
   @DisplayName("plannerModel throws when no plan backend is configured")
   void plannerModelMissing() {
     when(backendConfig.findByRole("plan")).thenReturn(Optional.empty());
@@ -209,14 +230,16 @@ class ClusterConfigTest {
   @Test
   @DisplayName("critic1Model throws when no review backend is configured")
   void critic1ModelMissing() {
-    when(backendConfig.findByRole("review")).thenReturn(Optional.empty());
-    assertThrows(IllegalStateException.class, () -> config.critic1Model());
+    when(backendConfig.findByType("ollama")).thenReturn(List.of());
+    IllegalStateException ex =
+        assertThrows(IllegalStateException.class, () -> config.critic1Model());
+    assertTrue(ex.getMessage().contains("at least one"), ex.getMessage());
   }
 
   @Test
   @DisplayName("critic1StreamingModel throws when no review backend is configured")
   void critic1StreamingModelMissing() {
-    when(backendConfig.findByRole("review")).thenReturn(Optional.empty());
+    when(backendConfig.findByType("ollama")).thenReturn(List.of());
     assertThrows(IllegalStateException.class, () -> config.critic1StreamingModel());
   }
 
@@ -256,7 +279,6 @@ class ClusterConfigTest {
     BackendConfig.Entry review2 = backend("http://r2:11434", "qwen3.6:35b-mlx", "60s");
     review2.setRole("review");
     review2.setType("ollama");
-    when(backendConfig.findByRole("review")).thenReturn(Optional.of(review1));
     when(backendConfig.findByType("ollama")).thenReturn(List.of(review1, review2));
     assertAll(
         () -> assertEquals(Boolean.FALSE, think(config.critic1Model().defaultRequestParameters())),
@@ -267,6 +289,115 @@ class ClusterConfigTest {
         () ->
             assertEquals(
                 Boolean.FALSE, think(config.critic2StreamingModel().defaultRequestParameters())));
+  }
+
+  @Test
+  @DisplayName(
+      "every role's chat and streaming beans have identical options and the backend's num_ctx")
+  void chatAndStreamingTwinsMatch() {
+    BackendConfig.Entry code = backend("http://code:11434", "qwen3.8:27b-mlx", "300s");
+    code.setNumCtx(16384);
+    BackendConfig.Entry review1 = backend("http://r1:11434", "qwen3.6:35b-mlx", "120s");
+    review1.setRole("review");
+    review1.setNumCtx(8192);
+    BackendConfig.Entry review2 = backend("http://r2:11434", "qwen3.6:35b-mlx", "120s");
+    review2.setRole("review");
+    review2.setNumCtx(12288);
+    BackendConfig.Entry strong = backend("http://strong:11434", "gpt-oss:120b", "300s");
+    strong.setNumCtx(32768);
+    BackendConfig.Entry fast = backend("http://fast:11434", "qwen3.5:4b", "180s");
+    fast.setNumCtx(4096);
+    when(backendConfig.findByRole("code")).thenReturn(Optional.of(code));
+    when(backendConfig.findByType("ollama")).thenReturn(List.of(review1, review2));
+    when(backendConfig.findByRole("brainiac")).thenReturn(Optional.of(strong));
+    when(backendConfig.findByRole("fast")).thenReturn(Optional.of(fast));
+
+    record Pair(
+        String role,
+        BackendConfig.Entry backend,
+        dev.langchain4j.model.chat.request.ChatRequestParameters chat,
+        dev.langchain4j.model.chat.request.ChatRequestParameters streaming) {}
+    List<Pair> pairs =
+        List.of(
+            new Pair(
+                "code",
+                code,
+                config.coderModel().defaultRequestParameters(),
+                config.coderStreamingModel().defaultRequestParameters()),
+            new Pair(
+                "critic1",
+                review1,
+                config.critic1Model().defaultRequestParameters(),
+                config.critic1StreamingModel().defaultRequestParameters()),
+            new Pair(
+                "critic2",
+                review2,
+                config.critic2Model().defaultRequestParameters(),
+                config.critic2StreamingModel().defaultRequestParameters()),
+            new Pair(
+                "strong",
+                strong,
+                config.strongModel().defaultRequestParameters(),
+                config.strongStreamingModel().defaultRequestParameters()),
+            new Pair(
+                "fast",
+                fast,
+                config.fastModel().defaultRequestParameters(),
+                config.fastStreamingModel().defaultRequestParameters()));
+    for (Pair p : pairs) {
+      assertEquals(p.chat(), p.streaming(), p.role() + ": chat and streaming options differ");
+      assertEquals(
+          p.backend().getNumCtx(),
+          ((dev.langchain4j.model.ollama.OllamaChatRequestParameters) p.chat()).numCtx(),
+          p.role() + ": num_ctx must be the backend's");
+      assertEquals(p.backend().getDefaultModel(), p.chat().modelName(), p.role());
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "critics come from the Ollama review backends only; a cloud review backend is skipped")
+  void criticsSkipCloudReviewBackends() {
+    BackendConfig real = new BackendConfig();
+    BackendConfig.Entry cloud = backend("https://api.example.com", "gpt-x", "60s");
+    cloud.setRole("review");
+    cloud.setType("openai");
+    BackendConfig.Entry review1 = backend("http://r1:11434", "qwen3.6:35b-mlx", "60s");
+    review1.setRole("review");
+    real.setBackends(List.of(cloud, review1));
+    ReflectionTestUtils.setField(config, "backendConfig", real);
+
+    assertEquals("qwen3.6:35b-mlx", config.critic1Model().defaultRequestParameters().modelName());
+    IllegalStateException ex =
+        assertThrows(IllegalStateException.class, () -> config.critic2StreamingModel());
+    assertTrue(ex.getMessage().contains("at least two"), ex.getMessage());
+    assertTrue(ex.getMessage().contains("found 1"), ex.getMessage());
+  }
+
+  @Test
+  @DisplayName("the role table keeps each role's tuned options")
+  void roleOptionsTable() {
+    assertAll(
+        () ->
+            assertEquals(
+                new OllamaModelFactory.ModelOptions(0.3, 0.85, null, null, false),
+                OllamaModelFactory.Role.PLANNER.options()),
+        () ->
+            assertEquals(
+                new OllamaModelFactory.ModelOptions(0.1, null, 4096, false, true),
+                OllamaModelFactory.Role.CODER.options()),
+        () ->
+            assertEquals(
+                new OllamaModelFactory.ModelOptions(0.1, null, 2048, false, true),
+                OllamaModelFactory.Role.CRITIC.options()),
+        () ->
+            assertEquals(
+                new OllamaModelFactory.ModelOptions(0.3, 0.85, 4096, null, true),
+                OllamaModelFactory.Role.STRONG.options()),
+        () ->
+            assertEquals(
+                new OllamaModelFactory.ModelOptions(0.5, null, 2048, false, true),
+                OllamaModelFactory.Role.FAST.options()));
   }
 
   private static Boolean think(dev.langchain4j.model.chat.request.ChatRequestParameters params) {
@@ -358,10 +489,8 @@ class ClusterConfigTest {
   @DisplayName("parseDuration")
   class ParseDuration {
 
-    private Duration parse(String value) throws Exception {
-      Method m = ClusterConfig.class.getDeclaredMethod("parseDuration", String.class);
-      m.setAccessible(true);
-      return (Duration) m.invoke(config, value);
+    private Duration parse(String value) {
+      return OllamaModelFactory.parseDuration(value);
     }
 
     @Test
@@ -509,14 +638,10 @@ class ClusterConfigTest {
       when(embeddingModel.embed(anyString())).thenReturn((Response) resp);
     }
 
-    private ScoredPoint structPoint(String text, float score) {
-      Struct struct =
-          Struct.newBuilder()
-              .putFields("text", Value.newBuilder().setStringValue(text).build())
-              .build();
+    private ScoredPoint textPoint(String text, float score) {
       return ScoredPoint.newBuilder()
           .setScore(score)
-          .putPayload("text_segment", Value.newBuilder().setStructValue(struct).build())
+          .putPayload("text_segment", Value.newBuilder().setStringValue(text).build())
           .putPayload("source", Value.newBuilder().setStringValue("file.md").build())
           .build();
     }
@@ -551,7 +676,7 @@ class ClusterConfigTest {
       stubEmbedding();
       when(qdrantClient.searchAsync(any(SearchPoints.class)))
           .thenReturn(Futures.immediateFuture(List.of()))
-          .thenReturn(Futures.immediateFuture(List.of(structPoint("Borg Queen", 0.9f))));
+          .thenReturn(Futures.immediateFuture(List.of(textPoint("Borg Queen", 0.9f))));
       ContentRetriever rag = config.ragRetriever(qdrantClient, embeddingModel);
 
       List<Content> none = rag.retrieve(Query.from("the Borg Queen"));
@@ -561,6 +686,61 @@ class ClusterConfigTest {
           () -> assertEquals(1, none.size()),
           () -> assertEquals(ClusterConfig.NO_MATCHING_DOCUMENTS, none.get(0).textSegment().text()),
           () -> assertEquals("Borg Queen", some.get(0).textSegment().text()));
+    }
+
+    @SuppressWarnings("unchecked")
+    private org.springframework.beans.factory.ObjectProvider<
+            com.lantz.airouter.code.CodeContextRetriever>
+        codeProvider(final com.lantz.airouter.code.CodeContextRetriever code) {
+      final org.springframework.beans.factory.ObjectProvider<
+              com.lantz.airouter.code.CodeContextRetriever>
+          provider = mock(org.springframework.beans.factory.ObjectProvider.class);
+      when(provider.getIfAvailable()).thenReturn(code);
+      return provider;
+    }
+
+    @Test
+    @DisplayName(
+        "plannerRetriever: documents, then matching code; documents only without code search")
+    void plannerRetrieverAddsCode() throws Exception {
+      stubEmbedding();
+      when(qdrantClient.searchAsync(any(SearchPoints.class)))
+          .thenReturn(Futures.immediateFuture(List.of(textPoint("Doc", 0.9f))));
+      final com.lantz.airouter.code.CodeContextRetriever code =
+          mock(com.lantz.airouter.code.CodeContextRetriever.class);
+      when(code.retrieve(any())).thenReturn(List.of(Content.from("Code")));
+
+      final List<Content> both =
+          config
+              .plannerRetriever(qdrantClient, embeddingModel, codeProvider(code))
+              .retrieve(Query.from("plan it"));
+      final List<Content> docsOnly =
+          config
+              .plannerRetriever(qdrantClient, embeddingModel, codeProvider(null))
+              .retrieve(Query.from("plan it"));
+
+      assertAll(
+          () ->
+              assertEquals(
+                  List.of("Doc", "Code"), both.stream().map(c -> c.textSegment().text()).toList()),
+          () -> assertEquals(1, docsOnly.size()));
+    }
+
+    @Test
+    @DisplayName("coderRetriever: the code retriever, or nothing without code search")
+    void coderRetriever() {
+      final com.lantz.airouter.code.CodeContextRetriever code =
+          mock(com.lantz.airouter.code.CodeContextRetriever.class);
+      when(code.retrieve(any())).thenReturn(List.of(Content.from("Code")));
+      assertEquals(
+          "Code",
+          config
+              .coderRetriever(codeProvider(code))
+              .retrieve(Query.from("x"))
+              .get(0)
+              .textSegment()
+              .text());
+      assertTrue(config.coderRetriever(codeProvider(null)).retrieve(Query.from("x")).isEmpty());
     }
 
     @Test
@@ -598,22 +778,71 @@ class ClusterConfigTest {
     }
 
     @Test
-    @DisplayName("maps struct-valued text_segment payloads to Content with metadata")
-    void mapsStructResults() throws Exception {
+    @DisplayName("skips points whose text_segment is a struct rather than a flat string")
+    void skipsStructTextSegment() throws Exception {
       stubEmbedding();
-      stubSearch(List.of(structPoint("hello world", 0.9f)));
+      Struct struct =
+          Struct.newBuilder()
+              .putFields("text", Value.newBuilder().setStringValue("hello world").build())
+              .build();
+      ScoredPoint structPoint =
+          ScoredPoint.newBuilder()
+              .setScore(0.9f)
+              .putPayload("text_segment", Value.newBuilder().setStructValue(struct).build())
+              .build();
+      stubSearch(List.of(structPoint, textPoint("kept", 0.8f)));
 
-      ContentRetriever retriever = newRetriever(5, 0.65f);
-      List<Content> result = retriever.retrieve(Query.from("what is hello"));
+      List<Content> result = newRetriever(5, 0.65f).retrieve(Query.from("what is hello"));
 
       assertAll(
           () -> assertEquals(1, result.size()),
-          () ->
-              assertTrue(
-                  result.get(0).textSegment().text().contains("hello world"),
-                  "text extracted from struct"),
+          () -> assertEquals("kept", result.get(0).textSegment().text()),
           () ->
               assertEquals("file.md", result.get(0).textSegment().metadata().getString("source")));
+    }
+
+    @Test
+    @DisplayName("copies payload metadata with its own type and skips null/list/struct values")
+    void copiesTypedMetadata() throws Exception {
+      stubEmbedding();
+      ScoredPoint point =
+          ScoredPoint.newBuilder()
+              .setScore(0.9f)
+              .putPayload("text_segment", Value.newBuilder().setStringValue("chunk").build())
+              .putPayload("source", Value.newBuilder().setStringValue("file.md").build())
+              .putPayload("chunk_index", Value.newBuilder().setIntegerValue(7).build())
+              .putPayload("weight", Value.newBuilder().setDoubleValue(0.5).build())
+              .putPayload("draft", Value.newBuilder().setBoolValue(true).build())
+              .putPayload(
+                  "nothing",
+                  Value.newBuilder()
+                      .setNullValue(io.qdrant.client.grpc.JsonWithInt.NullValue.NULL_VALUE)
+                      .build())
+              .putPayload(
+                  "tags",
+                  Value.newBuilder()
+                      .setListValue(
+                          io.qdrant.client.grpc.JsonWithInt.ListValue.newBuilder()
+                              .addValues(Value.newBuilder().setStringValue("a").build()))
+                      .build())
+              .putPayload(
+                  "nested", Value.newBuilder().setStructValue(Struct.newBuilder().build()).build())
+              .build();
+      stubSearch(List.of(point));
+
+      List<Content> result = newRetriever(5, 0.65f).retrieve(Query.from("query"));
+
+      dev.langchain4j.data.document.Metadata md = result.get(0).textSegment().metadata();
+      assertAll(
+          () -> assertEquals("chunk", result.get(0).textSegment().text()),
+          () -> assertEquals("file.md", md.getString("source")),
+          () -> assertEquals(7L, md.getLong("chunk_index")),
+          () -> assertEquals(0.5, md.getDouble("weight")),
+          () -> assertEquals("true", md.getString("draft")),
+          () -> assertFalse(md.containsKey("nothing")),
+          () -> assertFalse(md.containsKey("tags")),
+          () -> assertFalse(md.containsKey("nested")),
+          () -> assertFalse(md.containsKey("text_segment")));
     }
 
     @Test
@@ -644,7 +873,7 @@ class ClusterConfigTest {
               .setScore(0.95f)
               .putPayload("other", Value.newBuilder().setStringValue("x").build())
               .build();
-      stubSearch(List.of(noText, structPoint("kept", 0.7f)));
+      stubSearch(List.of(noText, textPoint("kept", 0.7f)));
 
       ContentRetriever retriever = newRetriever(5, 0.65f);
       List<Content> result = retriever.retrieve(Query.from("query"));
@@ -696,7 +925,7 @@ class ClusterConfigTest {
     @DisplayName("applyReranking is a no-op when no scoring model is configured")
     void rerankingSkippedWithNullModel() throws Exception {
       stubEmbedding();
-      stubSearch(List.of(structPoint("alpha", 0.9f), structPoint("beta", 0.7f)));
+      stubSearch(List.of(textPoint("alpha", 0.9f), textPoint("beta", 0.7f)));
 
       ContentRetriever retriever = newRetriever(5, 0.65f, null, 0.5);
       List<Content> result = retriever.retrieve(Query.from("query"));
@@ -722,7 +951,7 @@ class ClusterConfigTest {
     @DisplayName("applyReranking keeps chunks that meet or exceed minScore")
     void rerankingKeepsHighScoredChunks() throws Exception {
       stubEmbedding();
-      stubSearch(List.of(structPoint("relevant", 0.9f), structPoint("irrelevant", 0.8f)));
+      stubSearch(List.of(textPoint("relevant", 0.9f), textPoint("irrelevant", 0.8f)));
 
       TeiScoringModel scorer = mock(TeiScoringModel.class);
       when(scorer.scoreAll(any(), any())).thenReturn(List.of(0.85, 0.03));
@@ -739,7 +968,7 @@ class ClusterConfigTest {
     @DisplayName("applyReranking drops all chunks when every score is below minScore")
     void rerankingDropsAllWhenAllScoresLow() throws Exception {
       stubEmbedding();
-      stubSearch(List.of(structPoint("wrong topic A", 0.8f), structPoint("wrong topic B", 0.7f)));
+      stubSearch(List.of(textPoint("wrong topic A", 0.8f), textPoint("wrong topic B", 0.7f)));
 
       TeiScoringModel scorer = mock(TeiScoringModel.class);
       when(scorer.scoreAll(any(), any())).thenReturn(List.of(0.02, 0.01));
@@ -755,8 +984,7 @@ class ClusterConfigTest {
     void rerankingSortsByScoreDescending() throws Exception {
       stubEmbedding();
       stubSearch(
-          List.of(
-              structPoint("alpha", 0.9f), structPoint("beta", 0.8f), structPoint("gamma", 0.7f)));
+          List.of(textPoint("alpha", 0.9f), textPoint("beta", 0.8f), textPoint("gamma", 0.7f)));
 
       TeiScoringModel scorer = mock(TeiScoringModel.class);
       when(scorer.scoreAll(any(), any())).thenReturn(List.of(0.6, 0.9, 0.8));
@@ -777,11 +1005,11 @@ class ClusterConfigTest {
       stubEmbedding();
       stubSearch(
           List.of(
-              structPoint("a", 0.9f),
-              structPoint("b", 0.85f),
-              structPoint("c", 0.8f),
-              structPoint("d", 0.75f),
-              structPoint("e", 0.7f)));
+              textPoint("a", 0.9f),
+              textPoint("b", 0.85f),
+              textPoint("c", 0.8f),
+              textPoint("d", 0.75f),
+              textPoint("e", 0.7f)));
 
       TeiScoringModel scorer = mock(TeiScoringModel.class);
       when(scorer.scoreAll(any(), any())).thenReturn(List.of(0.9, 0.8, 0.7, 0.85, 0.75));

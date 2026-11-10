@@ -58,7 +58,7 @@ The router launches/connects them, discovers their tools automatically, and dele
 
 The MCP **client** layer (`McpClientSupport`, `ExternalMcpRegistry`) was extracted into the
 reusable **`com.lantz:mcpclient`** library (`../mcpclient`, package `com.lantz.mcpclient`); it is
-pulled in transitively via `com.lantz:mcpserver`. Ai-router consumes it through the `LocalConfig`
+a direct dependency of Ai-router (`com.lantz:mcpclient:2.0.0`). Ai-router consumes it through the `LocalConfig`
 seam: `ClusterConfig` autowires `ExternalMcpRegistry` and exposes its tools via
 `allToolDefinitions()` / `buildPromptMessage()`.
 
@@ -194,7 +194,7 @@ HTTP transport is now fully implemented in `com.lantz:mcpclient` —
 `McpClientSupport.forHttp(name, baseUrl, timeout, headers)` builds a `StreamableHttpMcpClient`
 (Streamable HTTP / JSON-RPC over `POST /mcp`, negotiating `application/json, text/event-stream`
 and capturing the `Mcp-Session-Id`). No code changes are needed to add an HTTP MCP server — it is
-configured declaratively in `application.properties`:
+configured declaratively in `mcp.properties`:
 
 ```properties
 mcp.http.servers[0].name=github

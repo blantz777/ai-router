@@ -1,0 +1,183 @@
+package com.lantz.airouter.service;
+
+import com.lantz.airouter.config.LocalConfig;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+/**
+ * Runs a routing category: the keyword-tool step, then the category's {@link RouteHandler} (one per
+ * {@link Role}; a category without one — including {@code auto} and unknown names — goes to
+ * FastAgent), with the dispatch and timing logs. Also the default route for a request no alias or
+ * registry model claimed: FastAgent, or with {@code cluster.routing.auto-upgrade} whatever the
+ * classifier picks.
+ */
+@Component
+public class CategoryRouter {
+
+  private static final Logger log = LoggerFactory.getLogger(CategoryRouter.class);
+
+  private final Map<Role, RouteHandler> handlers = new EnumMap<>(Role.class);
+  private final RouteHandler fast;
+  private final KeywordToolDispatcher tools;
+  private final RouteResolver resolver;
+  private final StrongAnswerService strong;
+  private final LocalConfig localConfig;
+  private final boolean autoUpgrade;
+
+  /**
+   * Creates the router.
+   *
+   * @param handlers one handler per role; must include {@link Role#FAST}
+   * @param tools the keyword-tool step
+   * @param resolver classifies the default route
+   * @param strong the default route's brainiac upgrade
+   * @param localConfig names the fast model in the log
+   * @param autoUpgrade {@code cluster.routing.auto-upgrade} (default {@code true}): the default
+   *     route consults the classifier instead of always using FastAgent
+   */
+  public CategoryRouter(
+      final List<RouteHandler> handlers,
+      final KeywordToolDispatcher tools,
+      final RouteResolver resolver,
+      final StrongAnswerService strong,
+      final LocalConfig localConfig,
+      @Value("${cluster.routing.auto-upgrade:true}") final boolean autoUpgrade) {
+    for (final RouteHandler handler : handlers) {
+      if (this.handlers.putIfAbsent(handler.role(), handler) != null) {
+        throw new IllegalArgumentException("Two route handlers for role " + handler.role());
+      }
+    }
+    this.fast = this.handlers.get(Role.FAST);
+    if (fast == null) throw new IllegalArgumentException("No route handler for role FAST");
+    this.tools = tools;
+    this.resolver = resolver;
+    this.strong = strong;
+    this.localConfig = localConfig;
+    this.autoUpgrade = autoUpgrade;
+  }
+
+  /**
+   * Returns the handler for a routing category; FastAgent's for a category no handler answers.
+   *
+   * @param category a routing category (may be {@code null})
+   * @return the handler
+   */
+  public RouteHandler handler(final String category) {
+    final Role role = Role.fromKey(category);
+    return role == null ? fast : handlers.getOrDefault(role, fast);
+  }
+
+  /**
+   * Answers a prompt in a category: a pending confirmation or an MCP tool match answers it without
+   * an agent, anything else goes to the category's handler.
+   *
+   * @param decision the request's route decision
+   * @param category the routing category
+   * @param sid the session id
+   * @param prompt the user prompt
+   * @return the answer
+   */
+  public String route(
+      final RouteDecision decision, final String category, final String sid, final String prompt) {
+    final Optional<String> handled = tools.toolStep(decision, sid, prompt);
+    if (handled.isPresent()) return handled.get();
+    final RouteHandler handler = handler(category);
+    log.info("Dispatch: category='{}' → {} session={}", category, handler.label(), sid);
+    final long t = System.currentTimeMillis();
+    final String result = handler.answer(decision.afterToolStep(), sid, prompt);
+    log.info(
+        "Dispatch: category='{}' completed in {}ms session={}",
+        category,
+        System.currentTimeMillis() - t,
+        sid);
+    return result;
+  }
+
+  /**
+   * Streams a category's answer. A handler that streams (RAG; brainiac on the local StrongAgent)
+   * hands each piece to {@code onText} as it is written; every other category, and a prompt
+   * answered by a pending confirmation or an MCP tool, arrives as one piece.
+   *
+   * @param decision the request's route decision
+   * @param category the routing category
+   * @param sid the session id
+   * @param prompt the user prompt
+   * @param onText receives each piece of the answer, in order
+   */
+  public void stream(
+      final RouteDecision decision,
+      final String category,
+      final String sid,
+      final String prompt,
+      final Consumer<String> onText) {
+    final RouteHandler handler = handler(category);
+    if (!handler.streams()) {
+      onText.accept(route(decision, category, sid, prompt));
+      return;
+    }
+    final Optional<String> handled = tools.toolStep(decision, sid, prompt);
+    if (handled.isPresent()) {
+      onText.accept(handled.get());
+      return;
+    }
+    final long t = System.currentTimeMillis();
+    handler.stream(decision.afterToolStep(), sid, prompt, onText);
+    log.info(
+        "Dispatch: category='{}' completed in {}ms (streamed) session={}",
+        category,
+        System.currentTimeMillis() - t,
+        sid);
+  }
+
+  /**
+   * Answers with FastAgent after the keyword-tool step (skipped when it already ran).
+   *
+   * @param decision the request's route decision
+   * @param sid the session id
+   * @param prompt the user prompt
+   * @return the answer
+   */
+  public String fast(final RouteDecision decision, final String sid, final String prompt) {
+    final Optional<String> handled = tools.toolStep(decision, sid, prompt);
+    if (handled.isPresent()) return handled.get();
+    return fast.answer(decision.afterToolStep(), sid, prompt);
+  }
+
+  /**
+   * The default route: the keyword-tool step (unless it already ran), then FastAgent, or with
+   * {@code cluster.routing.auto-upgrade} the classifier's pick — StrongAgent for {@code brainiac},
+   * the category route for another specialist. The classifier runs only when no tool answered.
+   *
+   * @param decision the request's route decision (classified here if it isn't yet)
+   * @param sid the session id
+   * @param prompt the user prompt
+   * @return the answer
+   */
+  public String fastOrStrong(final RouteDecision decision, final String sid, final String prompt) {
+    final Optional<String> handled = tools.toolStep(decision, sid, prompt);
+    if (handled.isPresent()) return handled.get();
+    final RouteDecision routed = decision.afterToolStep();
+    if (autoUpgrade) {
+      final RouteDecision classified = resolver.classified(routed);
+      final String category = classified.category();
+      if (Role.STRONG.key().equals(category)) {
+        log.info("Dispatch: auto-upgrade → StrongAgent (classifier='brainiac') session={}", sid);
+        return strong.generate(classified, sid, prompt);
+      }
+      if (!Role.FAST.key().equals(category)) {
+        // classifier picked a specialist (code/plan/review/rag) — honour it
+        log.info("Dispatch: auto-upgrade → category='{}' session={}", category, sid);
+        return route(classified, category, sid, prompt);
+      }
+    }
+    log.info("Dispatch: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
+    return fast.answer(routed, sid, prompt);
+  }
+}

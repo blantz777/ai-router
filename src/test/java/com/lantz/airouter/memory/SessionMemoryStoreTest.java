@@ -129,4 +129,30 @@ class SessionMemoryStoreTest {
         () -> assertEquals(1, store.getMessages("alpha").size()),
         () -> assertEquals(2, store.getMessages("beta").size()));
   }
+
+  @Test
+  @DisplayName("append creates the session when absent and appends in order when present")
+  void appendCreatesAndAppends() {
+    store.append("app", List.of(UserMessage.from("q1"), AiMessage.from("a1")));
+    store.append("app", List.of(UserMessage.from("q2")));
+    List<ChatMessage> messages = store.getMessages("app");
+    assertAll(
+        () -> assertEquals(3, messages.size()),
+        () -> assertEquals("q1", ((UserMessage) messages.get(0)).singleText()),
+        () -> assertEquals("a1", ((AiMessage) messages.get(1)).text()),
+        () -> assertEquals("q2", ((UserMessage) messages.get(2)).singleText()));
+  }
+
+  @Test
+  @DisplayName("concurrent appends to one session are all kept")
+  void concurrentAppendsKept() throws Exception {
+    List<Thread> threads = new java.util.ArrayList<>();
+    for (int i = 0; i < 20; i++) {
+      final int n = i;
+      threads.add(
+          Thread.ofVirtual().start(() -> store.append("c", List.of(UserMessage.from("m" + n)))));
+    }
+    for (Thread t : threads) t.join();
+    assertEquals(20, store.getMessages("c").size());
+  }
 }

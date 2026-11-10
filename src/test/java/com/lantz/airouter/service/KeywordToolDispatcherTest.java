@@ -1,0 +1,420 @@
+package com.lantz.airouter.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.memory.PendingToolCallStore;
+import com.lantz.airouter.memory.SessionMemoryStore;
+import com.lantz.airouter.tools.ClusterToolDefinition;
+import com.lantz.airouter.tools.MissingToolArgumentsException;
+import com.lantz.airouter.utils.ToolMode;
+import com.lantz.mcp.api.ToolDefinition;
+import com.lantz.protocol.backend.ChatTurn;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.UserMessage;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+@DisplayName("KeywordToolDispatcher")
+class KeywordToolDispatcherTest {
+
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+
+  private final RoutingFixture f = new RoutingFixture();
+
+  private static ClusterToolDefinition confirmRequiredTool(String name) {
+    return new ClusterToolDefinition(
+        name,
+        "desc",
+        List.of(),
+        p -> true,
+        (args, key) -> null,
+        false,
+        ToolMode.MCP,
+        "github",
+        true);
+  }
+
+  /** Runs the tool step for a decision's own prompt. */
+  private Optional<String> step(RouteDecision d, String sid) {
+    return f.tools.toolStep(d, sid, d.prompt());
+  }
+
+  /** Stubs a tool call whose result text is {@code text}. */
+  private ObjectNode toolReturns(String tool, String text) throws Exception {
+    ObjectNode args = MAPPER.createObjectNode();
+    ArrayNode toolResult = MAPPER.createArrayNode();
+    when(f.toolCalls.buildToolArguments(any(), eq(f.mcpTools), eq(tool), any())).thenReturn(args);
+    when(f.mcpTools.dispatchToolCall(eq(tool), eq(args), any())).thenReturn(toolResult);
+    when(f.toolCalls.extractTextFromToolResult(toolResult)).thenReturn(text);
+    return args;
+  }
+
+  @Nested
+  @DisplayName("toolStep: execution")
+  class BeforeRouting {
+
+    @Test
+    @DisplayName("tool result is narrated through FastAgent with the question")
+    void narratesToolResult() throws Exception {
+      f.build();
+      when(f.mcpTools.findMcpTool("what is the weather")).thenReturn("get_weather_forecast");
+      toolReturns("get_weather_forecast", "Sunny, 25C");
+      when(f.fastAgent.chat(eq("sess-tool"), contains("Sunny, 25C"))).thenReturn("It is sunny.");
+
+      RouteDecision d = f.resolver.resolve("what is the weather", "auto", "sess-tool");
+      assertEquals(Optional.of("It is sunny."), step(d, "sess-tool"));
+      verify(f.fastAgent).chat(eq("sess-tool"), contains("Question: what is the weather"));
+    }
+
+    @Test
+    @DisplayName("image tool result renders inline via a Markdown image tag plus a download link")
+    void imageToolResultReturnsUrl() throws Exception {
+      f.build();
+      when(f.mcpTools.findMcpTool(anyString())).thenReturn("generate_image");
+      toolReturns("generate_image", "Image generated successfully\nURL: http://host/img.png");
+
+      String result = step(f.resolver.resolve("draw a cat", "auto", "img"), "img").get();
+      assertAll(
+          () -> assertTrue(result.contains("![Generated image](http://host/img.png)")),
+          () -> assertTrue(result.contains("Download: http://host/img.png")),
+          () -> assertFalse(result.contains("Image generated successfully")),
+          () -> assertFalse(result.contains("View it at")),
+          () -> verifyNoInteractions(f.fastAgent));
+    }
+
+    @Test
+    @DisplayName("image tool result without URL line returns raw tool text")
+    void imageToolResultWithoutUrl() throws Exception {
+      f.build();
+      when(f.mcpTools.findMcpTool(anyString())).thenReturn("generate_image");
+      toolReturns("generate_image", "Image generated successfully (no url here)\nother line");
+
+      assertEquals(
+          "Image generated successfully (no url here)\nother line",
+          step(f.resolver.resolve("draw a dog", "auto", "i2"), "i2").get());
+    }
+
+    @Test
+    @DisplayName("a failed narration returns the raw tool text")
+    void narrationFailureReturnsRawText() throws Exception {
+      f.build();
+      when(f.mcpTools.findMcpTool("weather")).thenReturn("get_weather_forecast");
+      toolReturns("get_weather_forecast", "Sunny, 25C");
+      when(f.fastAgent.chat(anyString(), anyString())).thenThrow(new RuntimeException("down"));
+
+      assertEquals(Optional.of("Sunny, 25C"), step(f.resolver.resolve("weather", null, "s"), "s"));
+    }
+
+    @Test
+    @DisplayName("tool dispatch failure returns empty so routing continues")
+    void toolFailureIsEmpty() throws Exception {
+      f.build();
+      when(f.mcpTools.findMcpTool(anyString())).thenReturn("get_weather_forecast");
+      when(f.toolCalls.buildToolArguments(any(), any(), any(), any()))
+          .thenReturn(MAPPER.createObjectNode());
+      when(f.mcpTools.dispatchToolCall(any(), any(), any()))
+          .thenThrow(new RuntimeException("tool boom"));
+
+      assertTrue(step(f.resolver.resolve("weather please", "auto", "s"), "s").isEmpty());
+    }
+
+    @Test
+    @DisplayName("no tool match and no pending call → empty")
+    void noMatch() throws Exception {
+      f.build();
+      assertTrue(step(f.resolver.resolve("hello there", "fast", "s"), "s").isEmpty());
+      verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("a decision past its tool step runs nothing: no pending consume, no tool")
+    void skippedAfterToolStep() throws Exception {
+      PendingToolCallStore pending = new PendingToolCallStore(10);
+      f.pending(pending).build();
+      pending.put("s", "add_comment", MAPPER.createObjectNode());
+      when(f.mcpTools.findMcpTool("yes")).thenReturn("get_weather_forecast");
+
+      RouteDecision done = f.resolver.resolve("yes", null, "s").afterToolStep();
+      assertAll(
+          () -> assertTrue(done.toolStepDone()),
+          () -> assertSame(done, done.afterToolStep()),
+          () -> assertTrue(step(done, "s").isEmpty()),
+          () -> assertTrue(pending.hasPending("s")),
+          () -> verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any()));
+    }
+
+    @Test
+    @DisplayName("scorer session skips MCP tool detection")
+    void scorerSessionSkipsTool() {
+      f.build();
+      RouteDecision d = f.resolver.resolve("rate this 1-10", "auto", "sess-1:scorer");
+      assertAll(
+          () -> assertTrue(step(d, "sess-1:scorer").isEmpty()),
+          () -> verify(f.mcpTools, never()).findMcpTool(anyString()));
+    }
+  }
+
+  @Nested
+  @DisplayName("confirmation flow")
+  class ConfirmationFlow {
+
+    @Test
+    @DisplayName(
+        "tool flagged requiresConfirmation is held, not executed, and asks for confirmation")
+    void holdsConfirmationRequiredTool() throws Exception {
+      PendingToolCallStore pending = new PendingToolCallStore(10);
+      f.pending(pending).build();
+      ObjectNode args = MAPPER.createObjectNode().put("body", "nice PR!");
+      when(f.mcpTools.findMcpTool(anyString())).thenReturn("add_comment_to_pending_review");
+      when(f.mcpTools.toolDefinitions())
+          .thenReturn(List.of(confirmRequiredTool("add_comment_to_pending_review")));
+      when(f.toolCalls.buildToolArguments(any(), any(), eq("add_comment_to_pending_review"), any()))
+          .thenReturn(args);
+
+      String result =
+          step(f.resolver.resolve("please comment on the PR", "auto", "sc"), "sc").get();
+
+      assertAll(
+          () -> assertTrue(result.contains("add_comment_to_pending_review")),
+          () -> assertTrue(result.toLowerCase().contains("yes")),
+          () -> assertTrue(pending.hasPending("sc")),
+          () -> verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any()));
+    }
+
+    @Test
+    @DisplayName("affirmative reply in the next turn executes the held tool with the original args")
+    void affirmativeReplyExecutesHeldTool() throws Exception {
+      PendingToolCallStore store = new PendingToolCallStore(10);
+      f.pending(store).build();
+      ObjectNode args = MAPPER.createObjectNode().put("body", "nice PR!");
+      store.put("sc2", "add_comment_to_pending_review", args);
+      ArrayNode toolResult = MAPPER.createArrayNode();
+      when(f.mcpTools.dispatchToolCall("add_comment_to_pending_review", args, "sc2"))
+          .thenReturn(toolResult);
+      when(f.toolCalls.extractTextFromToolResult(toolResult)).thenReturn("Comment posted.");
+      when(f.fastAgent.chat(eq("sc2"), contains("Comment posted."))).thenReturn("Done!");
+
+      RouteDecision d = f.resolver.resolve("Yes!", "auto", "sc2");
+      assertAll(
+          () -> assertTrue(d.confirmationReply()),
+          () -> assertEquals(Optional.of("Done!"), step(d, "sc2")),
+          () -> assertTrue(store.consume("sc2").isEmpty()));
+    }
+
+    @Test
+    @DisplayName("a confirmed tool that fails reports the failure")
+    void confirmedToolFailure() throws Exception {
+      PendingToolCallStore store = new PendingToolCallStore(10);
+      f.pending(store).build();
+      store.put("sc4", "add_comment", MAPPER.createObjectNode());
+      when(f.mcpTools.dispatchToolCall(eq("add_comment"), any(), eq("sc4")))
+          .thenThrow(new RuntimeException("403"));
+
+      assertEquals(
+          Optional.of("Sorry, running 'add_comment' failed: 403"),
+          step(f.resolver.resolve("ok", null, "sc4"), "sc4"));
+    }
+
+    @Test
+    @DisplayName("non-affirmative reply cancels the held tool")
+    void nonAffirmativeReplyCancels() throws Exception {
+      PendingToolCallStore store = new PendingToolCallStore(10);
+      f.pending(store).build();
+      store.put("sc3", "add_comment_to_pending_review", MAPPER.createObjectNode());
+
+      RouteDecision d = f.resolver.resolve("actually never mind", "auto", "sc3");
+      assertAll(
+          () -> assertFalse(d.confirmationReply()),
+          () -> assertTrue(step(d, "sc3").isEmpty()),
+          () -> verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any()),
+          () -> assertTrue(store.consume("sc3").isEmpty()));
+    }
+
+    @Test
+    @DisplayName("missing required arguments returns a clarifying message instead of dispatching")
+    void missingArgumentsReturnsClarification() {
+      f.build();
+      when(f.mcpTools.findMcpTool(anyString())).thenReturn("add_comment_to_pending_review");
+      when(f.toolCalls.buildToolArguments(any(), any(), eq("add_comment_to_pending_review"), any()))
+          .thenThrow(
+              new MissingToolArgumentsException(
+                  "add_comment_to_pending_review", List.of("owner", "repo")));
+
+      String result = step(f.resolver.resolve("comment on the PR", "auto", "m"), "m").get();
+
+      assertAll(
+          () -> assertTrue(result.contains("owner")),
+          () -> assertTrue(result.contains("repo")),
+          () -> verifyNoInteractions(f.fastAgent));
+    }
+
+    @Test
+    @DisplayName("confirmation-required tool still returns a prompt when no store is wired")
+    void confirmationWorksWithoutStoreWired() {
+      f.build();
+      when(f.mcpTools.findMcpTool(anyString())).thenReturn("add_comment_to_pending_review");
+      when(f.mcpTools.toolDefinitions())
+          .thenReturn(List.of(confirmRequiredTool("add_comment_to_pending_review")));
+      when(f.toolCalls.buildToolArguments(any(), any(), eq("add_comment_to_pending_review"), any()))
+          .thenReturn(MAPPER.createObjectNode());
+
+      RouteDecision d = f.resolver.resolve("comment on the PR", "auto", "ns");
+      assertAll(
+          () -> assertFalse(d.confirmationReply()),
+          () -> assertTrue(step(d, "ns").get().contains("add_comment_to_pending_review")));
+    }
+
+    @Test
+    @DisplayName("a tool that is not a ClusterToolDefinition, or not flagged, runs without asking")
+    void unflaggedToolsRun() throws Exception {
+      f.build();
+      ToolDefinition plain =
+          ToolDefinition.of("get_weather_forecast", "d", List.of(), p -> true, (a, k) -> null);
+      ClusterToolDefinition unflagged =
+          new ClusterToolDefinition(
+              "web_search", "d", List.of(), p -> true, (a, k) -> null, false, ToolMode.MCP, "x");
+      when(f.mcpTools.toolDefinitions()).thenReturn(List.of(unflagged, plain));
+      when(f.mcpTools.findMcpTool("weather")).thenReturn("get_weather_forecast");
+      toolReturns("get_weather_forecast", "Image generated successfully\nURL: u");
+
+      assertEquals(
+          Optional.of("![Generated image](u)\n\nDownload: u"),
+          step(f.resolver.resolve("weather", null, "s"), "s"));
+    }
+
+    @Test
+    @DisplayName("isAffirmativeReply accepts yes-like replies only")
+    void affirmativeReplies() {
+      assertAll(
+          () -> assertTrue(KeywordToolDispatcher.isAffirmativeReply(" Go ahead. ")),
+          () -> assertTrue(KeywordToolDispatcher.isAffirmativeReply("OK!!")),
+          () -> assertFalse(KeywordToolDispatcher.isAffirmativeReply("yes but later")),
+          () -> assertFalse(KeywordToolDispatcher.isAffirmativeReply(null)));
+    }
+  }
+
+  @Nested
+  @DisplayName("toolStep: context match, memory and once-only")
+  class ConfirmationOrToolResult {
+
+    @Test
+    @DisplayName("follow-up prompt matched via prior user turn in history, recorded to memory")
+    void contextMatchViaPriorUserTurn() throws Exception {
+      SessionMemoryStore store = new SessionMemoryStore(30);
+      store.updateMessages(
+          "sess-ctx",
+          List.of(
+              UserMessage.from("what is the weather in new york?"),
+              AiMessage.from("# Weather for New York...")));
+      f.store(store).build();
+      when(f.mcpTools.findMcpTool("what about in Tampa?")).thenReturn(null);
+      when(f.mcpTools.findMcpTool("what is the weather in new york?\nwhat about in Tampa?"))
+          .thenReturn("get_weather_forecast");
+      toolReturns("get_weather_forecast", "Tampa weather data");
+      when(f.fastAgent.chat(eq("sess-ctx"), anyString())).thenReturn("It is sunny in Tampa.");
+
+      RouteDecision d = f.resolver.resolve("what about in Tampa?", null, "sess-ctx");
+      assertEquals(
+          Optional.of("It is sunny in Tampa."),
+          f.tools.toolStep(d, "sess-ctx", "what about in Tampa?"));
+      assertEquals(4, store.getMessages("sess-ctx").size());
+    }
+
+    @Test
+    @DisplayName("only the most recent user turn is tried for a context match")
+    void onlyLatestUserTurn() {
+      SessionMemoryStore store = new SessionMemoryStore(30);
+      store.updateMessages(
+          "s",
+          List.of(
+              UserMessage.from("weather in Boston?"),
+              UserMessage.from("thanks"),
+              AiMessage.from("You're welcome.")));
+      f.store(store).build();
+      when(f.mcpTools.findMcpTool("and Tampa?")).thenReturn(null);
+      when(f.mcpTools.findMcpTool("thanks\nand Tampa?")).thenReturn(null);
+
+      assertNull(f.tools.findToolInContext("and Tampa?", "s"));
+      verify(f.mcpTools, never()).findMcpTool("weather in Boston?\nand Tampa?");
+    }
+
+    @Test
+    @DisplayName("no context match when session store is null or the history is empty")
+    void noContextMatchWithoutHistory() {
+      f.build();
+      assertNull(f.tools.findToolInContext("what about Tampa?", "none"));
+      RoutingFixture withStore = new RoutingFixture().store(new SessionMemoryStore(30));
+      withStore.build();
+      assertNull(withStore.tools.findToolInContext("what about Tampa?", "empty"));
+    }
+
+    @Test
+    @DisplayName("a confirmed pending call answers and is recorded to memory")
+    void confirmationRecorded() throws Exception {
+      SessionMemoryStore memoryStore = new SessionMemoryStore(30);
+      PendingToolCallStore pending = new PendingToolCallStore(10);
+      f.store(memoryStore).pending(pending).build();
+      pending.put("s", "add_comment", MAPPER.createObjectNode());
+      ArrayNode toolResult = MAPPER.createArrayNode();
+      when(f.mcpTools.dispatchToolCall(eq("add_comment"), any(), eq("s"))).thenReturn(toolResult);
+      when(f.toolCalls.extractTextFromToolResult(toolResult)).thenReturn("posted");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Posted it.");
+
+      assertEquals(
+          Optional.of("Posted it."),
+          f.tools.toolStep(f.resolver.resolve("yes", null, "s"), "s", "yes"));
+      assertEquals(2, memoryStore.getMessages("s").size());
+    }
+
+    @Test
+    @DisplayName("a follow-up web search searches with the previous question")
+    void followUpWebSearchUsesPreviousQuestion() throws Exception {
+      f.store(new SessionMemoryStore(30)).build();
+      f.memory.useClientHistory(
+          "hist-ws",
+          List.of(
+              new ChatTurn("user", "What is the Kessel Run?"),
+              new ChatTurn("assistant", "A hyperspace route.")));
+      String prompt = "Who is famous for completing it?";
+      String joined = "What is the Kessel Run?\n" + prompt;
+      ObjectNode args = MAPPER.createObjectNode();
+      ArrayNode toolResult = MAPPER.createArrayNode();
+      when(f.mcpTools.findMcpTool(prompt)).thenReturn("web_search");
+      when(f.toolCalls.buildToolArguments(any(), eq(f.mcpTools), eq("web_search"), eq(joined)))
+          .thenReturn(args);
+      when(f.mcpTools.dispatchToolCall("web_search", args, "hist-ws")).thenReturn(toolResult);
+      when(f.toolCalls.extractTextFromToolResult(toolResult)).thenReturn("Han Solo");
+      when(f.fastAgent.chat(eq("hist-ws"), contains("Han Solo"))).thenReturn("Han Solo did.");
+
+      assertEquals(
+          Optional.of("Han Solo did."),
+          f.tools.toolStep(f.resolver.resolve(prompt, null, "hist-ws"), "hist-ws", prompt));
+    }
+
+    @Test
+    @DisplayName("a failing tool is not recorded and leaves routing to the agent")
+    void failingToolEmpty() throws Exception {
+      SessionMemoryStore store = new SessionMemoryStore(30);
+      f.store(store).build();
+      when(f.mcpTools.findMcpTool("weather")).thenReturn("get_weather_forecast");
+      when(f.toolCalls.buildToolArguments(any(), any(), any(), any()))
+          .thenReturn(MAPPER.createObjectNode());
+      when(f.mcpTools.dispatchToolCall(any(), any(), any())).thenThrow(new RuntimeException("x"));
+
+      assertTrue(
+          f.tools.toolStep(f.resolver.resolve("weather", null, "s"), "s", "weather").isEmpty());
+      assertTrue(store.getMessages("s").isEmpty());
+    }
+  }
+}

@@ -10,19 +10,24 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 /**
  * LangChain4j AI service for code generation, refactoring, and implementation tasks.
  *
- * <p>Backed by the {@code role=code} backend ({@code qwen3.8:27b-mlx} on the M1 Ultra,
- * 10.0.1.246:11434). No {@code @Tool} wiring is included — tool use is handled upstream by the
- * router.
+ * <p>Backed by the {@code role=code} backend in {@code backends.properties} (host and model from
+ * {@code cluster.ollama.*} / {@code cluster.model.code} in {@code cluster.properties}).
  *
- * <p>Session memory is bounded by a {@code TokenWindowChatMemory} (6 144 tokens) defined in {@link
+ * <p>No {@code @Tool} wiring is included — tool use is handled upstream by the router.
+ *
+ * <p>The {@code coderRetriever} adds the user's own code that matches the request (code search,
+ * {@code cluster.code-search.context.*}); an unrelated request gets nothing added.
+ *
+ * <p>Session memory is bounded by a {@code TokenWindowChatMemory} ({@code
+ * memory.token-limit.coder}) defined in {@link
  * com.lantz.airouter.memory.ChatMemoryConfig#coderMemoryProvider}.
  */
 @AiService(
     wiringMode = AiServiceWiringMode.EXPLICIT,
     streamingChatModel = "coderStreamingModel",
-    chatMemoryProvider = "coderMemoryProvider"
+    chatMemoryProvider = "coderMemoryProvider",
     // no tools here — tool use is handled upstream by the router
-    )
+    contentRetriever = "coderRetriever")
 @SystemMessage(
     """
         You are an expert Java developer. Write clean, well-structured code that follows

@@ -37,7 +37,7 @@ public class TeiScoringModel {
   /**
    * Creates a model pointing at the given TEI service URL.
    *
-   * @param baseUrl base URL of the TEI reranker service (e.g. {@code http://10.0.1.252:8090})
+   * @param baseUrl base URL of the TEI reranker service (e.g. {@code http://host:8090})
    */
   public TeiScoringModel(String baseUrl) {
     this.baseUrl = baseUrl;

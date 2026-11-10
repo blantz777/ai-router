@@ -49,7 +49,7 @@ public class AdminController {
    * <p>Usage after pulling a new model on a cluster node:
    *
    * <pre>
-   *   curl -X POST http://defiant.blantz.net:8080/api/admin/refresh
+   *   curl -X POST http://&lt;router-host&gt;:8080/api/admin/refresh
    * </pre>
    *
    * @return a JSON summary with {@code refreshed}, {@code timestamp}, {@code durationMs}, {@code
@@ -79,7 +79,7 @@ public class AdminController {
    * <p>Usage:
    *
    * <pre>
-   *   curl http://defiant.blantz.net:8080/api/admin/health
+   *   curl http://&lt;router-host&gt;:8080/api/admin/health
    * </pre>
    *
    * @return a JSON summary with {@code timestamp}, {@code health}, and {@code modelCount} fields

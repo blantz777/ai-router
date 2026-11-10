@@ -1,0 +1,37 @@
+# Holdout routing eval rows (added 2026-11-07, written before the tool-bar and predicate changes
+# and never used to tune them). Same format and labels as eval.tsv; RoutingEvalTest reports these
+# separately from the original rows. Includes tool traps: prompts that mention weather words,
+# "draw"/"drawing", "who is", "what happened", unit conversions or time zones but want no tool.
+fast	Can you shorten this sentence: the quarterly report will be delayed until further notice
+fast	What's a good word for very tired?
+fast	Roll a six-sided die for me
+fast	What's 9 squared?
+fast	What does "per diem" mean?
+fast	It's 3pm in London, what time is it in Tokyo?
+fast	What's the plural of cactus?
+fast	What's the difference between weather and climate in one sentence?
+fast	Who is the author of The Hobbit?
+fast	Translate "it is raining" into German
+rag	What does Wookieepedia list as Boba Fett's ship?
+rag	Who is Seven of Nine?
+rag	What is the Spring Boot actuator health endpoint used for?
+rag	Which planet is Spock's homeworld?
+rag	Who did the Arrowverse's Oliver Queen marry?
+rag	What happened to Alderaan?
+brainiac	Why do heavier objects not fall faster than lighter ones in a vacuum? Explain carefully.
+brainiac	Explain how a heat wave forms and why climate change makes them more frequent
+brainiac	Compare the leadership styles of Lincoln and Churchill during wartime
+brainiac	Explain why drawing conclusions from a single study is risky in nutrition science
+plan	Plan the steps to replace our cron jobs with a proper job scheduler
+plan	Help me organize a study schedule for the bar exam over three months
+code	Write a Kotlin extension function that capitalizes every word in a string
+code	Write a function that converts Celsius to Fahrenheit in Python
+review	Look over this method and tell me if anything is off: fun total(xs: List<Int>) = xs.reduce { a, b -> a + b }
+review	Review this code that draws a chart: plt.plot(x, y); plt.show()
+tool:get_weather_forecast	Is it shorts weather in Charleston today?
+tool:get_weather_forecast	What's the wind chill in Fargo tonight?
+tool:generate_image	Can you make a picture of two otters holding hands?
+tool:generate_image	I'd like an illustration of a steampunk airship
+tool:web_search	Search the web for who won the Nobel Prize in Physics this year
+tool:web_search	What are the latest updates on the Artemis program?
+tool:fetch_page	Please read https://example.com/post/123 and give me a summary

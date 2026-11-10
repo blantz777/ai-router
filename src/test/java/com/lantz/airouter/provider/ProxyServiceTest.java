@@ -1,6 +1,7 @@
 package com.lantz.airouter.provider;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -23,9 +24,10 @@ class ProxyServiceTest {
 
   @BeforeEach
   void setUp() {
-    wireMock = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    wireMock =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
     wireMock.start();
-    baseUrl = "http://localhost:" + wireMock.port();
+    baseUrl = "http://" + LOOPBACK + ":" + wireMock.port();
     service = new ProxyService();
   }
 
@@ -335,5 +337,57 @@ class ProxyServiceTest {
     RuntimeException ex =
         assertThrows(RuntimeException.class, () -> service.forwardRawOpenAi(body, dead));
     assertTrue(ex.getMessage().contains("Raw multimodal passthrough"));
+  }
+
+  @Test
+  @DisplayName("OpenAI forward: timeout keeps HttpTimeoutException as the cause (failover sees it)")
+  void openAiTimeout() {
+    wireMock.stubFor(
+        post(urlEqualTo("/chat/completions"))
+            .willReturn(okJson("{\"choices\":[]}").withFixedDelay(2500)));
+    RuntimeException ex =
+        assertThrows(
+            RuntimeException.class,
+            () -> service.forward("q", backend(BackendType.OPENAI, "1s"), "m", "s"));
+    assertTrue(ex.getMessage().contains("timed out"), ex.getMessage());
+    assertTrue(ex.getCause() instanceof java.net.http.HttpTimeoutException);
+  }
+
+  @Test
+  @DisplayName("Anthropic forward: malformed body and empty answer are errors")
+  void anthropicMalformedAndEmpty() {
+    wireMock.stubFor(post(urlEqualTo("/v1/messages")).willReturn(okJson("{bad")));
+    assertTrue(
+        assertThrows(
+                RuntimeException.class,
+                () -> service.forward("q", backend(BackendType.ANTHROPIC, "5s"), "m", "s"))
+            .getMessage()
+            .contains("malformed response body"));
+
+    wireMock.stubFor(
+        post(urlEqualTo("/v1/messages"))
+            .willReturn(okJson("{\"content\":[{\"type\":\"thinking\"}]}")));
+    assertTrue(
+        assertThrows(
+                RuntimeException.class,
+                () -> service.forward("q", backend(BackendType.ANTHROPIC, "5s"), "m", "s"))
+            .getMessage()
+            .contains("no answer text"));
+  }
+
+  @Test
+  @DisplayName("Ollama forward keeps the 'does not support chat' message for image-only models")
+  void ollamaImageOnlyMessage() {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(
+                aResponse()
+                    .withStatus(400)
+                    .withBody("{\"error\":\"\\\"x/flux2-klein:4b\\\" does not support chat\"}")));
+    RuntimeException ex =
+        assertThrows(
+            RuntimeException.class,
+            () -> service.forward("q", backend(BackendType.OLLAMA, "5s"), "m", "s"));
+    assertTrue(ex.getMessage().contains("does not support chat"), ex.getMessage());
   }
 }

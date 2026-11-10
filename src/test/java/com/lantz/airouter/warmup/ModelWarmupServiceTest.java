@@ -1,6 +1,7 @@
 package com.lantz.airouter.warmup;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.Mockito.when;
 
@@ -30,9 +31,10 @@ class ModelWarmupServiceTest {
 
   @BeforeEach
   void setUp() {
-    wireMock = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    wireMock =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
     wireMock.start();
-    baseUrl = "http://localhost:" + wireMock.port();
+    baseUrl = "http://" + LOOPBACK + ":" + wireMock.port();
   }
 
   @AfterEach
@@ -225,5 +227,60 @@ class ModelWarmupServiceTest {
           svc.warmUp();
           Thread.sleep(2000);
         });
+  }
+
+  @Test
+  @DisplayName("warmUp sends options.num_ctx only for backends that set one")
+  void warmUpSendsNumCtxWhenSet() {
+    when(backendRegistry.ollamaBackends())
+        .thenReturn(
+            List.of(
+                new BackendEntry(
+                    "ctx",
+                    baseUrl,
+                    BackendType.OLLAMA,
+                    "plan",
+                    "",
+                    "Ctx",
+                    "ctx-model",
+                    "60s",
+                    16384),
+                new BackendEntry(
+                    "noctx",
+                    baseUrl,
+                    BackendType.OLLAMA,
+                    "fast",
+                    "",
+                    "NoCtx",
+                    "plain-model",
+                    "60s")));
+    wireMock.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(
+                aResponse().withStatus(200).withBody("{\"message\":{\"content\":\"hi\"}}")));
+    wireMock.stubFor(
+        post(urlEqualTo("/api/generate"))
+            .willReturn(aResponse().withStatus(200).withBody("{\"response\":\"ok\"}")));
+
+    ModelWarmupService svc = new ModelWarmupService(backendRegistry);
+    ReflectionTestUtils.setField(svc, "imageUrl", baseUrl);
+    ReflectionTestUtils.setField(svc, "imageModel", "image-model");
+    ReflectionTestUtils.setField(svc, "retryDelayMs", 10L);
+
+    assertDoesNotThrow(
+        () -> {
+          svc.warmUp();
+          Thread.sleep(2000);
+        });
+    wireMock.verify(
+        1,
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("ctx-model")))
+            .withRequestBody(matchingJsonPath("$.options.num_ctx", equalTo("16384"))));
+    wireMock.verify(
+        1,
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("plain-model")))
+            .withRequestBody(notMatching(".*num_ctx.*")));
   }
 }

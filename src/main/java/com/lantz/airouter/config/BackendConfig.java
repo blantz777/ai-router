@@ -18,15 +18,16 @@ import org.springframework.context.annotation.Configuration;
  * Declaration order is the failover-priority order used by {@link
  * com.lantz.airouter.registry.BackendRegistry#resolve}.
  *
- * <p>Example block in {@code application.properties}:
+ * <p>Example block in {@code backends.properties} (hosts and models come from {@code
+ * cluster.properties}):
  *
  * <pre>
  * backends[0].id=ultra-strong
- * backends[0].url=http://10.0.1.246:11434
+ * backends[0].url=${cluster.ollama.ultra128.url}
  * backends[0].type=ollama
- * backends[0].role=strong
- * backends[0].label=Strong - qwen3:32b - M1 Ultra
- * backends[0].default-model=qwen3:32b
+ * backends[0].role=brainiac
+ * backends[0].label=Strong - ${cluster.model.brainiac} - M1 Ultra
+ * backends[0].default-model=${cluster.model.brainiac}
  * backends[0].timeout=300s
  * </pre>
  */
@@ -54,8 +55,8 @@ public class BackendConfig {
   /**
    * Returns the first backend with the given {@code role}, if present.
    *
-   * @param role one of {@code "plan"}, {@code "code"}, {@code "review"}, {@code "rag"}, {@code
-   *     "fast"}, {@code "strong"}
+   * @param role one of {@code "brainiac"}, {@code "plan"}, {@code "code"}, {@code "review"}, {@code
+   *     "rag"}, {@code "fast"}, {@code "vision"}
    * @return the first entry with that role, or empty if none found
    */
   public Optional<Entry> findByRole(final String role) {
@@ -98,6 +99,14 @@ public class BackendConfig {
     private String timeout = "120s";
 
     /**
+     * Ollama context window ({@code options.num_ctx}) for this backend's model, or {@code 0} to
+     * leave it to Ollama. Every request to the model — the LangChain4j beans and the startup warmup
+     * — sends this same value: Ollama reloads a model whenever {@code num_ctx} changes, so two
+     * different values for one model cost a reload (~5 s for gpt-oss:120b) on every switch.
+     */
+    private int numCtx;
+
+    /**
      * Returns the display label; falls back to the {@code id} when not explicitly configured.
      *
      * @return the label, or the id when no label was set
@@ -121,7 +130,8 @@ public class BackendConfig {
           apiKey != null ? apiKey : "",
           getLabel(),
           defaultModel != null ? defaultModel : "",
-          timeout != null ? timeout : "120s");
+          timeout != null ? timeout : "120s",
+          numCtx);
     }
 
     @Override

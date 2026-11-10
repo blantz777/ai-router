@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Holds at most one pending MCP tool call per session, awaiting an explicit user confirmation
- * before {@code ClusterService} executes it.
+ * before {@code KeywordToolDispatcher} executes it.
  *
  * <p>Used only by the auto-execute keyword-dispatch path for clients with no native tool-approval
  * step of their own — see {@code
@@ -80,6 +80,17 @@ public class PendingToolCallStore {
     final PendingCall call = store.remove(sid);
     if (call == null || isExpired(call)) return Optional.empty();
     return Optional.of(call);
+  }
+
+  /**
+   * Returns whether {@code sid} has an unexpired pending call, without consuming it.
+   *
+   * @param sid the session id
+   * @return {@code true} when a call is waiting for this session's confirmation
+   */
+  public boolean hasPending(final String sid) {
+    final PendingCall call = store.get(sid);
+    return call != null && !isExpired(call);
   }
 
   private boolean isExpired(final PendingCall call) {

@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.lantz.airouter.tools.ClusterToolDefinition;
-import com.lantz.mcpserver.pojo.ToolParameter;
+import com.lantz.mcp.api.ToolParameter;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
@@ -24,7 +24,7 @@ import org.slf4j.LoggerFactory;
  * executor) built from {@link com.lantz.airouter.tools.RouterTool}, so passing the list directly —
  * as {@code ClusterConfig} used to — registers nothing; LangChain4j finds no annotated methods and
  * silently skips every tool. This adapter builds the {@link ToolSpecification} (JSON schema) and
- * {@link ToolExecutor} (delegating back to the tool's own {@code com.lantz.mcpserver.ToolExecutor})
+ * {@link ToolExecutor} (delegating back to the tool's own {@code com.lantz.mcp.api.ToolExecutor})
  * directly from the fields every {@code ClusterToolDefinition} already carries, so any tool with
  * {@code usage() == LLM} or {@code BOTH} becomes callable without hand-writing a parallel
  * {@code @Tool} method.
@@ -57,7 +57,12 @@ public final class LlmToolAdapter {
     final JsonObjectSchema.Builder schema = JsonObjectSchema.builder();
     final List<String> required = new java.util.ArrayList<>();
     for (final ToolParameter param : tool.parameters()) {
-      schema.addStringProperty(param.name(), param.description());
+      switch (param.type()) {
+        case INTEGER -> schema.addIntegerProperty(param.name(), param.description());
+        case NUMBER -> schema.addNumberProperty(param.name(), param.description());
+        case BOOLEAN -> schema.addBooleanProperty(param.name(), param.description());
+        default -> schema.addStringProperty(param.name(), param.description());
+      }
       if (!param.optional()) required.add(param.name());
     }
     schema.required(required);

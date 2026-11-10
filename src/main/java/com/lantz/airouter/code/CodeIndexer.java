@@ -1,0 +1,455 @@
+package com.lantz.airouter.code;
+
+import static io.qdrant.client.ValueFactory.value;
+
+import com.lantz.rag.RagContract;
+import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.model.embedding.EmbeddingModel;
+import io.qdrant.client.PointIdFactory;
+import io.qdrant.client.VectorsFactory;
+import io.qdrant.client.grpc.JsonWithInt.Value;
+import io.qdrant.client.grpc.Points.PointStruct;
+import jakarta.annotation.PreDestroy;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Component;
+
+/**
+ * Keeps the code collection in step with the repos: on a timer ({@code
+ * cluster.code-search.sweep-interval}) and on request ({@code POST /api/code/index}), it lists each
+ * repo's files with git (tracked plus untracked-but-not-ignored, so uncommitted work is searchable
+ * too), re-embeds only the files whose content (or knowledge graph) changed, and drops files and
+ * repos that are gone.
+ *
+ * <p>Each chunk is embedded as {@code repo/path — symbol}, the knowledge graph's summary, then the
+ * code: the summary is plain English, which is what the MiniLM embedding model matches questions
+ * against best. Runs one at a time on its own thread.
+ */
+@Component
+@ConditionalOnBooleanProperty(name = "cluster.code-search.enabled", matchIfMissing = true)
+public class CodeIndexer {
+
+  private static final Logger log = LoggerFactory.getLogger(CodeIndexer.class);
+
+  /** Bump to re-embed everything after a change to the chunker or the embedded text. */
+  static final String CHUNKER_VERSION = "1";
+
+  private static final Pattern TEST_FILE =
+      Pattern.compile(
+          "(?:^|/)(?:src/test|tests?)/|(?:^|/)test_[^/]*\\.py$|_test\\.py$|Tests?\\.java$"
+              + "|\\.(?:test|spec)\\.[jt]sx?$");
+
+  private static final long GIT_TIMEOUT_SECONDS = 60;
+
+  /** Lists a repo's files (repo-relative paths). */
+  @FunctionalInterface
+  public interface FileLister {
+
+    /**
+     * Lists the files to consider.
+     *
+     * @param repo the repo folder
+     * @return repo-relative paths
+     * @throws IOException if listing fails
+     * @throws InterruptedException if interrupted
+     */
+    List<String> list(Path repo) throws IOException, InterruptedException;
+  }
+
+  /**
+   * One repo's state after the last run.
+   *
+   * @param files files indexed
+   * @param changed files re-embedded in the last run
+   * @param removed files dropped in the last run
+   * @param chunks chunks written in the last run
+   */
+  public record RepoStatus(int files, int changed, int removed, int chunks) {}
+
+  /**
+   * The indexer's state, for {@code GET /api/code/status}.
+   *
+   * @param collection the Qdrant collection
+   * @param running whether a run is in progress
+   * @param lastStart when the last run started, or {@code null}
+   * @param lastMillis how long the last finished run took
+   * @param lastError the last run's error, or empty
+   * @param repos per-repo results of the last finished run
+   */
+  public record Status(
+      String collection,
+      boolean running,
+      Instant lastStart,
+      long lastMillis,
+      String lastError,
+      Map<String, RepoStatus> repos) {}
+
+  private final CodeSearchProperties properties;
+  private final CodeRepos repos;
+  private final CodeIndexStore store;
+  private final EmbeddingModel embeddingModel;
+  private final FileLister lister;
+  private final CodeChunker chunker = new CodeChunker();
+  private final ScheduledExecutorService executor =
+      Executors.newSingleThreadScheduledExecutor(
+          r -> {
+            final Thread thread = new Thread(r, "code-indexer");
+            thread.setDaemon(true);
+            return thread;
+          });
+
+  private volatile boolean collectionReady;
+  private volatile boolean running;
+  private volatile Instant lastStart;
+  private volatile long lastMillis;
+  private volatile String lastError = "";
+  private volatile Map<String, RepoStatus> lastRepos = Map.of();
+
+  /**
+   * Creates the indexer, listing files with git.
+   *
+   * @param properties the settings
+   * @param repos finds the repos and their graphs
+   * @param store the Qdrant collection
+   * @param embeddingModel the model chunks are embedded with (the router's MiniLM)
+   */
+  @Autowired
+  public CodeIndexer(
+      final CodeSearchProperties properties,
+      final CodeRepos repos,
+      final CodeIndexStore store,
+      final EmbeddingModel embeddingModel) {
+    this(properties, repos, store, embeddingModel, CodeIndexer::gitFiles);
+  }
+
+  /**
+   * Creates the indexer with another file lister (tests).
+   *
+   * @param properties the settings
+   * @param repos finds the repos and their graphs
+   * @param store the Qdrant collection
+   * @param embeddingModel the embedding model
+   * @param lister lists a repo's files
+   */
+  CodeIndexer(
+      final CodeSearchProperties properties,
+      final CodeRepos repos,
+      final CodeIndexStore store,
+      final EmbeddingModel embeddingModel,
+      final FileLister lister) {
+    this.properties = properties;
+    this.repos = repos;
+    this.store = store;
+    this.embeddingModel = embeddingModel;
+    this.lister = lister;
+  }
+
+  /** Schedules the periodic runs once the application is up. */
+  @EventListener(ApplicationReadyEvent.class)
+  public void start() {
+    final long delay = properties.getInitialDelay().toMillis();
+    final long interval = Math.max(60_000, properties.getSweepInterval().toMillis());
+    executor.scheduleWithFixedDelay(this::runQuietly, delay, interval, TimeUnit.MILLISECONDS);
+    log.info(
+        "Code search: indexing {} into '{}' every {} min (first run in {} s)",
+        properties.getRoots(),
+        store.collection(),
+        interval / 60_000,
+        delay / 1000);
+  }
+
+  /** Stops the indexer thread. */
+  @PreDestroy
+  public void stop() {
+    executor.shutdownNow();
+  }
+
+  /** Queues a run (after any run in progress); returns at once. */
+  public void requestRun() {
+    executor.execute(this::runQuietly);
+  }
+
+  /**
+   * Returns the indexer's state.
+   *
+   * @return the status
+   */
+  public Status status() {
+    return new Status(store.collection(), running, lastStart, lastMillis, lastError, lastRepos);
+  }
+
+  /** Runs once, logging instead of throwing (the scheduler stops a task that throws). */
+  void runQuietly() {
+    try {
+      run();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (Exception e) {
+      lastError = java.util.Objects.toString(e.getMessage(), e.getClass().getSimpleName());
+      log.warn("Code search: index run failed — {}", e.getMessage());
+    }
+  }
+
+  /**
+   * Brings the collection up to date with every repo. Called on the indexer's single thread, so
+   * runs never overlap.
+   *
+   * @throws ExecutionException if Qdrant fails
+   * @throws InterruptedException if interrupted
+   */
+  void run() throws ExecutionException, InterruptedException {
+    running = true;
+    lastStart = Instant.now();
+    final long started = System.nanoTime();
+    try {
+      if (!collectionReady) {
+        store.ensureCollection(embeddingModel.dimension());
+        collectionReady = true;
+      }
+      final Map<String, Map<String, String>> stored = store.fileHashes();
+      final Map<String, Path> found = repos.repos();
+      final Map<String, RepoStatus> results = new LinkedHashMap<>();
+      for (final Map.Entry<String, Path> repo : found.entrySet()) {
+        results.put(
+            repo.getKey(),
+            indexRepo(
+                repo.getKey(), repo.getValue(), stored.getOrDefault(repo.getKey(), Map.of())));
+      }
+      for (final String gone : stored.keySet()) {
+        if (!found.containsKey(gone)) {
+          store.deleteRepo(gone);
+          log.info("Code search: dropped repo '{}' (no longer under the roots)", gone);
+        }
+      }
+      lastRepos = results;
+      lastError = "";
+      final int changed = results.values().stream().mapToInt(RepoStatus::changed).sum();
+      final int removed = results.values().stream().mapToInt(RepoStatus::removed).sum();
+      lastMillis = (System.nanoTime() - started) / 1_000_000;
+      if (changed + removed > 0) {
+        log.info(
+            "Code search: {} repos, {} files re-embedded, {} removed in {} ms",
+            results.size(),
+            changed,
+            removed,
+            lastMillis);
+      }
+    } finally {
+      running = false;
+    }
+  }
+
+  private RepoStatus indexRepo(final String repo, final Path dir, final Map<String, String> stored)
+      throws ExecutionException, InterruptedException {
+    final CodeGraph graph = repos.graph(dir);
+    List<String> files;
+    try {
+      files = lister.list(dir);
+    } catch (IOException e) {
+      log.warn("Code search: cannot list files of '{}' — {}", repo, e.getMessage());
+      return new RepoStatus(stored.size(), 0, 0, 0);
+    }
+    final Set<String> seen = new HashSet<>();
+    int changed = 0;
+    int chunks = 0;
+    for (final String path : files) {
+      final String language = CodeChunker.language(path);
+      if (language == null || excluded(path)) continue;
+      final String text = read(dir.resolve(path));
+      if (text == null) continue;
+      seen.add(path);
+      final String hash = sha256(CHUNKER_VERSION + "\0" + graph.version() + "\0" + text);
+      if (hash.equals(stored.get(path))) continue;
+      final List<PointStruct> points = points(repo, path, language, hash, graph, text);
+      store.replaceFile(repo, path, points);
+      changed++;
+      chunks += points.size();
+    }
+    int removed = 0;
+    for (final String path : stored.keySet()) {
+      if (!seen.contains(path)) {
+        store.replaceFile(repo, path, List.of());
+        removed++;
+      }
+    }
+    return new RepoStatus(seen.size(), changed, removed, chunks);
+  }
+
+  private boolean excluded(final String path) {
+    for (final String segment : path.split("/")) {
+      if (properties.getExcludeDirs().contains(segment)) return true;
+    }
+    return false;
+  }
+
+  /** The file's text, or {@code null} when it is missing, too big, binary or unreadable. */
+  private String read(final Path file) {
+    try {
+      if (!Files.isRegularFile(file) || Files.size(file) > properties.getMaxFileBytes()) {
+        return null;
+      }
+      final byte[] bytes = Files.readAllBytes(file);
+      for (final byte b : bytes) {
+        if (b == 0) return null;
+      }
+      return new String(bytes, StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      return null;
+    }
+  }
+
+  private List<PointStruct> points(
+      final String repo,
+      final String path,
+      final String language,
+      final String hash,
+      final CodeGraph graph,
+      final String text) {
+    final List<CodeChunk> chunks = chunker.chunk(path, text);
+    final boolean test = isTest(path);
+    final List<String> summaries = new ArrayList<>(chunks.size());
+    final List<TextSegment> segments = new ArrayList<>(chunks.size());
+    for (final CodeChunk chunk : chunks) {
+      final String summary = graph.summary(path, chunk.startLine(), chunk.endLine());
+      summaries.add(summary);
+      segments.add(TextSegment.from(embeddedText(repo, path, chunk, summary)));
+    }
+    final List<Embedding> embeddings = new ArrayList<>(segments.size());
+    final int batch = Math.max(1, properties.getEmbedBatch());
+    for (int from = 0; from < segments.size(); from += batch) {
+      final List<TextSegment> slice =
+          segments.subList(from, Math.min(segments.size(), from + batch));
+      embeddings.addAll(embeddingModel.embedAll(slice).content());
+    }
+    final String now = Instant.now().toString();
+    final List<PointStruct> points = new ArrayList<>(chunks.size());
+    for (int i = 0; i < chunks.size(); i++) {
+      final CodeChunk chunk = chunks.get(i);
+      final Map<String, Value> payload = new HashMap<>();
+      payload.put(RagContract.TEXT_SEGMENT, value(chunk.code()));
+      payload.put(CodeIndexStore.REPO, value(repo));
+      payload.put(CodeIndexStore.PATH, value(path));
+      payload.put(CodeIndexStore.LANGUAGE, value(language));
+      payload.put(CodeIndexStore.KIND, value(chunk.kind()));
+      payload.put(CodeIndexStore.SYMBOL, value(chunk.symbol()));
+      payload.put(CodeIndexStore.START_LINE, value(chunk.startLine()));
+      payload.put(CodeIndexStore.END_LINE, value(chunk.endLine()));
+      payload.put(CodeIndexStore.TEST, value(test));
+      payload.put(CodeIndexStore.SUMMARY, value(summaries.get(i)));
+      payload.put(RagContract.DOC_HASH, value(hash));
+      payload.put(RagContract.INGESTED_AT, value(now));
+      final UUID id =
+          UUID.nameUUIDFromBytes((repo + "/" + path + "#" + i).getBytes(StandardCharsets.UTF_8));
+      points.add(
+          PointStruct.newBuilder()
+              .setId(PointIdFactory.id(id))
+              .setVectors(VectorsFactory.vectors(embeddings.get(i).vector()))
+              .putAllPayload(payload)
+              .build());
+    }
+    return points;
+  }
+
+  /**
+   * The text a chunk is embedded as: where it is, what the knowledge graph says it does, then the
+   * code.
+   *
+   * @param repo the repo name
+   * @param path the file's path
+   * @param chunk the chunk
+   * @param summary the graph's summary, or empty
+   * @return the text to embed
+   */
+  static String embeddedText(
+      final String repo, final String path, final CodeChunk chunk, final String summary) {
+    final StringBuilder text = new StringBuilder(repo).append('/').append(path);
+    text.append(" — ").append(chunk.symbol()).append('\n');
+    if (!summary.isEmpty()) text.append(summary).append('\n');
+    return text.append(chunk.code()).toString();
+  }
+
+  /**
+   * Whether a path is a test file.
+   *
+   * @param path a repo-relative path
+   * @return {@code true} for test sources
+   */
+  static boolean isTest(final String path) {
+    return TEST_FILE.matcher(path).find();
+  }
+
+  private static String sha256(final String text) {
+    try {
+      final MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      return HexFormat.of().formatHex(digest.digest(text.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /**
+   * Lists a repo's tracked files plus untracked ones git does not ignore.
+   *
+   * @param repo the repo folder
+   * @return repo-relative paths
+   * @throws IOException if git cannot run or fails
+   * @throws InterruptedException if interrupted
+   */
+  static List<String> gitFiles(final Path repo) throws IOException, InterruptedException {
+    final Process git =
+        new ProcessBuilder(
+                "git",
+                "-C",
+                repo.toString(),
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard")
+            .redirectErrorStream(true)
+            .start();
+    final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    try (InputStream in = git.getInputStream()) {
+      in.transferTo(out);
+    }
+    if (!git.waitFor(GIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+      git.destroyForcibly();
+      throw new IOException("git ls-files timed out");
+    }
+    final String listing = out.toString(StandardCharsets.UTF_8);
+    if (git.exitValue() != 0) throw new IOException("git ls-files failed: " + listing.strip());
+    final List<String> files = new ArrayList<>();
+    for (final String path : listing.split("\0")) {
+      if (!path.isEmpty()) files.add(path);
+    }
+    return files;
+  }
+}

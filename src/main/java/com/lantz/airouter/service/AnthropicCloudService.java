@@ -1,21 +1,17 @@
 package com.lantz.airouter.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.memory.SessionMemoryStore;
-import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.data.message.ChatMessageType;
-import dev.langchain4j.data.message.UserMessage;
-import java.net.URI;
+import com.lantz.airouter.provider.ChatTurns;
+import com.lantz.cloudchat.AnthropicMessagesChatProvider;
+import com.lantz.cloudchat.ChatTurn;
+import com.lantz.cloudchat.CloudChatProvider;
+import com.lantz.cloudchat.CloudChatRequest;
+import com.lantz.cloudchat.CloudHttp;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,8 +23,9 @@ import org.springframework.stereotype.Service;
  *
  * <p>Distinct from {@code com.lantz.protocol.anthropic.AnthropicService}, which implements the
  * <em>inbound</em> Anthropic wire protocol that clients (e.g. Claude Code) speak to this router.
- * This class is an <em>outbound</em> client calling Anthropic's real cloud API — see {@link
- * GroqService} and {@link GeminiCloudService} for the sibling providers.
+ * This class is an <em>outbound</em> client calling Anthropic's real cloud API through {@link
+ * AnthropicMessagesChatProvider} — see {@link GroqService} and {@link GeminiCloudService} for the
+ * sibling providers.
  *
  * <p>Disabled automatically when {@code anthropic-cloud.api-key} is blank — {@link #isEnabled()}
  * returns {@code false}.
@@ -48,30 +45,11 @@ public class AnthropicCloudService {
   /** Beta header that enables {@code fallbacks: "default"} (server-side refusal fallback). */
   static final String FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
-  private static final String TEXT = "text";
-
-  private static final String GENERATE_SYSTEM =
-      """
-          You are a highly capable assistant specialising in complex analysis, reasoning, and \
-          detailed explanations. Answer thoroughly and precisely.
-
-          Rules:
-          - Respond with your actual answer only. Never include phrases like "Here's an example of \
-          how you could respond" or any meta-commentary about your response.
-          - Do not show example responses or hypothetical responses — just give your real answer.
-          - Do not describe what you are about to do; just do it.
-          - Do not mention that you are an AI or a language model unless directly asked.
-          - For technical questions, be specific: include relevant details, trade-offs, and caveats.
-          """;
-
   private final String apiKey;
   private final String model;
-  private final String baseUrl;
   private final int maxTokens;
   private final String effort;
-  private final Duration timeout;
-  private final HttpClient http;
-  private final ObjectMapper objectMapper;
+  private final CloudChatProvider provider;
 
   @Autowired(required = false)
   private SessionMemoryStore sessionMemoryStore;
@@ -101,14 +79,9 @@ public class AnthropicCloudService {
       @Value("${anthropic-cloud.timeout-seconds:180}") int timeoutSeconds,
       ObjectMapper objectMapper) {
     this(
-        apiKey,
-        model,
-        baseUrl,
-        maxTokens,
-        effort,
+        new Settings(apiKey, model, baseUrl, maxTokens, effort),
         Duration.ofSeconds(timeoutSeconds),
-        objectMapper,
-        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build());
+        new CloudHttp(objectMapper));
   }
 
   /**
@@ -132,22 +105,36 @@ public class AnthropicCloudService {
       Duration timeout,
       ObjectMapper objectMapper,
       HttpClient http) {
-    this.apiKey = apiKey;
-    this.model = model;
-    this.baseUrl = baseUrl;
-    this.maxTokens = maxTokens;
-    this.effort = effort;
-    this.timeout = timeout;
-    this.objectMapper = objectMapper;
-    this.http = http;
-    boolean enabled = apiKey != null && !apiKey.isBlank();
+    this(
+        new Settings(apiKey, model, baseUrl, maxTokens, effort),
+        timeout,
+        new CloudHttp(http, objectMapper));
+  }
+
+  private AnthropicCloudService(Settings settings, Duration timeout, CloudHttp http) {
+    this.apiKey = settings.apiKey();
+    this.model = settings.model();
+    this.maxTokens = settings.maxTokens();
+    this.effort = settings.effort();
+    this.provider =
+        new AnthropicMessagesChatProvider(
+            "Anthropic API",
+            settings.baseUrl() + "/v1/messages",
+            apiKey,
+            timeout,
+            Map.of("anthropic-beta", FALLBACK_BETA),
+            http);
     log.info(
         "AnthropicCloudService: initialized — enabled={} model={} effort={} baseUrl={}",
-        enabled,
+        apiKey != null && !apiKey.isBlank(),
         model,
         effort,
-        baseUrl);
+        settings.baseUrl());
   }
+
+  /** The {@code anthropic-cloud.*} settings besides the timeout. */
+  private record Settings(
+      String apiKey, String model, String baseUrl, int maxTokens, String effort) {}
 
   /**
    * Returns {@code true} when a non-blank API key is configured.
@@ -181,98 +168,18 @@ public class AnthropicCloudService {
   public String generate(String prompt, String sid) {
     log.info(
         "AnthropicCloudService: generating response with history model={} session={}", model, sid);
-    List<ChatMessage> history =
-        sessionMemoryStore != null ? sessionMemoryStore.getMessages(sid) : List.of();
-    String response = chat(history, prompt);
-    if (sessionMemoryStore != null) {
-      List<ChatMessage> updated = new ArrayList<>(history);
-      updated.add(UserMessage.from(prompt));
-      updated.add(AiMessage.from(response));
-      sessionMemoryStore.updateMessages(sid, updated);
-    }
-    return response;
+    return ChatTurns.withSessionHistory(
+        sessionMemoryStore, sid, prompt, history -> chat(history, prompt));
   }
 
-  private String chat(List<ChatMessage> history, String userPrompt) {
-    try {
-      ObjectNode payload = objectMapper.createObjectNode();
-      payload.put("model", model);
-      payload.put("max_tokens", maxTokens);
-      payload.put("system", GENERATE_SYSTEM);
-      payload.put("fallbacks", "default");
-      if (effort != null && !effort.isBlank()) {
-        payload.putObject("output_config").put("effort", effort);
-      }
-      ArrayNode messages = payload.putArray("messages");
-      for (ChatMessage msg : history) {
-        if (msg.type() == ChatMessageType.USER) {
-          messages.addObject().put("role", "user").put("content", ((UserMessage) msg).singleText());
-        } else if (msg.type() == ChatMessageType.AI) {
-          messages.addObject().put("role", "assistant").put("content", ((AiMessage) msg).text());
-        }
-      }
-      messages.addObject().put("role", "user").put("content", userPrompt);
-
-      HttpRequest request =
-          HttpRequest.newBuilder()
-              .uri(URI.create(baseUrl + "/v1/messages"))
-              .header("x-api-key", apiKey)
-              .header("anthropic-version", "2023-06-01")
-              .header("anthropic-beta", FALLBACK_BETA)
-              .header("Content-Type", "application/json")
-              .timeout(timeout)
-              .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
-              .build();
-
-      HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-      if (response.statusCode() != 200) {
-        throw new RuntimeException(
-            "Anthropic API error (" + response.statusCode() + "): " + response.body());
-      }
-
-      return extractAnswer(objectMapper.readTree(response.body()));
-    } catch (RuntimeException e) {
-      throw e;
-    } catch (Exception e) {
-      throw new RuntimeException("Anthropic API call failed: " + e.getMessage(), e);
+  private String chat(List<ChatTurn> history, String userPrompt) {
+    CloudChatRequest request =
+        CloudChatRequest.of(model, CloudPrompts.GENERATE_SYSTEM, history, userPrompt)
+            .withMaxTokens(maxTokens)
+            .withExtra("fallbacks", "default");
+    if (effort != null && !effort.isBlank()) {
+      request = request.withExtra("output_config", Map.of("effort", effort));
     }
-  }
-
-  /**
-   * Returns the answer text from a Messages API response: the {@code text} blocks joined, skipping
-   * {@code thinking} blocks. Checks {@code stop_reason} first — a refusal, or a reply cut off by
-   * {@code max_tokens} before any text, is an error rather than an empty answer.
-   *
-   * @param root the parsed response body
-   * @return the answer text
-   * @throws RuntimeException on a refusal or when the response holds no answer text
-   */
-  String extractAnswer(JsonNode root) {
-    String stopReason = root.path("stop_reason").asText("");
-    if ("refusal".equals(stopReason)) {
-      throw new RuntimeException(
-          "Anthropic declined the request (stop_reason=refusal, category="
-              + root.path("stop_details").path("category").asText("unknown")
-              + ")");
-    }
-    StringBuilder answer = new StringBuilder();
-    for (JsonNode block : root.path("content")) {
-      if (TEXT.equals(block.path("type").asText())) {
-        answer.append(block.path(TEXT).asText());
-      }
-    }
-    String text = answer.toString().strip();
-    if ("max_tokens".equals(stopReason)) {
-      if (text.isEmpty()) {
-        throw new RuntimeException(
-            "Anthropic response hit max_tokens=" + maxTokens + " before any answer text");
-      }
-      log.warn("AnthropicCloudService: response truncated at max_tokens={}", maxTokens);
-    }
-    if (text.isEmpty()) {
-      throw new RuntimeException(
-          "Anthropic response contained no answer text (stop_reason=" + stopReason + ")");
-    }
-    return text;
+    return provider.answer(request);
   }
 }

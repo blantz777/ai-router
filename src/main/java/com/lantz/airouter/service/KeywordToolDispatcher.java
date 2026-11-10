@@ -1,0 +1,333 @@
+package com.lantz.airouter.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.agents.FastAgent;
+import com.lantz.airouter.memory.PendingToolCallStore;
+import com.lantz.airouter.tools.ClusterToolDefinition;
+import com.lantz.airouter.tools.MissingToolArgumentsException;
+import com.lantz.mcpserver.config.McpToolProvider;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ChatMessageType;
+import dev.langchain4j.data.message.UserMessage;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.lang.Nullable;
+import org.springframework.stereotype.Component;
+
+/**
+ * Keyword MCP tool routing: detecting the tool a prompt names (directly or through the session's
+ * previous user turn), building its arguments, holding tools that need confirmation until the next
+ * turn says yes, and running the tool with its result narrated by FastAgent.
+ *
+ * <p>Detection ({@link #findTool}, {@link #findToolInContext}) is done once per request by {@link
+ * RouteResolver} into the {@link RouteDecision}; execution is one policy, {@link #toolStep}, run
+ * once per request by every route: {@code dispatch}'s alias and default routes, the {@code auto}
+ * outcomes, every category route and streaming route. The one exception is a registry model that is
+ * proxied to its backend (a real model name on a non-agent backend, see {@link
+ * RegistryDispatcher}): it never runs keyword tools, so the client gets that model's own answer.
+ *
+ * <p>Scorer sessions are never tool-routed.
+ */
+@Component
+public class KeywordToolDispatcher {
+
+  private static final Logger log = LoggerFactory.getLogger(KeywordToolDispatcher.class);
+
+  private static final String WEB_SEARCH = "web_search";
+
+  private static final Set<String> AFFIRMATIVE_REPLIES =
+      Set.of(
+          "yes",
+          "y",
+          "yep",
+          "yeah",
+          "yea",
+          "confirm",
+          "confirmed",
+          "proceed",
+          "go ahead",
+          "do it",
+          "ok",
+          "okay",
+          "sure");
+
+  private final McpToolProvider mcpTools;
+  private final ToolCallSupport toolCalls;
+  private final ObjectMapper objectMapper;
+  private final FastAgent fastAgent;
+  private final ConversationMemoryService memory;
+  private final PendingToolCallStore pendingToolCallStore;
+
+  /**
+   * Creates the dispatcher.
+   *
+   * @param mcpTools the MCP tool catalogue
+   * @param toolCalls tool-argument and tool-result helpers
+   * @param objectMapper shared Jackson mapper
+   * @param fastAgent narrates tool results
+   * @param memory session memory (context matching, recording exchanges)
+   * @param pendingToolCallStore holds tools awaiting confirmation, or {@code null} when none is
+   *     configured (confirmation prompts are still sent, but a "yes" has nothing to run)
+   */
+  public KeywordToolDispatcher(
+      final McpToolProvider mcpTools,
+      final ToolCallSupport toolCalls,
+      final ObjectMapper objectMapper,
+      final FastAgent fastAgent,
+      final ConversationMemoryService memory,
+      @Nullable final PendingToolCallStore pendingToolCallStore) {
+    this.mcpTools = mcpTools;
+    this.toolCalls = toolCalls;
+    this.objectMapper = objectMapper;
+    this.fastAgent = fastAgent;
+    this.memory = memory;
+    this.pendingToolCallStore = pendingToolCallStore;
+  }
+
+  // ── Detection (used by RouteResolver) ─────────────────────────────────────
+
+  /**
+   * Returns the MCP tool the prompt names by keyword.
+   *
+   * @param prompt the user prompt
+   * @return the tool name, or {@code null}
+   */
+  public String findTool(final String prompt) {
+    return mcpTools.findMcpTool(prompt);
+  }
+
+  /**
+   * Tries to match an MCP tool using conversation context when the bare prompt has no tool
+   * keywords. Prepends the most recent user turn from session history to the current prompt and
+   * re-runs tool detection — covers follow-up questions like "what about in Tampa?" after a prior
+   * weather exchange. Logs nothing: the match is logged when a route acts on it.
+   *
+   * @param prompt the user prompt
+   * @param sid the session id
+   * @return the tool name, or {@code null}
+   */
+  public String findToolInContext(final String prompt, final String sid) {
+    final List<ChatMessage> history = memory.history(sid);
+    for (int i = history.size() - 1; i >= 0; i--) {
+      final ChatMessage msg = history.get(i);
+      if (msg.type() == ChatMessageType.USER) {
+        return mcpTools.findMcpTool(((UserMessage) msg).singleText() + "\n" + prompt);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Whether the prompt affirmatively answers a call pending confirmation for the session. Does not
+   * consume the call.
+   *
+   * @param prompt the user prompt
+   * @param sid the session id
+   * @return {@code true} when a "yes" would run a held tool
+   */
+  public boolean isConfirmationReply(final String prompt, final String sid) {
+    return pendingToolCallStore != null
+        && pendingToolCallStore.hasPending(sid)
+        && isAffirmativeReply(prompt);
+  }
+
+  // ── Execution ─────────────────────────────────────────────────────────────
+
+  /**
+   * The keyword-tool step every route runs once per request, before any agent: answers the prompt
+   * when it confirms a pending tool call or names an MCP tool (directly, or else through the
+   * session's previous user turn), recording the exchange to memory. Skipped for scorer sessions
+   * and for a decision whose step already ran ({@link RouteDecision#toolStepDone()}) — so a failed
+   * tool is never retried later in the same request, and a pending call is consumed only once.
+   *
+   * @param decision the request's route decision
+   * @param sid the session id
+   * @param prompt the user prompt
+   * @return the answer, or empty to continue to the agent (mark the decision {@link
+   *     RouteDecision#afterToolStep()} before routing on)
+   */
+  public Optional<String> toolStep(
+      final RouteDecision decision, final String sid, final String prompt) {
+    if (decision.isScorer() || decision.toolStepDone()) return Optional.empty();
+    final Optional<String> confirmed = resolvePendingConfirmation(prompt, sid);
+    if (confirmed.isPresent()) {
+      memory.recordToMemory(prompt, confirmed.get(), sid);
+      return confirmed;
+    }
+    String toolName = decision.directTool();
+    if (toolName == null && decision.contextTool() != null) {
+      toolName = decision.contextTool();
+      log.info(
+          "Dispatch: MCP tool='{}' matched via context (prior user turn) session={}",
+          toolName,
+          sid);
+    }
+    if (toolName != null) {
+      final Optional<String> toolResult = dispatchMcpTool(toolName, decision, sid);
+      if (toolResult.isPresent()) {
+        memory.recordToMemory(prompt, toolResult.get(), sid);
+        return toolResult;
+      }
+    }
+    return Optional.empty();
+  }
+
+  // ── Steps ─────────────────────────────────────────────────────────────────
+
+  /**
+   * Builds the tool's arguments and runs it — or holds it for confirmation, or asks for missing
+   * arguments.
+   *
+   * @return the answer, or empty when the tool failed (the caller continues routing)
+   */
+  Optional<String> dispatchMcpTool(
+      final String toolName, final RouteDecision decision, final String sid) {
+    log.info("Dispatch: MCP tool='{}' session={}", toolName, sid);
+    final ObjectNode args;
+    try {
+      // A web search for a follow-up ("who is famous for completing it?") searches with the
+      // question it refers back to; other tools read their arguments from the prompt alone.
+      final String argsText =
+          WEB_SEARCH.equals(toolName) ? decision.routingText() : decision.prompt();
+      args = toolCalls.buildToolArguments(objectMapper, mcpTools, toolName, argsText);
+    } catch (MissingToolArgumentsException e) {
+      log.info(
+          "Dispatch: MCP tool='{}' missing required params {} session={}",
+          toolName,
+          e.missingParameters(),
+          sid);
+      return Optional.of(
+          "This looks like a request to use the '"
+              + toolName
+              + "' tool, but I'm missing required information: "
+              + String.join(", ", e.missingParameters())
+              + ". Please include those details and I'll try again.");
+    }
+
+    if (requiresConfirmation(toolName)) {
+      if (pendingToolCallStore != null) {
+        pendingToolCallStore.put(sid, toolName, args);
+      }
+      log.info("Dispatch: MCP tool='{}' held for confirmation session={}", toolName, sid);
+      return Optional.of(
+          "I found a match for the '"
+              + toolName
+              + "' tool with these arguments:\n\n"
+              + args.toPrettyString()
+              + "\n\nReply \"yes\" to run it, or anything else to cancel.");
+    }
+
+    try {
+      return Optional.of(executeMcpTool(toolName, args, sid, decision.prompt()));
+    } catch (Exception e) {
+      log.error("Dispatch: MCP tool='{}' failed: {}", toolName, e.getMessage(), e);
+      return Optional.empty(); // fall through to normal routing
+    }
+  }
+
+  /**
+   * Calls the tool and turns its result into a response string — narrated by FastAgent unless it's
+   * an image result, in which case a Markdown image tag pointing at the served URL is returned
+   * directly so the client renders it inline (Spock's message renderer already runs Markdown
+   * through {@code marked}/DOMPurify, so no client-side changes are needed for this). Shared by the
+   * immediate-execute path in {@link #dispatchMcpTool} and the confirmed-later-execute path in
+   * {@link #resolvePendingConfirmation}.
+   *
+   * @param question the user's prompt, given to the narrating model so it answers that question;
+   *     {@code null} on the confirm-later path, where the current prompt is just "yes"
+   */
+  private String executeMcpTool(
+      final String toolName, final ObjectNode args, final String sid, final String question)
+      throws Exception {
+    final var result = mcpTools.dispatchToolCall(toolName, args, sid);
+    final String toolText = toolCalls.extractTextFromToolResult(result);
+    if (toolText.contains("Image generated successfully")) {
+      String url = "";
+      for (final String line : toolText.split("\n"))
+        if (line.startsWith("URL:")) {
+          url = line.substring(4).strip();
+          break;
+        }
+      return url.isBlank() ? toolText : "![Generated image](" + url + ")\n\nDownload: " + url;
+    }
+    // Tool call succeeded — narrate the result; if narration fails, return raw tool text.
+    log.info(
+        "Dispatch: MCP tool='{}' narrating result ({} chars) session={}",
+        toolName,
+        toolText.length(),
+        sid);
+    final String narration = ToolCallSupport.narrationPrompt(question, toolText);
+    try {
+      return fastAgent.chat(sid, narration);
+    } catch (Exception narrationEx) {
+      log.warn(
+          "Dispatch: MCP tool='{}' narration failed — returning raw result: {}",
+          toolName,
+          narrationEx.getMessage());
+      return toolText;
+    }
+  }
+
+  /**
+   * Returns {@code true} if the named tool is a {@link ClusterToolDefinition} with {@link
+   * ClusterToolDefinition#requiresConfirmation()} set. Unknown tools (not found, or not a {@code
+   * ClusterToolDefinition}) default to {@code false} — this only ever tightens behavior for tools
+   * the assembled catalog actually flagged.
+   */
+  private boolean requiresConfirmation(final String toolName) {
+    return mcpTools.toolDefinitions().stream()
+        .filter(t -> t.name().equalsIgnoreCase(toolName))
+        .findFirst()
+        .filter(ClusterToolDefinition.class::isInstance)
+        .map(ClusterToolDefinition.class::cast)
+        .map(ClusterToolDefinition::requiresConfirmation)
+        .orElse(false);
+  }
+
+  /**
+   * Resolves a pending MCP tool call awaiting confirmation for this session, if one exists. The
+   * pending call is consumed either way: a reply other than "yes" cancels it.
+   *
+   * <p>Used only by the auto-execute keyword-dispatch path — clients with their own tool-approval
+   * step (Claude Code's streaming synthetic {@code tool_use} path) never reach {@link
+   * #dispatchMcpTool}, so they never accumulate a pending call here.
+   *
+   * @return the resolved response if a pending call existed and was confirmed; empty otherwise, in
+   *     which case the caller should continue handling {@code prompt} as a fresh message
+   */
+  Optional<String> resolvePendingConfirmation(final String prompt, final String sid) {
+    if (pendingToolCallStore == null) return Optional.empty();
+    final Optional<PendingToolCallStore.PendingCall> pending = pendingToolCallStore.consume(sid);
+    if (pending.isEmpty()) return Optional.empty();
+    final PendingToolCallStore.PendingCall call = pending.get();
+    if (!isAffirmativeReply(prompt)) {
+      log.info("Dispatch: pending MCP tool='{}' cancelled session={}", call.toolName(), sid);
+      return Optional.empty();
+    }
+    log.info("Dispatch: pending MCP tool='{}' confirmed session={}", call.toolName(), sid);
+    try {
+      return Optional.of(executeMcpTool(call.toolName(), call.args(), sid, null));
+    } catch (Exception e) {
+      log.error("Dispatch: confirmed MCP tool='{}' failed: {}", call.toolName(), e.getMessage(), e);
+      return Optional.of("Sorry, running '" + call.toolName() + "' failed: " + e.getMessage());
+    }
+  }
+
+  /**
+   * Whether a reply confirms a held tool ("yes", "ok", "go ahead", … ignoring case, surrounding
+   * space and trailing {@code .}/{@code !}).
+   *
+   * @param prompt the reply
+   * @return {@code true} for an affirmative reply
+   */
+  static boolean isAffirmativeReply(final String prompt) {
+    if (prompt == null) return false;
+    final String normalized = prompt.strip().toLowerCase(Locale.ROOT).replaceAll("[.!]+$", "");
+    return AFFIRMATIVE_REPLIES.contains(normalized);
+  }
+}

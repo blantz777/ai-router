@@ -1,6 +1,7 @@
 package com.lantz.airouter.tools;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -25,9 +26,10 @@ class WebSearchToolTest {
 
     @BeforeEach
     void setUp() {
-      wireMock = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+      wireMock =
+          new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
       wireMock.start();
-      tool = new WebSearchTool("http://localhost:" + wireMock.port());
+      tool = new WebSearchTool("http://" + LOOPBACK + ":" + wireMock.port());
     }
 
     @AfterEach
@@ -220,18 +222,53 @@ class WebSearchToolTest {
       assertTrue(WebSearchTool.isWebSearchRequest(prompt));
     }
 
-    @Test
-    @DisplayName("startsWith match but <= 20 chars is NOT a search request")
-    void entityQuestionTooShort() {
-      // "who is bob" starts with "who is " but length 10 <= 20 → false
-      assertFalse(WebSearchTool.isWebSearchRequest("who is bob"));
+    @ParameterizedTest(name = "knowledge question, not web_search: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "who is bob",
+          "Who is Grand Admiral Thrawn?",
+          "Who are the main characters in Deep Space Nine?",
+          "What happened at the Battle of Scarif?",
+          "What happened to the dinosaurs?",
+          "Who is the author of The Hobbit?",
+          "what is the price"
+        })
+    void knowledgeQuestionsAreNotWebSearches(String prompt) {
+      assertFalse(WebSearchTool.isWebSearchRequest(prompt));
+    }
+
+    @ParameterizedTest(name = "present-tense question: \"{0}\"")
+    @ValueSource(
+        strings = {
+          "who won the game last night",
+          "what did the Fed announce this week",
+          "What happened in the markets today?",
+          "what are today's top headlines",
+          "any news about the Mars mission",
+          "who is the next James Bond",
+          "who are the new members of the board"
+        })
+    void presentTenseQuestions(String prompt) {
+      assertTrue(WebSearchTool.isWebSearchRequest(prompt));
     }
 
     @Test
-    @DisplayName("entity prefix present but length boundary not exceeded")
-    void entityQuestionExactlyTwenty() {
-      // "what is the current" is 19 chars and lacks trailing content → length 19 not > 20
-      assertFalse(WebSearchTool.isWebSearchRequest("what is the current"));
+    @DisplayName("recency words match whole words only")
+    void recencyWholeWords() {
+      assertAll(
+          () -> assertFalse(WebSearchTool.isWebSearchRequest("explain eddy currents in a motor")),
+          () -> assertFalse(WebSearchTool.isWebSearchRequest("how do I undercurrently sing")));
+    }
+
+    @Test
+    @DisplayName("weather words exclude web_search unless the prompt asks to search the web")
+    void weatherExclusion() {
+      assertAll(
+          () -> assertFalse(WebSearchTool.isWebSearchRequest("what's the weather today")),
+          () -> assertFalse(WebSearchTool.isWebSearchRequest("the latest forecast for Denver")),
+          () ->
+              assertTrue(
+                  WebSearchTool.isWebSearchRequest("search the web for weather radar apps")));
     }
 
     // ── Negatives: hit none of the keyword arms ─────────────────────────────
