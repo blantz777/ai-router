@@ -3,6 +3,7 @@ package com.lantz.airouter.provider;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.cloud.CloudGate;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendType;
 import com.lantz.cloudchat.AnthropicMessagesChatProvider;
@@ -13,8 +14,10 @@ import com.lantz.cloudchat.OpenAiCompatibleChatProvider;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -45,9 +48,37 @@ public class ProxyService {
 
   private final CloudHttp http;
 
+  /** Every call off the LAN goes through it (absent in unit tests that build the service). */
+  private CloudGate cloudGate;
+
   /** Creates a {@code ProxyService} and initializes the shared HTTP client. */
   public ProxyService() {
     this.http = new CloudHttp(new ObjectMapper());
+  }
+
+  /**
+   * Routes calls to backends outside the LAN through the cloud gate.
+   *
+   * @param gate the gate
+   */
+  @Autowired(required = false)
+  void setCloudGate(final CloudGate gate) {
+    this.cloudGate = gate;
+  }
+
+  private CloudChatProvider gated(final CloudChatProvider provider, final String url) {
+    return cloudGate == null ? provider : cloudGate.wrap(provider, url);
+  }
+
+  private JsonNode guarded(
+      final String name,
+      final String url,
+      final String model,
+      final JsonNode body,
+      final Supplier<JsonNode> call) {
+    return cloudGate == null
+        ? call.get()
+        : cloudGate.guard(name, url, model, CloudGate.tokens(body.toString()), call);
   }
 
   /**
@@ -71,15 +102,19 @@ public class ProxyService {
     long t = System.currentTimeMillis();
 
     String result =
-        switch (backend.type()) {
-          case OPENAI -> forwardOpenAi(prompt, backend, modelName);
-          case ANTHROPIC -> forwardAnthropic(prompt, backend, modelName);
-          case GEMINI ->
-              throw new UnsupportedOperationException(
-                  "Gemini backend proxy is not yet implemented; use type=openai with Google's "
-                      + "OpenAI-compatible shim at generativelanguage.googleapis.com/v1beta/openai/");
-          case OLLAMA -> forwardOllama(prompt, backend, modelName);
-        };
+        CloudGate.because(
+            "registry-model",
+            () ->
+                switch (backend.type()) {
+                  case OPENAI -> forwardOpenAi(prompt, backend, modelName);
+                  case ANTHROPIC -> forwardAnthropic(prompt, backend, modelName);
+                  case GEMINI ->
+                      throw new UnsupportedOperationException(
+                          "Gemini backend proxy is not yet implemented; use type=openai with"
+                              + " Google's OpenAI-compatible shim at"
+                              + " generativelanguage.googleapis.com/v1beta/openai/");
+                  case OLLAMA -> forwardOllama(prompt, backend, modelName);
+                });
 
     log.info(
         "ProxyService: backend='{}' responded in {}ms",
@@ -91,25 +126,31 @@ public class ProxyService {
   // ── OpenAI-compatible (Groq, DeepSeek, Together AI, real OpenAI, …) ──────
 
   private String forwardOpenAi(String prompt, BackendEntry backend, String modelName) {
-    return new OpenAiCompatibleChatProvider(
-            "OpenAI proxy to '" + backend.id() + "'",
-            backend.url() + "/chat/completions",
-            backend.apiKey(),
-            parseDuration(backend.timeout()),
-            http)
+    final String url = backend.url() + "/chat/completions";
+    return gated(
+            new OpenAiCompatibleChatProvider(
+                "OpenAI proxy to '" + backend.id() + "'",
+                url,
+                backend.apiKey(),
+                parseDuration(backend.timeout()),
+                http),
+            url)
         .answer(CloudChatRequest.of(modelName, null, List.of(), prompt));
   }
 
   // ── Anthropic ─────────────────────────────────────────────────────────────
 
   private String forwardAnthropic(String prompt, BackendEntry backend, String modelName) {
-    return new AnthropicMessagesChatProvider(
-            "Anthropic proxy to '" + backend.id() + "'",
-            backend.url() + "/v1/messages",
-            backend.apiKey(),
-            parseDuration(backend.timeout()),
-            Map.of(),
-            http)
+    final String url = backend.url() + "/v1/messages";
+    return gated(
+            new AnthropicMessagesChatProvider(
+                "Anthropic proxy to '" + backend.id() + "'",
+                url,
+                backend.apiKey(),
+                parseDuration(backend.timeout()),
+                Map.of(),
+                http),
+            url)
         .answer(
             CloudChatRequest.of(modelName, null, List.of(), prompt)
                 .withMaxTokens(AnthropicMessagesChatProvider.DEFAULT_MAX_TOKENS));
@@ -122,12 +163,14 @@ public class ProxyService {
     body.put(MODEL, modelName);
     body.putArray("messages").addObject().put("role", "user").put("content", prompt);
     body.put("stream", false);
-    return http.postJson(
-            "Ollama proxy to '" + backend.id() + "'",
-            backend.url() + "/api/chat",
-            Map.of(),
+    final String name = "Ollama proxy to '" + backend.id() + "'";
+    final String url = backend.url() + "/api/chat";
+    return guarded(
+            name,
+            url,
+            modelName,
             body,
-            parseDuration(backend.timeout()))
+            () -> http.postJson(name, url, Map.of(), body, parseDuration(backend.timeout())))
         .path("message")
         .path("content")
         .asText();
@@ -164,13 +207,20 @@ public class ProxyService {
     if (!body.has(REASONING_EFFORT)) {
       body.put(REASONING_EFFORT, "none");
     }
+    final String name = "Raw multimodal passthrough to '" + backend.id() + "'";
+    final String url = backend.url() + "/v1/chat/completions";
     final JsonNode response =
-        http.postJson(
-            "Raw multimodal passthrough to '" + backend.id() + "'",
-            backend.url() + "/v1/chat/completions",
-            Map.of(),
-            body,
-            parseDuration(backend.timeout()));
+        CloudGate.because(
+            "vision",
+            () ->
+                guarded(
+                    name,
+                    url,
+                    backend.defaultModel(),
+                    body,
+                    () ->
+                        http.postJson(
+                            name, url, Map.of(), body, parseDuration(backend.timeout()))));
     log.info(
         "ProxyService: backend='{}' raw passthrough responded in {}ms",
         backend.id(),

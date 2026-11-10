@@ -143,6 +143,7 @@ Notes that still matter when changing models:
 | `/api/code/search`     | GET    | JSON                | Code search (`q`, `repo`, `tests`, `limit`) — see "Code search" |
 | `/api/code/status`     | GET    | JSON                | Code index state: last run, per-repo counts, last error |
 | `/api/code/index`      | POST   | JSON (202)          | Queue a code re-index (the post-commit hook calls this) |
+| `/api/cloud/status`    | GET    | JSON                | Cloud gate: on/off, why blocked, today's spend and calls, escalation target, latest calls |
 | `/chat`, `/mealie`     | GET    | redirect            | To Spock / mealie-helper |
 | `/`                    | GET    | HTML                | Cluster dashboard |
 | `/actuator/health`     | GET    | Spring              | Health check     |
@@ -167,6 +168,9 @@ tool-call names and prompt/output token counts).
 Claude Code's own request (2.1.x) is ~35K tokens before any conversation — a ~28K-character system
 prompt plus ~100K characters of tool definitions — so its first turn on the 27B coder takes ~4 min
 of prompt processing (~130 tokens/s); later turns reuse Ollama's cached prefix and take seconds.
+While it waits, frontend-protocols sends an Anthropic `ping` after every 15 s of silence
+(`Streams.KEEPALIVE_MS`); without that Claude Code gave up on the silent stream after 3 minutes and
+resent the request unstreamed.
 The MLX runner does not enforce `num_ctx` (it reports a 262144 context), so this works at
 `num_ctx` 32768 today. Its every request carries `output_config: {"effort": …}`; only
 `output_config.format` marks structured output (frontend-protocols 3.2.0).
@@ -230,6 +234,44 @@ Semantic search over the user's own repos (package `com.lantz.airouter.code`, se
     `context.max-results` (4) chunks scoring ≥ `context.min-score` (0.45). An offline check:
     questions about this code scored 0.44–0.70, unrelated prompts at most 0.33, so ordinary
     prompts get no code. A failed search adds nothing.
+
+## Cloud gate: privacy switch, budget, escalation
+
+Every chat call that would leave the LAN goes through `cloud/CloudGate` (settings
+`cluster.cloud.*` in `application.properties`): Groq, Gemini and Anthropic (`setCloudGate` wraps
+each service's `CloudChatProvider` in a `GatedChatProvider`) and `ProxyService` (cloud-type
+`backends[*]`, plus an Ollama backend or vision passthrough whose host is off the LAN, via
+`CloudGate.guard`). A URL whose host resolves only to loopback, link-local, site-local or IPv6 ULA
+addresses is never gated; one that doesn't resolve is treated as cloud.
+
+- **Privacy switch** — `cluster.cloud.enabled=false` (the default): nothing leaves the LAN. A
+  refused call throws `CloudBlockedException` before any connection: the brainiac provider falls
+  back to the local StrongAgent (one INFO line), verification uses Critic 1 instead of Groq
+  (`GroqService.isBlocked()`), escalation is skipped, and the `groq`/`gemini`/`anthropic` aliases
+  answer with the reason.
+- **Budget** — `daily-budget-usd` (2.00; 0 = no cap) per local calendar day. Cost = tokens ×
+  `prices[<model prefix>]` (USD per million, `"input,output"`; longest prefix wins; else
+  `default-price`, deliberately high). Tokens come from the reply's `usage` (cloud-chat's
+  `CloudChatResponse.inputTokens/outputTokens`; Ollama's `prompt_eval_count`/`eval_count`), or
+  are estimated at 4 characters a token. A call's cost is known only after it returns, so the last
+  call of a day can overshoot; the next is refused.
+- **Log** — one INFO line and one JSON line per call in `log-file`
+  (`~/ai-env/router/cloud-calls.jsonl`): time, provider, model, reason, tokens, estimated?, cost,
+  ms, error. Never the prompt or answer. Read back at startup to restore today's spend and the
+  latest 20 calls (`GET /api/cloud/status`). The reason comes from `CloudGate.because(reason, …)`:
+  `requested` (a cloud alias), `brainiac-provider`, `verify` (Groq), `verification-flagged`,
+  `registry-model` (`ProxyService.forward`), `vision`.
+- **Escalation** — when the verifier flags a local StrongAgent answer, `StrongAnswerService` asks
+  `escalate-to` (`anthropic` by default; `gemini`, `groq`, `none`) for a fresh answer to the
+  prompt, without session history (the session already holds the turn). Non-streamed: it replaces
+  the local answer (`AnswerVerifier.apply(…, escalate)`), and the correction pass runs only if the
+  escalation is unavailable, fails or answers blank. Streamed: after the "Verification notes" the
+  cloud answer is appended as "Second opinion from Claude". Needs the provider's key and the gate
+  open. "Hard tasks" escalate by routing: `cluster.brainiac.provider` sends every brainiac answer
+  to a cloud provider, and the aliases send one request.
+
+`web_search` and `fetch_page` are not chat calls and are not gated (SearXNG on mini3 queries the
+web on the router's behalf).
 
 ## Routing logic
 
@@ -836,6 +878,11 @@ src/main/java/com/lantz/airouter/
 │   ├── PromptClassifier.java      heuristic complexity/category classifier (auto routing)
 │   ├── SemanticRouter.java        embedding-based route classifier (routes.tsv)
 │   └── FollowUp.java              follow-up routing/search text
+├── cloud/                         Cloud gate (see "Cloud gate")
+│   ├── CloudGate.java             privacy switch, daily budget, JSONL call log, LAN check, guard()
+│   ├── GatedChatProvider.java     CloudChatProvider wrapper: check, call, record
+│   ├── CloudBlockedException.java / CloudProperties.java (cluster.cloud.*)
+│   └── CloudStatusController.java GET /api/cloud/status
 ├── code/                          Code search (see "Code search")
 │   ├── CodeIndexer.java           git ls-files → chunk → embed → code_v1; timer + POST /api/code/index
 │   ├── CodeChunker.java / CodeChunk.java   JavaParser methods/types; sections for other languages
@@ -1026,8 +1073,9 @@ const client = new OpenAI({
   URLs, paths or downstream responses, so the answer still completes without that tool. To show
   the model a specific message, a tool throws `ToolErrorVisibleToLlm`.
 - **Cloud "brainiac" providers** (`GroqService`, `GeminiCloudService`, `AnthropicCloudService`;
-  `groq.*`, `gemini.*`, `anthropic-cloud.*` in `application.properties`). Each is disabled while
-  its API key is blank, and `cluster.brainiac.provider=local` keeps "brainiac" on StrongAgent.
+  `groq.*`, `gemini.*`, `anthropic-cloud.*` in `application.properties`). Every call goes through
+  `CloudGate` and is refused while `cluster.cloud.enabled=false` (the default; see "Cloud gate").
+  Each is disabled while its API key is blank, and `cluster.brainiac.provider=local` keeps "brainiac" on StrongAgent.
   Models are set there (`groq.verify-model`, `gemini.model`, `anthropic-cloud.model`). Current
   Gemini and Claude models reason before answering, so `max-tokens` (16000) covers reasoning plus
   the reply and an empty answer is an error, not a blank string. `AnthropicCloudService` reads only

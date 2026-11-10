@@ -1,6 +1,8 @@
 package com.lantz.airouter.service;
 
 import com.lantz.airouter.agents.StrongAgent;
+import com.lantz.airouter.cloud.CloudBlockedException;
+import com.lantz.airouter.cloud.CloudGate;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.tool.ToolExecution;
@@ -8,6 +10,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,6 +31,10 @@ public class StrongAnswerService {
   private static final Logger log = LoggerFactory.getLogger(StrongAnswerService.class);
 
   private static final String LOCAL = "local";
+  private static final String NONE = "none";
+
+  /** A cloud provider a flagged local answer can be escalated to. */
+  private record Escalation(String label, Function<String, String> answer) {}
 
   private final StrongAgent strongAgent;
   private final GroqService groqService;
@@ -35,6 +42,7 @@ public class StrongAnswerService {
   private final AnthropicCloudService anthropicCloudService;
   private final AnswerVerifier verifier;
   private final String brainiacProvider;
+  private final String escalateTo;
 
   /**
    * Creates the service.
@@ -46,6 +54,8 @@ public class StrongAnswerService {
    * @param verifier the verification pass on local answers
    * @param brainiacProvider {@code cluster.brainiac.provider}: {@code groq} (default, also for
    *     {@code null} or an unrecognised value), {@code gemini}, {@code anthropic} or {@code local}
+   * @param escalateTo {@code cluster.cloud.escalate-to}: the cloud provider a flagged local answer
+   *     is escalated to ({@code anthropic}, {@code gemini}, {@code groq}), or {@code none}
    */
   public StrongAnswerService(
       final StrongAgent strongAgent,
@@ -53,13 +63,15 @@ public class StrongAnswerService {
       final GeminiCloudService geminiService,
       final AnthropicCloudService anthropicCloudService,
       final AnswerVerifier verifier,
-      @Value("${cluster.brainiac.provider:groq}") final String brainiacProvider) {
+      @Value("${cluster.brainiac.provider:groq}") final String brainiacProvider,
+      @Value("${cluster.cloud.escalate-to:anthropic}") final String escalateTo) {
     this.strongAgent = strongAgent;
     this.groqService = groqService;
     this.geminiService = geminiService;
     this.anthropicCloudService = anthropicCloudService;
     this.verifier = verifier;
     this.brainiacProvider = brainiacProvider != null ? brainiacProvider.toLowerCase() : "groq";
+    this.escalateTo = escalateTo != null ? escalateTo.strip().toLowerCase() : NONE;
   }
 
   /**
@@ -133,7 +145,9 @@ public class StrongAnswerService {
     if (enabled) {
       log.info("StrongGenerate: using {} session={}", label, sid);
       try {
-        return call.get();
+        return CloudGate.because("brainiac-provider", call);
+      } catch (CloudBlockedException e) {
+        log.info("StrongGenerate: {} skipped session={} — {}", label, sid, e.getMessage());
       } catch (Exception e) {
         log.warn(
             "StrongGenerate: {} failed session={} — falling back to local StrongAgent",
@@ -154,7 +168,9 @@ public class StrongAnswerService {
   private String localStrong(final RouteDecision decision, final String sid, final String prompt) {
     final Result<String> result = strongAgent.chat(sid, prompt, decision.searchParams());
     if (isGrounded(sid, result.sources(), result.toolExecutions())) return result.content();
-    return verifier.apply(sid, prompt, result.content());
+    final Escalation escalation = escalation(prompt);
+    return verifier.apply(
+        sid, prompt, result.content(), escalation == null ? null : escalation.answer());
   }
 
   /**
@@ -194,7 +210,57 @@ public class StrongAnswerService {
     StreamAwait.await(done, "brainiac");
     if (isGrounded(sid, sources, tools)) return;
     final String flagged = verifier.flags(sid, prompt, answer.toString());
-    if (flagged != null) onText.accept("\n\n---\n**Verification notes:** " + flagged);
+    if (flagged == null) return;
+    onText.accept("\n\n---\n**Verification notes:** " + flagged);
+    final Escalation escalation = escalation(prompt);
+    if (escalation == null) return;
+    try {
+      final String second = escalation.answer().apply(flagged);
+      if (second != null && !second.isBlank()) {
+        onText.accept(
+            "\n\n---\n**Second opinion from "
+                + escalation.label()
+                + "** (the answer above was flagged):\n\n"
+                + second);
+      }
+    } catch (Exception e) {
+      log.warn("Escalation: {} failed session={} — {}", escalation.label(), sid, e.toString());
+    }
+  }
+
+  /**
+   * The cloud provider a flagged local answer goes to ({@code cluster.cloud.escalate-to}), when it
+   * has a key and the cloud gate lets calls out; else {@code null}. It answers the question afresh,
+   * without the session's history (the session already holds this turn with the local answer).
+   */
+  private Escalation escalation(final String prompt) {
+    switch (escalateTo) {
+      case "anthropic":
+        if (anthropicCloudService != null
+            && anthropicCloudService.isEnabled()
+            && !anthropicCloudService.isBlocked()) {
+          return new Escalation(
+              "Claude", flagged -> escalate(() -> anthropicCloudService.generate(prompt)));
+        }
+        return null;
+      case "gemini":
+        if (geminiService != null && geminiService.isEnabled() && !geminiService.isBlocked()) {
+          return new Escalation(
+              "Gemini", flagged -> escalate(() -> geminiService.generate(prompt)));
+        }
+        return null;
+      case "groq":
+        if (groqService != null && groqService.isEnabled() && !groqService.isBlocked()) {
+          return new Escalation("Groq", flagged -> escalate(() -> groqService.generate(prompt)));
+        }
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  private static String escalate(final Supplier<String> call) {
+    return CloudGate.because("verification-flagged", call);
   }
 
   /**

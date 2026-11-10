@@ -1,5 +1,6 @@
 package com.lantz.airouter.service;
 
+import com.lantz.airouter.cloud.CloudGate;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
@@ -68,6 +69,6 @@ public class CloudRouteHandler implements RouteHandler {
               + apiKeyName
               + " to be configured on the router.");
     }
-    return generate.apply(prompt, sid);
+    return CloudGate.because("requested", () -> generate.apply(prompt, sid));
   }
 }

@@ -182,4 +182,69 @@ class AnswerVerifierTest {
       assertEquals("Check the year.", v.flags("gq", "q", "A."));
     }
   }
+
+  @Nested
+  @DisplayName("escalation of a flagged answer")
+  class Escalation {
+
+    @Test
+    @DisplayName("a flagged answer is replaced by the escalated one; no correction runs")
+    void escalated() {
+      when(critic1Agent.verify(startsWith("e1:verify:"), anyString())).thenReturn("bad date");
+      assertEquals(
+          "cloud answer",
+          critic1Verifier()
+              .apply(
+                  "e1", "q", "orig", flagged -> "bad date".equals(flagged) ? "cloud answer" : ""));
+      verify(critic1Agent, never()).correct(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("a blank or failed escalation falls back to the correction pass")
+    void fallsBack() {
+      when(critic1Agent.verify(anyString(), anyString())).thenReturn("bad date");
+      when(critic1Agent.correct(anyString(), anyString())).thenReturn("fixed");
+      AnswerVerifier v = critic1Verifier();
+      assertAll(
+          () -> assertEquals("fixed", v.apply("e2", "q", "orig", flagged -> " ")),
+          () -> assertEquals("fixed", v.apply("e3", "q", "orig", flagged -> null)),
+          () ->
+              assertEquals(
+                  "fixed",
+                  v.apply(
+                      "e4",
+                      "q",
+                      "orig",
+                      flagged -> {
+                        throw new IllegalStateException("blocked");
+                      })));
+    }
+
+    @Test
+    @DisplayName("a verified answer is never escalated")
+    void verifiedNotEscalated() {
+      when(critic1Agent.verify(anyString(), anyString())).thenReturn("VERIFIED");
+      assertEquals(
+          "orig",
+          critic1Verifier()
+              .apply(
+                  "e5",
+                  "q",
+                  "orig",
+                  flagged -> {
+                    throw new AssertionError("escalated");
+                  }));
+    }
+
+    @Test
+    @DisplayName("Groq blocked by the cloud gate: Critic 1 verifies instead")
+    void groqBlocked() {
+      when(groq.isEnabled()).thenReturn(true);
+      when(groq.isBlocked()).thenReturn(true);
+      when(critic1Agent.verify(anyString(), anyString())).thenReturn("VERIFIED");
+      assertEquals(
+          "orig", new AnswerVerifier(groq, critic1Agent, noMemory, true).apply("g", "q", "orig"));
+      verify(groq, never()).verify(anyString());
+    }
+  }
 }

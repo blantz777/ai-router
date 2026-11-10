@@ -1,6 +1,8 @@
 package com.lantz.airouter.service;
 
 import com.lantz.airouter.agents.Critic1Agent;
+import com.lantz.airouter.cloud.CloudGate;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -88,6 +90,26 @@ public class AnswerVerifier {
    * @return the verified, corrected or original response
    */
   public String apply(final String sid, final String prompt, final String response) {
+    return apply(sid, prompt, response, null);
+  }
+
+  /**
+   * Runs the verification pass as {@link #apply(String, String, String)} does, but when the check
+   * flags claims it first asks {@code escalate} for a better answer (a cloud model, given the
+   * flagged claims); that answer replaces the local one. When there is no escalation, or it fails
+   * or answers blank, the correction pass runs as usual.
+   *
+   * @param sid the session id
+   * @param prompt the question
+   * @param response the answer
+   * @param escalate gives a replacement answer for the flagged claims, or {@code null} for none
+   * @return the escalated, verified, corrected or original response
+   */
+  public String apply(
+      final String sid,
+      final String prompt,
+      final String response,
+      final Function<String, String> escalate) {
     if (!verifyStrong) {
       return response;
     }
@@ -99,6 +121,8 @@ public class AnswerVerifier {
         log.info("Verification: VERIFIED session={}", sid);
         return response;
       }
+      final String escalated = escalate(sid, verdict.strip(), escalate);
+      if (escalated != null) return escalated;
       log.info(
           "Verification: flagged claims session={} — correcting via {}",
           sid,
@@ -108,6 +132,22 @@ public class AnswerVerifier {
       log.warn("Verification: verify pass failed session={} — returning original", sid, e);
       return response;
     }
+  }
+
+  private static String escalate(
+      final String sid, final String flagged, final Function<String, String> escalate) {
+    if (escalate == null) return null;
+    try {
+      final String answer = escalate.apply(flagged);
+      if (answer != null && !answer.isBlank()) {
+        log.info("Verification: flagged claims session={} — escalated answer used", sid);
+        return answer;
+      }
+      log.warn("Verification: escalation answered blank session={} — correcting", sid);
+    } catch (Exception e) {
+      log.warn("Verification: escalation failed session={} — correcting: {}", sid, e.toString());
+    }
+    return null;
   }
 
   private String correct(
@@ -126,7 +166,7 @@ public class AnswerVerifier {
     try {
       final String corrected =
           useGroq
-              ? groqVerifier.correct(correctionPrompt)
+              ? CloudGate.because("verify", () -> groqVerifier.correct(correctionPrompt))
               : memory.oneShot(sid, "correct", id -> critic1Agent.correct(id, correctionPrompt));
       if (corrected == null || corrected.isBlank()) {
         log.warn("Verification: correction returned empty — using original session={}", sid);
@@ -141,7 +181,7 @@ public class AnswerVerifier {
   }
 
   private boolean useGroq() {
-    return groqVerifier != null && groqVerifier.isEnabled();
+    return groqVerifier != null && groqVerifier.isEnabled() && !groqVerifier.isBlocked();
   }
 
   private String verdict(
@@ -149,7 +189,7 @@ public class AnswerVerifier {
     final String verifyPrompt =
         "Question asked:\n" + prompt + "\n\nResponse to verify:\n" + response;
     return useGroq
-        ? groqVerifier.verify(verifyPrompt)
+        ? CloudGate.because("verify", () -> groqVerifier.verify(verifyPrompt))
         : memory.oneShot(sid, "verify", id -> critic1Agent.verify(id, verifyPrompt));
   }
 

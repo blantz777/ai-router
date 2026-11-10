@@ -390,4 +390,41 @@ class ProxyServiceTest {
             () -> service.forward("q", backend(BackendType.OLLAMA, "5s"), "m", "s"));
     assertTrue(ex.getMessage().contains("does not support chat"), ex.getMessage());
   }
+
+  // ── cloud gate ────────────────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("with the cloud gate off, LAN backends still answer and cloud ones are refused")
+  void cloudGate(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+    final com.lantz.airouter.cloud.CloudProperties props =
+        new com.lantz.airouter.cloud.CloudProperties();
+    props.setLogFile(dir.resolve("cloud.jsonl").toString());
+    service.setCloudGate(
+        new com.lantz.airouter.cloud.CloudGate(
+            props, new com.fasterxml.jackson.databind.ObjectMapper()));
+
+    wireMock.stubFor(
+        post(urlEqualTo("/chat/completions"))
+            .willReturn(okJson("{\"choices\":[{\"message\":{\"content\":\"lan\"}}]}")));
+    wireMock.stubFor(
+        post(urlEqualTo("/api/chat")).willReturn(okJson("{\"message\":{\"content\":\"ollama\"}}")));
+    assertEquals("lan", service.forward("hi", backend(BackendType.OPENAI, "5s"), "m", "s"));
+    assertEquals("ollama", service.forward("hi", backend(BackendType.OLLAMA, "5s"), "m", "s"));
+
+    for (BackendType type :
+        new BackendType[] {BackendType.OPENAI, BackendType.ANTHROPIC, BackendType.OLLAMA}) {
+      final BackendEntry cloud =
+          new BackendEntry("c", "https://8.8.8.8", type, "fast", "k", "Cloud", "m", "2s");
+      final RuntimeException e =
+          assertThrows(RuntimeException.class, () -> service.forward("hi", cloud, "m", "s"));
+      assertTrue(e.getMessage().contains("cloud calls are off"), type + ": " + e.getMessage());
+    }
+    final BackendEntry cloudVision =
+        new BackendEntry("v", "https://8.8.8.8", BackendType.OPENAI, "vision", "", "V", "m", "2s");
+    final com.fasterxml.jackson.databind.node.ObjectNode body =
+        new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();
+    final RuntimeException e =
+        assertThrows(RuntimeException.class, () -> service.forwardRawOpenAi(body, cloudVision));
+    assertTrue(e.getMessage().contains("cloud calls are off"), e.getMessage());
+  }
 }

@@ -64,6 +64,7 @@ final class RoutingFixture {
   private boolean autoUpgrade;
   private boolean verifyStrong;
   private String provider = "groq";
+  private String escalateTo = "none";
   private String ollamaFallback = "";
   private SemanticRouter semantic;
 
@@ -134,6 +135,11 @@ final class RoutingFixture {
     return this;
   }
 
+  RoutingFixture escalateTo(final String to) {
+    this.escalateTo = to;
+    return this;
+  }
+
   RoutingFixture provider(final String brainiacProvider) {
     this.provider = brainiacProvider;
     return this;
@@ -160,7 +166,8 @@ final class RoutingFixture {
     resolver = new RouteResolver(classifier, withProbe ? ragProbe : null, memory, tools, semantic);
     verifier = new AnswerVerifier(groq, critic1Agent, memory, verifyStrong);
     strong =
-        new StrongAnswerService(strongAgent, groq, geminiBean, anthropicBean, verifier, provider);
+        new StrongAnswerService(
+            strongAgent, groq, geminiBean, anthropicBean, verifier, provider, escalateTo);
     review = new ReviewRouteHandler(critic1Agent, critic2Agent);
     vision = new VisionRouteHandler(backendRegistry, proxyService);
     final CloudRouteHandlers clouds = new CloudRouteHandlers();

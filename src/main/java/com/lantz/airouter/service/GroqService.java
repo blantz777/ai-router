@@ -1,6 +1,7 @@
 package com.lantz.airouter.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lantz.airouter.cloud.CloudGate;
 import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.airouter.provider.ChatTurns;
 import com.lantz.cloudchat.ChatTurn;
@@ -94,13 +95,38 @@ public class GroqService {
   private final String apiKey;
   private final String model;
   private final String baseUrl;
-  private final CloudChatProvider provider;
+  private CloudChatProvider provider;
+  private String providerUrl;
 
   @Autowired(required = false)
   private SessionMemoryStore sessionMemoryStore;
 
   void setSessionMemoryStore(SessionMemoryStore store) {
     this.sessionMemoryStore = store;
+  }
+
+  /** The gate every call goes through (absent in unit tests that build the service directly). */
+  private CloudGate cloudGate;
+
+  /**
+   * Routes this service's calls through the cloud gate: refused while cloud calls are off or the
+   * daily budget is spent, and logged with their cost.
+   *
+   * @param gate the gate
+   */
+  @Autowired(required = false)
+  void setCloudGate(final CloudGate gate) {
+    this.cloudGate = gate;
+    this.provider = gate.wrap(provider, providerUrl);
+  }
+
+  /**
+   * Whether the cloud gate would refuse a call now (cloud calls off, or today's budget spent).
+   *
+   * @return {@code true} when a call would be refused
+   */
+  public boolean isBlocked() {
+    return cloudGate != null && !cloudGate.allowed();
   }
 
   /**
@@ -150,6 +176,7 @@ public class GroqService {
     this.provider =
         new OpenAiCompatibleChatProvider(
             "Groq API", baseUrl + "/chat/completions", apiKey, timeout, http);
+    this.providerUrl = baseUrl + "/chat/completions";
     log.info(
         "GroqService: initialized — enabled={} model={} baseUrl={}",
         apiKey != null && !apiKey.isBlank(),

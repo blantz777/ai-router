@@ -1,0 +1,500 @@
+package com.lantz.airouter.cloud;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.cloudchat.ChatTurn;
+import com.lantz.cloudchat.CloudChatProvider;
+import com.lantz.cloudchat.CloudChatRequest;
+import com.lantz.cloudchat.CloudChatResponse;
+import java.io.IOException;
+import java.net.Inet6Address;
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.List;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.stereotype.Component;
+
+/**
+ * The one way out of the LAN for chat: every cloud chat provider is wrapped by {@link #wrap}, which
+ * refuses a call while cloud calls are off ({@code cluster.cloud.enabled=false}, the default) or
+ * once today's spend reaches {@code cluster.cloud.daily-budget-usd}, and records every call it lets
+ * through: one log line and one JSON line in {@code cluster.cloud.log-file} with the provider,
+ * model, reason, tokens, cost and time — never the prompt or the answer. Today's spend is read back
+ * from that file at startup, so a restart does not reset the budget. Calls to LAN and loopback
+ * hosts pass straight through.
+ *
+ * <p>The cost of a call is known only after it returns, so the last call of a day can take the
+ * spend past the cap; the next one is refused. A provider that reports no token usage is charged an
+ * estimate (four characters a token).
+ */
+@Component
+@EnableConfigurationProperties(CloudProperties.class)
+public class CloudGate {
+
+  private static final Logger log = LoggerFactory.getLogger(CloudGate.class);
+
+  /** Calls kept for {@link #status()}. */
+  static final int RECENT = 20;
+
+  private static final double PER_MILLION = 1_000_000.0;
+  private static final int CHARS_PER_TOKEN = 4;
+  private static final ThreadLocal<String> REASON = new ThreadLocal<>();
+
+  private final CloudProperties props;
+  private final Clock clock;
+  private final ObjectMapper mapper;
+  private final Path logFile;
+  private final Deque<Call> recent = new ArrayDeque<>();
+  private final Object lock = new Object();
+  private LocalDate day;
+  private double spent;
+  private int calls;
+
+  /**
+   * One cloud call.
+   *
+   * @param at when it returned
+   * @param provider the provider's name
+   * @param model the model
+   * @param reason why the call was made ({@link #because})
+   * @param inputTokens input tokens
+   * @param outputTokens output tokens
+   * @param estimated whether the tokens are an estimate (the provider reported none)
+   * @param costUsd the cost in US dollars
+   * @param millis how long it took
+   * @param error the failure, or {@code null}
+   */
+  public record Call(
+      Instant at,
+      String provider,
+      String model,
+      String reason,
+      int inputTokens,
+      int outputTokens,
+      boolean estimated,
+      double costUsd,
+      long millis,
+      String error) {}
+
+  /**
+   * The gate's state, for {@code GET /api/cloud/status}.
+   *
+   * @param enabled whether cloud calls are on
+   * @param blocked why the next cloud call would be refused, or {@code null}
+   * @param dailyBudgetUsd the daily cap ({@code 0} or less: none)
+   * @param spentTodayUsd spent today
+   * @param callsToday cloud calls today
+   * @param escalateTo where flagged local answers go
+   * @param recent the latest calls, newest first
+   */
+  public record Status(
+      boolean enabled,
+      String blocked,
+      double dailyBudgetUsd,
+      double spentTodayUsd,
+      int callsToday,
+      String escalateTo,
+      List<Call> recent) {}
+
+  /**
+   * Creates the gate and reads today's spend back from the log.
+   *
+   * @param props {@code cluster.cloud.*}
+   * @param mapper JSON mapper
+   */
+  @Autowired
+  public CloudGate(final CloudProperties props, final ObjectMapper mapper) {
+    this(props, mapper, Clock.systemDefaultZone());
+  }
+
+  CloudGate(final CloudProperties props, final ObjectMapper mapper, final Clock clock) {
+    this.props = props;
+    this.mapper = mapper;
+    this.clock = clock;
+    this.logFile = Path.of(props.getLogFile());
+    this.day = LocalDate.now(clock);
+    load();
+    log.info(
+        "CloudGate: cloud calls {} — budget ${}/day, ${} spent today, log {}",
+        props.isEnabled() ? "ON" : "OFF (nothing leaves the LAN)",
+        props.getDailyBudgetUsd(),
+        String.format("%.4f", spent),
+        logFile);
+  }
+
+  /**
+   * Runs a call with a reason attached, which every cloud call it makes is logged with.
+   *
+   * @param reason why, e.g. {@code requested}, {@code brainiac-provider}, {@code verify}
+   * @param call the call
+   * @param <T> its result
+   * @return the call's result
+   */
+  public static <T> T because(final String reason, final Supplier<T> call) {
+    final String outer = REASON.get();
+    REASON.set(reason);
+    try {
+      return call.get();
+    } finally {
+      if (outer == null) {
+        REASON.remove();
+      } else {
+        REASON.set(outer);
+      }
+    }
+  }
+
+  /**
+   * Wraps a provider so its calls go through this gate.
+   *
+   * @param provider the provider
+   * @param url the URL it calls (a LAN or loopback host is not gated)
+   * @return the gated provider
+   */
+  public CloudChatProvider wrap(final CloudChatProvider provider, final String url) {
+    return new GatedChatProvider(provider, url, this);
+  }
+
+  /**
+   * Why a cloud call would be refused now.
+   *
+   * @return the reason, or {@code null} when cloud calls may go out
+   */
+  public String blockReason() {
+    if (!props.isEnabled()) return "cloud calls are off (cluster.cloud.enabled=false)";
+    final double budget = props.getDailyBudgetUsd();
+    final double today;
+    synchronized (lock) {
+      rollOver();
+      today = spent;
+    }
+    if (budget > 0 && today >= budget) {
+      return String.format(
+          "today's cloud budget of $%.2f is spent ($%.4f; cluster.cloud.daily-budget-usd)",
+          budget, today);
+    }
+    return null;
+  }
+
+  /**
+   * Whether a cloud call may go out now.
+   *
+   * @return {@code true} when {@link #blockReason()} is {@code null}
+   */
+  public boolean allowed() {
+    return blockReason() == null;
+  }
+
+  /**
+   * Where flagged local answers are escalated.
+   *
+   * @return {@code cluster.cloud.escalate-to}, lower-cased
+   */
+  public String escalateTo() {
+    final String to = props.getEscalateTo();
+    return to == null ? "none" : to.strip().toLowerCase();
+  }
+
+  /** Refuses a call that may not go out. */
+  void check(final String provider) {
+    final String why = blockReason();
+    if (why == null) return;
+    log.info("CloudGate: refused {} reason={} — {}", provider, reason(), why);
+    throw new CloudBlockedException(provider + " was not called: " + why);
+  }
+
+  /**
+   * Runs a raw JSON call (no {@link CloudChatProvider}) through the gate: a LAN or loopback URL
+   * passes straight through; otherwise the call is refused while blocked and recorded with the
+   * token counts the reply reports (OpenAI {@code usage}, or Ollama's {@code prompt_eval_count} /
+   * {@code eval_count}).
+   *
+   * @param name the call's name, for messages and the log
+   * @param url the URL called
+   * @param model the model
+   * @param estimatedInput the input tokens to charge when the reply reports none
+   * @param call the call
+   * @return the call's JSON reply
+   */
+  public JsonNode guard(
+      final String name,
+      final String url,
+      final String model,
+      final int estimatedInput,
+      final Supplier<JsonNode> call) {
+    if (isLan(url)) return call.get();
+    check(name);
+    final long start = System.nanoTime();
+    final JsonNode reply;
+    try {
+      reply = call.get();
+    } catch (RuntimeException e) {
+      record(name, model, null, null, estimatedInput, 0, start, e.getMessage());
+      throw e;
+    }
+    final JsonNode usage = reply.path("usage");
+    record(
+        name,
+        model,
+        firstInt(usage.path("prompt_tokens"), reply.path("prompt_eval_count")),
+        firstInt(usage.path("completion_tokens"), reply.path("eval_count")),
+        estimatedInput,
+        0,
+        start,
+        null);
+    return reply;
+  }
+
+  private static Integer firstInt(final JsonNode a, final JsonNode b) {
+    if (a.isNumber()) return a.asInt();
+    return b.isNumber() ? b.asInt() : null;
+  }
+
+  /** Records a provider call that went out, successful or not. */
+  void record(
+      final String provider,
+      final CloudChatRequest request,
+      final CloudChatResponse response,
+      final long startNanos,
+      final String error) {
+    record(
+        provider,
+        request.model(),
+        response == null ? null : response.inputTokens(),
+        response == null ? null : response.outputTokens(),
+        estimate(request),
+        response == null ? 0 : tokens(response.text()),
+        startNanos,
+        error);
+  }
+
+  /**
+   * Records a call that went out: reported token counts when both are known, else the estimates.
+   */
+  void record(
+      final String provider,
+      final String model,
+      final Integer inputTokens,
+      final Integer outputTokens,
+      final int estimatedInput,
+      final int estimatedOutput,
+      final long startNanos,
+      final String error) {
+    final long millis = (System.nanoTime() - startNanos) / 1_000_000;
+    final boolean reported = inputTokens != null && outputTokens != null;
+    final int in = reported ? inputTokens : estimatedInput;
+    final int out = reported ? outputTokens : estimatedOutput;
+    final double[] price = price(model);
+    final double cost = (in * price[0] + out * price[1]) / PER_MILLION;
+    final Call call =
+        new Call(
+            Instant.now(clock), provider, model, reason(), in, out, !reported, cost, millis, error);
+    final double total;
+    synchronized (lock) {
+      rollOver();
+      spent += cost;
+      calls++;
+      total = spent;
+      recent.addFirst(call);
+      while (recent.size() > RECENT) recent.removeLast();
+      append(call);
+    }
+    log.info(
+        "CloudGate: {} model={} reason={} tokens={}/{}{} cost=${} {}ms today=${}/{}{}",
+        provider,
+        model,
+        call.reason(),
+        in,
+        out,
+        reported ? "" : " (estimated)",
+        String.format("%.4f", cost),
+        millis,
+        String.format("%.4f", total),
+        props.getDailyBudgetUsd() > 0 ? "$" + props.getDailyBudgetUsd() : "no cap",
+        error == null ? "" : " error=" + error);
+  }
+
+  /**
+   * The gate's state.
+   *
+   * @return the status
+   */
+  public Status status() {
+    final String blocked = blockReason();
+    synchronized (lock) {
+      rollOver();
+      return new Status(
+          props.isEnabled(),
+          blocked,
+          props.getDailyBudgetUsd(),
+          spent,
+          calls,
+          escalateTo(),
+          List.copyOf(recent));
+    }
+  }
+
+  /**
+   * Whether a URL's host is on the LAN: every address it resolves to is loopback, link-local,
+   * site-local (10/8, 172.16/12, 192.168/16) or an IPv6 unique local address. A host that does not
+   * resolve counts as outside the LAN.
+   *
+   * @param url the URL
+   * @return {@code true} for a LAN or loopback host
+   */
+  public static boolean isLan(final String url) {
+    final String host;
+    try {
+      host = URI.create(url).getHost();
+    } catch (IllegalArgumentException e) {
+      return false;
+    }
+    if (host == null) return false;
+    try {
+      final InetAddress[] all = InetAddress.getAllByName(host);
+      return Stream.of(all).allMatch(CloudGate::isLocal);
+    } catch (UnknownHostException e) {
+      return false;
+    }
+  }
+
+  private static boolean isLocal(final InetAddress address) {
+    if (address.isLoopbackAddress()
+        || address.isLinkLocalAddress()
+        || address.isSiteLocalAddress()) {
+      return true;
+    }
+    return address instanceof Inet6Address && (address.getAddress()[0] & 0xfe) == 0xfc;
+  }
+
+  /** The price per million tokens, {input, output}, for a model. */
+  double[] price(final String model) {
+    String best = null;
+    for (final String key : props.getPrices().keySet()) {
+      if (model != null
+          && model.startsWith(key)
+          && (best == null || key.length() > best.length())) {
+        best = key;
+      }
+    }
+    final String spec = best == null ? props.getDefaultPrice() : props.getPrices().get(best);
+    try {
+      final String[] parts = spec.split(",");
+      return new double[] {
+        Double.parseDouble(parts[0].strip()), Double.parseDouble(parts[1].strip())
+      };
+    } catch (RuntimeException e) {
+      log.warn("CloudGate: bad price '{}' for {} — using 10,50", spec, model);
+      return new double[] {10, 50};
+    }
+  }
+
+  private static String reason() {
+    final String current = REASON.get();
+    return current == null ? "unspecified" : current;
+  }
+
+  private static int estimate(final CloudChatRequest request) {
+    int total = tokens(request.system()) + tokens(request.userPrompt());
+    for (final ChatTurn turn : request.history()) total += tokens(turn.text());
+    return total;
+  }
+
+  /**
+   * About how many tokens a text is: four characters a token.
+   *
+   * @param text the text (may be {@code null})
+   * @return the estimate
+   */
+  public static int tokens(final String text) {
+    return text == null ? 0 : (text.length() + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN;
+  }
+
+  private void rollOver() {
+    final LocalDate today = LocalDate.now(clock);
+    if (!today.equals(day)) {
+      day = today;
+      spent = 0;
+      calls = 0;
+    }
+  }
+
+  private void append(final Call call) {
+    try {
+      final ObjectNode line =
+          mapper
+              .createObjectNode()
+              .put("at", call.at().toString())
+              .put("provider", call.provider())
+              .put("model", call.model())
+              .put("reason", call.reason())
+              .put("inputTokens", call.inputTokens())
+              .put("outputTokens", call.outputTokens())
+              .put("estimated", call.estimated())
+              .put("costUsd", call.costUsd())
+              .put("millis", call.millis())
+              .put("error", call.error());
+      Files.createDirectories(logFile.toAbsolutePath().getParent());
+      Files.writeString(
+          logFile,
+          mapper.writeValueAsString(line) + "\n",
+          StandardCharsets.UTF_8,
+          StandardOpenOption.CREATE,
+          StandardOpenOption.APPEND);
+    } catch (IOException | RuntimeException e) {
+      log.warn("CloudGate: could not write {} — {}", logFile, e.toString());
+    }
+  }
+
+  /** Reads today's calls back from the log: the spend, the count and the latest calls. */
+  private void load() {
+    if (!Files.isRegularFile(logFile)) return;
+    try (Stream<String> lines = Files.lines(logFile, StandardCharsets.UTF_8)) {
+      lines.forEach(this::loadLine);
+    } catch (IOException | RuntimeException e) {
+      log.warn("CloudGate: could not read {} — {}", logFile, e.toString());
+    }
+  }
+
+  private void loadLine(final String line) {
+    try {
+      final JsonNode node = mapper.readTree(line);
+      final Instant at = Instant.parse(node.path("at").asText());
+      if (!LocalDate.ofInstant(at, clock.getZone()).equals(day)) return;
+      final Call call =
+          new Call(
+              at,
+              node.path("provider").asText(),
+              node.path("model").asText(),
+              node.path("reason").asText(),
+              node.path("inputTokens").asInt(),
+              node.path("outputTokens").asInt(),
+              node.path("estimated").asBoolean(),
+              node.path("costUsd").asDouble(),
+              node.path("millis").asLong(),
+              node.path("error").isTextual() ? node.path("error").asText() : null);
+      spent += call.costUsd();
+      calls++;
+      recent.addFirst(call);
+      while (recent.size() > RECENT) recent.removeLast();
+    } catch (IOException | RuntimeException e) {
+      log.debug("CloudGate: skipped a log line — {}", e.toString());
+    }
+  }
+}

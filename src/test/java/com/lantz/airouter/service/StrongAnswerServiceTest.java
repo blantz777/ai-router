@@ -343,4 +343,148 @@ class StrongAnswerServiceTest {
       assertTrue(e.getMessage().contains("brainiac answer failed"));
     }
   }
+
+  @Nested
+  @DisplayName("escalation to a cloud model")
+  class Escalation {
+
+    private void flagged(String sid) {
+      when(f.strongAgent.chat(eq(sid), eq("hi"), any())).thenReturn(strongResult("local"));
+      when(f.critic1Agent.verify(startsWith(sid + ":verify:"), anyString())).thenReturn("Wrong.");
+    }
+
+    @Test
+    @DisplayName("a flagged local answer is replaced by Claude's; no correction runs")
+    void anthropic() {
+      f.provider("local").verifyStrong().escalateTo("anthropic").build();
+      flagged("e");
+      when(f.anthropic.isEnabled()).thenReturn(true);
+      when(f.anthropic.generate("hi")).thenReturn("claude answer");
+      assertEquals("claude answer", generate("e"));
+      verify(f.critic1Agent, never()).correct(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("Gemini and Groq can be the escalation target too")
+    void geminiAndGroq() {
+      f.groq().provider("local").verifyStrong().escalateTo("gemini").build();
+      when(f.strongAgent.chat(anyString(), eq("hi"), any())).thenReturn(strongResult("local"));
+      when(f.groqMock.verify(anyString())).thenReturn("Wrong.");
+      when(f.groqMock.isEnabled()).thenReturn(true);
+      when(f.gemini.isEnabled()).thenReturn(true);
+      when(f.gemini.generate("hi")).thenReturn("gemini answer");
+      assertEquals("gemini answer", generate("e"));
+
+      RoutingFixture g =
+          new RoutingFixture().groq().provider("local").verifyStrong().escalateTo("GROQ");
+      g.build();
+      when(g.strongAgent.chat(anyString(), eq("hi"), any())).thenReturn(strongResult("local"));
+      when(g.groqMock.isEnabled()).thenReturn(true);
+      when(g.groqMock.verify(anyString())).thenReturn("Wrong.");
+      when(g.groqMock.generate("hi")).thenReturn("groq answer");
+      assertEquals("groq answer", g.strong.generate(plain("hi", "e"), "e", "hi"));
+    }
+
+    @Test
+    @DisplayName("no key, a blocked gate, none or an unknown target: the correction pass runs")
+    void notEscalated() {
+      for (String to : new String[] {"anthropic", "gemini", "groq", "none", "other"}) {
+        RoutingFixture x = new RoutingFixture().provider("local").verifyStrong().escalateTo(to);
+        x.build();
+        when(x.strongAgent.chat(anyString(), eq("hi"), any())).thenReturn(strongResult("local"));
+        when(x.critic1Agent.verify(anyString(), anyString())).thenReturn("Wrong.");
+        when(x.critic1Agent.correct(anyString(), anyString())).thenReturn("fixed");
+        assertEquals("fixed", x.strong.generate(plain("hi", "n"), "n", "hi"), to);
+      }
+      RoutingFixture blocked =
+          new RoutingFixture().provider("local").verifyStrong().escalateTo("anthropic");
+      blocked.build();
+      when(blocked.strongAgent.chat(anyString(), eq("hi"), any())).thenReturn(strongResult("l"));
+      when(blocked.critic1Agent.verify(anyString(), anyString())).thenReturn("Wrong.");
+      when(blocked.critic1Agent.correct(anyString(), anyString())).thenReturn("fixed");
+      when(blocked.anthropic.isEnabled()).thenReturn(true);
+      when(blocked.anthropic.isBlocked()).thenReturn(true);
+      assertEquals("fixed", blocked.strong.generate(plain("hi", "b"), "b", "hi"));
+      verify(blocked.anthropic, never()).generate(anyString());
+
+      RoutingFixture gemBlocked =
+          new RoutingFixture().groq().provider("local").verifyStrong().escalateTo("gemini");
+      gemBlocked.build();
+      when(gemBlocked.strongAgent.chat(anyString(), eq("hi"), any())).thenReturn(strongResult("l"));
+      when(gemBlocked.critic1Agent.verify(anyString(), anyString())).thenReturn("Wrong.");
+      when(gemBlocked.critic1Agent.correct(anyString(), anyString())).thenReturn("fixed");
+      when(gemBlocked.gemini.isEnabled()).thenReturn(true);
+      when(gemBlocked.gemini.isBlocked()).thenReturn(true);
+      assertEquals("fixed", gemBlocked.strong.generate(plain("hi", "b"), "b", "hi"));
+
+      RoutingFixture groqBlocked =
+          new RoutingFixture().groq().provider("local").verifyStrong().escalateTo("groq");
+      groqBlocked.build();
+      when(groqBlocked.strongAgent.chat(anyString(), eq("hi"), any()))
+          .thenReturn(strongResult("l"));
+      when(groqBlocked.groqMock.isEnabled()).thenReturn(true);
+      when(groqBlocked.groqMock.isBlocked()).thenReturn(true);
+      when(groqBlocked.critic1Agent.verify(anyString(), anyString())).thenReturn("Wrong.");
+      when(groqBlocked.critic1Agent.correct(anyString(), anyString())).thenReturn("fixed");
+      assertEquals("fixed", groqBlocked.strong.generate(plain("hi", "b"), "b", "hi"));
+
+      RoutingFixture missing = new RoutingFixture().noClouds().provider("local").verifyStrong();
+      missing.escalateTo("anthropic").build();
+      when(missing.strongAgent.chat(anyString(), eq("hi"), any())).thenReturn(strongResult("l"));
+      when(missing.critic1Agent.verify(anyString(), anyString())).thenReturn("Wrong.");
+      when(missing.critic1Agent.correct(anyString(), anyString())).thenReturn("fixed");
+      assertEquals("fixed", missing.strong.generate(plain("hi", "m"), "m", "hi"));
+      for (String to : new String[] {"gemini", "groq"}) {
+        RoutingFixture none = new RoutingFixture().noClouds().provider("local").verifyStrong();
+        none.escalateTo(to).build();
+        when(none.strongAgent.chat(anyString(), eq("hi"), any())).thenReturn(strongResult("l"));
+        when(none.critic1Agent.verify(anyString(), anyString())).thenReturn("Wrong.");
+        when(none.critic1Agent.correct(anyString(), anyString())).thenReturn("fixed");
+        assertEquals("fixed", none.strong.generate(plain("hi", "m"), "m", "hi"));
+      }
+      assertNotNull(
+          new StrongAnswerService(null, null, null, null, null, "local", null).provider());
+    }
+
+    @Test
+    @DisplayName("a streamed flagged answer gets the note, then a second opinion")
+    void streamed() {
+      f.provider("local").verifyStrong().escalateTo("anthropic").build();
+      when(f.strongAgent.chatStream(anyString(), eq("q"), any()))
+          .thenAnswer(inv -> TestTokenStream.of("Answer."));
+      when(f.critic1Agent.verify(anyString(), anyString())).thenReturn("Date is wrong.");
+      when(f.anthropic.isEnabled()).thenReturn(true);
+      when(f.anthropic.generate("q"))
+          .thenReturn("Claude says 1969.", " ")
+          .thenThrow(new IllegalStateException("down"));
+      f.strong.stream(plain("q", "s"), "s", "q", pieces::add);
+      assertEquals(3, pieces.size());
+      assertTrue(pieces.get(2).contains("**Second opinion from Claude**"));
+      assertTrue(pieces.get(2).endsWith("Claude says 1969."));
+      pieces.clear();
+      f.strong.stream(plain("q", "s"), "s", "q", pieces::add);
+      f.strong.stream(plain("q", "s"), "s", "q", pieces::add);
+      assertEquals(4, pieces.size(), "a blank or failed second opinion adds nothing");
+
+      RoutingFixture none = new RoutingFixture().provider("local").verifyStrong();
+      none.build();
+      when(none.strongAgent.chatStream(anyString(), eq("q"), any()))
+          .thenReturn(TestTokenStream.of("Answer."));
+      when(none.critic1Agent.verify(anyString(), anyString())).thenReturn("Date is wrong.");
+      final List<String> out = new ArrayList<>();
+      none.strong.stream(plain("q", "s"), "s", "q", out::add);
+      assertEquals(2, out.size());
+    }
+
+    @Test
+    @DisplayName("a brainiac provider refused by the cloud gate falls back to the local answer")
+    void brainiacBlocked() {
+      f.provider("anthropic").build();
+      when(f.anthropic.isEnabled()).thenReturn(true);
+      when(f.anthropic.generate("hi", "sid"))
+          .thenThrow(new com.lantz.airouter.cloud.CloudBlockedException("off"));
+      when(f.strongAgent.chat(eq("sid"), eq("hi"), any())).thenReturn(strongResult("local"));
+      assertEquals("local", generate("sid"));
+    }
+  }
 }

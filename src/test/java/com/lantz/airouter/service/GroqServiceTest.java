@@ -259,4 +259,20 @@ class GroqServiceTest {
     stubCompletion("");
     assertThrows(RuntimeException.class, () -> service.verify("x"));
   }
+
+  @Test
+  @DisplayName("the cloud gate: blocked while cloud calls are off; a LAN endpoint still answers")
+  void cloudGate(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+    assertFalse(service.isBlocked(), "no gate: never blocked");
+    final com.lantz.airouter.cloud.CloudProperties props =
+        new com.lantz.airouter.cloud.CloudProperties();
+    props.setLogFile(dir.resolve("cloud.jsonl").toString());
+    service.setCloudGate(new com.lantz.airouter.cloud.CloudGate(props, MAPPER));
+    assertTrue(service.isBlocked());
+    props.setEnabled(true);
+    assertFalse(service.isBlocked());
+    props.setEnabled(false);
+    stubCompletion("lan answer");
+    assertEquals("lan answer", service.generate("q"), "the test server is on loopback");
+  }
 }
