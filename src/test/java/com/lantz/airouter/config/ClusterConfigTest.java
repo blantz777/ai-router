@@ -191,6 +191,17 @@ class ClusterConfigTest {
   }
 
   @Test
+  @DisplayName("plannerStreamingModel builds from the plan backend, and throws without one")
+  void plannerStreamingModel() {
+    when(backendConfig.findByRole("plan"))
+        .thenReturn(Optional.of(backend("http://plan:11434", "llama3.2", "60s")))
+        .thenReturn(Optional.empty());
+    assertAll(
+        () -> assertNotNull(config.plannerStreamingModel()),
+        () -> assertThrows(IllegalStateException.class, () -> config.plannerStreamingModel()));
+  }
+
+  @Test
   @DisplayName("plannerModel throws when no plan backend is configured")
   void plannerModelMissing() {
     when(backendConfig.findByRole("plan")).thenReturn(Optional.empty());

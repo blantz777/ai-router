@@ -336,13 +336,13 @@ class ClusterServiceChatTest {
     }
 
     @Test
-    @DisplayName("a Claude Code specialist answers once, in one piece")
+    @DisplayName("a Claude Code specialist streams through the coalescer")
     void anthropicSpecialist() {
       final ClusterService service = f.build();
       when(f.coderAgent.code("s", "write a loop")).thenReturn(TestTokenStream.of("for", " ;;"));
       chat(
           service, request(Protocol.ANTHROPIC, "write a loop").model("coder").stream(true).build());
-      assertEquals(List.of("for ;;"), texts());
+      assertEquals(List.of("for", " ;;"), texts());
     }
 
     @Test

@@ -283,11 +283,17 @@ match; the `auto` classification on demand) that every step reads — see "Routi
 **Step 0 — MCP tool detection.** Checked first across all protocols so tool invocations are
 handled before any model routing. Every route runs the same single step
 (`KeywordToolDispatcher.toolStep`): a pending confirmation, else the direct keyword match, else a
-match with the previous user turn; the result is narrated and recorded to memory. It runs once per
+match with the previous user turn (skipped when the reply just cancelled a held tool, so it isn't
+re-offered). A held tool runs on a bare "yes" ("ok", "go ahead", …); a bare "no" ("cancel", "never
+mind", …) answers "OK, cancelled — I won't run '<tool>'." without a model; any other reply cancels it
+and is handled as a fresh message; the result is narrated and recorded to memory. It runs once per
 request (`RouteDecision.toolStepDone`): a failed tool is not retried by a later step or a failover
 attempt. Scorer sessions (`:scorer` suffix) are excluded, and so is a registry model **proxied** to
 its backend (a real model name on a cloud backend, or a non-primary model on an Ollama node): the
-client asked for that model, so it answers without keyword tools.
+client asked for that model, so it answers without keyword tools. git-agent's tools match only when
+the prompt has every word of the tool's name (`keyword-match=all` in `mcp.properties`, since
+2026-11-10), so "plan a migration" reaches the planner and "a Spring Boot app" doesn't trigger
+`create_app`.
 
 **Step 1 — Short role aliases.** A static map (`RouteResolver.SHORT_ALIASES`) —
 `planner`/`coder`/`critic`/`review`/`rag`/`documents`/`brainiac`/`fast`/`vision`/`groq`/`gemini`/
@@ -365,7 +371,7 @@ from memory.
 | `ClusterService` | `ChatBackend` implementation: the one `chat()` flow for every protocol; facade that resolves, then delegates |
 | `FastStreamService` | the live fast stream: direct streaming `/api/chat` to the fast node (system message, trimmed history, `think:false`, `num_ctx`, `num_predict`); a gone client closes the body so Ollama stops |
 | `ClientToolResponder` | Claude Code's client-executed tools: synthetic `tool_use` (`mcp__<server>__<tool>` + arguments), `tool_result` narration or verbatim pass-through |
-| `SpecialistCoalescer` | duplicate parallel Claude Code specialist requests answered once (session + category, 3 s window) |
+| `SpecialistCoalescer` | duplicate parallel Claude Code specialist requests answered once (session + category, 3 s window): `stream` — the first request streams, a duplicate gets the whole answer as one piece |
 | `ToolCallSupport` | tool arguments from free text (locations, paths, code, image URLs, the image-edit marker), image-edit follow-ups, narration prompts |
 | `RouteResolver` / `RouteDecision` | `SHORT_ALIASES`; one decision per request (routing + search text, tool match, pending-confirmation flag; `auto` classification + RAG probe via `classified()`) |
 | `KeywordToolDispatcher` | tool detection (direct + context), arguments, confirmation gate (`PendingToolCallStore`), execution + narration |
@@ -397,7 +403,8 @@ the `ChatEvent`s back (`Text`, `Progress`, `ToolUse`, `Error`, `Done`).
 5. Streaming Claude Code (`CLIENT_TOOLS`) + a slash command or keyword tool → `tool_use`.
 6. Non-streaming → `dispatch`, one piece.
 7. Streaming: the specialist category (`STRUCTURED_OUTPUT` skips classification) →
-   `streamByCategory` (Claude Code: `routeByCategory` through `SpecialistCoalescer`, one piece);
+   `streamByCategory` (Claude Code: through `SpecialistCoalescer.stream`, so the first of a
+   duplicate pair streams);
    else a known model off the fast node → `dispatch`; else, for Ollama only,
    `ollama.fallback-category`; else a keyword/context tool or a pending confirmation → the `fast`
    route (tool step); else the live fast stream (`FastStreamService`) with the client history,
@@ -416,7 +423,8 @@ are generated.
 **Streaming `auto` is classified too.** Every streaming chat calls
 `resolveStreamingCategory(model, prompt, session)`; for `auto`, `ClusterService` runs the
 classifier and RAG probe. A `fast` result streams live; a specialist result streams where that
-specialist supports it (rag, brainiac — below) and otherwise arrives as one chunk. Anthropic
+specialist supports it (rag, plan, code, review, local brainiac — below) and otherwise arrives as
+one chunk. Anthropic
 structured-output meta-requests (`output_config`, e.g. title generation) skip classification and
 stay on the fast path.
 
@@ -432,15 +440,15 @@ answer as one piece.
 dispatch. Only an unrecognised model name — a client that can't choose one, e.g. Reins — gets
 `ollama.fallback-category` (currently `brainiac`).
 
-**RAG streams progressively** (OpenAI and Ollama formats). Specialist routes go through
+**RAG streams progressively** (all three formats). Specialist routes go through
 `ClusterService.streamByCategory(category, sid, prompt, onText)`. `ClusterService` streams `rag`
 from `RagAgent.answerStream` (a `TokenStream` on `fastStreamingModel`, the streaming twin of
 `fastModel`), so the answer starts as soon as retrieval and reranking finish (~0.5–1 s). A prompt
-answered by an MCP tool or a pending confirmation still arrives as one piece. The Anthropic path
-keeps its single-payload specialist handling (and its duplicate-request dedup); Claude Code
-doesn't use `rag`/`auto`.
+answered by an MCP tool or a pending confirmation still arrives as one piece. Since 2026-11-10 the
+Anthropic path streams too: `SpecialistCoalescer.stream` lets the first of Claude Code's duplicate
+requests stream and hands a duplicate the whole answer, so session memory still gets one turn.
 
-**Brainiac streams too** (local provider, OpenAI and Ollama formats). `StrongAgent.chatStream` (on
+**Brainiac streams too** (local provider). `StrongAgent.chatStream` (on
 `strongStreamingModel`, the streaming twin of `strongModel`) sends text as the model writes it;
 its tool calls (web search, page fetch) run before the text starts. Verification can only judge a
 finished answer, so on this path it runs afterwards: an answer grounded in retrieved chunks or a
@@ -448,10 +456,13 @@ successful tool call skips it, and otherwise any claims the verifier flags are a
 "Verification notes" section rather than rewritten. A cloud brainiac provider
 (Groq/Gemini/Anthropic) still arrives as one piece.
 
-**Other specialist paths (planner, coder, critics):** Synchronous inference; the
-default `streamByCategory` hands the whole result over as one piece, wrapped as a single
-SSE/NDJSON payload with correct stop events — client format is valid even without progressive
-streaming.
+**Planner, coder and critics stream too** (2026-11-10). `code` forwards `CoderAgent.code`'s
+`TokenStream`; `plan` uses `PlannerAgent.planStream` on `plannerStreamingModel` (the streaming twin
+of `plannerModel`); `review` sends Critic 1's heading and report as it is written while Critic 2
+runs in parallel, then Critic 2's whole section — the same text as the non-streamed answer. All use
+`StreamAwait.forward`. Routes that still arrive as one piece (fast through FastAgent, vision, the
+cloud aliases, a cloud brainiac) are wrapped as a single SSE/NDJSON payload with correct stop
+events; the SSE keepalive (frontend-protocols) covers the silence before it.
 
 **MCP tool_use:** When a streaming Claude Code request names an MCP tool (via
 `ClusterMcpTools.findMcpTool()` or a slash command), `ClientToolResponder` emits a

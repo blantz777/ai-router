@@ -174,10 +174,10 @@ class CategoryRouterTest {
     @DisplayName("other categories go through route as one piece")
     void otherCategoryIsOnePiece() {
       f.build();
-      when(f.plannerAgent.plan("sid", "task")).thenReturn("plan out");
-      f.router.stream(plain("task", "sid"), "plan", "sid", "task", pieces::add);
+      when(f.fastAgent.chat("sid", "task")).thenReturn("fast out");
+      f.router.stream(plain("task", "sid"), "fast", "sid", "task", pieces::add);
       assertAll(
-          () -> assertEquals(List.of("plan out"), pieces), () -> verifyNoInteractions(f.ragAgent));
+          () -> assertEquals(List.of("fast out"), pieces), () -> verifyNoInteractions(f.ragAgent));
     }
 
     @Test

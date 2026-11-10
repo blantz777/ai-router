@@ -6,6 +6,7 @@ import com.lantz.airouter.utils.ToolUtils;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -22,6 +23,11 @@ public class ReviewRouteHandler implements RouteHandler {
    */
   private static final ExecutorService CRITIC_EXECUTOR =
       Executors.newVirtualThreadPerTaskExecutor();
+
+  private static final String CRITIC1_HEADER = "## Critic 1 — Correctness & Bug Review\n\n";
+
+  private static final String BETWEEN =
+      "\n\n---\n\n## Critic 2 — Design Quality & Security Review\n\n";
 
   private final Critic1Agent critic1Agent;
   private final Critic2Agent critic2Agent;
@@ -67,28 +73,46 @@ public class ReviewRouteHandler implements RouteHandler {
    * @return a Markdown string with both critics' reports separated by a horizontal rule
    */
   public String parallelCriticReview(final String sessionId, final String code) {
-    final CompletableFuture<String> c1 =
-        CompletableFuture.supplyAsync(
-                () -> ToolUtils.collectStream(critic1Agent.review(sessionId + ":c1", code)),
-                CRITIC_EXECUTOR)
-            .exceptionally(e -> criticFailed(1, sessionId, e));
-    final CompletableFuture<String> c2 =
-        CompletableFuture.supplyAsync(
-                () -> ToolUtils.collectStream(critic2Agent.review(sessionId + ":c2", code)),
-                CRITIC_EXECUTOR)
-            .exceptionally(e -> criticFailed(2, sessionId, e));
-    return """
-                ## Critic 1 — Correctness & Bug Review
+    final CompletableFuture<String> c1 = critic(1, sessionId, code);
+    final CompletableFuture<String> c2 = critic(2, sessionId, code);
+    return CRITIC1_HEADER + c1.join() + BETWEEN + c2.join() + "\n";
+  }
 
-                %s
+  @Override
+  public boolean streams() {
+    return true;
+  }
 
-                ---
+  /**
+   * Streams the review: Critic 1's report as it is written while Critic 2 runs in parallel, then
+   * Critic 2's whole report. Same text as {@link #answer}.
+   */
+  @Override
+  public void stream(
+      final RouteDecision decision,
+      final String sid,
+      final String prompt,
+      final Consumer<String> onText) {
+    final CompletableFuture<String> c2 = critic(2, sid, prompt);
+    onText.accept(CRITIC1_HEADER);
+    try {
+      StreamAwait.forward(critic1Agent.review(sid + ":c1", prompt), onText, "critic 1");
+    } catch (RuntimeException e) {
+      onText.accept(criticFailed(1, sid, e));
+    }
+    onText.accept(BETWEEN + c2.join() + "\n");
+  }
 
-                ## Critic 2 — Design Quality & Security Review
-
-                %s
-                """
-        .formatted(c1.join(), c2.join());
+  /** Runs one critic on a virtual thread; a failure becomes a short note in its section. */
+  private CompletableFuture<String> critic(final int n, final String sid, final String code) {
+    return CompletableFuture.supplyAsync(
+            () ->
+                ToolUtils.collectStream(
+                    n == 1
+                        ? critic1Agent.review(sid + ":c1", code)
+                        : critic2Agent.review(sid + ":c2", code)),
+            CRITIC_EXECUTOR)
+        .exceptionally(e -> criticFailed(n, sid, e));
   }
 
   private static String criticFailed(final int critic, final String sid, final Throwable e) {

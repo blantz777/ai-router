@@ -242,6 +242,43 @@ class KeywordToolDispatcherTest {
     }
 
     @Test
+    @DisplayName("a cancelling reply doesn't re-match the cancelled tool through the prior turn")
+    void cancelDoesNotRematchViaContext() throws Exception {
+      SessionMemoryStore memoryStore = new SessionMemoryStore(30);
+      PendingToolCallStore store = new PendingToolCallStore(10);
+      f.store(memoryStore).pending(store).build();
+      f.memory.recordToMemory("generate the code with a plan", "held", "sc4");
+      when(f.mcpTools.findMcpTool("not that one")).thenReturn(null);
+      when(f.mcpTools.findMcpTool("generate the code with a plan\nnot that one"))
+          .thenReturn("generate_with_plan");
+      store.put("sc4", "generate_with_plan", MAPPER.createObjectNode());
+
+      RouteDecision d = f.resolver.resolve("not that one", "auto", "sc4");
+      assertAll(
+          () -> assertEquals("generate_with_plan", d.contextTool()),
+          () -> assertTrue(step(d, "sc4").isEmpty()),
+          () -> verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any()),
+          () -> assertFalse(store.hasPending("sc4")));
+    }
+
+    @Test
+    @DisplayName("a bare no cancels the held tool with a short note, recorded to memory")
+    void bareNoAnswersCancelled() throws Exception {
+      PendingToolCallStore store = new PendingToolCallStore(10);
+      f.pending(store).build();
+      store.put("sc5", "generate_with_plan", MAPPER.createObjectNode());
+
+      RouteDecision d = f.resolver.resolve("Never mind.", "auto", "sc5");
+      assertAll(
+          () -> assertTrue(d.confirmationReply()),
+          () ->
+              assertEquals(
+                  Optional.of("OK, cancelled — I won't run 'generate_with_plan'."), step(d, "sc5")),
+          () -> verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any()),
+          () -> assertFalse(store.hasPending("sc5")));
+    }
+
+    @Test
     @DisplayName("missing required arguments returns a clarifying message instead of dispatching")
     void missingArgumentsReturnsClarification() {
       f.build();
@@ -301,6 +338,18 @@ class KeywordToolDispatcherTest {
           () -> assertTrue(KeywordToolDispatcher.isAffirmativeReply("OK!!")),
           () -> assertFalse(KeywordToolDispatcher.isAffirmativeReply("yes but later")),
           () -> assertFalse(KeywordToolDispatcher.isAffirmativeReply(null)));
+    }
+
+    @Test
+    @DisplayName("isNegativeReply accepts bare no-like replies only")
+    void negativeReplies() {
+      assertAll(
+          () -> assertTrue(KeywordToolDispatcher.isNegativeReply(" No. ")),
+          () -> assertTrue(KeywordToolDispatcher.isNegativeReply("Don\u2019t!")),
+          () -> assertTrue(KeywordToolDispatcher.isNegativeReply("never mind")),
+          () -> assertFalse(KeywordToolDispatcher.isNegativeReply("no, what's the weather?")),
+          () -> assertFalse(KeywordToolDispatcher.isNegativeReply("yes")),
+          () -> assertFalse(KeywordToolDispatcher.isNegativeReply(null)));
     }
   }
 

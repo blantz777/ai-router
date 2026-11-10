@@ -164,4 +164,43 @@ class SpecialistCoalescerTest {
     }
     first.get(10, TimeUnit.SECONDS);
   }
+
+  @Test
+  @DisplayName("stream: the first request streams its pieces; a duplicate gets the whole answer")
+  void streamFirstPiecesDuplicateWhole() throws Exception {
+    final CountDownLatch started = new CountDownLatch(1);
+    final CountDownLatch release = new CountDownLatch(1);
+    final java.util.List<String> firstPieces = new java.util.concurrent.CopyOnWriteArrayList<>();
+    final CompletableFuture<Void> first = new CompletableFuture<>();
+    new Thread(
+            () -> {
+              coalescer.stream(
+                  "s:code",
+                  onText -> {
+                    calls.incrementAndGet();
+                    onText.accept("for");
+                    started.countDown();
+                    await(release);
+                    onText.accept(" ;;");
+                  },
+                  firstPieces::add);
+              first.complete(null);
+            })
+        .start();
+    await(started);
+    final java.util.List<String> secondPieces = new java.util.concurrent.CopyOnWriteArrayList<>();
+    final CompletableFuture<Boolean> second =
+        waitingDuplicate(
+            () -> {
+              coalescer.stream("s:code", onText -> onText.accept("second run"), secondPieces::add);
+              return true;
+            });
+    release.countDown();
+    first.get(10, TimeUnit.SECONDS);
+    second.get(10, TimeUnit.SECONDS);
+    assertAll(
+        () -> assertEquals(java.util.List.of("for", " ;;"), firstPieces),
+        () -> assertEquals(java.util.List.of("for ;;"), secondPieces),
+        () -> assertEquals(1, calls.get()));
+  }
 }

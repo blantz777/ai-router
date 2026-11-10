@@ -208,6 +208,18 @@ public class ClusterConfig implements LocalConfig {
   }
 
   /**
+   * Streaming twin of {@link #plannerModel()}, used by {@code PlannerAgent.planStream} so a plan
+   * streams as it is written.
+   *
+   * @return the planner {@link OllamaStreamingChatModel} bean
+   */
+  @Bean
+  public OllamaStreamingChatModel plannerStreamingModel() {
+    return OllamaModelFactory.streaming(
+        "plannerStreamingModel", backendForRole("plan"), Role.PLANNER);
+  }
+
+  /**
    * Coder: the backend with {@code role=code} (thinking off, numPredict=4096).
    *
    * @return the coder {@link OllamaChatModel} bean

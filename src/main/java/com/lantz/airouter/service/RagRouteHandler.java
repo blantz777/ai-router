@@ -1,7 +1,6 @@
 package com.lantz.airouter.service;
 
 import com.lantz.airouter.agents.RagAgent;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,13 +53,6 @@ public class RagRouteHandler implements RouteHandler {
       final String prompt,
       final Consumer<String> onText) {
     log.info("Dispatch: category='rag' → RagAgent (streaming) session={}", sid);
-    final CompletableFuture<Void> done = new CompletableFuture<>();
-    ragAgent
-        .answerStream(sid, prompt, decision.searchParams())
-        .onPartialResponse(onText)
-        .onCompleteResponse(r -> done.complete(null))
-        .onError(done::completeExceptionally)
-        .start();
-    StreamAwait.await(done, "RAG");
+    StreamAwait.forward(ragAgent.answerStream(sid, prompt, decision.searchParams()), onText, "RAG");
   }
 }

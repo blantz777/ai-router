@@ -64,10 +64,29 @@ class RouteHandlersTest {
     @Test
     @DisplayName("non-streaming handlers stream their answer as one piece")
     void defaultStreamIsOnePiece() {
-      when(f.plannerAgent.plan("sid", "task")).thenReturn("plan out");
+      when(f.fastAgent.chat("sid", "hi")).thenReturn("fast out");
+      RouteHandler fast = f.router.handler("fast");
+      fast.stream(plain("hi", "sid"), "sid", "hi", pieces::add);
+      assertAll(() -> assertFalse(fast.streams()), () -> assertEquals(List.of("fast out"), pieces));
+    }
+
+    @Test
+    @DisplayName("code streams each piece from CoderAgent.code")
+    void codeStreams() {
+      when(f.coderAgent.code("sid", "spec")).thenReturn(TestTokenStream.of("code ", "out"));
+      RouteHandler code = f.router.handler("code");
+      code.stream(plain("spec", "sid"), "sid", "spec", pieces::add);
+      assertAll(
+          () -> assertTrue(code.streams()), () -> assertEquals(List.of("code ", "out"), pieces));
+    }
+
+    @Test
+    @DisplayName("plan streams each piece from PlannerAgent.planStream")
+    void planStreams() {
+      when(f.plannerAgent.planStream("sid", "task")).thenReturn(TestTokenStream.of("1. ", "do"));
       RouteHandler plan = f.router.handler("plan");
       plan.stream(plain("task", "sid"), "sid", "task", pieces::add);
-      assertAll(() -> assertFalse(plan.streams()), () -> assertEquals(List.of("plan out"), pieces));
+      assertAll(() -> assertTrue(plan.streams()), () -> assertEquals(List.of("1. ", "do"), pieces));
     }
 
     @Test
@@ -179,6 +198,37 @@ class RouteHandlersTest {
       assertAll(
           () -> assertTrue(result.contains("_Critic 1 could not complete this review._")),
           () -> assertTrue(result.contains("design feedback")));
+    }
+
+    @Test
+    @DisplayName("streams critic 1 live, then critic 2 whole: the same text as the answer")
+    void reviewStreams() {
+      when(f.critic1Agent.review("sid:c1", "code")).thenReturn(TestTokenStream.of("bug ", "here"));
+      when(f.critic2Agent.review("sid:c2", "code")).thenReturn(TestTokenStream.of("design"));
+      RouteHandler review = f.router.handler("review");
+      review.stream(plain("code", "sid"), "sid", "code", pieces::add);
+      when(f.critic1Agent.review("sid:c1", "code")).thenReturn(TestTokenStream.of("bug here"));
+      when(f.critic2Agent.review("sid:c2", "code")).thenReturn(TestTokenStream.of("design"));
+      assertAll(
+          () -> assertTrue(review.streams()),
+          () -> assertEquals(4, pieces.size()),
+          () -> assertEquals("## Critic 1 — Correctness & Bug Review\n\n", pieces.get(0)),
+          () -> assertEquals("bug ", pieces.get(1)),
+          () ->
+              assertTrue(pieces.get(3).contains("## Critic 2") && pieces.get(3).contains("design")),
+          () -> assertEquals(answer("review", "sid", "code"), String.join("", pieces)));
+    }
+
+    @Test
+    @DisplayName("a critic 1 failure while streaming becomes its note; critic 2 still reports")
+    void reviewStreamCritic1Fails() {
+      when(f.critic1Agent.review("sid:c1", "code")).thenThrow(new RuntimeException("boom"));
+      when(f.critic2Agent.review("sid:c2", "code")).thenReturn(TestTokenStream.of("design"));
+      f.router.handler("review").stream(plain("code", "sid"), "sid", "code", pieces::add);
+      final String all = String.join("", pieces);
+      assertAll(
+          () -> assertTrue(all.contains("_Critic 1 could not complete this review._")),
+          () -> assertTrue(all.contains("design")));
     }
 
     @Test

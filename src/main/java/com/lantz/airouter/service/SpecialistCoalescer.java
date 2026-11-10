@@ -6,6 +6,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -50,6 +51,34 @@ public class SpecialistCoalescer {
   void useClock(final LongSupplier millis, final long waitForDuplicateMillis) {
     this.clock = millis;
     this.waitMillis = waitForDuplicateMillis;
+  }
+
+  /**
+   * Streams the answer for {@code key}: the first request runs {@code route}, handing each piece to
+   * {@code onText} as it is written; a duplicate that arrives while it runs waits for the whole
+   * answer and gets it as one piece.
+   *
+   * @param key the session and category
+   * @param route streams the answer to the consumer it is given
+   * @param onText receives the answer, in pieces (first request) or whole (a duplicate)
+   */
+  public void stream(
+      final String key, final Consumer<Consumer<String>> route, final Consumer<String> onText) {
+    final boolean[] mine = {false};
+    final String answer =
+        answer(
+            key,
+            () -> {
+              mine[0] = true;
+              final StringBuilder whole = new StringBuilder();
+              route.accept(
+                  piece -> {
+                    whole.append(piece);
+                    onText.accept(piece);
+                  });
+              return whole.toString();
+            });
+    if (!mine[0]) onText.accept(answer);
   }
 
   /**

@@ -208,8 +208,12 @@ public class ClusterService implements ChatBackend {
             : resolveStreamingCategory(model, prompt, sid);
     if (category != null) {
       if (request.protocol() == Protocol.ANTHROPIC) {
-        sink.text(
-            coalescer.answer(sid + ":" + category, () -> routeByCategory(category, sid, prompt)));
+        // Claude Code sends duplicate requests: the first streams, a duplicate gets the whole
+        // answer.
+        coalescer.stream(
+            sid + ":" + category,
+            onText -> streamByCategory(category, sid, prompt, onText),
+            sink::text);
       } else {
         streamByCategory(category, sid, prompt, sink::text);
       }
@@ -355,10 +359,11 @@ public class ClusterService implements ChatBackend {
   }
 
   /**
-   * Streams a category's answer: {@code rag} from RagAgent's stream, {@code brainiac} on the local
-   * StrongAgent from its stream, each piece handed to {@code onText} as it is written. Other
-   * categories (and a prompt answered by a pending confirmation or an MCP tool) go through {@link
-   * #routeByCategory} and arrive as one piece.
+   * Streams a category's answer, each piece handed to {@code onText} as it is written: {@code rag},
+   * {@code plan}, {@code code}, {@code review} (Critic 1 live, then Critic 2 whole) and {@code
+   * brainiac} on the local StrongAgent. Other categories (fast, vision, cloud, and a prompt
+   * answered by a pending confirmation or an MCP tool) go through {@link #routeByCategory} and
+   * arrive as one piece.
    *
    * @param category routing category string
    * @param sessionId session ID for agent memory (a random one when {@code null})

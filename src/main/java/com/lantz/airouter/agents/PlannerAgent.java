@@ -2,6 +2,7 @@ package com.lantz.airouter.agents;
 
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.SystemMessage;
+import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.spring.AiService;
 import dev.langchain4j.service.spring.AiServiceWiringMode;
@@ -25,6 +26,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
 @AiService(
     wiringMode = AiServiceWiringMode.EXPLICIT,
     chatModel = "plannerModel",
+    streamingChatModel = "plannerStreamingModel",
     chatMemoryProvider = "plannerMemoryProvider",
     contentRetriever = "plannerRetriever")
 @SystemMessage(
@@ -46,4 +48,13 @@ public interface PlannerAgent {
    * @return a structured, numbered implementation plan (no generated code)
    */
   String plan(@MemoryId String sessionId, @UserMessage String task);
+
+  /**
+   * Streaming variant of {@link #plan}: the plan arrives token by token.
+   *
+   * @param sessionId LangChain4j memory key for conversation continuity
+   * @param task natural-language description of the feature or task to plan
+   * @return a token stream of the plan; nothing runs until {@link TokenStream#start()}
+   */
+  TokenStream planStream(@MemoryId String sessionId, @UserMessage String task);
 }

@@ -125,9 +125,9 @@ public class CategoryRouter {
   }
 
   /**
-   * Streams a category's answer. A handler that streams (RAG; brainiac on the local StrongAgent)
-   * hands each piece to {@code onText} as it is written; every other category, and a prompt
-   * answered by a pending confirmation or an MCP tool, arrives as one piece.
+   * Streams a category's answer. A handler that streams (rag, plan, code, review; brainiac on the
+   * local StrongAgent) hands each piece to {@code onText} as it is written; every other category,
+   * and a prompt answered by a pending confirmation or an MCP tool, arrives as one piece.
    *
    * @param decision the request's route decision
    * @param category the routing category

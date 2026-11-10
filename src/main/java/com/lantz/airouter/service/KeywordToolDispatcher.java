@@ -40,6 +40,27 @@ public class KeywordToolDispatcher {
 
   private static final String WEB_SEARCH = "web_search";
 
+  /** Replies that only cancel a held tool: answered with a short note, not sent to a model. */
+  private static final Set<String> NEGATIVE_REPLIES =
+      Set.of(
+          "no",
+          "n",
+          "nope",
+          "nah",
+          "no thanks",
+          "no thank you",
+          "cancel",
+          "cancel it",
+          "stop",
+          "skip",
+          "skip it",
+          "abort",
+          "don't",
+          "dont",
+          "do not",
+          "never mind",
+          "nevermind");
+
   private static final Set<String> AFFIRMATIVE_REPLIES =
       Set.of(
           "yes",
@@ -123,17 +144,19 @@ public class KeywordToolDispatcher {
   }
 
   /**
-   * Whether the prompt affirmatively answers a call pending confirmation for the session. Does not
-   * consume the call.
+   * Whether the prompt answers a call pending confirmation for the session with a bare "yes" (runs
+   * it) or a bare "no" (cancels it with a short note). Either way the tool step answers it, so a
+   * streaming request goes through the fast route instead of the live stream. Does not consume the
+   * call.
    *
    * @param prompt the user prompt
    * @param sid the session id
-   * @return {@code true} when a "yes" would run a held tool
+   * @return {@code true} when the reply runs or cancels a held tool
    */
   public boolean isConfirmationReply(final String prompt, final String sid) {
     return pendingToolCallStore != null
         && pendingToolCallStore.hasPending(sid)
-        && isAffirmativeReply(prompt);
+        && (isAffirmativeReply(prompt) || isNegativeReply(prompt));
   }
 
   // ── Execution ─────────────────────────────────────────────────────────────
@@ -154,13 +177,16 @@ public class KeywordToolDispatcher {
   public Optional<String> toolStep(
       final RouteDecision decision, final String sid, final String prompt) {
     if (decision.isScorer() || decision.toolStepDone()) return Optional.empty();
+    final boolean hadPending = pendingToolCallStore != null && pendingToolCallStore.hasPending(sid);
     final Optional<String> confirmed = resolvePendingConfirmation(prompt, sid);
     if (confirmed.isPresent()) {
       memory.recordToMemory(prompt, confirmed.get(), sid);
       return confirmed;
     }
     String toolName = decision.directTool();
-    if (toolName == null && decision.contextTool() != null) {
+    // A reply that just cancelled a held tool ("no") must not match that tool again through the
+    // previous user turn; a reply that itself names a tool still matches directly.
+    if (toolName == null && decision.contextTool() != null && !hadPending) {
       toolName = decision.contextTool();
       log.info(
           "Dispatch: MCP tool='{}' matched via context (prior user turn) session={}",
@@ -297,8 +323,9 @@ public class KeywordToolDispatcher {
    * step (Claude Code's streaming synthetic {@code tool_use} path) never reach {@link
    * #dispatchMcpTool}, so they never accumulate a pending call here.
    *
-   * @return the resolved response if a pending call existed and was confirmed; empty otherwise, in
-   *     which case the caller should continue handling {@code prompt} as a fresh message
+   * @return the tool's answer when a pending call was confirmed, a short "cancelled" note when the
+   *     reply was a bare "no"; empty otherwise, in which case the caller should continue handling
+   *     {@code prompt} as a fresh message
    */
   Optional<String> resolvePendingConfirmation(final String prompt, final String sid) {
     if (pendingToolCallStore == null) return Optional.empty();
@@ -307,7 +334,9 @@ public class KeywordToolDispatcher {
     final PendingToolCallStore.PendingCall call = pending.get();
     if (!isAffirmativeReply(prompt)) {
       log.info("Dispatch: pending MCP tool='{}' cancelled session={}", call.toolName(), sid);
-      return Optional.empty();
+      return isNegativeReply(prompt)
+          ? Optional.of("OK, cancelled — I won't run '" + call.toolName() + "'.")
+          : Optional.empty();
     }
     log.info("Dispatch: pending MCP tool='{}' confirmed session={}", call.toolName(), sid);
     try {
@@ -326,8 +355,27 @@ public class KeywordToolDispatcher {
    * @return {@code true} for an affirmative reply
    */
   static boolean isAffirmativeReply(final String prompt) {
-    if (prompt == null) return false;
-    final String normalized = prompt.strip().toLowerCase(Locale.ROOT).replaceAll("[.!]+$", "");
-    return AFFIRMATIVE_REPLIES.contains(normalized);
+    return AFFIRMATIVE_REPLIES.contains(normalizeReply(prompt));
+  }
+
+  /**
+   * Whether a reply only cancels a held tool ("no", "cancel", "never mind", … ignoring case,
+   * surrounding space, trailing {@code .}/{@code !} and a curly apostrophe).
+   *
+   * @param prompt the reply
+   * @return {@code true} for a bare negative reply
+   */
+  static boolean isNegativeReply(final String prompt) {
+    return NEGATIVE_REPLIES.contains(normalizeReply(prompt));
+  }
+
+  private static String normalizeReply(final String prompt) {
+    if (prompt == null) return "";
+    return prompt
+        .strip()
+        .toLowerCase(Locale.ROOT)
+        .replace('\u2019', '\'')
+        .replaceAll("[.!]+$", "")
+        .strip();
   }
 }

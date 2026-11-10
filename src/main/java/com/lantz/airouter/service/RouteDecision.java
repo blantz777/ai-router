@@ -24,8 +24,8 @@ import dev.langchain4j.invocation.InvocationParameters;
  * @param directTool the MCP tool the prompt names by keyword, or {@code null}
  * @param contextTool the MCP tool the prompt names together with the session's previous user turn,
  *     or {@code null} (only looked for when there is no direct match)
- * @param confirmationReply whether this prompt answers a pending tool confirmation affirmatively,
- *     as of resolution (the pending call is consumed only when the route executes)
+ * @param confirmationReply whether this prompt answers a pending tool confirmation with a bare yes
+ *     or no, as of resolution (the pending call is consumed only when the route executes)
  * @param category the resolved routing category: the alias's category, the classifier's choice once
  *     {@link RouteResolver#classified classified}, or {@code null}
  * @param verdict the classifier's decision on {@link #routingText} once classified, else {@code
