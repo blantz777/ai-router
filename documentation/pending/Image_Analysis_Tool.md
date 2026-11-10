@@ -1,6 +1,6 @@
 # Image Analysis Tools — Design
 
-**Status:** Design — pending implementation  
+**Status:** Design — pending implementation. *2026-11-10:* still not built (no `describe_image` / `generate_described_image` tools). Images in chat are already handled by the vision route (`VisionRouteHandler`); mini1/moondream2 below are stale — a revival would use the vision backend instead.  
 **Depends on:** Intel Mac Mini #1 (10.0.1.252) with Ollama + moondream2, router image generation pipeline  
 **Related:** `Retired_Hardware_Reuse_Design.docx` (section 3.3), `cluster-m2-ultra-consolidation.md`
 

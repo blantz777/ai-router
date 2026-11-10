@@ -83,7 +83,15 @@ arguments. Keep as an optional add-on to Option A, not as the primary mechanism.
 3. **Hybrid** — keyword shortlist, then a model pre-pass only when 2+ candidates tie. Best
    accuracy/latency trade-off; most code.
 
-## Decision: PENDING
+## Decision (2026-11-10): Option A, embedding match, plus Option C for MCP clients
+
+Built as `SkillMatcher`: an explicit name mention, or MiniLM cosine similarity ≥ 0.5 against
+`name: description` (a variant of matching strategy 1 that needs no trigger keywords and no extra
+inference); at most 1 skill, 8000 characters, appended **after** the prompt so retrieval still
+embeds the request. The system-prompt catalogue was removed. `activate_skill` stays for MCP
+clients. Details: "Agent Skills" in `CLAUDE.md`. The original open questions follow for the record.
+
+## Decision: PENDING (original)
 
 To implement, pick:
 - **Activation:** Option A (recommended), optionally + Option C for MCP clients.

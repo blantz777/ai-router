@@ -82,7 +82,6 @@ public class ClusterConfig implements LocalConfig {
   @Autowired private BackendRegistry backendRegistry;
   @Autowired private ExternalMcpRegistry externalMcpRegistry;
   @Autowired private com.lantz.airouter.plugins.PluginRegistry pluginRegistry;
-  @Autowired private com.lantz.airouter.skills.SkillRegistry skillRegistry;
   @Autowired private QdrantConfig qdrantConfig;
   @Autowired private RerankerConfig rerankerConfig;
   @Autowired private RetrieverConfig retrieverConfig;
@@ -175,8 +174,7 @@ public class ClusterConfig implements LocalConfig {
                 - Never invent specific facts: do not fabricate names, dates, version numbers, \
                 URLs, statistics, or technical details you are not certain of. If you do not \
                 know something with confidence, say so directly rather than guessing.
-                """
-        + skillRegistry.catalogForSystemPrompt();
+                """;
   }
 
   // ── Request logging ───────────────────────────────────────────────────────

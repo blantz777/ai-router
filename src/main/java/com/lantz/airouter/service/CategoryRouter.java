@@ -1,6 +1,7 @@
 package com.lantz.airouter.service;
 
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.skills.SkillMatcher;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -8,6 +9,7 @@ import java.util.Optional;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -30,6 +32,7 @@ public class CategoryRouter {
   private final StrongAnswerService strong;
   private final LocalConfig localConfig;
   private final boolean autoUpgrade;
+  private SkillMatcher skills;
 
   /**
    * Creates the router.
@@ -64,6 +67,27 @@ public class CategoryRouter {
   }
 
   /**
+   * Adds matching Agent Skills' instructions to each prompt a handler answers. Optional: without it
+   * (tests, no skills) prompts go to the handlers unchanged.
+   *
+   * @param skills the skill matcher
+   */
+  @Autowired(required = false)
+  public void setSkillMatcher(final SkillMatcher skills) {
+    this.skills = skills;
+  }
+
+  /**
+   * Returns the prompt a model sees: the user's prompt plus any matching skill's instructions.
+   *
+   * @param prompt the user prompt
+   * @return the prompt, with skill instructions appended when a skill matches
+   */
+  public String withSkills(final String prompt) {
+    return skills == null ? prompt : skills.inject(prompt);
+  }
+
+  /**
    * Returns the handler for a routing category; FastAgent's for a category no handler answers.
    *
    * @param category a routing category (may be {@code null})
@@ -91,7 +115,7 @@ public class CategoryRouter {
     final RouteHandler handler = handler(category);
     log.info("Dispatch: category='{}' → {} session={}", category, handler.label(), sid);
     final long t = System.currentTimeMillis();
-    final String result = handler.answer(decision.afterToolStep(), sid, prompt);
+    final String result = handler.answer(decision.afterToolStep(), sid, withSkills(prompt));
     log.info(
         "Dispatch: category='{}' completed in {}ms session={}",
         category,
@@ -128,7 +152,7 @@ public class CategoryRouter {
       return;
     }
     final long t = System.currentTimeMillis();
-    handler.stream(decision.afterToolStep(), sid, prompt, onText);
+    handler.stream(decision.afterToolStep(), sid, withSkills(prompt), onText);
     log.info(
         "Dispatch: category='{}' completed in {}ms (streamed) session={}",
         category,

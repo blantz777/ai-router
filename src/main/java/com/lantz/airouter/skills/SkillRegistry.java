@@ -24,10 +24,10 @@ import org.springframework.stereotype.Component;
  * <p>Two integration points use this registry:
  *
  * <ul>
- *   <li>{@code ClusterConfig.getSystemMessage()} appends {@link #catalogForSystemPrompt()} so chat
- *       sessions / {@code @AiService} agents are aware of the available skills.
+ *   <li>{@link SkillMatcher} adds a matching skill's instructions to a local-chat prompt (the local
+ *       agents can't call tools, so the router activates skills for them).
  *   <li>{@code ClusterMcpTools} registers an {@code activate_skill} tool backed by {@link
- *       #activate(String)} so the model can pull a skill's full instructions on demand
+ *       #activate(String)} so an MCP client can pull a skill's full instructions on demand
  *       (Agent-Skills "tool mode").
  * </ul>
  *
@@ -143,28 +143,6 @@ public class SkillRegistry {
   }
 
   /**
-   * Returns a system-prompt fragment listing the available skills and instructing the model to load
-   * one via the {@code activate_skill} tool. Empty when no skills are present, so it can be
-   * appended unconditionally.
-   *
-   * @return the catalogue fragment, or an empty string
-   */
-  public String catalogForSystemPrompt() {
-    final String result;
-    if (skills.isEmpty()) {
-      result = "";
-    } else {
-      result =
-          "\n\nYou have access to the following skills:\n"
-              + skills.formatAvailableSkills()
-              + "\n\nWhen a user's request matches one of these skills, first call the"
-              + " `activate_skill` tool with the skill's name to load its full instructions, then"
-              + " follow them.";
-    }
-    return result;
-  }
-
-  /**
    * Returns a named skill's full instructions (the {@code activate_skill} tool backing).
    *
    * @param name the skill name (case-insensitive)
@@ -181,7 +159,7 @@ public class SkillRegistry {
     return skills.skills().stream().map(Skill::name).collect(Collectors.joining(", "));
   }
 
-  private static String render(final Skill skill) {
+  static String render(final Skill skill) {
     final StringBuilder sb = new StringBuilder();
     sb.append("# Skill: ").append(skill.name()).append("\n\n").append(skill.content());
     if (!skill.resources().isEmpty()) {

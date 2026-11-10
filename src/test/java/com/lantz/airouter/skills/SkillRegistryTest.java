@@ -29,12 +29,6 @@ class SkillRegistryTest {
     }
 
     @Test
-    @DisplayName("catalogForSystemPrompt is the empty string")
-    void emptyCatalog() {
-      assertEquals("", registry.catalogForSystemPrompt());
-    }
-
-    @Test
     @DisplayName("activate on an unknown skill reports it is missing")
     void activateMissing() {
       String result = registry.activate("greeting");
@@ -65,16 +59,6 @@ class SkillRegistryTest {
           () -> assertEquals(2, registry.skills().size()),
           () -> assertTrue(names.contains("greeting")),
           () -> assertTrue(names.contains("no-frontmatter")));
-    }
-
-    @Test
-    @DisplayName("catalogForSystemPrompt lists each skill and the activation instruction")
-    void catalog() {
-      String catalog = registry.catalogForSystemPrompt();
-      assertAll(
-          () -> assertTrue(catalog.contains("You have access to the following skills:")),
-          () -> assertTrue(catalog.contains("- greeting: Greets the user warmly and politely")),
-          () -> assertTrue(catalog.contains("`activate_skill`")));
     }
 
     @Test

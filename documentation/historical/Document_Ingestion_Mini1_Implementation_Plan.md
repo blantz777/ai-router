@@ -1,4 +1,6 @@
 # Intel Mac Mini #1 — Implementation Plan
+
+> **Archived 2026-11-10 — implemented.** ingest-watcher, Prometheus/Grafana and SearXNG all run; ingest-watcher lives on mini3 (the 2018 Intel Mini), not mini1. See each repo's CLAUDE.md for the current setup.
 **10.0.1.252 | June 2026**
 
 ---

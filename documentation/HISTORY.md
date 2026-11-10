@@ -37,7 +37,7 @@ for current hosts and models see `~/git/ai/cluster-build/config/cluster.properti
   original 64GB Ultra (10.0.1.246, `qwen3.6:35b-mlx`) to the second, 128GB M1 Ultra on
   `gpt-oss:120b`, so StrongAgent's tool-calling traffic no longer queues behind Plan/Code on the
   same GPU. The old entry is kept commented out in `backends.properties` as a cold fallback. See
-  `documentation/pending/cluster-m1-ultra2-128gb-strong-dedication.md` for the migration rationale
+  `documentation/historical/cluster-m1-ultra2-128gb-strong-dedication.md` for the migration rationale
   and the critic fallback option (reverting to `qwen2.5:32b`).
 - **MLX model swap.** `ultra-plan`/`ultra-code` moved from `qwen3:32b` to `qwen3.6:35b-mlx`
   (MLX-quantized MoE, ~3B active params per token) once Ollama's native MLX backend was enabled,

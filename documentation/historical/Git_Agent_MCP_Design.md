@@ -1,5 +1,7 @@
 # Git Agent MCP Service — Design
 
+> **Archived 2026-11-10 — implemented.** git-agent is built and deployed; its current behavior is documented in `~/git/ai/git-agent/CLAUDE.md`. The router connects to it as `mcp.http.servers[0]` (`mcp.properties`).
+
 **Status:** Implementation complete — all six tools built and verified; pending M2 Ultra deployment  
 **Depends on:** Mac Studio M2 Ultra (primary inference node), Mac Studio M2 Max (critics at 10.0.1.247), local git server with SSH access  
 **Related:** `Retired_Hardware_Reuse_Design.docx` (Mac Pro code-execution sandbox role)

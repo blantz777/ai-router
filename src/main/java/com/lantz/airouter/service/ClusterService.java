@@ -237,7 +237,11 @@ public class ClusterService implements ChatBackend {
     }
     final int tokens =
         fastStream.stream(
-            request.history(), prompt, request.images(), fastModel.orElse(null), sink::text);
+            request.history(),
+            router.withSkills(prompt),
+            request.images(),
+            fastModel.orElse(null),
+            sink::text);
     sink.accept(new ChatEvent.Done(tokens));
   }
 

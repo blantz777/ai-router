@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.lantz.airouter.TestTokenStream;
 import com.lantz.airouter.memory.SessionMemoryStore;
+import com.lantz.airouter.skills.SkillMatcher;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -94,6 +95,21 @@ class CategoryRouterTest {
     }
 
     @Test
+    @DisplayName("a matching skill's instructions reach the agent")
+    void skillsInjected() {
+      f.build();
+      SkillMatcher skills = mock(SkillMatcher.class);
+      when(skills.inject("hello")).thenReturn("hello + skill");
+      f.router.setSkillMatcher(skills);
+      when(f.fastAgent.chat("sid", "hello + skill")).thenReturn("fast out");
+      assertAll(
+          () ->
+              assertEquals(
+                  "fast out", f.router.route(plain("hello", "sid"), "other", "sid", "hello")),
+          () -> assertEquals("hello + skill", f.router.withSkills("hello")));
+    }
+
+    @Test
     @DisplayName("a prompt answered by an MCP tool never reaches the category's agent")
     void toolAnswers() throws Exception {
       f.build();
@@ -139,6 +155,19 @@ class CategoryRouterTest {
           .thenReturn(TestTokenStream.of("a", "b"));
       f.router.stream(plain("q", "sid"), "rag", "sid", "q", pieces::add);
       assertEquals(List.of("a", "b"), pieces);
+    }
+
+    @Test
+    @DisplayName("a streaming handler gets the prompt with skill instructions")
+    void ragStreamsWithSkills() {
+      f.build();
+      SkillMatcher skills = mock(SkillMatcher.class);
+      when(skills.inject("q")).thenReturn("q + skill");
+      f.router.setSkillMatcher(skills);
+      when(f.ragAgent.answerStream(eq("sid"), eq("q + skill"), any()))
+          .thenReturn(TestTokenStream.of("a"));
+      f.router.stream(plain("q", "sid"), "rag", "sid", "q", pieces::add);
+      assertEquals(List.of("a"), pieces);
     }
 
     @Test

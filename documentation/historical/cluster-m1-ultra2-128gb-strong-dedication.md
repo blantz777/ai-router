@@ -1,5 +1,7 @@
 # Cluster Architecture Note: Second M1 Ultra (128GB) — Dedicated StrongAgent Node
 
+> **Archived 2026-11-10 — done.** The 128GB M1 Ultra (10.0.0.247) arrived and has hosted the router, the fast model and StrongAgent (`gpt-oss:120b`) since 2026-10-27. Kept for the rationale.
+
 **Status:** Proposal — hardware purchase still pending. **Phase 0 (see below) is done.**
 **Scope:** AI-router personal inference cluster
 **Context:** Builds directly on `cluster-m2-ultra-consolidation.md` (the existing M1 Ultra 64GB

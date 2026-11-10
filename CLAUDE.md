@@ -112,7 +112,7 @@ Notes that still matter when changing models:
   `think: false`), and the critic beans set `.think(false)` (with thinking on, the model spent the
   whole output budget reasoning).
 - A commented-out `ultra-strong` entry on the 64GB Ultra is kept in `backends.properties` as a
-  cold fallback (`documentation/pending/cluster-m1-ultra2-128gb-strong-dedication.md`).
+  cold fallback (`documentation/historical/cluster-m1-ultra2-128gb-strong-dedication.md`).
 - Cloud backends (OpenAI/Anthropic/Gemini) can be appended as additional `backends[*]` entries and
   are reached via `ProxyService`.
 
@@ -515,8 +515,8 @@ When any Agent Skills are bundled, an `activate_skill` tool (input `skill_name`)
 registered — it returns the named skill's full instructions. `get_weather_forecast` is loaded
 externally from the bundled `mcpsample` server, not defined here. The code-review and planning
 pipelines (`deep_code_review`, `review_file`, `generate_with_plan`, …) are git-agent's MCP tools,
-connected through `mcp.http.servers[0]` (`cluster.git-agent.url`; currently `enabled=false` in
-`mcp.properties`). `ToolCallSupport` still extracts arguments for those names.
+connected through `mcp.http.servers[0]` (`cluster.git-agent.url`, `enabled=true` in
+`mcp.properties` since 2026-11-10; git-agent uses the user's own SSH identity). `ToolCallSupport` still extracts arguments for those names.
 
 **`web_search` vs weather:** `WebSearchTool.isWebSearchRequest` intentionally does **not**
 match weather/forecast prompts. Because `web_search` precedes the external
@@ -607,13 +607,25 @@ excluded); `src/main/resources/skills/README.md` documents the format and is its
 `SkillRegistry` (`com.lantz.airouter.skills`, a `@Component`) loads the skills at startup via
 `ClassPathSkillLoader` and wires them into two places:
 
-- `ClusterConfig.getSystemMessage()` appends `catalogForSystemPrompt()` — a catalogue of
-  available skills (name + description) injected into the FastAgent / Ollama-stream system prompt.
+- **Local chat — `SkillMatcher` (match and inject, since 2026-11-10).** The local agents can't call
+  tools, so the router activates skills for them. A skill matches when the prompt names it
+  (`/name` or the bare name as a word) or when MiniLM cosine similarity between the prompt and the
+  skill's `name: description` is ≥ `skills.inject.min-score` (0.5). The best
+  `skills.inject.max-skills` (1) are appended **after** the prompt as `<skill name="…">` blocks,
+  each capped at `skills.inject.max-chars` (8000). After, not before: the agents' retrievers embed
+  the whole message and MiniLM reads only its first ~256 tokens. `CategoryRouter.withSkills` applies
+  it to every handler (`answer` and `stream`, after the keyword-tool step, which sees the bare
+  prompt) and `ClusterService` to the direct fast stream. Not applied to native tool calling
+  (agent clients bring their own context). The augmented prompt is what `@AiService` chat memory
+  stores. Settings in `skills.properties`; `skills.inject.enabled=false` turns it off. Logs
+  `Skills: injecting [name (score)]`.
 - `ClusterMcpTools` registers an `activate_skill` tool (only when at least one skill is present)
-  that returns a named skill's full instructions on demand.
+  that returns a named skill's full instructions on demand — for MCP clients such as Claude Code.
 
-When no skills are present the feature is fully dormant: empty catalogue text, no
-`activate_skill` tool.
+The system prompt no longer lists the skills: the old catalogue told local models to call
+`activate_skill`, which they can't. When no skills are present the feature is fully dormant (no
+matching, no `activate_skill` tool). **No skills are bundled today** (`skills/` holds only its
+README).
 
 `SkillRegistry` also merges in skills contributed by plugins (`src/main/resources/plugins/<name>/SKILL.md`)
 — see the **Plugins** section below for the full picture of how skills, plugins, and
@@ -640,10 +652,7 @@ and the `SkillRegistryTest` fixtures):
 See `SkillRegistry`'s own javadoc for the full detail. Re-check these three gaps against whatever
 LangChain4j version is current before ever attempting this swap again.
 
-**Caveat (activation is incomplete):** the `@AiService` agents are not offered `activate_skill`,
-so the tool only works for tool-capable MCP clients (e.g. Claude Code over `/mcp`), **not** the
-local chat path. The router-side match-and-inject activation approach is still pending — see
-`documentation/Skills_Activation_Design.md`.
+Activation design and the options considered: `documentation/Skills_Activation_Design.md`.
 
 ## Plugins
 
