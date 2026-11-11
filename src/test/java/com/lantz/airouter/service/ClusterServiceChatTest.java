@@ -89,6 +89,28 @@ class ClusterServiceChatTest {
     }
 
     @Test
+    @DisplayName("metadata.project scopes the session's code context while the request runs")
+    void projectScope() throws Exception {
+      final ClusterService service = f.build();
+      final com.lantz.airouter.code.ProjectScope scope = new com.lantz.airouter.code.ProjectScope();
+      service.setProjectScope(scope);
+      final java.util.List<java.util.Optional<String>> seen = new java.util.ArrayList<>();
+      when(f.fastAgent.chat("s", "hello"))
+          .thenAnswer(
+              inv -> {
+                seen.add(scope.repoFor("s"));
+                return "Hi!";
+              });
+      final com.fasterxml.jackson.databind.JsonNode body =
+          new com.fasterxml.jackson.databind.ObjectMapper()
+              .readTree("{\"metadata\":{\"project\":\"Ai-router\"}}");
+      chat(service, request(Protocol.OPENAI, "hello").rawBody(body).build());
+      chat(service, request(Protocol.OPENAI, "hello").build());
+      assertEquals(List.of(java.util.Optional.of("Ai-router"), java.util.Optional.empty()), seen);
+      assertEquals(java.util.Optional.empty(), scope.repoFor("s"));
+    }
+
+    @Test
     @DisplayName("an auxiliary request (Gemini scorer) runs on the session's :scorer twin")
     void auxiliary() {
       final ClusterService service = f.build();

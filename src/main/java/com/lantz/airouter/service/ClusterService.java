@@ -2,6 +2,7 @@ package com.lantz.airouter.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lantz.airouter.classifier.FollowUp;
+import com.lantz.airouter.code.ProjectScope;
 import com.lantz.airouter.config.LocalConfig;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.utils.ProgressContext;
@@ -22,6 +23,7 @@ import java.util.function.Consumer;
 import lombok.Getter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -87,6 +89,7 @@ public class ClusterService implements ChatBackend {
   private final SpecialistCoalescer coalescer;
   private final NativeToolService nativeTools;
   private final String ollamaFallbackCategory;
+  private ProjectScope projects;
 
   /**
    * Creates the facade.
@@ -166,11 +169,31 @@ public class ClusterService implements ChatBackend {
     final String sid = sessionFor(request);
     if (request.historyAuthoritative()) useClientHistory(sid, memoryTurns(request.history()));
     if (request.stream()) ProgressContext.set(sink::progress);
+    // Spock's project (OpenAI metadata.project) limits code context to that repo.
+    final boolean scoped = projects != null && projects.set(sid, projectOf(request));
     try {
       answer(request, sid, sink);
     } finally {
       if (request.stream()) ProgressContext.clear();
+      if (scoped) projects.clear(sid);
     }
+  }
+
+  /** {@code metadata.project} from the request body, or {@code null}. */
+  private static String projectOf(final ChatRequest request) {
+    final JsonNode project =
+        request.rawBody() == null ? null : request.rawBody().path("metadata").path("project");
+    return project != null && project.isTextual() ? project.asText() : null;
+  }
+
+  /**
+   * Scopes code context to a request's project. Optional: without it (tests) no scope is set.
+   *
+   * @param projects the per-session project scope
+   */
+  @Autowired(required = false)
+  public void setProjectScope(final ProjectScope projects) {
+    this.projects = projects;
   }
 
   private void answer(final ChatRequest request, final String sid, final ChatSink sink) {

@@ -48,6 +48,25 @@ class CodeContextRetrieverTest {
   }
 
   @Test
+  @DisplayName("a session scoped to a project searches only that repo")
+  void scopedToProject() throws Exception {
+    final ProjectScope scope = new ProjectScope();
+    scope.set("sess", "Ai-router");
+    retriever.setProjectScope(scope);
+    when(search.search(eq("q"), eq("Ai-router"), eq(false), eq(4), eq(0.45)))
+        .thenReturn(List.of(hit("x")));
+    final Query scoped =
+        Query.from(
+            "q",
+            dev.langchain4j.rag.query.Metadata.from(
+                dev.langchain4j.data.message.UserMessage.from("q"), "sess", List.of()));
+    assertEquals(1, retriever.retrieve(scoped).size());
+    // No metadata (or another session): every repo.
+    when(search.search(eq("q"), isNull(), eq(false), eq(4), eq(0.45))).thenReturn(List.of());
+    assertTrue(retriever.retrieve(Query.from("q")).isEmpty());
+  }
+
+  @Test
   @DisplayName("matching code becomes content with its location, summary and fenced code")
   void content() throws Exception {
     when(search.search(eq("how does run work"), isNull(), eq(false), eq(4), eq(0.45)))

@@ -123,6 +123,18 @@ class ClusterMcpToolsTest {
   }
 
   @Test
+  @DisplayName("refresh picks up external tools that appeared after construction")
+  void refreshAddsLateTools() {
+    final ToolDefinition late =
+        ToolDefinition.of("git_ls_tree", "desc", List.of(), p -> false, (args, key) -> null);
+    assertTrue(mcpTools.toolDefinitions().stream().noneMatch(t -> t.name().equals("git_ls_tree")));
+    when(localConfig.allToolDefinitions()).thenReturn(List.of(late));
+    mcpTools.refresh();
+    assertTrue(mcpTools.toolDefinitions().stream().anyMatch(t -> t.name().equals("git_ls_tree")));
+    assertTrue(mcpTools.getToolInfo().toString().contains("git_ls_tree"));
+  }
+
+  @Test
   @DisplayName("buildPromptMessage for internal generate_image tool")
   void buildPromptMessageInternal() {
     ObjectNode args = new ObjectMapper().createObjectNode().put("prompt", "a cat");

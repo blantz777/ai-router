@@ -7,6 +7,7 @@ import dev.langchain4j.rag.query.Query;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.stereotype.Component;
 
@@ -23,6 +24,7 @@ public class CodeContextRetriever implements ContentRetriever {
 
   private final CodeSearchService search;
   private final CodeSearchProperties properties;
+  private ProjectScope projects;
 
   /**
    * Creates the retriever.
@@ -36,13 +38,31 @@ public class CodeContextRetriever implements ContentRetriever {
     this.properties = properties;
   }
 
+  /**
+   * Limits the search to the repo a request is scoped to ({@code metadata.project}). Optional:
+   * without it every repo is searched.
+   *
+   * @param projects the per-session project scope
+   */
+  @Autowired(required = false)
+  public void setProjectScope(final ProjectScope projects) {
+    this.projects = projects;
+  }
+
+  /** The repo the query's session is scoped to, or {@code null} for all repos. */
+  private String repoFor(final Query query) {
+    if (projects == null || query.metadata() == null) return null;
+    return projects.repoFor(query.metadata().chatMemoryId()).orElse(null);
+  }
+
   @Override
   public List<Content> retrieve(final Query query) {
     final CodeSearchProperties.Context context = properties.getContext();
     if (!context.isEnabled()) return List.of();
     try {
       final List<CodeSearchService.CodeHit> hits =
-          search.search(query.text(), null, false, context.getMaxResults(), context.getMinScore());
+          search.search(
+              query.text(), repoFor(query), false, context.getMaxResults(), context.getMinScore());
       if (!hits.isEmpty()) {
         log.info(
             "Code context: {} chunk(s) — {}",

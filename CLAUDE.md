@@ -234,6 +234,10 @@ Semantic search over the user's own repos (package `com.lantz.airouter.code`, se
     `context.max-results` (4) chunks scoring ≥ `context.min-score` (0.45). An offline check:
     questions about this code scored 0.44–0.70, unrelated prompts at most 0.33, so ordinary
     prompts get no code. A failed search adds nothing.
+  - **Project scope** (2026-11-10): a chat request with OpenAI `metadata.project` (Spock sends the
+    project's repo) is scoped to that repo while it runs (`ProjectScope`, keyed by session;
+    `ClusterService.chat` sets and clears it). `CodeContextRetriever` reads the scope from the
+    query's chat memory id (the session id, or `<session>:<suffix>`) and searches only that repo.
 
 ## Cloud gate: privacy switch, budget, escalation
 
@@ -508,7 +512,11 @@ the official MCP Java SDK (`io.modelcontextprotocol.sdk`); `mcp.server.http=true
 with the internal cluster tools plus any tools discovered from external MCP servers
 (`com.lantz.mcpclient.ExternalMcpRegistry`) and plugins. It advertises `mcpServerName()` →
 `"private-cluster"` (from `mcp.server.name`) so the MCP `initialize` handshake presents a
-meaningful identity to Claude Code and other MCP clients.
+meaningful identity to Claude Code and other MCP clients. **Late MCP servers** (fixed 2026-11-11): when a server that was unreachable at startup
+connects (git-agent after a network outage), `utils/McpToolRefresher` hears it from
+`ExternalMcpRegistry`, calls `ClusterMcpTools.refresh()` (keyword dispatch sees the tools) and
+`McpService.refreshTools()` (`/mcp` lists and serves them). Before, they stayed invisible until a
+restart. Agents built at startup keep their LLM tools.
 
 Internal tools are `RouterTool` beans in `com.lantz.airouter.tools`, one class per tool, converted
 to `ClusterToolDefinition`s. Each declares a `ToolMode`: `MCP` (exposed over `/mcp` and keyword
@@ -910,6 +918,7 @@ src/main/java/com/lantz/airouter/
 │   ├── CodeIndexStore.java        Qdrant code_v1: ensure, hashes, replace file, search
 │   ├── CodeSearchService.java     search + rerank + graph context; Markdown
 │   ├── CodeContextRetriever.java  planner/coder context
+│   ├── ProjectScope.java          per-session repo from metadata.project (Spock projects)
 │   ├── CodeSearchController.java  /api/code/search, /status, /index
 │   └── CodeSearchProperties.java  cluster.code-search.*
 ├── config/

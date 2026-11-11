@@ -43,9 +43,13 @@ public class ClusterMcpTools implements McpToolProvider {
 
   private static final Logger log = LoggerFactory.getLogger(ClusterMcpTools.class);
 
-  @Getter private final List<ClusterToolDefinition> tools;
-  private final Map<ToolSpecification, ToolExecutor> llmTools;
+  @Getter private volatile List<ClusterToolDefinition> tools;
+  private volatile Map<ToolSpecification, ToolExecutor> llmTools;
   private final LocalConfig localConfig;
+  private final List<RouterTool> routerTools;
+  private final com.lantz.airouter.skills.SkillRegistry skillRegistry;
+  private final ToolConfig toolConfig;
+  private final Object refreshLock = new Object();
 
   /**
    * Constructs McpTools combining the cluster's own tools with any external tools discovered by
@@ -65,6 +69,26 @@ public class ClusterMcpTools implements McpToolProvider {
       final LocalConfig localConfig,
       final ToolConfig toolConfig) {
     this.localConfig = localConfig;
+    this.routerTools = routerTools;
+    this.skillRegistry = skillRegistry;
+    this.toolConfig = toolConfig;
+    rebuild();
+  }
+
+  /**
+   * (Re)builds the tool lists from the current sources: router tools, skills, and the external MCP
+   * servers and plugins {@link LocalConfig#allToolDefinitions()} reports. Runs at construction and
+   * again when an MCP server that was unreachable at startup connects ({@code McpToolRefresher}),
+   * so its tools reach keyword dispatch and {@code /mcp}. Agents built at startup keep the LLM
+   * tools they were given.
+   */
+  public final void refresh() {
+    synchronized (refreshLock) {
+      rebuild();
+    }
+  }
+
+  private void rebuild() {
 
     // ── LLM-callable tools (passed to LangChain4j agents) ─────────────────
     // RouterTool instances whose usage is LLM or BOTH are collected here, then converted by
