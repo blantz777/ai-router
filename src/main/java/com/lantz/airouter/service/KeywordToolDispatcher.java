@@ -113,13 +113,15 @@ public class KeywordToolDispatcher {
   // ── Detection (used by RouteResolver) ─────────────────────────────────────
 
   /**
-   * Returns the MCP tool the prompt names by keyword.
+   * Returns the MCP tool the prompt names by keyword. Only the typed words count: fenced code
+   * blocks (attached files) are left out ({@link ToolMatchText}).
    *
    * @param prompt the user prompt
    * @return the tool name, or {@code null}
    */
   public String findTool(final String prompt) {
-    return mcpTools.findMcpTool(prompt);
+    final String text = ToolMatchText.of(prompt);
+    return text.isEmpty() ? null : mcpTools.findMcpTool(text);
   }
 
   /**
@@ -133,11 +135,14 @@ public class KeywordToolDispatcher {
    * @return the tool name, or {@code null}
    */
   public String findToolInContext(final String prompt, final String sid) {
+    final String text = ToolMatchText.of(prompt);
+    if (text.isEmpty()) return null;
     final List<ChatMessage> history = memory.history(sid);
     for (int i = history.size() - 1; i >= 0; i--) {
       final ChatMessage msg = history.get(i);
       if (msg.type() == ChatMessageType.USER) {
-        return mcpTools.findMcpTool(((UserMessage) msg).singleText() + "\n" + prompt);
+        return mcpTools.findMcpTool(
+            ToolMatchText.of(((UserMessage) msg).singleText()) + "\n" + text);
       }
     }
     return null;

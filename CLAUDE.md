@@ -298,6 +298,17 @@ client asked for that model, so it answers without keyword tools. git-agent's to
 the prompt has every word of the tool's name (`keyword-match=all` in `mcp.properties`, since
 2026-11-10), so "plan a migration" reaches the planner and "a Spring Boot app" doesn't trigger
 `create_app`.
+Only the typed words are matched: fenced code blocks are left out first (`ToolMatchText`, used by
+the direct, context, semantic and Claude Code tool matches). An attached file's "Creates …" and
+"app" no longer trigger `create_app` (found 2026-11-11 testing Spock projects).
+A matched tool's arguments are filled by parameter name from the typed words
+(`ToolCallSupport.fillByParameterName`): `ref` = the first `repo:branch[:path]` token (not
+inside a URL or path, repo name with a letter), `description` = the text without it, `baseName` =
+the word after "called"/"named", `type` = react / react-native|mobile / backend|api|server|spring,
+`location` = the place asked about, any other first parameter = the whole prompt. A required one
+that can't be filled is asked for (`MissingToolArgumentsException`). This replaced per-tool cases
+left from the router's old built-in review tools, which sent `path`/`code` to git-agent tools that
+take `ref` (fixed 2026-11-11).
 
 **Step 1 — Short role aliases.** A static map (`RouteResolver.SHORT_ALIASES`) —
 `planner`/`coder`/`critic`/`review`/`rag`/`documents`/`brainiac`/`fast`/`vision`/`groq`/`gemini`/

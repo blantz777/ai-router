@@ -119,71 +119,6 @@ class ToolCallSupportTest {
     }
 
     @Test
-    @DisplayName("deep_code_review extracts code block from fenced markdown")
-    void deepCodeReviewFenced() {
-      String prompt = "Review this:\n```java\nint x = 1;\n```";
-      ObjectNode args =
-          toolCalls.buildToolArguments(mapper, mcpToolProvider, "deep_code_review", prompt);
-      assertEquals("int x = 1;", args.path("code").asText());
-    }
-
-    @Test
-    @DisplayName("deep_code_review uses full prompt when no code block present")
-    void deepCodeReviewNoFence() {
-      String prompt = "int x = 1;";
-      ObjectNode args =
-          toolCalls.buildToolArguments(mapper, mcpToolProvider, "deep_code_review", prompt);
-      assertEquals("int x = 1;", args.path("code").asText());
-    }
-
-    @Test
-    @DisplayName("review_directory extracts file path from prompt")
-    void reviewDirectory() {
-      String prompt = "review directory /home/user/projects/myapp";
-      ObjectNode args =
-          toolCalls.buildToolArguments(mapper, mcpToolProvider, "review_directory", prompt);
-      assertEquals("/home/user/projects/myapp", args.path("path").asText());
-    }
-
-    @Test
-    @DisplayName("review_file extracts file path from prompt")
-    void reviewFile() {
-      String prompt = "review file /home/user/projects/myapp/Foo.java";
-      ObjectNode args =
-          toolCalls.buildToolArguments(mapper, mcpToolProvider, "review_file", prompt);
-      assertEquals("/home/user/projects/myapp/Foo.java", args.path("path").asText());
-    }
-
-    @Test
-    @DisplayName("review_directory returns empty string when no path found")
-    void reviewDirectoryNoPath() {
-      String prompt = "review the code";
-      ObjectNode args =
-          toolCalls.buildToolArguments(mapper, mcpToolProvider, "review_directory", prompt);
-      assertEquals("", args.path("path").asText());
-    }
-
-    @Test
-    @DisplayName("review_directory strips injected XML tags before extracting path")
-    void reviewDirectoryStripsInjectedTags() {
-      String prompt =
-          "<local-command-caveat>Caveat text here.</local-command-caveat>\n\n"
-              + "Please review directory: /Users/brian/git/Ai-router/src";
-      ObjectNode args =
-          toolCalls.buildToolArguments(mapper, mcpToolProvider, "review_directory", prompt);
-      assertEquals("/Users/brian/git/Ai-router/src", args.path("path").asText());
-    }
-
-    @Test
-    @DisplayName("generate_with_plan uses full prompt as 'description' arg")
-    void generateWithPlan() {
-      String prompt = "build me a REST API";
-      ObjectNode args =
-          toolCalls.buildToolArguments(mapper, mcpToolProvider, "generate_with_plan", prompt);
-      assertEquals("build me a REST API", args.path("description").asText());
-    }
-
-    @Test
     @DisplayName("unknown tool with known parameter uses first param name")
     void unknownToolWithParam() {
       ToolDefinition td =
@@ -376,30 +311,89 @@ class ToolCallSupportTest {
     }
   }
 
-  // ── extractPath relative path branch ──────────────────────────────────────
+  // ── git-agent tool arguments ──────────────────────────────────────────────
 
   @Nested
-  @DisplayName("extractPath relative paths via buildToolArguments")
-  class ExtractPathRelative {
+  @DisplayName("git-agent tool arguments (by parameter name)")
+  class GitAgentArguments {
 
-    @Test
-    @DisplayName("extracts a ./ relative path before the absolute pattern")
-    void relativePath() {
-      // "./src/main" matches the relative-path regex (rel.find() true branch) and must be
-      // returned as-is rather than being consumed by the absolute-path branch.
-      ObjectNode args =
-          toolCalls.buildToolArguments(
-              mapper, mcpToolProvider, "review_directory", "please review ./src/main/java");
-      assertEquals("./src/main/java", args.path("path").asText());
+    private ToolDefinition tool(String name, ToolParameter... params) {
+      return ToolDefinition.of(name, "d", List.of(params), p -> false, (a, k) -> null);
+    }
+
+    private ObjectNode args(ToolDefinition td, String prompt) {
+      when(mcpToolProvider.toolDefinitions()).thenReturn(List.of(td));
+      return toolCalls.buildToolArguments(mapper, mcpToolProvider, td.name(), prompt);
     }
 
     @Test
-    @DisplayName("extracts a ../ parent-relative path")
-    void parentRelativePath() {
-      ObjectNode args =
-          toolCalls.buildToolArguments(
-              mapper, mcpToolProvider, "review_file", "look at ../sibling/Foo.java");
-      assertEquals("../sibling/Foo.java", args.path("path").asText());
+    @DisplayName("ref: the repo:branch:path token, not attached code, URLs or times")
+    void ref() {
+      ToolDefinition review = tool("review_file", new ToolParameter("ref", "r"));
+      assertEquals(
+          "spock:master:src/main/java/A.java",
+          args(review, "please review spock:master:src/main/java/A.java.").path("ref").asText());
+      assertEquals(
+          "Ai-router:feature/x",
+          args(review, "deep review of Ai-router:feature/x, thanks").path("ref").asText());
+      assertNull(ToolCallSupport.extractRef("meet at 10:30 on http://host:8080/x"));
+      MissingToolArgumentsException e =
+          assertThrows(
+              MissingToolArgumentsException.class,
+              () -> args(review, "review this file\n```java A.java\nint a:b;\n```"));
+      assertEquals(List.of("ref"), e.missingParameters());
+    }
+
+    @Test
+    @DisplayName("fix_issue / generate_with_plan: ref plus the rest of the text as description")
+    void refAndDescription() {
+      ToolDefinition fix =
+          tool("fix_issue", new ToolParameter("ref", "r"), new ToolParameter("description", "d"));
+      ObjectNode a = args(fix, "fix issue in spock:master:src/A.java: config() returns null");
+      assertAll(
+          () -> assertEquals("spock:master:src/A.java", a.path("ref").asText()),
+          () -> assertEquals("fix issue in config() returns null", a.path("description").asText()));
+      assertEquals("plain text", ToolCallSupport.withoutRefs("plain text"));
+    }
+
+    @Test
+    @DisplayName("create_app: description, the name after called/named, and the types")
+    void createApp() {
+      ToolDefinition create =
+          tool(
+              "create_app",
+              new ToolParameter("description", "d"),
+              new ToolParameter("baseName", "b"),
+              new ToolParameter("type", "t"));
+      ObjectNode a =
+          args(
+              create,
+              "create an app called todo-demo: a to-do list with a React web UI and an API");
+      assertAll(
+          () -> assertEquals("todo-demo", a.path("baseName").asText()),
+          () -> assertEquals("react+backend", a.path("type").asText()),
+          () -> assertTrue(a.path("description").asText().contains("to-do list")));
+      assertEquals("react-native", ToolCallSupport.extractAppType("a React Native app"));
+      assertEquals(
+          "react-native+backend", ToolCallSupport.extractAppType("mobile and spring server"));
+      assertEquals("notes", ToolCallSupport.extractBaseName("baseName: notes."));
+      MissingToolArgumentsException e =
+          assertThrows(MissingToolArgumentsException.class, () -> args(create, "create an app"));
+      assertEquals(List.of("baseName", "type"), e.missingParameters());
+    }
+
+    @Test
+    @DisplayName(
+        "optional parameters that can't be filled are left out; a code-only prompt is used whole")
+    void optionalAndCodeOnly() {
+      ToolDefinition apply =
+          tool(
+              "git_apply_files",
+              new ToolParameter("ref", "r"),
+              new ToolParameter("message", "m", true));
+      assertEquals("{\"ref\":\"spock:master\"}", args(apply, "apply to spock:master").toString());
+      ToolDefinition other = tool("other_tool", new ToolParameter("query", "q"));
+      assertEquals("```x\ny\n```", args(other, "```x\ny\n```").path("query").asText());
     }
   }
 

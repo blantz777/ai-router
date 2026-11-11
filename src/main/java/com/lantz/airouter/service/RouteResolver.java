@@ -141,9 +141,12 @@ public class RouteResolver {
   public RouteDecision resolve(
       final String prompt, final String modelHint, final String sessionId) {
     final Role role = aliasRole(modelHint);
-    final PromptClassifier.Decision promptVerdict = promptClassifier.decide(prompt);
-    final String routingText = memory.routingText(prompt, sessionId, promptVerdict.fallback());
-    final String searchText = memory.searchText(prompt, sessionId, routingText);
+    // Route on what the user typed: an attached file (a fenced block) would otherwise decide the
+    // route — a README makes "add a line to this file" look like a knowledge-base question.
+    final String typed = typedText(prompt);
+    final PromptClassifier.Decision promptVerdict = promptClassifier.decide(typed);
+    final String routingText = memory.routingText(typed, sessionId, promptVerdict.fallback());
+    final String searchText = memory.searchText(typed, sessionId, routingText);
     final boolean scorer = sessionId != null && sessionId.endsWith(RouteDecision.SCORER_SUFFIX);
     String directTool = null;
     String contextTool = null;
@@ -152,7 +155,8 @@ public class RouteResolver {
       directTool = tools.findTool(prompt);
       boolean notATool = false;
       if (semantic != null) {
-        final SemanticRouter.ToolChoice choice = semantic.tool(prompt, directTool);
+        final SemanticRouter.ToolChoice choice =
+            semantic.tool(ToolMatchText.of(prompt), directTool);
         directTool = choice.tool();
         notATool = choice.confidentNonTool();
       }
@@ -216,7 +220,7 @@ public class RouteResolver {
         semantic == null
             ? promptClassifier.announce(keywordVerdict)
             : semantic.decide(decision.routingText(), keywordVerdict);
-    final String search = joined ? decision.searchText() : decision.prompt();
+    final String search = joined ? decision.searchText() : typedText(decision.prompt());
     String category = verdict.category();
     if ("probe".equals(category)) {
       category = probe(search) ? "rag" : "fast";
@@ -227,6 +231,12 @@ public class RouteResolver {
       category = probe(search) ? "rag" : "brainiac";
     }
     return decision.classifiedAs(category, verdict);
+  }
+
+  /** The prompt without fenced code blocks, or the whole prompt when it is only code. */
+  static String typedText(final String prompt) {
+    final String typed = ToolMatchText.of(prompt);
+    return typed.isEmpty() ? prompt : typed;
   }
 
   private boolean probe(final String text) {

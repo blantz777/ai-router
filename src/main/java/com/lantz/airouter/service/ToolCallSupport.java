@@ -89,35 +89,10 @@ public class ToolCallSupport {
   public ObjectNode buildToolArguments(
       ObjectMapper om, McpToolProvider provider, String toolName, String prompt) {
     ObjectNode args = om.createObjectNode();
-    switch (toolName) {
-      case "generate_image" -> buildImageToolArguments(args, prompt);
-      case "deep_code_review" -> args.put("code", extractCodeBlock(prompt));
-      case "review_file" -> args.put("path", extractPath(prompt));
-      case "review_directory" -> args.put("path", extractPath(prompt));
-      case "generate_with_plan" -> args.put("description", prompt);
-      default -> {
-        java.util.Optional<ToolDefinition> definition =
-            provider.toolDefinitions().stream()
-                .filter(t -> t.name().equalsIgnoreCase(toolName))
-                .findFirst();
-        java.util.List<ToolParameter> params =
-            definition.map(ToolDefinition::parameters).orElse(java.util.List.of());
-        if (params.isEmpty()) {
-          args.put("input", extractParamValue("input", prompt));
-        } else {
-          String firstParam = params.get(0).name();
-          args.put(firstParam, extractParamValue(firstParam, prompt));
-          // Only the first parameter is ever filled from free text — a tool with other
-          // *required* parameters (e.g. a GitHub tool needing owner/repo alongside body) can't
-          // be safely invoked from a single unstructured prompt. Surface what's missing instead
-          // of dispatching a call the remote tool will reject anyway.
-          java.util.List<String> stillMissing =
-              params.stream().skip(1).filter(p -> !p.optional()).map(ToolParameter::name).toList();
-          if (!stillMissing.isEmpty()) {
-            throw new MissingToolArgumentsException(toolName, stillMissing);
-          }
-        }
-      }
+    if ("generate_image".equals(toolName)) {
+      buildImageToolArguments(args, prompt);
+    } else {
+      fillByParameterName(args, provider, toolName, prompt);
     }
     return args;
   }
@@ -264,11 +239,6 @@ public class ToolCallSupport {
 
   // ── Private helpers ───────────────────────────────────────────────────────
 
-  private String extractParamValue(String paramName, String prompt) {
-    if ("location".equalsIgnoreCase(paramName)) return extractLocation(prompt);
-    return prompt;
-  }
-
   private String extractLocation(String prompt) {
     String clean = prompt.replaceAll("[?!.,]+$", "").strip();
     clean = clean.replaceAll("(?i)^Use [\\w_]+:\\s*", "");
@@ -297,35 +267,110 @@ public class ToolCallSupport {
     return stripped.isEmpty() ? prompt : stripped;
   }
 
-  private String extractCodeBlock(String prompt) {
-    Matcher m = Pattern.compile("```(?:\\w+)?\\n?(.*?)```", Pattern.DOTALL).matcher(prompt);
-    return m.find() ? m.group(1).strip() : prompt;
+  /**
+   * Fills a tool's arguments by parameter name, from the typed words of the prompt (attached code
+   * left out, {@link ToolMatchText}):
+   *
+   * <ul>
+   *   <li>{@code location} — the place asked about;
+   *   <li>{@code ref} — a {@code repo:branch[:path]} token (git-agent's tools);
+   *   <li>{@code description} — the typed text without the ref;
+   *   <li>{@code baseName} — the name after "called" / "named" ({@code create_app});
+   *   <li>{@code type} — app types mentioned: react, react-native/mobile, backend/api;
+   *   <li>any other first parameter — the whole prompt (as before).
+   * </ul>
+   *
+   * @throws MissingToolArgumentsException listing the required parameters that couldn't be filled
+   */
+  private void fillByParameterName(
+      ObjectNode args, McpToolProvider provider, String toolName, String prompt) {
+    java.util.List<ToolParameter> params =
+        provider.toolDefinitions().stream()
+            .filter(t -> t.name().equalsIgnoreCase(toolName))
+            .findFirst()
+            .map(ToolDefinition::parameters)
+            .orElse(java.util.List.of());
+    if (params.isEmpty()) {
+      args.put("input", prompt);
+      return;
+    }
+    String typed = ToolMatchText.of(prompt);
+    if (typed.isEmpty()) typed = prompt;
+    java.util.List<String> missing = new java.util.ArrayList<>();
+    for (int i = 0; i < params.size(); i++) {
+      ToolParameter param = params.get(i);
+      String value =
+          switch (param.name()) {
+            case "location" -> extractLocation(prompt);
+            case "ref" -> extractRef(typed);
+            case "description" -> withoutRefs(typed);
+            case "baseName" -> extractBaseName(typed);
+            case "type" -> extractAppType(typed);
+            default -> i == 0 ? prompt : null;
+          };
+      if (value != null && !value.isBlank()) {
+        args.put(param.name(), value);
+      } else if (!param.optional()) {
+        missing.add(param.name());
+      }
+    }
+    if (!missing.isEmpty()) throw new MissingToolArgumentsException(toolName, missing);
   }
 
-  private String extractPath(String prompt) {
-    // Strip XML-tagged injections (e.g. <local-command-caveat>…</local-command-caveat>)
-    // that Claude Code injects around shell-command output before any path matching.
-    String clean = prompt.replaceAll("(?s)<[\\w-]+>.*?</[\\w-]+>", " ").strip();
+  /**
+   * A git-agent reference, {@code repo:branch[:path]}: a repo name with a letter in it, a branch
+   * starting with a letter or digit, an optional path. Not inside a URL or a path (the character
+   * before must not be a word, dot, slash, colon or dash), so "10:30" and "http://h:8080" don't
+   * count.
+   */
+  private static final Pattern REF =
+      Pattern.compile(
+          "(?<![\\w./:-])([A-Za-z0-9][A-Za-z0-9._-]*):([A-Za-z0-9][A-Za-z0-9._/-]*)"
+              + "(?::([A-Za-z0-9._/@+-]+))?");
 
-    // Explicit keyword pattern: "review directory: <path>" / "review_directory <path>"
-    Matcher keyword =
-        Pattern.compile("(?i)review[_ ](?:directory|file)[:\\s]+([^\\s]+)").matcher(clean);
-    if (keyword.find()) return keyword.group(1);
+  /** The first git-agent reference in the text, trailing punctuation dropped; or {@code null}. */
+  static String extractRef(String text) {
+    Matcher m = REF.matcher(text);
+    while (m.find()) {
+      if (m.group(1).chars().anyMatch(Character::isLetter)) {
+        return m.group().replaceAll("[.,;:)]+$", "");
+      }
+    }
+    return null;
+  }
 
-    // Relative path starting with ./ or ../ — must be matched before the absolute
-    // pattern so the leading dot is not consumed by the /… branch.
-    Matcher rel = Pattern.compile("(\\.{1,2}/[\\w.~-]+(?:/[\\w.~-]+)*)").matcher(clean);
-    if (rel.find()) return rel.group(1);
+  /** The text without its git-agent references, spaces tidied. */
+  static String withoutRefs(String text) {
+    String ref = extractRef(text);
+    // The ref and a ":" or "," right after it ("fix spock:master:A.java: it fails").
+    String rest = ref == null ? text : text.replaceFirst(Pattern.quote(ref) + "[:,]?", " ");
+    return rest.replaceAll("[ \\t]{2,}", " ").replaceAll("^[\\s:,-]+|[\\s:,-]+$", "");
+  }
 
-    // Absolute or home-relative path with at least two segments (/a/b or ~/a/b).
-    // Single-word pseudo-paths like /local-command-caveat are excluded by requiring
-    // at least one additional segment after the first component.
-    Matcher abs =
-        Pattern.compile("(~/[\\w.~-]+(?:/[\\w.~-]+)*|/[\\w.~-]+(?:/[\\w.~-]+)+)").matcher(clean);
-    if (abs.find()) return abs.group(1);
+  private static final Pattern BASE_NAME =
+      Pattern.compile(
+          "(?i)\\b(?:called|named|base ?name)\\s*[:=]?\\s*[\"'`]?([A-Za-z0-9][A-Za-z0-9._-]*)");
 
-    // Nothing recognisable found — return empty string so the tool reports a clean
-    // "path is required" error rather than passing a multi-KB blob as the path.
-    return "";
+  /** The repo name after "called" / "named" / "baseName", or {@code null}. */
+  static String extractBaseName(String text) {
+    Matcher m = BASE_NAME.matcher(text);
+    return m.find() ? m.group(1).replaceAll("[.]+$", "") : null;
+  }
+
+  private static final Pattern APP_TYPE =
+      Pattern.compile("(?i)\\b(react[- ]?native|mobile|react|backend|api|server|spring)\\b");
+
+  /** The app types the text mentions, in order, joined with "+" ({@code create_app}); or null. */
+  static String extractAppType(String text) {
+    java.util.LinkedHashSet<String> types = new java.util.LinkedHashSet<>();
+    Matcher m = APP_TYPE.matcher(text);
+    while (m.find()) {
+      String word = m.group(1).toLowerCase(java.util.Locale.ROOT);
+      types.add(
+          word.startsWith("react") && word.length() > 5 || "mobile".equals(word)
+              ? "react-native"
+              : "react".equals(word) ? "react" : "backend");
+    }
+    return types.isEmpty() ? null : String.join("+", types);
   }
 }

@@ -508,13 +508,15 @@ public class ClusterService implements ChatBackend {
   }
 
   /**
-   * Delegates to {@link McpToolProvider#findMcpTool(String)}.
+   * Delegates to {@link McpToolProvider#findMcpTool(String)}, matching only the typed words (fenced
+   * code blocks left out, {@link ToolMatchText}).
    *
    * @param prompt the user prompt to match against tool predicates
    * @return the matching tool name, or {@code null} if no tool matches
    * @see McpToolProvider#findMcpTool(String)
    */
   public String findMcpTool(final String prompt) {
-    return mcpTools.findMcpTool(prompt);
+    final String text = ToolMatchText.of(prompt);
+    return text.isEmpty() ? null : mcpTools.findMcpTool(text);
   }
 }

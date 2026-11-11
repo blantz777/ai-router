@@ -54,6 +54,20 @@ class RouteResolverTest {
     }
 
     @Test
+    @DisplayName("an attached file doesn't decide the route: the typed words are classified")
+    void attachedFileDoesNotRoute() {
+      final String prompt =
+          "Add a line at the end of this file.\n\n```markdown README.md\n# Docs\nlots of docs\n```";
+      f.decides("Add a line at the end of this file.", "code").build();
+      final RouteDecision d = f.resolver.classified(f.resolver.resolve(prompt, "auto", "s"));
+      assertAll(
+          () -> assertEquals("code", d.category()),
+          () -> assertEquals(prompt, d.prompt()),
+          () -> assertEquals("Add a line at the end of this file.", d.searchText()),
+          () -> assertEquals("```x\ny\n```", RouteResolver.typedText("```x\ny\n```")));
+    }
+
+    @Test
     @DisplayName("a non-auto alias carries its category; auto and registry models do not")
     void aliasCategory() {
       f.build();

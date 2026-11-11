@@ -87,6 +87,18 @@ class ClusterServiceTest {
     }
 
     @Test
+    @DisplayName("findMcpTool (Claude Code's tool_use path) matches only the typed words")
+    void findMcpToolIgnoresCode() {
+      ClusterService service = f.build();
+      when(f.mcpTools.findMcpTool("hi")).thenReturn(null);
+      assertAll(
+          () -> assertNull(service.findMcpTool("```java A.java\n// create app\n```")),
+          () -> assertNull(service.findMcpTool("hi\n```java A.java\n// create app\n```")),
+          () -> verify(f.mcpTools).findMcpTool("hi"),
+          () -> verify(f.mcpTools, never()).findMcpTool(contains("create")));
+    }
+
+    @Test
     @DisplayName("routes 'fast' alias to FastAgent")
     void routesFastToFastAgent() {
       ClusterService service = f.build();

@@ -358,6 +358,21 @@ class KeywordToolDispatcherTest {
   class ConfirmationOrToolResult {
 
     @Test
+    @DisplayName("an attached file's words don't pick a tool; only the typed words are matched")
+    void attachedCodeIsNotMatched() {
+      f.build();
+      final String prompt =
+          "What files are imported?\n\n```java A.java\n/** Creates the app. */\nclass A {}\n```";
+      when(f.mcpTools.findMcpTool("What files are imported?")).thenReturn(null);
+      assertAll(
+          () -> assertNull(f.tools.findTool(prompt)),
+          () -> assertNull(f.tools.findTool("```java A.java\nclass A {}\n```")),
+          () -> assertNull(f.tools.findToolInContext("```x\ny\n```", "s")),
+          () -> verify(f.mcpTools).findMcpTool("What files are imported?"),
+          () -> verify(f.mcpTools, never()).findMcpTool(contains("Creates")));
+    }
+
+    @Test
     @DisplayName("follow-up prompt matched via prior user turn in history, recorded to memory")
     void contextMatchViaPriorUserTurn() throws Exception {
       SessionMemoryStore store = new SessionMemoryStore(30);
