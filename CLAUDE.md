@@ -39,7 +39,7 @@ require JVM flags that cannot be embedded in the JAR manifest:
 
 | Flag | Library | Reason |
 |---|---|---|
-| `--enable-native-access=ALL-UNNAMED` | ONNX Runtime 1.20.0 | Loads a bundled `.dylib`/`.so` via `System::load` |
+| `--enable-native-access=ALL-UNNAMED` | ONNX Runtime 1.23.2 | Loads a bundled `.dylib`/`.so` via `System::load` |
 | `-Dio.grpc.netty.shaded.io.netty.noUnsafe=true` | gRPC Netty shaded 1.73.0 | Prevents shaded Netty from acquiring `sun.misc.Unsafe`. The property is **not** `io.netty.noUnsafe` — gRPC's shade plugin relocates it. Confirmed via `javap -verbose PlatformDependent0.class` constant pool entry `#83`. |
 
 On **JDK 26+** only, `run.sh` also adds `--enable-final-field-mutation=ALL-UNNAMED` (detected at
@@ -417,7 +417,10 @@ frontend-protocols decodes each request into a `ChatRequest` and calls `ClusterS
 (the `ChatBackend` SPI), which runs the same steps for every protocol; the library only encodes
 the `ChatEvent`s back (`Text`, `Progress`, `ToolUse`, `Error`, `Done`).
 
-1. Session: a Gemini scorer call (`AUXILIARY`) runs on the `:scorer` twin of its session.
+1. Session: a side request (`AUXILIARY`: the Gemini scorer, or Claude Code's unstreamed background
+   jobs such as its progress summary) runs on the `:scorer` twin of its session, so it stays out of
+   the conversation's memory and off keyword tools. Before frontend-protocols 3.3.1 the progress
+   summary ("Current state: …") matched `web_search` and sent the task text to SearXNG.
 2. History: an authoritative client history (OpenAI and Ollama clients resend the conversation)
    replaces the session's memory via `useClientHistory`.
 3. A Claude Code `tool_result` → `ClientToolResponder` (narrated or verbatim).
@@ -1016,7 +1019,7 @@ src/main/resources/
 
 The generic wire-format protocol layer (Anthropic/OpenAI/Ollama/Gemini controllers, services,
 stream writers and error advice, FormatAdapter, SessionIdExtractor, the `ChatBackend` SPI) lives in
-**`com.lantz:frontend-protocols:3.2.0`** (`../frontend-protocols`, package `com.lantz.protocol`).
+**`com.lantz:frontend-protocols:3.3.1`** (`../frontend-protocols`, package `com.lantz.protocol`).
 It is component-scanned via `scanBasePackages = {"com.lantz.airouter", "com.lantz.protocol"}`.
 The external MCP client (`ExternalMcpRegistry`, `McpClientSupport`) lives in `com.lantz.mcpclient`.
 
@@ -1090,9 +1093,12 @@ const client = new OpenAI({
 ## Key dependency notes
 
 - **Spring Boot `3.5.16`** (Boot 4 deferred — LangChain4j still requires Jackson 2).
-- **LangChain4j BOM `1.21.0`** — imported in `build.gradle` (`dev.langchain4j:langchain4j-bom`).
-  `langchain4j-mcp` (via `com.lantz:mcpclient`) is on its separate beta line (`1.21.0-beta31`) —
+- **LangChain4j BOM `1.23.0`** — imported in `build.gradle` (`dev.langchain4j:langchain4j-bom`).
+  `langchain4j-mcp` (via `com.lantz:mcpclient`) is on its separate beta line (`1.23.0-beta33`) —
   see `mcpclient`'s CLAUDE.md if it needs bumping independently of the main BOM version.
+- **Jackson `2.21.8`**, not Boot 3.5.16's 2.21.4 (DoS advisories, 2026-10): set for every app in
+  `build-logic`'s `lantz.app-conventions` (`ext['jackson-bom.version']`) and in each library's
+  `jacksonVersion`. LangChain4j 1.23 asks for 2.22.4; 2.21.8 carries the same fixes and wins.
 - **Logback pinned to `1.5.34`** (`dependencyManagement` in `build.gradle`, Spring Boot 3.5.16's
   version) so no transitive dependency can pair an older logback-classic with logback-core 1.5.x
   (`AbstractMethodError` at startup).
@@ -1140,7 +1146,7 @@ const client = new OpenAI({
   (see `../cloud-chat`) used by `ProxyService`, `GroqService`, `GeminiCloudService` and
   `AnthropicCloudService`; also used by mealie-helper. History is passed as `ChatTurn`s
   (`provider/ChatTurns.of` maps LangChain4j messages).
-- **`com.lantz:frontend-protocols:3.2.0`** — the wire-format protocol layer (see
+- **`com.lantz:frontend-protocols:3.3.1`** — the wire-format protocol layer (see
   `../frontend-protocols`). **`com.lantz:rag-common:1.0.0`** — the Qdrant contract shared with
   ingest-watcher. All four libraries come from source when built through `~/git/ai/cluster-build`.
 - **Lombok `1.18.34`** (`compileOnly` + `annotationProcessor`, plus the test-scope equivalents)

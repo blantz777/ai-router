@@ -321,7 +321,76 @@ Claude Code 2.1.236, and against Ollama 0.40.16 on defiant.
 
   Every call fit the real 32k window.
 
+**Java/Gradle task (2026-11-12).** `claude-local` on brainiac (`gpt-oss:120b`), one `-p` run, on
+a small Java 21 Gradle project (`Money`, `Transaction`, `Ledger`, 3 JUnit tests, one failing). The
+task had five parts:
+1. Fix the failing test's root cause: `balance` summed in `double`, and `Money` rejects inexact
+   amounts. Also fix "any other latent bug" (the hidden one: accounts compared with `==`).
+2. Write a CSV importer with quoting, embedded line breaks, `""` escapes, validation, and errors
+   that carry the record's first physical line.
+3. Add `Ledger.monthlySummary` returning a `SortedMap<YearMonth, Money>`.
+4. Add a `ledger.Main` CLI through Gradle's `application` plugin.
+5. Write tests, and run `./gradlew --offline test` until it passes.
+
+The model hadn't seen the 10 hidden tests used to judge the result.
+
+| | Result |
+|---|---|
+| Time | 746 s, 36 model calls, `rc=0`, "All tests now pass" |
+| Root cause | fixed properly (exact `Money` arithmetic, not a looser rounding mode); `==` → `equals` found unprompted |
+| Its own tests | 6 (3 new), all pass on an independent rerun; it never edited `LedgerTest` |
+| Hidden tests | 10 of 10 pass: quoting, multi-line memos, line numbers across quoted breaks and blank lines, unterminated quote, monthly summary, imported accounts matching literals |
+| `ledger.Main` | **missing**: written to `…/48b2e8fc-…/java1/src/main/java/ledger/Main.java`, one hex digit off in the session directory. Moved into place it compiles and prints `2026-01 EUR 0.30` / `2026-02 EUR 12.50`, and `line 3: Invalid amount: 1.005` with exit 1 |
+| Gradle | `application` plugin and `mainClass` added correctly |
+
+What went wrong, from its tool log:
+- **Garbled absolute paths.** The model retyped the 60-character session path in every call and
+  got it wrong 4 times out of 30 (`cla-501`, `48b2e5fc…a2a3`, `claude-509`, `48b2e8fc`). Reads
+  failed and were retried. The bad Write succeeded, because Write creates directories. Read,
+  Write and Edit take absolute paths, so a short working path (`~/work/x`) would cut the risk.
+- **No end check.** It claimed `Main` was created and never ran `./gradlew run`. Tests passing
+  were its only check, and it wrote no test for `Main`.
+- **Sloppy edits.** 6 Edit calls failed (old text not found, or identical old and new); one compile
+  break (a loop pasted outside its method) was fixed on the next turn.
+
+Its prompt grew from 4.2k to 21.1k tokens, so this run never compacted.
+
+**Calls slow down as the prompt grows.** Late calls took 21–35 s for under 300 output tokens
+(prompt 15.8k–21.1k). That is about 1.3 ms per prompt token, which looks like the whole prompt
+re-read each call, not the cached-prefix behavior measured with `qwen3-coder` above. The model
+ran 734 of the 746 s. This did not recur once the stray `web_search` calls (next paragraph)
+stopped: in the rerun, calls at a 12–14k-token prompt took 1–4 s, against about 15 s at the same
+size here. So the side traffic most likely broke the reuse, though how isn't confirmed: the
+progress summaries still go to the fast model on the same Ollama.
+
+**The router ran `web_search` on Claude Code's background requests (bug).** Claude Code `-p`
+sends a periodic progress summary to the small model (`fast`), with no tools. Its text begins
+"Current state: working…". The router didn't send it to native tool calling (no tools). Instead,
+normal routing matched the whole-word recency keyword "current" to `web_search` (`SemanticRouter …
+keyword=web_search (unsure, keyword kept)`). It ran 10 searches during the session, with the task
+prompt as the query, through SearXNG to public engines. The narrated results came back in place of
+the JSON Claude Code asked for. Claude Code retried ("Previous response was not valid JSON"), and
+the router recorded them to session memory. **Fixed in frontend-protocols 3.3.1 (deployed
+2026-11-12):** an Anthropic request that is unstreamed, has a `system` prompt and offers no tools is
+flagged `AUXILIARY`. The router then runs it on the `:scorer` twin session, with no keyword tools
+and no memory. Claude Code's own turns always stream, and the captured progress-summary request
+had exactly that shape (`model: fast`, `max_tokens` 3072, no `stream`, no tools, no
+`output_config`).
+
+**Rerun after deploying 3.3.1 (`java2`, same task).** The router logged no `web_search`
+dispatch. All 6 progress summaries went to `fast` on the `claude:…:scorer` session. The run took
+227 s with 41 calls, against 746 s before, and its prompt peaked at 14.3k. It did less of the task:
+- **Hidden tests:** 8 of 10 pass. Line numbers are wrong after a multi-line quoted field (4 instead
+  of 6), and an unterminated quote reports line −1.
+- **Gradle:** no `application` plugin, so `./gradlew run` doesn't exist. `Main.java` is in the
+  right place this time.
+- **Its own tests:** a separate `CsvImporterTest`; all its tests pass.
+
+One run per setup is not enough to compare quality: the same model and prompt gave 10/10 with
+a working build file once, and 8/10 with a missing build-file step the next time.
+
 **Still open.**
-- a Java/Gradle task;
+- confirm the prompt-reuse slowdown is gone on a longer run (past 20k);
+- the brainiac results vary run to run: repeat runs before comparing setups;
 - larger multi-file tasks;
 - Modes B and C.
