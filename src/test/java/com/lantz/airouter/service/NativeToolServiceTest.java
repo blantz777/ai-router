@@ -27,6 +27,7 @@ import com.lantz.protocol.backend.ChatEvent;
 import com.lantz.protocol.backend.ChatRequest;
 import com.lantz.protocol.backend.ClientDisconnectedException;
 import com.lantz.protocol.backend.Message;
+import com.lantz.protocol.backend.PromptTooLongException;
 import com.lantz.protocol.backend.Protocol;
 import com.lantz.protocol.backend.ToolCall;
 import com.lantz.protocol.backend.ToolSpec;
@@ -136,6 +137,7 @@ class NativeToolServiceTest {
     assertAll(
         () -> assertEquals(2, events.size()),
         () -> assertEquals(21, calls.outputTokens()),
+        () -> assertEquals(900, calls.inputTokens()),
         () -> assertEquals("call_9", calls.calls().get(0).id()),
         () -> assertEquals("B.java", calls.calls().get(0).arguments().path("file_path").asText()),
         () -> assertTrue(calls.calls().get(1).arguments().isEmpty()));
@@ -164,6 +166,37 @@ class NativeToolServiceTest {
         "{\"message\":{\"content\":\"\"},\"done\":true}");
     service.answer(request(null), events::add);
     assertEquals(List.of(new ChatEvent.Text("All good."), new ChatEvent.Done(null)), events);
+  }
+
+  @Test
+  @DisplayName("a prompt over the window is still answered, with its real size reported")
+  void overWindow() throws Exception {
+    stub(
+        "{\"message\":{\"content\":\"Done.\"},\"done\":false}",
+        "{\"message\":{\"content\":\"\"},\"done\":true,\"eval_count\":3,\"prompt_eval_count\":40000}");
+    service.answer(request(null), events::add);
+    assertEquals(List.of(new ChatEvent.Text("Done."), new ChatEvent.Done(3, 40_000)), events);
+  }
+
+  @Test
+  @DisplayName("Ollama's refusal with both sizes is Anthropic's prompt-too-long")
+  void promptTooLong() throws Exception {
+    ollama.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(
+                aResponse()
+                    .withStatus(400)
+                    .withBody(
+                        "{\"error\":\"request (54508 tokens) exceeds the available context size"
+                            + " (32768 tokens), try increasing it\"}")));
+    final PromptTooLongException tooLong =
+        assertThrows(
+            PromptTooLongException.class, () -> service.answer(request(null), events::add));
+    assertAll(
+        () -> assertEquals(54_508, tooLong.promptTokens()),
+        () -> assertEquals(32_768, tooLong.maxTokens()),
+        () ->
+            assertEquals("prompt is too long: 54508 tokens > 32768 maximum", tooLong.getMessage()));
   }
 
   @Test

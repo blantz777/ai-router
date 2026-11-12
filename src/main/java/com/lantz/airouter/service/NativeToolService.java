@@ -11,6 +11,7 @@ import com.lantz.protocol.backend.ChatEvent;
 import com.lantz.protocol.backend.ChatRequest;
 import com.lantz.protocol.backend.ChatSink;
 import com.lantz.protocol.backend.Message;
+import com.lantz.protocol.backend.PromptTooLongException;
 import com.lantz.protocol.backend.ToolCall;
 import com.lantz.protocol.backend.ToolSpec;
 import java.io.BufferedReader;
@@ -28,6 +29,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +57,10 @@ public class NativeToolService {
 
   private static final Logger log = LoggerFactory.getLogger(NativeToolService.class);
   private static final int DEFAULT_NUM_CTX = 32_768;
+
+  /** Ollama's refusal of a prompt longer than the window, with both sizes. */
+  private static final Pattern TOO_LONG =
+      Pattern.compile("\\((\\d+) tokens\\) exceeds the available context size \\((\\d+) tokens\\)");
 
   /** Client model names that pick a role's backend. */
   private static final Map<String, String> ROLE_ALIASES =
@@ -264,15 +271,14 @@ public class NativeToolService {
     try (BufferedReader reader =
         new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
       if (response.statusCode() != 200) {
-        throw new IllegalStateException(
-            errorMessage(reader.readLine(), response.statusCode(), target));
+        throw failure(reader.readLine(), response.statusCode(), target);
       }
       String line;
       while ((line = reader.readLine()) != null) {
         if (line.isBlank()) continue;
         final JsonNode chunk = mapper.readTree(line);
         if (chunk.has("error")) {
-          throw new IllegalStateException(errorMessage(line, 200, target));
+          throw failure(line, 200, target);
         }
         final JsonNode message = chunk.path("message");
         final String text = message.path("content").asText("");
@@ -299,8 +305,34 @@ public class NativeToolService {
         promptTokens,
         outputTokens,
         System.currentTimeMillis() - start);
-    if (calls.isEmpty()) sink.accept(new ChatEvent.Done(outputTokens));
-    else sink.accept(new ChatEvent.ToolCalls(calls, outputTokens));
+    if (promptTokens > target.numCtx()) {
+      // Ollama's own engine (gpt-oss, qwen3.5) runs an over-long prompt instead of refusing it.
+      log.warn(
+          "NativeTools: prompt of {} tokens is over {}'s window (num_ctx {})",
+          promptTokens,
+          target.model(),
+          target.numCtx());
+    }
+    // The prompt's real size goes back to the client (Anthropic usage.input_tokens), so Claude
+    // Code knows how full the window is and compacts in time.
+    final Integer inputTokens = promptTokens > 0 ? promptTokens : null;
+    if (calls.isEmpty()) sink.accept(new ChatEvent.Done(outputTokens, inputTokens));
+    else sink.accept(new ChatEvent.ToolCalls(calls, outputTokens, inputTokens));
+  }
+
+  /**
+   * Ollama's error as an exception: {@link PromptTooLongException} when it gives the prompt's size
+   * and the window ({@code request (54508 tokens) exceeds the available context size (32768
+   * tokens)}, the llama.cpp engine's refusal), which the client sees as Anthropic's "prompt is too
+   * long" and compacts on; otherwise an {@link IllegalStateException}.
+   */
+  private RuntimeException failure(final String line, final int status, final Target target) {
+    final String message = errorMessage(line, status, target);
+    final Matcher m = TOO_LONG.matcher(message);
+    if (m.find()) {
+      return new PromptTooLongException(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)));
+    }
+    return new IllegalStateException(message);
   }
 
   /** Ollama's error, with the context window named when the conversation didn't fit. */

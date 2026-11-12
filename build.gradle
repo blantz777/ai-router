@@ -72,7 +72,7 @@ dependencies {
     implementation 'com.fasterxml.jackson.core:jackson-databind'
     implementation 'com.lantz:mcpserver:2.1.0'
     implementation 'com.lantz:mcpclient:2.0.0'    // external MCP servers (ExternalMcpRegistry)
-    implementation 'com.lantz:frontend-protocols:3.2.0'
+    implementation 'com.lantz:frontend-protocols:3.3.0'
     implementation 'com.lantz:rag-common:1.0.0'    // Qdrant contract shared with ingest-watcher
     implementation 'com.lantz:cloud-chat:1.0.0'    // OpenAI-compatible + Anthropic Messages clients
     implementation 'dev.langchain4j:langchain4j-mcp'

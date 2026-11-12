@@ -158,9 +158,17 @@ model over streaming `/api/chat` and returns the model's text and native `tool_c
 (`ChatEvent.ToolCalls`); the client runs the tools and loops. No routing, memory, keyword tools or
 router system message on this path. The model: a role alias the client names (`coder`, `planner`,
 `brainiac`, `fast`, …), else a model an Ollama backend serves, else `cluster.tools.native.role`
-(default `code`). It sends that backend's `num_ctx` (no model reload) and `truncate: false`, so a
-conversation longer than the window fails with an error naming `num_ctx` instead of Ollama silently
-dropping the system prompt and tool definitions. Settings: `cluster.tools.native.{enabled,role,
+(`brainiac` in `application.properties`; code default `code`). It sends that backend's `num_ctx`
+(no model reload) and `truncate: false`. Overflow depends on Ollama's engine: the llama.cpp engine
+(`qwen3-coder`) refuses with HTTP 400 `request (N tokens) exceeds the available context size (M
+tokens)`, which becomes frontend-protocols' `PromptTooLongException` and so Anthropic's HTTP 400
+`invalid_request_error` "prompt is too long: N tokens > M maximum" (Claude Code compacts on it);
+other wording stays an `IllegalStateException` naming `num_ctx`. Ollama's own engine (`gpt-oss`,
+`qwen3.5`) does not refuse: it answers, and the router logs a warning. Either way each answer
+carries Ollama's `prompt_eval_count` as `ChatEvent.Done/ToolCalls.inputTokens`, which Anthropic
+reports as `usage.input_tokens`, so Claude Code sees how full the window is and compacts in time
+(launcher and thresholds: `cluster-build/ops/claude-local`,
+`documentation/pending/Claude_Code_Frontend_Design.md`). Settings: `cluster.tools.native.{enabled,role,
 think,num-predict}` in `application.properties`; `enabled=false` restores the old keyword-matched
 synthetic `tool_use` (`ClientToolResponder`). One log line each way (`NativeTools →` / `←` with
 tool-call names and prompt/output token counts).
@@ -173,7 +181,7 @@ While it waits, frontend-protocols sends an Anthropic `ping` after every 15 s of
 resent the request unstreamed.
 The MLX runner does not enforce `num_ctx` (it reports a 262144 context), so this works at
 `num_ctx` 32768 today. Its every request carries `output_config: {"effort": …}`; only
-`output_config.format` marks structured output (frontend-protocols 3.2.0).
+`output_config.format` marks structured output (frontend-protocols 3.2.0+).
 
 ## Code autocomplete and embeddings
 
