@@ -43,7 +43,7 @@ require JVM flags that cannot be embedded in the JAR manifest:
 | `-Dio.grpc.netty.shaded.io.netty.noUnsafe=true` | gRPC Netty shaded 1.73.0 | Prevents shaded Netty from acquiring `sun.misc.Unsafe`. The property is **not** `io.netty.noUnsafe` — gRPC's shade plugin relocates it. Confirmed via `javap -verbose PlatformDependent0.class` constant pool entry `#83`. |
 
 On **JDK 26+** only, `run.sh` also adds `--enable-final-field-mutation=ALL-UNNAMED` (detected at
-launch via `java -XshowSettings:properties`, so it's a no-op and safe to leave in on JDK 21).
+launch via `java -XshowSettings:properties`, so it's a no-op and safe to leave in on older JDKs; the router runs on JDK 27, so it is active).
 Jackson reflectively mutates the final `jsonrpc` field on `dev.langchain4j.mcp.protocol.
 McpJsonRpcMessage` when deserializing (no matching `@JsonCreator`), which JDK 26 warns about
 under [JEP 500](https://openjdk.org/jeps/500) and will eventually block outright. This is a
@@ -1149,7 +1149,7 @@ const client = new OpenAI({
 - **`com.lantz:frontend-protocols:3.3.1`** — the wire-format protocol layer (see
   `../frontend-protocols`). **`com.lantz:rag-common:1.0.0`** — the Qdrant contract shared with
   ingest-watcher. All four libraries come from source when built through `~/git/ai/cluster-build`.
-- **Lombok `1.18.34`** (`compileOnly` + `annotationProcessor`, plus the test-scope equivalents)
+- **Lombok `1.18.48`** (the first release that supports JDK 27) (`compileOnly` + `annotationProcessor`, plus the test-scope equivalents)
   generates simple accessors (e.g. `BackendConfig`, `RerankerConfig`). The root `lombok.config`
   sets `lombok.addLombokGeneratedAnnotation = true`, so every generated member carries
   `@lombok.Generated` and JaCoCo excludes it from coverage.
@@ -1167,7 +1167,7 @@ Conventions come from the `lantz.app-conventions` plugin in `../build-logic`. `.
 
 - **Spotless** (google-java-format) — `compileJava` depends on `spotlessApply`, so sources are
   auto-formatted on every build.
-- **PMD** (`7.3.0`, the shared ruleset from build-logic) — runs on main sources (`pmdMain`, after
+- **PMD** (`7.29.0`, the shared ruleset from build-logic) — runs on main sources (`pmdMain`, after
   `test`); `pmdTest` is disabled.
 - **JaCoCo coverage verification** (`jacocoTestCoverageVerification`, wired into `check`) —
   enforces **LINE ≥ 0.95 AND BRANCH ≥ 0.95**. Coverage excludes
