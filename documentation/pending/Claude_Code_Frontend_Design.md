@@ -8,7 +8,8 @@ includes:
 - the prompt's real token count reported to Claude Code;
 - Anthropic's "prompt is too long" HTTP 400 (frontend-protocols 3.3.0).
 
-Deployed and checked live on 2026-11-12. Modes B and C are still design.
+Deployed and checked live on 2026-11-12. Mode B (`claude-local --cluster`, the router's MCP
+tools) was built and checked live the same day. Mode C is still design.
 
 **Goal:** Use Claude Code's interface (agent loop, file edits, shell, git, permissions) with the
 cluster doing the thinking, either entirely on local models, or with real Claude orchestrating
@@ -115,8 +116,12 @@ These come from Claude Code's docs, for CLI 2.1.236. Some need a newer build, no
     fable).
 - **Long MCP tools:**
   - A per-server `"timeout"` in the MCP config, or `MCP_TOOL_TIMEOUT`.
-  - `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` (default 5 min for HTTP servers) aborts a call that sends
-    nothing. It needs raising for git-agent's long tools unless they send progress.
+  - `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` (ms; default 5 min for HTTP servers) aborts a call that
+    sends nothing ("sent no response or progress for Ns; aborting").
+  - Measured on 2.1.236 (2026-11-12, a stand-in server with a 40 s tool, idle timeout 20 s): SSE
+    `: keepalive` comments don't reset it (aborted at 30 s), `notifications/progress` does, and a
+    per-server `"timeout"` replaces it (a silent 40 s call finished). Claude Code sends a
+    `progressToken` with every `tools/call`.
 - **Background model:** `ANTHROPIC_DEFAULT_HAIKU_MODEL` names the model for background jobs such as
   titles and summaries. Point it at `fast`.
 
@@ -173,12 +178,14 @@ the heavy jobs: multi-model review, test generation with a build loop, plan-then
 It can also call the router's web search, page fetch and code search.
 
 ```bash
-claude-local --mcp-config "$HOME/.config/claude-local/cluster-mcp.json"
+claude-local --cluster
 ```
 
-This adds ~3.5k tokens (8k total). Give the `private-cluster` entry `"timeout": 3600000`, and
-raise `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` (or have git-agent send progress), because
-`generate_with_plan` can run 30 minutes.
+Built 2026-11-12 (section 5): `--cluster` adds `private-cluster` with `"timeout": 3600000`, leaves
+out `generate_image`, `get_weather_forecast` and `create_app`, and appends one line to the system
+prompt naming this folder's repo and branch. The 13 tools add ~5.3k tokens on brainiac (9.6k
+total), not the 3.5k estimated. The per-server timeout alone keeps git-agent's long calls alive;
+git-agent progress isn't needed for that.
 
 **When it helps:** "review this package", "add tests for this class", "implement X with a plan and a
 review". Those are long, parallel and multi-model, which a single agent loop handles poorly.
@@ -238,9 +245,8 @@ two ways.
      - the prompt's real token count is reported;
      - Anthropic's "prompt is too long" HTTP 400 is returned.
    - See section 5.
-2. **Next: Mode B.** Add the `private-cluster` MCP config to the launcher, with long timeouts, and
-   have git-agent send MCP progress during long runs so the idle timeout doesn't fire. About half a
-   day.
+2. **Done (2026-11-12): Mode B.** `claude-local --cluster`; see section 5. git-agent progress
+   turned out not to be needed: a per-server `"timeout"` replaces Claude Code's idle limit.
 3. **Then: test 64k.**
    - Per-model native `num_ctx`, then `gpt-oss:120b` at 64k.
    - Measure memory, and whether chat and the agent can share one window.
@@ -389,8 +395,33 @@ dispatch. All 6 progress summaries went to `fast` on the `claude:…:scorer` ses
 One run per setup is not enough to compare quality: the same model and prompt gave 10/10 with
 a working build file once, and 8/10 with a missing build-file step the next time.
 
+**Mode B (2026-11-12).** `claude-local --cluster`, Spock repo, brainiac:
+
+| Run | Tool call | Result |
+|---|---|---|
+| Read a file | `git_ls_tree spock:master`, `git_cat_file spock:master:build.gradle` | right refs from the system-prompt hint; correct answer, 24 s |
+| One-file review | `review_file` on `ConfigController.java` | git-agent 104 s; session 129 s; sound summary |
+| Package review | `deep_code_review` on `…/conversations` (7 files) | git-agent 20.5 min, far past the 5-minute idle limit; Claude Code waited (per-server timeout); 38.5k-character report |
+
+- **Cost:** the first prompt is 9.6k tokens (Mode A: 4.2k). After the 7-file report it was 17.9k.
+- **Large results:** with `MAX_MCP_OUTPUT_TOKENS` set, Claude Code saves a larger result to a file
+  and tells the model to read it; brainiac then used `Read` and answered correctly (stand-in, 40 KB).
+  `Read` took the whole file at once, so the cap is a guard against overflow (a 25-file review,
+  ~33k tokens, which brainiac's engine would not refuse), not a saving. The launcher sets 8000.
+- **Reading reports:** brainiac's "findings" from the package review described the coder's proposed
+  diff (removing `synchronized`, an invalid compact constructor) as if it were the current code.
+  Retested on `ConversationStore.java` with a hint that the diff is a proposal (326 s): asked for
+  "problems in the current code", it still listed two that exist only in the proposal (an
+  `isConversationFile` method reference, an unused `Objects` import). The cause is the report
+  itself: `review_file` / `deep_code_review` return a rewrite plus two critics' reviews *of the
+  rewrite*, so nothing in them describes the current file. The launcher's hint now says the
+  critics' findings are about the proposed code (wording not retested).
+
 **Still open.**
+- git-agent's review reports describe a proposed rewrite, not the current file: add a section on
+  the current code (or have the critics review the original too) if Mode B users ask "what's wrong
+  with this file";
 - confirm the prompt-reuse slowdown is gone on a longer run (past 20k);
 - the brainiac results vary run to run: repeat runs before comparing setups;
 - larger multi-file tasks;
-- Modes B and C.
+- Mode C.
