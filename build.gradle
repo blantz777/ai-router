@@ -24,7 +24,6 @@ java {
 
 
 repositories {
-    mavenLocal()    // com.lantz:* libraries when built on its own (cluster-build substitutes source)
     mavenCentral()
 }
 
@@ -70,11 +69,11 @@ dependencies {
     implementation 'dev.langchain4j:langchain4j-embeddings-all-minilm-l6-v2'
     implementation 'dev.langchain4j:langchain4j-qdrant'
     implementation 'com.fasterxml.jackson.core:jackson-databind'
-    implementation 'com.lantz:mcpserver:2.1.0'
-    implementation 'com.lantz:mcpclient:2.0.0'    // external MCP servers (ExternalMcpRegistry)
-    implementation 'com.lantz:frontend-protocols:3.3.1'
-    implementation 'com.lantz:rag-common:1.0.0'    // Qdrant contract shared with ingest-watcher
-    implementation 'com.lantz:cloud-chat:1.0.0'    // OpenAI-compatible + Anthropic Messages clients
+    implementation 'com.lantz:mcpserver:2.1.1-SNAPSHOT'
+    implementation 'com.lantz:mcpclient:2.0.1-SNAPSHOT'    // external MCP servers (ExternalMcpRegistry)
+    implementation 'com.lantz:frontend-protocols:3.3.2-SNAPSHOT'
+    implementation 'com.lantz:rag-common:1.0.1-SNAPSHOT'    // Qdrant contract shared with ingest-watcher
+    implementation 'com.lantz:cloud-chat:1.0.1-SNAPSHOT'    // OpenAI-compatible + Anthropic Messages clients
     implementation 'dev.langchain4j:langchain4j-mcp'
     implementation 'org.jsoup:jsoup:1.20.1'
     implementation 'com.github.javaparser:javaparser-core:3.28.2'   // code search: Java chunking

@@ -16,7 +16,7 @@ and redirects `/chat` there (`config/SpockWebConfig`), and redirects `/mealie` t
 ## Build & run
 
 Build through the composite build in `~/git/ai/cluster-build`, which substitutes every `com.lantz:*`
-library with its sibling's source (no `publishToMavenLocal` step):
+library with its sibling's source (no publish step):
 
 ```bash
 cd ~/git/ai/cluster-build
@@ -25,8 +25,10 @@ cd ~/git/ai/cluster-build
 ./gradlew :ai-router:bootJar       # build/libs/ai-router-0.0.1-SNAPSHOT.jar
 ```
 
-`./gradlew bootJar` inside this directory also works; it then resolves the libraries from
-`mavenLocal` (refresh with `cd ~/git/ai/cluster-build && ./gradlew publishLibraries`).
+`./gradlew bootJar` inside this directory also works; it then resolves the library snapshots from
+the `ai` org's Maven registry on Forgejo (repository from `lantz.app-conventions`, credentials
+`forgejoMavenUser` / `forgejoMavenToken` in `~/.gradle/gradle.properties`), where CI publishes each
+library after a passing push to its master.
 
 ```bash
 ./run.sh               # launch with the required JVM flags (see below)
@@ -1028,7 +1030,7 @@ src/main/resources/
 
 The generic wire-format protocol layer (Anthropic/OpenAI/Ollama/Gemini controllers, services,
 stream writers and error advice, FormatAdapter, SessionIdExtractor, the `ChatBackend` SPI) lives in
-**`com.lantz:frontend-protocols:3.3.1`** (`../frontend-protocols`, package `com.lantz.protocol`).
+**`com.lantz:frontend-protocols:3.3.2-SNAPSHOT`** (`../frontend-protocols`, package `com.lantz.protocol`).
 It is component-scanned via `scanBasePackages = {"com.lantz.airouter", "com.lantz.protocol"}`.
 The external MCP client (`ExternalMcpRegistry`, `McpClientSupport`) lives in `com.lantz.mcpclient`.
 
@@ -1148,15 +1150,15 @@ const client = new OpenAI({
   Sonnet 5.5 it retries only `cyber` and `frontier_llm` declines). It still sends
   `anthropic-version: 2023-06-01`; moving to `2026-10-21` is a header change, since it sends no
   sampling parameters or documents.
-- **`com.lantz:mcpserver:2.1.0`** — the MCP server library (see `../mcpserver`), on the official
-  MCP Java SDK. **`com.lantz:mcpclient:2.0.0`** — the external MCP client (`ExternalMcpRegistry`),
+- **`com.lantz:mcpserver:2.1.1-SNAPSHOT`** — the MCP server library (see `../mcpserver`), on the official
+  MCP Java SDK. **`com.lantz:mcpclient:2.0.1-SNAPSHOT`** — the external MCP client (`ExternalMcpRegistry`),
   on `langchain4j-mcp`.
-- **`com.lantz:cloud-chat:1.0.0`** — the OpenAI-compatible and Anthropic Messages chat clients
+- **`com.lantz:cloud-chat:1.0.1-SNAPSHOT`** — the OpenAI-compatible and Anthropic Messages chat clients
   (see `../cloud-chat`) used by `ProxyService`, `GroqService`, `GeminiCloudService` and
   `AnthropicCloudService`; also used by mealie-helper. History is passed as `ChatTurn`s
   (`provider/ChatTurns.of` maps LangChain4j messages).
-- **`com.lantz:frontend-protocols:3.3.1`** — the wire-format protocol layer (see
-  `../frontend-protocols`). **`com.lantz:rag-common:1.0.0`** — the Qdrant contract shared with
+- **`com.lantz:frontend-protocols:3.3.2-SNAPSHOT`** — the wire-format protocol layer (see
+  `../frontend-protocols`). **`com.lantz:rag-common:1.0.1-SNAPSHOT`** — the Qdrant contract shared with
   ingest-watcher. All four libraries come from source when built through `~/git/ai/cluster-build`.
 - **Lombok `1.18.48`** (the first release that supports JDK 27) (`compileOnly` + `annotationProcessor`, plus the test-scope equivalents)
   generates simple accessors (e.g. `BackendConfig`, `RerankerConfig`). The root `lombok.config`

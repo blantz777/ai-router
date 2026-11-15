@@ -58,7 +58,7 @@ The router launches/connects them, discovers their tools automatically, and dele
 
 The MCP **client** layer (`McpClientSupport`, `ExternalMcpRegistry`) was extracted into the
 reusable **`com.lantz:mcpclient`** library (`../mcpclient`, package `com.lantz.mcpclient`); it is
-a direct dependency of Ai-router (`com.lantz:mcpclient:2.0.0`). Ai-router consumes it through the `LocalConfig`
+a direct dependency of Ai-router (`com.lantz:mcpclient:2.0.1-SNAPSHOT`). Ai-router consumes it through the `LocalConfig`
 seam: `ClusterConfig` autowires `ExternalMcpRegistry` and exposes its tools via
 `allToolDefinitions()` / `buildPromptMessage()`.
 
