@@ -415,12 +415,84 @@ a working build file once, and 8/10 with a missing build-file step the next time
   `isConversationFile` method reference, an unused `Objects` import). The cause is the report
   itself: `review_file` / `deep_code_review` return a rewrite plus two critics' reviews *of the
   rewrite*, so nothing in them describes the current file. The launcher's hint now says the
-  critics' findings are about the proposed code (wording not retested).
+  critics' findings are about the proposed code. Retested with that wording (274 s): still wrong.
+  All three "key problems in `ConversationStore.java`" (a `List.copyOf` NPE risk, an extra sort in
+  `list()`, an unmodifiable list) exist only in the rewrite; brainiac called them "the new
+  overload" and "now sorts", but presented them as the file's problems. A system-prompt note
+  doesn't override the report's own headings ("Unified Diff (Coder improvements)", "Critic 1 —
+  Correctness & Bugs"); the fix belongs in git-agent's report.
+
+**Mode B: generating an app with `create_app` (2026-11-12).** `claude-local --cluster` (with
+`create_app` allowed via `CLAUDE_LOCAL_CLUSTER_SKIP`) was asked for a company-admin backend and
+React frontend: employees, departments, roles with salary bands, salary history, validation, H2
+seed data, CORS, tests. brainiac made one well-formed `create_app` call (`react+backend`, a
+faithful description; it added "use MUI" itself) and reported the paths. The call took 51 min
+(3,059 s): 54 files for `company-admin-api`, 30 for `company-admin-web`. Checked in scratch
+copies (the originals in `~/ai-env/git-agent-workspace/new/` are untouched):
+
+| | Backend (Spring Boot 3.2.5, Java 21) | Frontend (Vite + React + MUI) |
+|---|---|---|
+| Builds as generated | No | No |
+| Fixes to compile | 7: no `gradlew`/wrapper jar (binary, skipped); `bootJar {}` Kotlin DSL error; 3 files holding two copies of the class (one ending in a leaked `=== END ===` marker); missing `ResourceNotFoundException`; broken, unused `SalaryBandValidator` (missing annotation, nonexistent API); controllers calling service methods by other names (`SalaryRecordController` matched none) | 2 syntax fixes and a missing `tsconfig.node.json`, then **182 type errors** in 21 of 30 files (64 unused names); imports of packages not in `package.json` (`react-query`, `dayjs`), MUI Timeline (it's in `@mui/lab`), wrong icon names, named imports of default exports, 4 local modules never generated. Not fixed: it would be a rewrite |
+| Tests | 24 generated, 19 pass; the 5 failures are test bugs (a plain `ObjectMapper` without JSR-310; a mock expecting one lookup where the code makes two) | none |
+| Runs | After removing an invalid JPQL query that stopped startup | — |
+| Works | Unique email, salary band (400), salary history on create and raise, department payroll, 404s, 409 on deleting a role in use, CORS for :5173 | — |
+| Broken | `GET /departments/{id}/employees` 500 (lazy loading); employee JSON has no department or role; creating a role with whole-number JSON 500 (cast); an unknown path 500 instead of 404; employees at `/api/employee`, others plural | Calls `/employees` and `/salary-records`; the backend serves `/employee` and `/salaryrecords` |
+
+Also: the backend repo holds a second, stray React app in `frontend/` (22 files), and both default
+to port 8080, which on defiant is the router.
+
+The pattern behind most failures: `create_app` writes each file in a separate coder call that
+sees the plan and earlier files but checks nothing, so names drift between files (controller vs
+service, frontend vs backend paths, imports vs exports), and nothing is compiled. Mode B itself
+worked: the 51-minute call completed under the one-hour per-server timeout.
+
+**Fixes (2026-11-13, git-agent; not yet deployed).** create_app now:
+- takes optional `baseName` (else the planner names it, made free with `-2`, …) and `port`
+  (default `git-agent.create-app.default-port`, 8180);
+- for a backend with a frontend, has the planner write one OpenAPI contract (`openapi.yaml`,
+  YAML-checked, one retry) that both repos get and every prompt carries;
+- gives each coder prompt the declarations of every other file plus the full text of related ones;
+- cuts each answer to one file (leading `=== FILE:` line, later markers, a second Java `package`);
+- adds its own Gradle 9.9.1 wrapper, the contract and build folders in `.gitignore`;
+- builds each app (`./gradlew build`; `npm install --ignore-scripts` + `tsc` + `vite build`), and
+  on failure lets the planner name files to fix, create or delete and the coder rewrite them, up to
+  3 rounds; a build still failing is committed `[does-not-compile]`.
+
+New tool `enhance_app` (`name`, `description`) changes a create_app repo or set: contract update
+if needed, change plan (write / `DELETE` per file), rewrite, build and repair, one commit on the
+current branch with an undo command. The Mode B limits went to 3 hours: the launcher's per-server
+timeout, the router's `mcp.http.servers[0].timeout-seconds` and `spring.mvc.async.request-timeout`.
+`claude-local --cluster` now includes `create_app` and `enhance_app`.
+
+**End-to-end reruns (2026-11-13, a local test git-agent on port 18082, same request, no
+`baseName`).** Neither run produced an app that builds yet; each found a cause, now fixed:
+
+| Run | Time | Backend | Frontend | Cause → fix |
+|---|---|---|---|---|
+| 1 (`hr-payroll-tracker`) | 101 min | Gradle: "does not contain a Gradle build" (all 3 repair rounds) | 1 type error (callback signature) | The plan put every backend file under `hr-payroll-tracker-api/`, next to a `frontend/` folder → planned paths are mapped to the repo (`AppGenerator.inRepo`: leading repo name dropped, other parts' folders left out) and every planner prompt says the repo holds only its part |
+| 2 (`company-manager`) | 106 min | `build.gradle.kts`: `filtering { }` unresolved (3 rounds didn't fix it); behind it, 101 javac errors from the package split `commanitymanager` / `companymanager` | `api.types.ts`: unterminated template literal (after a 12-file repair round) | git-agent writes `build.gradle.kts` / `settings.gradle.kts` itself, and the Java package is fixed (`com.example.<name>`) and in every prompt |
+| 3 (`company-manager`) | 103 min | One package throughout; **main code compiles**. Two test files ended in the model's own markup (`</parameter>`, `</antThinking>`), so javac stopped there and the repair rounds never saw the 22 real test errors behind them | `npm install` ERESOLVE: the coder added `stylelint` 16 with a config needing 15. Past that (`--legacy-peer-deps`): two `.tsx` files with markup debris (`</output>`, a lone `>`), then only `Cannot find type definition file for 'node'` | `singleFile` drops bare tag lines (and lone `<`/`>`) at either end of a file, except in HTML/XML/SVG/Vue/Markdown; npm installs with `--legacy-peer-deps`; the React notes say devDependencies hold no linters and `tsconfig.json` has no `types` list |
+| 4 (`company-manager`, live git-agent through the router) | 122 min | Main code 4 javac errors: `GlobalExceptionHandler` imports `service.ConflictException` / `ValidationException`, which no file defines; three repair rounds never created them (round 3 rewrote 31 files) | 78 TS errors, mostly two files with no imports at all (`hooks.ts`, `RoleList.tsx`): the coder split each file into an imports block and a body block, and `LlmText.code` kept only the larger | Repair rounds add "create class X" for every javac `symbol: class X / location: package <app package>` and keep at most 10 files (new and build-output-named first); create_app joins same-language code blocks of one answer (`LlmText.codeJoined`) |
+| 5 (`hr-manager-app`, through the router) | 103 min | **One javac error**: `SalaryBandViolationException` ends in `import java.math.BigDecimal;` after the class — the coder sent the class, then the missing import in a block of its own, and `codeJoined` joined them in order | **One file**: `EmployeeDetailPage.tsx` has `className={styles.infoValue salary}` (invalid JSX); only one repair round ran, because the planner's answer named no file it could parse and the loop stopped | `codeJoined` puts import-only blocks first (after a `package` line); every project file the build output names gets a repair line (`AppGenerator.namedFileLines`), so a round never stops empty while the build names a file |
+| 6 (`company-manager-2`, through the router) | 101 min | **Main code compiles**; 7 javac errors, all in two tests: `DepartmentServiceTest` calls `findAll()` / `findById()` / `findEmployeesByDepartment()` on a service with `listAll()` / `getById()` / `listEmployees()`, and a repository method `findByDepartment_Id` that is `findByDepartmentId`. Three rounds rewrote 10 main files, not the tests | **Main code compiles**; 9 TS errors, all in two tests calling `new ApiException(404, 'Not Found', …)` on a constructor `(message, status, errors)` | When every error line names a test, the planner is skipped and each failing test is repaired against the full text of the app files it names, told to change the test, not the code (`AppGenerator.errorFiles`, `codeUnderTest`) |
+| 7 (`company-manager-3`, through the router) | 109 min | Round 1 tests-only fixed one test; round 2 (planner, 9 files) and round 3 (tests-only, 3 files) left **1 error**: a test imports `MockitoExtension` from `org.springframework.test.context.junit.jupiter` | Round 1 tests-only, then rounds 2 (6 files) and 3 (10 files) by the planner; round 3 rewrote `package.json` with a trailing comma and a package that doesn't exist, so the install failed and hid 7 type errors | Wrong imports corrected from the classpath (`ImportFixer`); a round that makes the build worse is undone (`BuildScore`); coder JSON must parse (`checkedJson`); the report lists every round's score and first errors |
+
+Both times the contract was identical in both repos and the files sat at the repo root
+(run 2), so the contract and path fixes held. One coder call hit the 10-minute Ollama timeout once
+and succeeded on the retry. The frontends each ended one or two errors short; a repair round that
+rewrites many files can introduce new errors, which is worth watching on the next run.
 
 **Still open.**
-- git-agent's review reports describe a proposed rewrite, not the current file: add a section on
-  the current code (or have the critics review the original too) if Mode B users ask "what's wrong
-  with this file";
+- git-agent's review reports describe a proposed rewrite, not the current file, and the launcher's
+  note doesn't stop brainiac reporting them as the file's problems (two runs): retitle the report's
+  sections ("Proposed rewrite", "Critics' review of the proposed rewrite") and add a section on
+  the current code (or have the critics review the original too);
+- `create_app` output didn't build: run 7 (2026-11-15, 109 min) left the API one wrong import short
+  and the web app with a broken `package.json` over 7 type errors; the run 7 fixes (import lookup,
+  undo a worse round, JSON check, per-round report) are built, not yet deployed or rerun.
+  The repair rounds are the weak spot now (three rounds fixed neither the leftover test errors nor
+  the stylelint pin); then rerun the company-admin request through `claude-local --cluster`;
 - confirm the prompt-reuse slowdown is gone on a longer run (past 20k);
 - the brainiac results vary run to run: repeat runs before comparing setups;
 - larger multi-file tasks;

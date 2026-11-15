@@ -276,7 +276,10 @@ public class ToolCallSupport {
    *   <li>{@code ref} — a {@code repo:branch[:path]} token (git-agent's tools);
    *   <li>{@code description} — the typed text without the ref;
    *   <li>{@code baseName} — the name after "called" / "named" ({@code create_app});
+   *   <li>{@code name} — the same, else a {@code -api}/{@code -web}/{@code -mobile} repo name
+   *       ({@code enhance_app});
    *   <li>{@code type} — app types mentioned: react, react-native/mobile, backend/api;
+   *   <li>{@code port} — the number after "port" ({@code create_app});
    *   <li>any other first parameter — the whole prompt (as before).
    * </ul>
    *
@@ -305,7 +308,9 @@ public class ToolCallSupport {
             case "ref" -> extractRef(typed);
             case "description" -> withoutRefs(typed);
             case "baseName" -> extractBaseName(typed);
+            case "name" -> extractAppName(typed);
             case "type" -> extractAppType(typed);
+            case "port" -> extractPort(typed);
             default -> i == 0 ? prompt : null;
           };
       if (value != null && !value.isBlank()) {
@@ -355,6 +360,31 @@ public class ToolCallSupport {
   static String extractBaseName(String text) {
     Matcher m = BASE_NAME.matcher(text);
     return m.find() ? m.group(1).replaceAll("[.]+$", "") : null;
+  }
+
+  private static final Pattern APP_REPO =
+      Pattern.compile("(?i)\\b([A-Za-z0-9][A-Za-z0-9._-]*-(?:api|web|mobile))\\b");
+
+  /**
+   * The app {@code enhance_app} changes: the name after "called"/"named", else a repo name ending
+   * in {@code -api}, {@code -web} or {@code -mobile}; or null.
+   */
+  static String extractAppName(String text) {
+    String named = extractBaseName(text);
+    if (named != null) {
+      return named;
+    }
+    Matcher m = APP_REPO.matcher(text);
+    return m.find() ? m.group(1) : null;
+  }
+
+  private static final Pattern PORT =
+      Pattern.compile("(?i)\\bport\\s*(?:[:=]|of)?\\s*(\\d{4,5})\\b");
+
+  /** The number after "port" ({@code create_app}'s backend port); or null. */
+  static String extractPort(String text) {
+    Matcher m = PORT.matcher(text);
+    return m.find() ? m.group(1) : null;
   }
 
   private static final Pattern APP_TYPE =

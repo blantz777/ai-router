@@ -312,7 +312,8 @@ the direct, context, semantic and Claude Code tool matches). An attached file's 
 A matched tool's arguments are filled by parameter name from the typed words
 (`ToolCallSupport.fillByParameterName`): `ref` = the first `repo:branch[:path]` token (not
 inside a URL or path, repo name with a letter), `description` = the text without it, `baseName` =
-the word after "called"/"named", `type` = react / react-native|mobile / backend|api|server|spring,
+the word after "called"/"named", `name` (`enhance_app`) = the same or a `-api`/`-web`/`-mobile`
+repo name, `port` = the number after "port", `type` = react / react-native|mobile / backend|api|server|spring,
 `location` = the place asked about, any other first parameter = the whole prompt. A required one
 that can't be filled is asked for (`MissingToolArgumentsException`). This replaced per-tool cases
 left from the router's old built-in review tools, which sent `path`/`code` to git-agent tools that
@@ -639,6 +640,13 @@ calls `/mcp` correctly.
 
 ## Agent Skills
 
+**Skills live in two places — change both.** git-agent calls Ollama directly, so nothing below
+reaches its prompts; it attaches skills per tool (`git-agent.tool-skills`, `SkillLibrary`). A skill
+git-agent uses is a copy: `Ai-router/src/main/resources/skills/<name>/SKILL.md` (router chat) and
+`git-agent/src/main/resources/skills/<name>/SKILL.md` (git-agent tool prompts). A change in one
+location must be made in the other in the same change (`diff -r` the two `skills/<name>` folders to
+check). Today: `increase-code-coverage`, copied from `~/.claude/skills/increase-code-coverage`.
+
 Agent Skills (Anthropic's Agent-Skills format) are bundled under
 `src/main/resources/skills/<name>/SKILL.md` — YAML front matter (`name`/`description`) plus an
 instruction body. Sibling files load as bundled resources (a `scripts/` subdirectory is
@@ -665,8 +673,9 @@ excluded); `src/main/resources/skills/README.md` documents the format and is its
 
 The system prompt no longer lists the skills: the old catalogue told local models to call
 `activate_skill`, which they can't. When no skills are present the feature is fully dormant (no
-matching, no `activate_skill` tool). **No skills are bundled today** (`skills/` holds only its
-README).
+matching, no `activate_skill` tool). **Bundled today:** `increase-code-coverage` (copied 2026-11-13 from
+`~/.claude/skills/increase-code-coverage`; ~7.6k characters, under the 8,000 cap). Tests that need an
+empty registry use a base path with no skills (`NO_SKILLS`), not `skills`.
 
 `SkillRegistry` also merges in skills contributed by plugins (`src/main/resources/plugins/<name>/SKILL.md`)
 — see the **Plugins** section below for the full picture of how skills, plugins, and

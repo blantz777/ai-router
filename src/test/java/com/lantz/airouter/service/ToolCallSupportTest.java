@@ -383,6 +383,33 @@ class ToolCallSupportTest {
     }
 
     @Test
+    @DisplayName("create_app's optional port and enhance_app's name")
+    void portAndAppName() {
+      ToolDefinition create =
+          tool(
+              "create_app",
+              new ToolParameter("description", "d"),
+              new ToolParameter("type", "t"),
+              new ToolParameter("baseName", "b", true),
+              new ToolParameter("port", "p", true, ToolParameter.Type.INTEGER));
+      ObjectNode a = args(create, "create a react app and an api on port 9000");
+      assertAll(
+          () -> assertEquals("9000", a.path("port").asText()),
+          () -> assertTrue(a.path("baseName").isMissingNode()),
+          () -> assertEquals("react+backend", a.path("type").asText()));
+      assertEquals("8181", ToolCallSupport.extractPort("the backend port: 8181"));
+      assertEquals(null, ToolCallSupport.extractPort("port 80"));
+
+      ToolDefinition enhance =
+          tool(
+              "enhance_app", new ToolParameter("name", "n"), new ToolParameter("description", "d"));
+      ObjectNode e = args(enhance, "enhance_app shop-api: add a search endpoint");
+      assertEquals("shop-api", e.path("name").asText());
+      assertEquals("shop", ToolCallSupport.extractAppName("enhance the app named shop"));
+      assertEquals(null, ToolCallSupport.extractAppName("enhance it"));
+    }
+
+    @Test
     @DisplayName(
         "optional parameters that can't be filled are left out; a code-only prompt is used whole")
     void optionalAndCodeOnly() {

@@ -14,6 +14,9 @@ import org.junit.jupiter.api.Test;
 @DisplayName("SkillMatcher")
 class SkillMatcherTest {
 
+  /** A base path with no skills on the classpath (the bundled {@code skills/} has some). */
+  private static final String NO_SKILLS = "no-skills";
+
   /** Two topics: greeting (dimension 0) and weather (dimension 1); a "boom" prompt fails. */
   private static final class FakeEmbeddings implements EmbeddingModel {
     final AtomicInteger calls = new AtomicInteger();
@@ -108,7 +111,7 @@ class SkillMatcherTest {
   @DisplayName("no skills, a blank prompt or a failing model leave the prompt unchanged")
   void nothingToDo() {
     final SkillMatcher none =
-        new SkillMatcher(new SkillRegistry("skills"), embeddings, true, 0.5, 1, 8000);
+        new SkillMatcher(new SkillRegistry(NO_SKILLS), embeddings, true, 0.5, 1, 8000);
     final SkillMatcher m = matcher(true, 1, 8000);
     assertAll(
         () -> assertEquals("hello", none.inject("hello")),

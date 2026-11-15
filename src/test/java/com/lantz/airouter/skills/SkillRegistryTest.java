@@ -13,13 +13,23 @@ import org.junit.jupiter.api.Test;
 @DisplayName("SkillRegistry")
 class SkillRegistryTest {
 
-  // ── Empty registry (base "skills" only contains README.md → no SKILL.md) ────
+  /** A base path with no skills on the classpath (the bundled {@code skills/} has some). */
+  private static final String NO_SKILLS = "no-skills";
+
+  @Test
+  @DisplayName("the skills bundled in the router load (increase-code-coverage)")
+  void bundledSkills() {
+    SkillRegistry registry = new SkillRegistry("skills");
+    assertTrue(registry.skills().stream().anyMatch(s -> s.name().equals("increase-code-coverage")));
+  }
+
+  // ── Empty registry (a base path with no SKILL.md) ────
 
   @Nested
   @DisplayName("when no skills are bundled")
   class EmptyRegistry {
 
-    private final SkillRegistry registry = new SkillRegistry("skills");
+    private final SkillRegistry registry = new SkillRegistry(NO_SKILLS);
 
     @Test
     @DisplayName("isEmpty is true and skills is empty")
@@ -123,7 +133,7 @@ class SkillRegistryTest {
     void pluginSkillWithMatchingEntryIsMerged() {
       SkillRegistry registry =
           new SkillRegistry(
-              "skills", "plugins-fixtures", props(entry("weather-plugin")), new SkillsConfig());
+              NO_SKILLS, "plugins-fixtures", props(entry("weather-plugin")), new SkillsConfig());
       List<String> names = registry.skills().stream().map(Skill::name).toList();
 
       assertAll(
@@ -137,7 +147,7 @@ class SkillRegistryTest {
       // "unlisted-plugin" exists on disk under plugins-fixtures/ but has no entry here.
       SkillRegistry registry =
           new SkillRegistry(
-              "skills", "plugins-fixtures", props(entry("weather-plugin")), new SkillsConfig());
+              NO_SKILLS, "plugins-fixtures", props(entry("weather-plugin")), new SkillsConfig());
       List<String> names = registry.skills().stream().map(Skill::name).toList();
 
       assertFalse(names.contains("unlisted-plugin"));
@@ -149,7 +159,7 @@ class SkillRegistryTest {
       SkillsConfig cfg = new SkillsConfig();
       cfg.setDisabledNames(List.of("weather-plugin"));
       SkillRegistry registry =
-          new SkillRegistry("skills", "plugins-fixtures", props(entry("weather-plugin")), cfg);
+          new SkillRegistry(NO_SKILLS, "plugins-fixtures", props(entry("weather-plugin")), cfg);
 
       assertTrue(registry.isEmpty());
     }
@@ -160,7 +170,7 @@ class SkillRegistryTest {
       SkillsConfig cfg = new SkillsConfig();
       cfg.setDisabledPlugins(List.of("weather-plugin"));
       SkillRegistry registry =
-          new SkillRegistry("skills", "plugins-fixtures", props(entry("weather-plugin")), cfg);
+          new SkillRegistry(NO_SKILLS, "plugins-fixtures", props(entry("weather-plugin")), cfg);
 
       assertTrue(registry.isEmpty());
     }
@@ -169,7 +179,7 @@ class SkillRegistryTest {
     @DisplayName("a null pluginsBasePath skips plugin-skill loading entirely (branch coverage)")
     void nullPluginsBasePathSkipsPluginLoading() {
       SkillRegistry registry =
-          new SkillRegistry("skills", null, props(entry("weather-plugin")), new SkillsConfig());
+          new SkillRegistry(NO_SKILLS, null, props(entry("weather-plugin")), new SkillsConfig());
 
       assertTrue(registry.isEmpty());
     }
@@ -178,7 +188,7 @@ class SkillRegistryTest {
     @DisplayName("a blank pluginsBasePath skips plugin-skill loading entirely (branch coverage)")
     void blankPluginsBasePathSkipsPluginLoading() {
       SkillRegistry registry =
-          new SkillRegistry("skills", "   ", props(entry("weather-plugin")), new SkillsConfig());
+          new SkillRegistry(NO_SKILLS, "   ", props(entry("weather-plugin")), new SkillsConfig());
 
       assertTrue(registry.isEmpty());
     }

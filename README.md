@@ -36,6 +36,9 @@ gRPC Netty shaded) need JVM flags that can't live in the JAR manifest. See **CLA
 - **Agent Skills** dropped under `src/main/resources/skills/<name>/SKILL.md` are loaded at
   startup, advertised in the chat system prompt, and exposed via an `activate_skill` MCP tool
   (dormant when no skills are present). See **CLAUDE.md** for the activation caveat.
+  git-agent keeps its own copies of the skills it uses
+  (`git-agent/src/main/resources/skills/`): **a change to a skill in one location must be made in
+  both.**
 
 ## Build quality gates
 

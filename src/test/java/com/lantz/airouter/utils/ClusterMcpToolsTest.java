@@ -35,11 +35,14 @@ import org.springframework.test.util.ReflectionTestUtils;
 @DisplayName("ClusterMcpTools")
 class ClusterMcpToolsTest {
 
+  /** A base path with no skills on the classpath (the bundled {@code skills/} has some). */
+  private static final String NO_SKILLS = "no-skills";
+
   @Mock private GenerateImageTool generateImageTool;
   @Mock private WebSearchTool webSearchTool;
   @Mock private LocalConfig localConfig;
 
-  private final SkillRegistry emptyRegistry = new SkillRegistry("skills");
+  private final SkillRegistry emptyRegistry = new SkillRegistry(NO_SKILLS);
   private final ToolConfig toolConfig = new ToolConfig();
 
   private ClusterMcpTools mcpTools;

@@ -26,7 +26,7 @@ import org.springframework.context.annotation.Configuration;
  * backends[0].url=${cluster.ollama.ultra128.url}
  * backends[0].type=ollama
  * backends[0].role=brainiac
- * backends[0].label=Strong - ${cluster.model.brainiac} - M1 Ultra
+ * backends[0].label=Strong - ${cluster.model.brainiac} - M1 Ultra 128
  * backends[0].default-model=${cluster.model.brainiac}
  * backends[0].timeout=300s
  * </pre>

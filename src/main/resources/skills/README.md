@@ -1,12 +1,22 @@
 # Agent Skills
 
 Drop **Agent Skills** here. Each skill is a subdirectory containing a `SKILL.md` file. On startup,
-`SkillRegistry` loads every `skills/<name>/SKILL.md` on the classpath; the catalogue (name +
-description) is injected into the chat system prompt, and an `activate_skill` tool lets the model
-pull a skill's full instructions on demand.
+`SkillRegistry` loads every `skills/<name>/SKILL.md` on the classpath. `SkillMatcher` appends a
+matching skill's instructions after a local-chat prompt (named in the prompt, or MiniLM similarity
+to `name: description` ≥ `skills.inject.min-score`), and an `activate_skill` tool lets an MCP
+client pull a skill's full instructions on demand.
 
 > This `README.md` is **not** a skill (no `SKILL.md`), so it is ignored by the loader. With no
-> skills present the feature is dormant: no catalogue text and no `activate_skill` tool.
+> skills present the feature is dormant: nothing is injected and there is no `activate_skill` tool.
+> Bundled: `increase-code-coverage`.
+
+## Two copies — change both
+
+**Skills live in two places — change both.** A skill git-agent uses is a copy:
+`Ai-router/src/main/resources/skills/<name>/SKILL.md` (router chat) and
+`git-agent/src/main/resources/skills/<name>/SKILL.md` (git-agent tool prompts). A change in one
+location must be made in the other in the same change (`diff -r` the two `skills/<name>` folders to
+check). Today: `increase-code-coverage`, copied from `~/.claude/skills/increase-code-coverage`.
 
 ## Layout
 
@@ -51,9 +61,8 @@ When a production alert fires:
 
 - `skills.base-path` (default `skills`) — classpath base directory to scan.
 
-## Upgrading to the official module
+## Why not the official module
 
-This is a lightweight implementation against LangChain4j 1.0.0. The classes under
-`com.lantz.airouter.skills.override` mirror `dev.langchain4j.skills.*` (`Skill`, `SkillResource`,
-`Skills`, `ClassPathSkillLoader`). When the project moves to LangChain4j 1.11.x, swap those imports
-for the official module and delete the `override` package; the `SKILL.md` format is identical.
+The classes under `com.lantz.airouter.skills.override` are a permanent divergence from
+`dev.langchain4j.skills.*`, which rejects a `SKILL.md` without front matter, throws on zero skills
+and has a different integration model; see "Agent Skills" in the router's `CLAUDE.md`.
