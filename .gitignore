@@ -19,3 +19,7 @@ deploy.sh
 
 # Built by deploy.sh from ../mcpsample on every deploy; never commit it (24 MB per version).
 src/main/resources/mcp/*.jar
+
+# understand-anything knowledge graph: not in git since 2026-11-15; CI refreshes it in place
+# (cluster-build/ops/ci/ua-update.sh)
+.ua/
