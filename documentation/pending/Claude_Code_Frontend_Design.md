@@ -477,6 +477,7 @@ timeout, the router's `mcp.http.servers[0].timeout-seconds` and `spring.mvc.asyn
 | 5 (`hr-manager-app`, through the router) | 103 min | **One javac error**: `SalaryBandViolationException` ends in `import java.math.BigDecimal;` after the class — the coder sent the class, then the missing import in a block of its own, and `codeJoined` joined them in order | **One file**: `EmployeeDetailPage.tsx` has `className={styles.infoValue salary}` (invalid JSX); only one repair round ran, because the planner's answer named no file it could parse and the loop stopped | `codeJoined` puts import-only blocks first (after a `package` line); every project file the build output names gets a repair line (`AppGenerator.namedFileLines`), so a round never stops empty while the build names a file |
 | 6 (`company-manager-2`, through the router) | 101 min | **Main code compiles**; 7 javac errors, all in two tests: `DepartmentServiceTest` calls `findAll()` / `findById()` / `findEmployeesByDepartment()` on a service with `listAll()` / `getById()` / `listEmployees()`, and a repository method `findByDepartment_Id` that is `findByDepartmentId`. Three rounds rewrote 10 main files, not the tests | **Main code compiles**; 9 TS errors, all in two tests calling `new ApiException(404, 'Not Found', …)` on a constructor `(message, status, errors)` | When every error line names a test, the planner is skipped and each failing test is repaired against the full text of the app files it names, told to change the test, not the code (`AppGenerator.errorFiles`, `codeUnderTest`) |
 | 7 (`company-manager-3`, through the router) | 109 min | Round 1 tests-only fixed one test; round 2 (planner, 9 files) and round 3 (tests-only, 3 files) left **1 error**: a test imports `MockitoExtension` from `org.springframework.test.context.junit.jupiter` | Round 1 tests-only, then rounds 2 (6 files) and 3 (10 files) by the planner; round 3 rewrote `package.json` with a trailing comma and a package that doesn't exist, so the install failed and hid 7 type errors | Wrong imports corrected from the classpath (`ImportFixer`); a round that makes the build worse is undone (`BuildScore`); coder JSON must parse (`checkedJson`); the report lists every round's score and first errors |
+| 8 (`hr-manager`, through the router) | 72 min | Round 1 created two missing exception classes: **everything compiles, 59 of 84 tests pass**. Rounds 2 and 3 (planner, 10 files each, seeing only "25 failed") broke compilation and were undone | One error: `tsconfig.json` references a `tsconfig.node.json` nobody wrote. No repair line named `tsconfig.json` (a top-level file), so the planner rewrote a page, which the coder sent twice (80 duplicate identifiers); both rounds undone | Top-level files named as compiler locations; missing tsconfig references dropped without a model; a repeated TS/JS file cut; failed tests read from the JUnit reports into the repair prompt and the score |
 
 Both times the contract was identical in both repos and the files sat at the repo root
 (run 2), so the contract and path fixes held. One coder call hit the 10-minute Ollama timeout once
@@ -488,11 +489,9 @@ rewrites many files can introduce new errors, which is worth watching on the nex
   note doesn't stop brainiac reporting them as the file's problems (two runs): retitle the report's
   sections ("Proposed rewrite", "Critics' review of the proposed rewrite") and add a section on
   the current code (or have the critics review the original too);
-- `create_app` output didn't build: run 7 (2026-11-15, 109 min) left the API one wrong import short
-  and the web app with a broken `package.json` over 7 type errors; the run 7 fixes (import lookup,
-  undo a worse round, JSON check, per-round report) are built, not yet deployed or rerun.
-  The repair rounds are the weak spot now (three rounds fixed neither the leftover test errors nor
-  the stylelint pin); then rerun the company-admin request through `claude-local --cluster`;
+- `create_app` output didn't build: run 8 (2026-11-15, 72 min) got the API compiling with 59 of 84
+  tests passing, and the web app stuck on one `tsconfig.json` reference; the run 8 fixes are built,
+  not yet deployed or rerun. Then rerun the company-admin request through `claude-local --cluster`;
 - confirm the prompt-reuse slowdown is gone on a longer run (past 20k);
 - the brainiac results vary run to run: repeat runs before comparing setups;
 - larger multi-file tasks;
