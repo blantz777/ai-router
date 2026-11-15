@@ -231,4 +231,87 @@ class DashboardStatusControllerTest {
 
     assertEquals("{}", controller.ingestStatus());
   }
+
+  private DashboardStatusController withInfo(String... urls) {
+    DashboardProperties props = new DashboardProperties();
+    List<DashboardProperties.Service> services = new java.util.ArrayList<>();
+    for (int i = 0; i < urls.length; i++) {
+      DashboardProperties.Service s = service("svc" + i, "http://127.0.0.1:9/h", null, null);
+      s.setInfo(urls[i]);
+      services.add(s);
+    }
+    props.setServices(services);
+    return new DashboardStatusController(props, mcpRegistry, pluginRegistry);
+  }
+
+  @Test
+  @DisplayName("versions: commit, dirty, times and version from each service's /actuator/info")
+  @SuppressWarnings("unchecked")
+  void versionsFromActuatorInfo() throws Exception {
+    DashboardStatusController c =
+        withInfo("http://a/actuator/info", "http://b/actuator/info", null, " ", "http://c/x");
+    HttpClient mockHttp = mock(HttpClient.class);
+    HttpResponse<String> full = mock(HttpResponse.class);
+    when(full.statusCode()).thenReturn(200);
+    when(full.body())
+        .thenReturn(
+            "{\"git\":{\"dirty\":\"true\",\"commit\":{\"id\":{\"abbrev\":\"4ab971c\"},"
+                + "\"time\":\"2026-11-15T17:59:20Z\"}},\"build\":{\"time\":\"2026-11-15T18:20:20Z\","
+                + "\"version\":\"1.0.0\"}}");
+    HttpResponse<String> simple = mock(HttpResponse.class);
+    when(simple.statusCode()).thenReturn(200);
+    when(simple.body()).thenReturn("{\"git\":{\"commit\":{\"id\":\"abc1234\"}}}");
+    HttpResponse<String> empty = mock(HttpResponse.class);
+    when(empty.statusCode()).thenReturn(404);
+    when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+        .thenAnswer(
+            inv -> {
+              String host = ((HttpRequest) inv.getArgument(0)).uri().getHost();
+              return switch (host) {
+                case "a" -> full;
+                case "b" -> simple;
+                default -> empty;
+              };
+            });
+    ReflectionTestUtils.setField(c, "http", mockHttp);
+
+    Map<String, Map<String, String>> v = c.versions();
+
+    assertEquals(
+        Map.of(
+            "commit", "4ab971c",
+            "dirty", "true",
+            "commitTime", "2026-11-15T17:59:20Z",
+            "built", "2026-11-15T18:20:20Z",
+            "version", "1.0.0"),
+        v.get("svc0"));
+    assertEquals(Map.of("commit", "abc1234"), v.get("svc1"));
+    assertEquals(List.of("svc0", "svc1"), List.copyOf(v.keySet()));
+  }
+
+  @Test
+  @DisplayName("versions: unreachable, unparsable or interrupted services are left out")
+  @SuppressWarnings("unchecked")
+  void versionsLeaveOutFailures() throws Exception {
+    DashboardStatusController c = withInfo("http://a/i", "http://b/i", "http://c/i");
+    HttpClient mockHttp = mock(HttpClient.class);
+    HttpResponse<String> bad = mock(HttpResponse.class);
+    when(bad.statusCode()).thenReturn(200);
+    when(bad.body()).thenReturn("not json");
+    when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+        .thenAnswer(
+            inv -> {
+              String host = ((HttpRequest) inv.getArgument(0)).uri().getHost();
+              if ("a".equals(host)) {
+                return bad;
+              }
+              if ("b".equals(host)) {
+                throw new java.io.IOException("refused");
+              }
+              throw new InterruptedException("stop");
+            });
+    ReflectionTestUtils.setField(c, "http", mockHttp);
+
+    assertTrue(c.versions().isEmpty());
+  }
 }

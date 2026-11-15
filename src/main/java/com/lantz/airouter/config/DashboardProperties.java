@@ -42,6 +42,12 @@ public class DashboardProperties {
     private String dashboard;
 
     /**
+     * The service's {@code /actuator/info} URL, for the commit and build time shown on its card
+     * ({@code /api/versions}); blank for services we don't build.
+     */
+    private String info;
+
+    /**
      * The URL shown on the card: {@code link} when set, else the probe URL.
      *
      * @return the card's link

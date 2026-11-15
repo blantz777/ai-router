@@ -140,6 +140,7 @@ Notes that still matter when changing models:
 | `/mcp`                 | DELETE | —                   | Ends an MCP session |
 | `/images/{filename}`   | GET    | PNG                 | Serve generated images |
 | `/api/status`          | GET    | JSON                | Dashboard health proxy |
+| `/api/versions`        | GET    | JSON                | Commit, dirty flag and build time of each service with a `dashboard.services[N].info` URL (its `/actuator/info`); shown on the dashboard cards |
 | `/api/admin/refresh`   | POST   | JSON                | Force BackendRegistry model re-discovery |
 | `/api/admin/health`    | GET    | JSON                | Per-backend health status |
 | `/api/code/search`     | GET    | JSON                | Code search (`q`, `repo`, `tests`, `limit`) — see "Code search" |

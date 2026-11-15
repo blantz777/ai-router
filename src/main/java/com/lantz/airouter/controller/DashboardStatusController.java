@@ -1,9 +1,12 @@
 package com.lantz.airouter.controller;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lantz.airouter.config.DashboardProperties;
 import com.lantz.airouter.plugins.PluginRegistry;
 import com.lantz.mcpclient.ExternalMcpRegistry;
 import com.lantz.mcpclient.McpClientSupport;
+import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -121,6 +124,70 @@ public class DashboardStatusController {
     result.put("router_started", startedAt.toString());
     return result;
   }
+
+  /**
+   * The commit and build of each service we build (the cards with an {@code info} URL), read from
+   * its {@code /actuator/info}: the {@code build-info.properties} and {@code git.properties} that
+   * build-logic's {@code appInfo} task packs into every boot jar. A service that doesn't answer, or
+   * answers without them, is left out.
+   *
+   * @return card key → {@code commit} (abbreviated), {@code dirty}, {@code commitTime}, {@code
+   *     built}, {@code version}; values that are missing are left out
+   */
+  @GetMapping(value = "/api/versions", produces = MediaType.APPLICATION_JSON_VALUE)
+  public Map<String, Map<String, String>> versions() {
+    final Map<String, CompletableFuture<Map<String, String>>> futures = new LinkedHashMap<>();
+    for (final DashboardProperties.Service service : dashboard.getServices()) {
+      final String url = service.getInfo();
+      if (url != null && !url.isBlank()) {
+        futures.put(service.getKey(), CompletableFuture.supplyAsync(() -> version(url)));
+      }
+    }
+    final Map<String, Map<String, String>> result = new LinkedHashMap<>();
+    futures.forEach(
+        (key, f) -> {
+          final Map<String, String> v = f.join();
+          if (!v.isEmpty()) {
+            result.put(key, v);
+          }
+        });
+    return result;
+  }
+
+  /** One service's version from its {@code /actuator/info}, or an empty map. */
+  Map<String, String> version(final String url) {
+    final Map<String, String> v = new LinkedHashMap<>();
+    try {
+      final HttpResponse<String> res =
+          http.send(
+              HttpRequest.newBuilder(URI.create(url)).timeout(PROBE_TIMEOUT).GET().build(),
+              HttpResponse.BodyHandlers.ofString());
+      if (res.statusCode() != 200) {
+        return v;
+      }
+      final JsonNode info = JSON.readTree(res.body());
+      final JsonNode git = info.path("git");
+      final JsonNode id = git.path("commit").path("id");
+      put(v, "commit", id.isTextual() ? id.asText() : id.path("abbrev").asText(null));
+      put(v, "dirty", git.path("dirty").asText(null));
+      put(v, "commitTime", git.path("commit").path("time").asText(null));
+      put(v, "built", info.path("build").path("time").asText(null));
+      put(v, "version", info.path("build").path("version").asText(null));
+    } catch (final IOException e) {
+      log.debug("Version of {} unavailable: {}", url, e.getMessage());
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    return v;
+  }
+
+  private static void put(final Map<String, String> map, final String key, final String value) {
+    if (value != null && !value.isBlank()) {
+      map.put(key, value);
+    }
+  }
+
+  private static final ObjectMapper JSON = new ObjectMapper();
 
   /**
    * The dashboard's service cards, in display order (from {@code dashboard.properties}).
