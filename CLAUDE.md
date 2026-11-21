@@ -604,7 +604,11 @@ meaningful identity to Claude Code and other MCP clients. **Late MCP servers** (
 connects (git-agent after a network outage), `utils/McpToolRefresher` hears it from
 `ExternalMcpRegistry`, calls `ClusterMcpTools.refresh()` (keyword dispatch sees the tools) and
 `McpService.refreshTools()` (`/mcp` lists and serves them). Before, they stayed invisible until a
-restart. Agents built at startup keep their LLM tools.
+restart. **Changed tools** (Ai-router#7, 2026-11-21): the registry's health check (every
+`mcp.http.health-check-interval-seconds`, 30) also lists a connected server's tools again and
+replaces them when they differ, so a git-agent deploy that adds a tool reaches `/mcp` within about
+30 s (git-agent's restart keeps the router's session through session recovery, so it never looked
+like a reconnect). Agents built at startup keep their LLM tools.
 
 Internal tools are `RouterTool` beans in `com.lantz.airouter.tools`, one class per tool, converted
 to `ClusterToolDefinition`s. Each declares a `ToolMode`: `MCP` (exposed over `/mcp` and keyword

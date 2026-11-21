@@ -8,10 +8,11 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 /**
- * Keeps the router's tool lists current when an external MCP server that was unreachable at startup
- * connects later (e.g. git-agent after a network outage): rebuilds {@link ClusterMcpTools} and
- * re-registers {@code /mcp}'s tools. Before this, such tools reached the registry but not keyword
- * dispatch or {@code /mcp} until the router restarted.
+ * Keeps the router's tool lists current when an external MCP server's tools change: one that was
+ * unreachable at startup connects later (e.g. git-agent after a network outage), or a connected one
+ * restarts with new or changed tools, which the registry's health check notices by listing them
+ * again (Ai-router#7: git-agent's {@code revise_pr} reached {@code /mcp} only after a router
+ * restart). Rebuilds {@link ClusterMcpTools} and re-registers {@code /mcp}'s tools.
  */
 @Component
 public class McpToolRefresher {
