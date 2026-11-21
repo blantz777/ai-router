@@ -113,6 +113,13 @@ public class BackendConfig {
     private int contextTokens;
 
     /**
+     * Reasoning effort for a gpt-oss model ({@code low}, {@code medium}, {@code high};
+     * Ai-router#5), sent as Ollama's {@code think} when the request doesn't name its own; blank for
+     * none. Other models take {@code think} only as a Boolean and ignore it.
+     */
+    private String effort = "";
+
+    /**
      * The discovered models this backend may serve; empty for all. An {@code fm serve} backend
      * lists {@code system} and {@code pcc} (Private Cloud Compute, off the device), so it allows
      * only {@code system}.

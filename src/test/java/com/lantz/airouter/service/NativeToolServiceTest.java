@@ -226,6 +226,29 @@ class NativeToolServiceTest {
   }
 
   @Test
+  @DisplayName("gpt-oss gets the client's reasoning effort as think (Ai-router#5)")
+  void effortForGptOss() throws Exception {
+    final ChatRequest request = request(null);
+    final NativeToolService.Target gptOss =
+        new NativeToolService.Target(code, "gpt-oss:120b", 32768);
+    final NativeToolService.Target coder = new NativeToolService.Target(code, "coder:27b", 32768);
+    final String[] seen = new String[3];
+
+    com.lantz.airouter.effort.ReasoningEffort.during(
+        "high",
+        () -> {
+          seen[0] = service.body(request, gptOss).path("think").asText();
+          seen[1] = service.body(request, coder).path("think").asText();
+        });
+    seen[2] = service.body(request, gptOss).path("think").asText();
+
+    assertAll(
+        () -> assertEquals("high", seen[0]),
+        () -> assertEquals("false", seen[1], "other models keep a Boolean"),
+        () -> assertEquals("false", seen[2], "no effort asked for"));
+  }
+
+  @Test
   @DisplayName("a named model gets the context it is loaded with (Ai-router#8)")
   void namedModelsKeepTheirContext() {
     final BackendEntry fast =

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.lantz.airouter.classifier.FollowUp;
 import com.lantz.airouter.code.ProjectScope;
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.effort.ReasoningEffort;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.utils.ProgressContext;
 import com.lantz.mcpserver.config.McpToolProvider;
@@ -172,7 +173,9 @@ public class ClusterService implements ChatBackend {
     // Spock's project (OpenAI metadata.project) limits code context to that repo.
     final boolean scoped = projects != null && projects.set(sid, projectOf(request));
     try {
-      answer(request, sid, sink);
+      // Ai-router#5: the client's reasoning effort reaches the gpt-oss calls this request makes.
+      ReasoningEffort.during(
+          ReasoningEffort.fromRequest(request.rawBody()), () -> answer(request, sid, sink));
     } finally {
       if (request.stream()) ProgressContext.clear();
       if (scoped) projects.clear(sid);

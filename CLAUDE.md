@@ -349,6 +349,26 @@ addresses is never gated; one that doesn't resolve is treated as cloud.
 `web_search` and `fetch_page` are not chat calls and are not gated (SearXNG on mini3 queries the
 web on the router's behalf).
 
+## Reasoning effort (gpt-oss)
+
+gpt-oss can't turn reasoning off, but takes `think: "low" | "medium" | "high"` (Ai-router#5,
+package `effort`). LangChain4j sends `think` only as a Boolean, so the agents' HTTP client
+(`OllamaModelFactory.httpClientBuilder`) wraps the gated client in `ThinkEffortHttpClient`, which
+sets a gpt-oss request's `think` to a level. The level is the request's own when the client names
+one, else the backend's `backends[N].effort` (brainiac: `cluster.effort.brainiac`, `medium`).
+`ClusterService.chat` reads the client's effort from the raw body (`ReasoningEffort.fromRequest`)
+and holds it for the request's thread (`ReasoningEffort.during`):
+- OpenAI `reasoning_effort` / `reasoning.effort`;
+- Anthropic `output_config.effort` (Claude Code sends it on every request), or `thinking`
+  (disabled → low; `budget_tokens` <4096 low, <16384 medium, else high);
+- Gemini `thinkingConfig.thinkingLevel` / `thinkingBudget`;
+- Ollama `think` (a level; `false` → low).
+
+`none`/`minimal` map to low, `xhigh`/`max` to high. `NativeToolService` sends it the same way for a
+gpt-oss tool call. Other models keep their Boolean. Work a request hands to another thread (the
+review route's parallel critics) gets the role's level, not the client's. Thinking counts
+against `num_predict` (STRONG: 4096), so a raised effort may need a larger cap.
+
 ## Routing logic
 
 `ClusterService` implements frontend-protocols' `ChatBackend` SPI (see "One chat flow" under

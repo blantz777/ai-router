@@ -107,7 +107,7 @@ public final class OllamaModelFactory {
     return OllamaChatModel.builder()
         .baseUrl(backend.getUrl())
         .timeout(parseDuration(backend.getTimeout()))
-        .httpClientBuilder(httpClientBuilder(gates))
+        .httpClientBuilder(httpClientBuilder(gates, backend))
         .logRequests(role.options().logRequests())
         .defaultRequestParameters(requestParameters(backend, role.options()))
         .build();
@@ -131,7 +131,7 @@ public final class OllamaModelFactory {
     return OllamaStreamingChatModel.builder()
         .baseUrl(backend.getUrl())
         .timeout(parseDuration(backend.getTimeout()))
-        .httpClientBuilder(httpClientBuilder(gates))
+        .httpClientBuilder(httpClientBuilder(gates, backend))
         .logRequests(role.options().logRequests())
         .defaultRequestParameters(requestParameters(backend, role.options()))
         .build();
@@ -160,14 +160,18 @@ public final class OllamaModelFactory {
   }
 
   /**
-   * LangChain4j's HTTP client, gated: each call waits for a slot on its node.
+   * LangChain4j's HTTP client, gated: each call waits for a slot on its node; a gpt-oss call gets
+   * the request's reasoning effort, else the backend's ({@code backends[N].effort}, Ai-router#5).
    *
    * @param gates the gates, or {@code null} for none
+   * @param backend the backend the role runs on
    * @return the builder the models use
    */
-  static dev.langchain4j.http.client.HttpClientBuilder httpClientBuilder(final NodeGates gates) {
-    return GatedHttpClient.builder(
-        gates == null ? NodeGates.ungated() : gates, Priority.INTERACTIVE);
+  static dev.langchain4j.http.client.HttpClientBuilder httpClientBuilder(
+      final NodeGates gates, final BackendConfig.Entry backend) {
+    return com.lantz.airouter.effort.ThinkEffortHttpClient.builder(
+        GatedHttpClient.builder(gates == null ? NodeGates.ungated() : gates, Priority.INTERACTIVE),
+        backend.getEffort());
   }
 
   private static void logBean(final String beanName, final BackendConfig.Entry backend) {

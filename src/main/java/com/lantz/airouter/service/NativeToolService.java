@@ -292,7 +292,13 @@ public class NativeToolService {
       fn.set("parameters", tool.inputSchema());
     }
     body.put("stream", true);
-    body.put("think", think);
+    final String effort = com.lantz.airouter.effort.ReasoningEffort.current();
+    if (effort != null && com.lantz.airouter.effort.ReasoningEffort.takesLevels(target.model())) {
+      // Ai-router#5: gpt-oss takes the client's effort as think (it can't turn reasoning off).
+      body.put("think", effort);
+    } else {
+      body.put("think", think);
+    }
     body.put("truncate", false);
     body.putObject("options").put("num_ctx", target.numCtx()).put("num_predict", numPredict);
     return body;
