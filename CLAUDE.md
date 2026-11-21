@@ -96,6 +96,8 @@ order). `BackendRegistry` discovers each node's live models at startup and re-di
 | macstudio-critic2 | review   | `m2max`                       | `critic`                      |
 | ultra-fast        | fast     | `ultra128` (defiant)          | `fast`                        |
 | m2max-vision      | vision   | `m2max`                       | `vision`                      |
+| apple-defiant     | apple    | `cluster.apple.defiant.url`   | `system` (Apple on-device, 4K) |
+| apple-shuttle     | apple    | `cluster.apple.shuttle.url`   | `system` (Apple on-device, 8K) |
 
 At the time of writing that is: defiant (M1 Ultra 128GB, `defiant.blantz.net`) runs the router
 (:8080, `~/ai-env/router`), brainiac `gpt-oss:120b` and fast `qwen3.5:4b` on one Ollama (:11434), the
@@ -109,14 +111,71 @@ Notes that still matter when changing models:
 
 - Backends sharing one host+model must send the same `num-ctx`: Ollama reloads a model whenever
   `num_ctx` changes. Keep `ollama.stream.num-ctx` equal to the fast backend's.
-- Vision shares the critics' loaded model, so an image request can queue behind a review. The
-  vision passthrough sends `reasoning_effort: "none"` (Ollama's OpenAI endpoint ignores
+- Vision shares the critics' loaded model on the M2 Max. Its gate takes one request at a time, so
+  a vision request waits for a critic call already running, but goes ahead of queued ones
+  ("Node gates"). The vision passthrough sends `reasoning_effort: "none"` (Ollama's OpenAI endpoint ignores
   `think: false`), and the critic beans set `.think(false)` (with thinking on, the model spent the
   whole output budget reasoning).
 - A commented-out `ultra-strong` entry on the 64GB Ultra is kept in `backends.properties` as a
   cold fallback (`documentation/historical/cluster-m1-ultra2-128gb-strong-dedication.md`).
 - Cloud backends (OpenAI/Anthropic/Gemini) can be appended as additional `backends[*]` entries and
   are reached via `ProxyService`.
+- A blank `url` turns a backend off (it is left out of the registry). `backends[*].models` limits
+  which discovered models a backend serves; `backends[*].context-tokens` is its context window, for
+  routes that choose by prompt size.
+
+### Node gates (per-model queues, enhancement #9)
+
+Every Ollama call goes through a gate (package `com.lantz.airouter.gate`; plan and measurements:
+`documentation/Node_Queues_Plan.md`). `NodeGates` holds one `NodeGate` per `cluster.ollama.<id>`
+node. A node runs at most `cluster.node.<id>.slots-per-model` requests per model; the rest wait in
+line, best first: `interactive` > `vision` > `background`, then arrival. A free model's request
+doesn't wait behind another model's line. The settings, in `cluster.properties`:
+- `cluster.node.<id>.max-in-flight` (optional): a cap across a node's models.
+- `cluster.node.<id>.max-wait` (PT10M; PT2M for `ultra128`): past it the caller gets
+  `NodeBusyException` (503 on the pass-through).
+- `cluster.gate.starvation-after` (PT5M): past it a waiting request counts as interactive.
+- `cluster.gate.max-hold` (PT1H): a slot held this long is taken back with a warning.
+
+Slots must match what each node runs. Defiant's llama-server takes `OLLAMA_NUM_PARALLEL=4`
+(`deploy/com.lantz.ollama-env.plist`), so `ultra128=4`. The MLX runner on `ultra64` and `m2max`
+takes one request per model whatever that variable says, so those are 1, as is `image`.
+
+- **The router's own calls**: `NodeGates.acquire(url, model, priority)` returns a `Permit`, closed
+  when the call and its stream end. Callers: `ProxyService` (vision passthrough at `vision`),
+  `FastStreamService`, `NativeToolService`, `CompletionService` (at `background`) and
+  `GenerateImageTool`. The agents' LangChain4j models get `GatedHttpClient`
+  (`OllamaModelFactory`'s `httpClientBuilder`), which reads `model` from the body and frees a
+  stream's slot on close or error. A URL that isn't a node's (cloud, `fm serve`) passes ungated.
+- **The pass-through** `OllamaGatewayController`, `/ollama/<node>/api/*`, is Ollama-compatible.
+  It forwards the body to the node and streams the response back unchanged, flushing each chunk.
+  It runs inside the gate of the body's `model`, at the priority in the `X-Cluster-Priority`
+  header (default `interactive`). `tags`, `ps`, `show` and `version` skip the gate. A full line
+  gets 503 `{"error","node","model","waiting"}`. `cluster.ollama.<id>.gateway-url` names each
+  node's pass-through, for git-agent (at `background`; git-agent doesn't use it yet).
+- **Visibility**: `GET /api/gates` feeds the dashboard's Ollama cards
+  (`dashboard.services[N].gate`). Prometheus (`/actuator/prometheus`) gets
+  `router_chat_in_flight{node}`, `router_gate_active{node,model}`,
+  `router_gate_waiting{node,model,priority}`, `router_gate_oldest_wait_seconds{node,model}` and
+  `router_gate_wait_seconds_*{node,model,priority,outcome}` (outcome: ran / timeout / cancelled).
+- Not gated: the startup warmup and `BackendRegistry`'s `/api/tags` discovery.
+
+### Apple on-device model (`apple`, `apple-advanced`)
+
+Apple's Foundation Model, served by `fm serve` (macOS 27.2+) as an OpenAI Chat Completions API on
+each Mac that runs it — login agent `com.lantz.fm-serve`, installed with
+`cluster-build/ops/fm-serve/install.sh` (README there). For short jobs that would otherwise take an
+Ollama slot: Spock's titles and summaries, mealie-helper's recipe tags. `AppleRouteHandler` (a
+`PassthroughRoute`, like vision) forwards the whole OpenAI body — system message,
+`response_format` JSON schema, images — with `model: system` and `stream: false`, minus
+`reasoning_effort` (refused for the on-device model). It picks the first healthy `role=apple`
+backend the request fits: its text at 3.2 bytes a token (`fm count-tokens` on our docs) plus
+`max_tokens` (or 512) for the reply, against `context-tokens`. So short jobs run on defiant (AFM 3
+Core, 4K, loopback) and longer ones on shuttle (AFM 3 Core Advanced, 8K, LAN); `apple-advanced`
+tries the larger context first. A failing backend is marked unhealthy and the next tried; a request
+too long for every backend is refused with its size. `fm serve` also lists `pcc` (Private Cloud
+Compute, Apple's servers): `models=system` keeps it out of the registry, so nothing leaves the LAN
+this way. Text-only protocols (Ollama, Anthropic) reach it through `answer()` as one user message.
 
 ## API endpoints
 
@@ -147,6 +206,8 @@ Notes that still matter when changing models:
 | `/api/code/status`     | GET    | JSON                | Code index state: last run, per-repo counts, last error |
 | `/api/code/index`      | POST   | JSON (202)          | Queue a code re-index (the post-commit hook calls this) |
 | `/api/cloud/status`    | GET    | JSON                | Cloud gate: on/off, why blocked, today's spend and calls, escalation target, latest calls |
+| `/ollama/{node}/api/*` | GET/POST/DELETE | Ollama (pass-through) | One node's Ollama, inside its gate: body and NDJSON stream passed through; `X-Cluster-Priority` header; 503 when busy — see "Node gates" |
+| `/api/gates`           | GET    | JSON                | Each node's gate: slots per model, in flight, each model's line (dashboard) |
 | `/chat`, `/mealie`     | GET    | redirect            | To Spock / mealie-helper |
 | `/`                    | GET    | HTML                | Cluster dashboard |
 | `/actuator/health`     | GET    | Spring              | Health check     |
@@ -323,8 +384,8 @@ left from the router's old built-in review tools, which sent `path`/`code` to gi
 take `ref` (fixed 2026-11-11).
 
 **Step 1 — Short role aliases.** A static map (`RouteResolver.SHORT_ALIASES`) —
-`planner`/`coder`/`critic`/`review`/`rag`/`documents`/`brainiac`/`fast`/`vision`/`groq`/`gemini`/
-`anthropic`/`auto` — maps a model hint directly to a routing category (`groq`/`gemini`/`anthropic`
+`planner`/`coder`/`critic`/`review`/`rag`/`documents`/`brainiac`/`fast`/`vision`/`apple`/
+`apple-advanced`/`groq`/`gemini`/`anthropic`/`auto` — maps a model hint directly to a routing category (`groq`/`gemini`/`anthropic`
 select that cloud provider directly). `auto` invokes the `PromptClassifier` to pick the route.
 
 **Step 2 — Dynamic backend registry.** `BackendRegistry` holds the live set of models discovered
@@ -339,8 +400,8 @@ with a note.
 specialist (code/plan/review/rag); otherwise FastAgent handles it.
 
 Routing categories: `plan` → PlannerAgent, `code` → CoderAgent, `review` → Critic 1 + Critic 2 in
-parallel, `rag` → RagAgent, `brainiac` → StrongAgent, `vision` → the vision backend, anything else
-→ FastAgent.
+parallel, `rag` → RagAgent, `brainiac` → StrongAgent, `vision` → the vision backend, `apple` →
+Apple's on-device model (`AppleRouteHandler`), anything else → FastAgent.
 
 > **`StrongAgent` is wired to `strongModel`** (the `role=brainiac` backend). Chain-of-thought
 > reasoning is enabled. Uncertain claims are self-qualified in the response, and a verification
@@ -402,7 +463,8 @@ from memory.
 | `ToolCallSupport` | tool arguments from free text (locations, paths, code, image URLs, the image-edit marker), image-edit follow-ups, narration prompts |
 | `RouteResolver` / `RouteDecision` | `SHORT_ALIASES`; one decision per request (routing + search text, tool match, pending-confirmation flag; `auto` classification + RAG probe via `classified()`) |
 | `KeywordToolDispatcher` | tool detection (direct + context), arguments, confirmation gate (`PendingToolCallStore`), execution + narration |
-| `CategoryRouter` + `RouteHandler`s | category → handler (`Plan`/`Code`/`Review`/`Rag`/`Fast`/`Strong`/`Vision`/`Cloud`×3), tool step, timing logs, the default fast/auto-upgrade route |
+| `CategoryRouter` + `RouteHandler`s | category → handler (`Plan`/`Code`/`Review`/`Rag`/`Fast`/`Strong`/`Vision`/`Apple`/`Cloud`×3), tool step, timing logs, the default fast/auto-upgrade route |
+| `PassthroughRoute` | routes that take a whole OpenAI body (`VisionRouteHandler`, `AppleRouteHandler`); `ClusterService.passthrough` asks each |
 | `RegistryDispatcher` | registry models: agent vs proxy, failover, unhealthy marking, image-only note |
 | `StrongAnswerService` / `AnswerVerifier` | brainiac provider switch, local StrongAgent (+ streaming), grounding; verify/correct pass |
 | `ConversationMemoryService` | client history, recorded tool exchanges, `FollowUp` routing/search text, one-shot verifier memory |
@@ -878,11 +940,13 @@ own startup and get a fast, misleading rejection (e.g. `{"error":"model is requi
 would have answered correctly. A plain router-only restart (Ollama already running) never hits
 this, so it's only ever observed right after a reboot.
 
-Set `OLLAMA_KEEP_ALIVE=-1` on the fast node to prevent LangChain4j's real inference calls from
-resetting the keep-alive timer back to 5 minutes:
-```bash
-launchctl setenv OLLAMA_KEEP_ALIVE -1  # macOS, then restart Ollama
-```
+`OLLAMA_KEEP_ALIVE=-1` on the fast node stops LangChain4j's real inference calls from setting the
+keep-alive timer back to 5 minutes. On defiant it comes from the login agent
+`deploy/com.lantz.ollama-env.plist`, along with `OLLAMA_NUM_PARALLEL=4` and
+`OLLAMA_MAX_LOADED_MODELS=3`. A bare `launchctl setenv` is not enough: the Ollama app starts at
+login before such an agent runs, so the agent sets the variables and then restarts the app (install
+steps in its header). Check `grep -oE "OLLAMA_(NUM_PARALLEL|MAX_LOADED_MODELS|KEEP_ALIVE):[^ ]*"
+~/.ollama/logs/server.log | tail -3`.
 
 ## Temp-directory housekeeping
 
@@ -976,6 +1040,14 @@ src/main/java/com/lantz/airouter/
 │   ├── AdminController.java            POST /api/admin/refresh, GET /api/admin/health
 │   ├── DashboardStatusController.java  GET /api/status health proxy
 │   └── ImageController.java            GET /images/{filename}; image.dir + eviction
+├── gate/                          Node gates (see "Node gates")
+│   ├── NodeGate.java              one node: slots per model, priority line, max wait, starvation
+│   ├── NodeGates.java             all nodes (by id or URL), Micrometer gauges + wait timer
+│   ├── GatedHttpClient.java       LangChain4j HttpClient decorator for the agents' Ollama models
+│   ├── OllamaGatewayController.java  /ollama/{node}/api/* pass-through
+│   ├── GateStatusController.java  GET /api/gates
+│   ├── GateProperties.java        cluster.ollama.*, cluster.node.*, cluster.gate.*
+│   └── Priority.java / NodeBusyException.java
 ├── memory/
 │   ├── ChatMemoryConfig.java      ChatMemoryProvider beans per agent
 │   ├── SessionMemoryStore.java    ConcurrentHashMap with idle eviction

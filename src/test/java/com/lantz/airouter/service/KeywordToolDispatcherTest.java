@@ -94,6 +94,19 @@ class KeywordToolDispatcherTest {
     }
 
     @Test
+    @DisplayName("an image result's caption becomes the image's alt text")
+    void imageCaptionIsAltText() throws Exception {
+      f.build();
+      when(f.mcpTools.findMcpTool(anyString())).thenReturn("generate_image");
+      toolReturns(
+          "generate_image",
+          "Image generated successfully.\nURL: http://host/img.png\nCaption: A cat (tabby) on a mat.");
+
+      String result = step(f.resolver.resolve("draw a cat", "auto", "img"), "img").get();
+      assertTrue(result.startsWith("![A cat (tabby) on a mat.](http://host/img.png)"), result);
+    }
+
+    @Test
     @DisplayName("image tool result without URL line returns raw tool text")
     void imageToolResultWithoutUrl() throws Exception {
       f.build();

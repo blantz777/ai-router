@@ -60,6 +60,8 @@ public class RouteResolver {
           Map.entry("brainiac", Role.STRONG),
           Map.entry("fast", Role.FAST),
           Map.entry("vision", Role.VISION),
+          Map.entry(AppleRouteHandler.ALIAS, Role.APPLE),
+          Map.entry(AppleRouteHandler.ADVANCED_ALIAS, Role.APPLE),
           Map.entry("groq", Role.GROQ),
           Map.entry("gemini", Role.GEMINI),
           Map.entry("anthropic", Role.ANTHROPIC),

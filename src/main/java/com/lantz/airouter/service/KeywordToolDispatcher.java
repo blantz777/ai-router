@@ -279,12 +279,14 @@ public class KeywordToolDispatcher {
     final String toolText = toolCalls.extractTextFromToolResult(result);
     if (toolText.contains("Image generated successfully")) {
       String url = "";
-      for (final String line : toolText.split("\n"))
-        if (line.startsWith("URL:")) {
-          url = line.substring(4).strip();
-          break;
-        }
-      return url.isBlank() ? toolText : "![Generated image](" + url + ")\n\nDownload: " + url;
+      // The caption (Ai-router#6) is the image's alt text, for screen readers and Spock's <img
+      // alt>.
+      String alt = "Generated image";
+      for (final String line : toolText.split("\n")) {
+        if (line.startsWith("URL:") && url.isEmpty()) url = line.substring(4).strip();
+        if (line.startsWith("Caption:")) alt = line.substring(8).strip();
+      }
+      return url.isBlank() ? toolText : "![" + alt + "](" + url + ")\n\nDownload: " + url;
     }
     // Tool call succeeded — narrate the result; if narration fails, return raw tool text.
     log.info(

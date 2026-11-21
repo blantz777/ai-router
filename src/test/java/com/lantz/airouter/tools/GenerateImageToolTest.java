@@ -723,4 +723,48 @@ class GenerateImageToolTest {
         () -> assertEquals("edit_image_url", params.get(2).name()),
         () -> assertTrue(params.get(2).optional()));
   }
+
+  @Test
+  @DisplayName("a caption from the captioner goes on its own line after the URL")
+  void captionLine() throws Exception {
+    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    stubGenerateOk();
+    com.lantz.airouter.service.ImageCaptioner captioner =
+        org.mockito.Mockito.mock(com.lantz.airouter.service.ImageCaptioner.class);
+    org.mockito.Mockito.when(captioner.caption(org.mockito.ArgumentMatchers.any()))
+        .thenReturn(java.util.Optional.of("A cat on a mat."));
+    tool.setCaptioner(captioner);
+
+    String result = tool.generateImage("a cat");
+    try {
+      String[] lines = result.split("\n");
+      assertTrue(lines[1].startsWith("URL:"));
+      assertEquals("Caption: A cat on a mat.", lines[2]);
+      org.mockito.Mockito.verify(captioner)
+          .caption(org.mockito.ArgumentMatchers.argThat(b -> b.length > 0));
+    } finally {
+      cleanupGenerated(result);
+    }
+  }
+
+  @Test
+  @DisplayName("no caption, or no captioner: no caption line")
+  void noCaptionLine() throws Exception {
+    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    stubGenerateOk();
+    String bare = tool.generateImage("a dog");
+    com.lantz.airouter.service.ImageCaptioner captioner =
+        org.mockito.Mockito.mock(com.lantz.airouter.service.ImageCaptioner.class);
+    org.mockito.Mockito.when(captioner.caption(org.mockito.ArgumentMatchers.any()))
+        .thenReturn(java.util.Optional.empty());
+    tool.setCaptioner(captioner);
+    String empty = tool.generateImage("a bird");
+    try {
+      assertFalse(bare.contains("Caption:"));
+      assertFalse(empty.contains("Caption:"));
+    } finally {
+      cleanupGenerated(bare);
+      cleanupGenerated(empty);
+    }
+  }
 }

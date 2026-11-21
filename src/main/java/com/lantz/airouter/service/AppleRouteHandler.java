@@ -1,0 +1,172 @@
+package com.lantz.airouter.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.provider.ProxyService;
+import com.lantz.airouter.registry.BackendEntry;
+import com.lantz.airouter.registry.BackendRegistry;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+/**
+ * {@code apple} and {@code apple-advanced}: Apple's on-device Foundation Model, served by {@code fm
+ * serve} on each Mac that runs it (backends with {@code role=apple}). For short jobs that would
+ * otherwise take an Ollama slot: conversation titles and summaries, recipe tags, OCR.
+ *
+ * <p>The whole request body is forwarded (system message, {@code response_format}, images), to the
+ * first healthy backend whose context window fits it: the prompt's text at about 3.2 bytes a token
+ * ({@code fm count-tokens} on our documents), plus room for the reply. So a short job runs on
+ * defiant (AFM 3 Core, 4K) and a longer one on shuttle (AFM 3 Core Advanced, 8K). {@code
+ * apple-advanced} asks for the larger model: backends by context size, largest first. A backend
+ * that fails is marked unhealthy and the next one tried. Only the on-device model {@code system} is
+ * ever named; the off-device {@code pcc} is not discovered either ({@code backends[*].models}).
+ */
+@Component
+public class AppleRouteHandler implements RouteHandler, PassthroughRoute {
+
+  /** The alias for the first backend a request fits. */
+  public static final String ALIAS = "apple";
+
+  /** The alias that prefers the backend with the larger model and context. */
+  public static final String ADVANCED_ALIAS = "apple-advanced";
+
+  /** The on-device model {@code fm serve} names. */
+  static final String MODEL = "system";
+
+  /** Room left for the reply when a request sets no {@code max_tokens}. */
+  static final int REPLY_RESERVE_TOKENS = 512;
+
+  /** Bytes of English text per token, measured with {@code fm count-tokens}. */
+  static final double BYTES_PER_TOKEN = 3.2;
+
+  private static final Logger log = LoggerFactory.getLogger(AppleRouteHandler.class);
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+
+  private final BackendRegistry backendRegistry;
+  private final ProxyService proxyService;
+
+  /**
+   * Creates the handler.
+   *
+   * @param backendRegistry finds the Apple backends and their health
+   * @param proxyService forwards the request body
+   */
+  public AppleRouteHandler(final BackendRegistry backendRegistry, final ProxyService proxyService) {
+    this.backendRegistry = backendRegistry;
+    this.proxyService = proxyService;
+  }
+
+  @Override
+  public Role role() {
+    return Role.APPLE;
+  }
+
+  @Override
+  public String label() {
+    return "Apple Foundation Model (on device)";
+  }
+
+  /**
+   * Answers a text-only protocol's prompt (Ollama, Anthropic) as one user message.
+   *
+   * @param decision the route decision; its model hint says which alias
+   * @param sid the session id (not used: the jobs this route serves carry their own context)
+   * @param prompt the prompt
+   * @return the model's answer
+   */
+  @Override
+  public String answer(final RouteDecision decision, final String sid, final String prompt) {
+    final ObjectNode body = MAPPER.createObjectNode();
+    body.putArray("messages").addObject().put("role", "user").put("content", prompt);
+    return send(body, decision.modelHint())
+        .path("choices")
+        .path(0)
+        .path("message")
+        .path("content")
+        .asText();
+  }
+
+  @Override
+  public Optional<JsonNode> passthrough(final JsonNode requestBody, final String modelHint) {
+    if (RouteResolver.aliasRole(modelHint) != Role.APPLE) return Optional.empty();
+    return Optional.of(send(requestBody, modelHint));
+  }
+
+  // Tries each backend the request fits, in order, until one answers.
+  private JsonNode send(final JsonNode body, final String modelHint) {
+    final boolean advanced = ADVANCED_ALIAS.equalsIgnoreCase(modelHint);
+    final List<BackendEntry> healthy = new ArrayList<>(backendRegistry.findAllByRole(ALIAS));
+    if (healthy.isEmpty()) {
+      throw new IllegalStateException("No healthy Apple model backend (role=apple) is configured");
+    }
+    if (advanced) {
+      healthy.sort(Comparator.comparingInt(BackendEntry::contextTokens).reversed());
+    }
+    final int tokens = estimatedTokens(body);
+    final List<BackendEntry> fitting = healthy.stream().filter(b -> fits(b, tokens)).toList();
+    if (fitting.isEmpty()) {
+      final int largest = healthy.stream().mapToInt(BackendEntry::contextTokens).max().orElse(0);
+      throw new IllegalArgumentException(
+          "The request is too long for the Apple model: about "
+              + tokens
+              + " tokens with the reply, and the largest context is "
+              + largest
+              + " tokens");
+    }
+    RuntimeException last = null;
+    for (final BackendEntry backend : fitting) {
+      try {
+        log.info(
+            "Apple: ~{} tokens → backend='{}' ({} context){}",
+            tokens,
+            backend.id(),
+            backend.contextTokens(),
+            advanced ? " [advanced]" : "");
+        return proxyService.forwardRawChat(body, backend, MODEL);
+      } catch (RuntimeException e) {
+        log.warn("Apple: backend '{}' failed: {}", backend.id(), e.getMessage());
+        backendRegistry.markUnhealthy(backend.id());
+        last = e;
+      }
+    }
+    throw last;
+  }
+
+  private static boolean fits(final BackendEntry backend, final int tokens) {
+    return backend.contextTokens() <= 0 || tokens <= backend.contextTokens();
+  }
+
+  /**
+   * About how many tokens a request needs: its messages' text at {@link #BYTES_PER_TOKEN} bytes a
+   * token, plus its {@code max_tokens} or {@link #REPLY_RESERVE_TOKENS} for the reply. Image parts
+   * add no text.
+   *
+   * @param body an OpenAI-format request body
+   * @return the estimate
+   */
+  static int estimatedTokens(final JsonNode body) {
+    long bytes = 0;
+    for (final JsonNode message : body.path("messages")) {
+      final JsonNode content = message.path("content");
+      if (content.isTextual()) {
+        bytes += utf8Length(content.asText());
+      }
+      for (final JsonNode part : content) {
+        bytes += utf8Length(part.path("text").asText(""));
+      }
+    }
+    final int reply = body.path("max_tokens").asInt(REPLY_RESERVE_TOKENS);
+    return (int) Math.ceil(bytes / BYTES_PER_TOKEN) + reply;
+  }
+
+  private static int utf8Length(final String text) {
+    return text.getBytes(StandardCharsets.UTF_8).length;
+  }
+}

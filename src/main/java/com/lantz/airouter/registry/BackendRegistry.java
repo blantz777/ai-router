@@ -96,7 +96,12 @@ public class BackendRegistry {
    * @param config the bound {@code @ConfigurationProperties} containing all backend definitions
    */
   public BackendRegistry(BackendConfig config) {
-    this.backends = config.getBackends().stream().map(BackendConfig.Entry::toEntry).toList();
+    // A blank URL turns a backend off (e.g. cluster.apple.shuttle.url left empty).
+    this.backends =
+        config.getBackends().stream()
+            .filter(b -> b.getUrl() != null && !b.getUrl().isBlank())
+            .map(BackendConfig.Entry::toEntry)
+            .toList();
 
     this.backendById =
         backends.stream()
@@ -301,6 +306,24 @@ public class BackendRegistry {
   }
 
   /**
+   * Returns every healthy backend configured with the given {@code role}, in failover-priority
+   * order, for routes that choose among several (the {@code apple} route picks by prompt size).
+   *
+   * @param role the backend role to search for
+   * @return the matching healthy backends; empty if none
+   */
+  public List<BackendEntry> findAllByRole(String role) {
+    return backends.stream()
+        .filter(b -> role.equals(b.role()))
+        .filter(
+            b -> {
+              AtomicBoolean h = healthMap.get(b.id());
+              return h != null && h.get();
+            })
+        .toList();
+  }
+
+  /**
    * Returns an unmodifiable view of all configured backends, in declaration order.
    *
    * @return all configured backends
@@ -323,6 +346,13 @@ public class BackendRegistry {
   // ── Model discovery ───────────────────────────────────────────────────────
 
   private List<String> discoverModels(BackendEntry backend) throws Exception {
+    List<String> found = discoverAllModels(backend);
+    return backend.models().isEmpty()
+        ? found
+        : found.stream().filter(backend.models()::contains).toList();
+  }
+
+  private List<String> discoverAllModels(BackendEntry backend) throws Exception {
     return switch (backend.type()) {
       case OLLAMA -> discoverOllamaModels(backend);
       case OPENAI -> discoverOpenAiModels(backend);

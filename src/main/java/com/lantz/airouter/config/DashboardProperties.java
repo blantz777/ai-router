@@ -48,6 +48,12 @@ public class DashboardProperties {
     private String info;
 
     /**
+     * The node id of the Ollama gate shown on this card ({@code GET /api/gates}); blank for cards
+     * that aren't Ollama nodes.
+     */
+    private String gate;
+
+    /**
      * The URL shown on the card: {@code link} when set, else the probe URL.
      *
      * @return the card's link

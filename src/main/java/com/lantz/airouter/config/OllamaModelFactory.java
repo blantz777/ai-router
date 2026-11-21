@@ -1,5 +1,8 @@
 package com.lantz.airouter.config;
 
+import com.lantz.airouter.gate.GatedHttpClient;
+import com.lantz.airouter.gate.NodeGates;
+import com.lantz.airouter.gate.Priority;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import dev.langchain4j.model.ollama.OllamaChatRequestParameters;
 import dev.langchain4j.model.ollama.OllamaStreamingChatModel;
@@ -13,8 +16,9 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The node coordinates (URL, model, timeout, {@code num_ctx}) come from the role's {@link
  * BackendConfig.Entry}; {@code num_ctx} is read only from {@link BackendConfig.Entry#getNumCtx()},
- * the same value the startup warmup sends, so the model loads once. The generation options live in
- * {@link Role} in code rather than in properties: they are tuned to each agent's job and model, not
+ * the same value the startup warmup sends, so the model loads once. Every call waits in its node's
+ * gate ({@link NodeGates}) at {@link Priority#INTERACTIVE}. The generation options live in {@link
+ * Role} in code rather than in properties: they are tuned to each agent's job and model, not
  * deployment knobs.
  */
 public final class OllamaModelFactory {
@@ -91,14 +95,19 @@ public final class OllamaModelFactory {
    * @param beanName the bean name, for the startup log line
    * @param backend the backend the role runs on
    * @param role the role whose options apply
+   * @param gates the gates its calls wait in, or {@code null} for none
    * @return the configured chat model
    */
   public static OllamaChatModel chat(
-      final String beanName, final BackendConfig.Entry backend, final Role role) {
+      final String beanName,
+      final BackendConfig.Entry backend,
+      final Role role,
+      final NodeGates gates) {
     logBean(beanName, backend);
     return OllamaChatModel.builder()
         .baseUrl(backend.getUrl())
         .timeout(parseDuration(backend.getTimeout()))
+        .httpClientBuilder(httpClientBuilder(gates))
         .logRequests(role.options().logRequests())
         .defaultRequestParameters(requestParameters(backend, role.options()))
         .build();
@@ -110,14 +119,19 @@ public final class OllamaModelFactory {
    * @param beanName the bean name, for the startup log line
    * @param backend the backend the role runs on
    * @param role the role whose options apply
+   * @param gates the gates its calls wait in, or {@code null} for none
    * @return the configured streaming chat model
    */
   public static OllamaStreamingChatModel streaming(
-      final String beanName, final BackendConfig.Entry backend, final Role role) {
+      final String beanName,
+      final BackendConfig.Entry backend,
+      final Role role,
+      final NodeGates gates) {
     logBean(beanName, backend);
     return OllamaStreamingChatModel.builder()
         .baseUrl(backend.getUrl())
         .timeout(parseDuration(backend.getTimeout()))
+        .httpClientBuilder(httpClientBuilder(gates))
         .logRequests(role.options().logRequests())
         .defaultRequestParameters(requestParameters(backend, role.options()))
         .build();
@@ -143,6 +157,17 @@ public final class OllamaModelFactory {
         .topP(options.topP())
         .truncate(false)
         .build();
+  }
+
+  /**
+   * LangChain4j's HTTP client, gated: each call waits for a slot on its node.
+   *
+   * @param gates the gates, or {@code null} for none
+   * @return the builder the models use
+   */
+  static dev.langchain4j.http.client.HttpClientBuilder httpClientBuilder(final NodeGates gates) {
+    return GatedHttpClient.builder(
+        gates == null ? NodeGates.ungated() : gates, Priority.INTERACTIVE);
   }
 
   private static void logBean(final String beanName, final BackendConfig.Entry backend) {

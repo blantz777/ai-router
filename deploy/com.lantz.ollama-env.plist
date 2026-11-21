@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Environment for the main Ollama app on defiant (/Applications/Ollama.app, :11434): brainiac,
+  fast and completion models on llama-server, which takes OLLAMA_NUM_PARALLEL as its slot count.
+  Enhancement #9 (Ai-router#2, documentation/Node_Queues_Plan.md): 4 requests in flight
+  per model, up to 3 models loaded, models kept loaded.
+
+  The Ollama app passes its own environment to `ollama serve`, and its login item
+  (com.ollama.ollama) can start before a plain `launchctl setenv` agent runs, so the values never
+  arrive (the old ollama_env.plist set OLLAMA_KEEP_ALIVE=-1 and the server still used 5m). This
+  agent sets the variables and then restarts the app: SIGTERM to the app (it refuses an AppleScript
+  quit with "User canceled", -128), then to its server if that is still up after 10 s, then
+  `open -g … hidden` as its login item does. Processes are matched by path under
+  /Applications/Ollama.app: the image-only Ollama in ~/ollama-image has the same bundle id. The image instance pins its own
+  OLLAMA_NUM_PARALLEL / OLLAMA_MAX_LOADED_MODELS in com.lantz.ollama-image.plist.
+
+  Install (as brian, on defiant). Loading restarts the main Ollama: in-flight chats fail.
+    launchctl unload ~/Library/LaunchAgents/ollama_env.plist && rm ~/Library/LaunchAgents/ollama_env.plist
+    cp deploy/com.lantz.ollama-env.plist ~/Library/LaunchAgents/
+    launchctl load ~/Library/LaunchAgents/com.lantz.ollama-env.plist
+  Check:
+    grep -oE "OLLAMA_(NUM_PARALLEL|MAX_LOADED_MODELS|KEEP_ALIVE):[^ ]*" ~/.ollama/logs/server.log | tail -3
+  Re-run after editing: launchctl kickstart gui/$(id -u)/com.lantz.ollama-env
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.lantz.ollama-env</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>launchctl setenv OLLAMA_NUM_PARALLEL 4; launchctl setenv OLLAMA_MAX_LOADED_MODELS 3; launchctl setenv OLLAMA_KEEP_ALIVE -1; A=/Applications/Ollama.app/Contents; pkill -TERM -f "$A/MacOS/Ollama"; for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$A/Resources/ollama serve" >/dev/null || break; sleep 1; done; pkill -TERM -f "$A/Resources/ollama serve"; for i in 1 2 3 4 5; do pgrep -f "$A/Resources/" >/dev/null || break; sleep 1; done; open -g /Applications/Ollama.app --args hidden; echo "$(date) restarted Ollama"</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/com.lantz.ollama-env.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/com.lantz.ollama-env.log</string>
+</dict>
+</plist>

@@ -95,8 +95,10 @@ class ClusterConfigTest {
         () -> assertTrue(ids.contains("fast")),
         () -> assertTrue(ids.contains("brainiac")),
         () -> assertTrue(ids.contains("auto")),
+        () -> assertTrue(ids.contains("apple")),
+        () -> assertTrue(ids.contains("apple-advanced")),
         // 1 live + 9 shortcuts
-        () -> assertEquals(14, models.length));
+        () -> assertEquals(16, models.length));
   }
 
   @Test

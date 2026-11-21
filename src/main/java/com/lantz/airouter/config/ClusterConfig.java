@@ -86,6 +86,10 @@ public class ClusterConfig implements LocalConfig {
   @Autowired private RerankerConfig rerankerConfig;
   @Autowired private RetrieverConfig retrieverConfig;
 
+  /** The gates every Ollama call waits in (absent in unit tests that build this config). */
+  @Autowired(required = false)
+  private com.lantz.airouter.gate.NodeGates nodeGates;
+
   // ── LocalConfig ───────────────────────────────────────────────────────────
 
   /**
@@ -110,6 +114,8 @@ public class ClusterConfig implements LocalConfig {
     models.add(new String[] {"fast", "Shortcut → FastAgent"});
     models.add(new String[] {"brainiac", "Shortcut → StrongAgent (high-capability)"});
     models.add(new String[] {"vision", "Shortcut → vision-capable passthrough"});
+    models.add(new String[] {"apple", "Shortcut → Apple on-device model (short jobs)"});
+    models.add(new String[] {"apple-advanced", "Shortcut → Apple on-device model, larger first"});
     models.add(new String[] {"groq", "Shortcut → Groq cloud (Llama)"});
     models.add(new String[] {"gemini", "Shortcut → Gemini cloud"});
     models.add(new String[] {"anthropic", "Shortcut → Anthropic cloud (Claude)"});
@@ -204,7 +210,7 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaChatModel plannerModel() {
-    return OllamaModelFactory.chat("plannerModel", backendForRole("plan"), Role.PLANNER);
+    return OllamaModelFactory.chat("plannerModel", backendForRole("plan"), Role.PLANNER, nodeGates);
   }
 
   /**
@@ -216,7 +222,7 @@ public class ClusterConfig implements LocalConfig {
   @Bean
   public OllamaStreamingChatModel plannerStreamingModel() {
     return OllamaModelFactory.streaming(
-        "plannerStreamingModel", backendForRole("plan"), Role.PLANNER);
+        "plannerStreamingModel", backendForRole("plan"), Role.PLANNER, nodeGates);
   }
 
   /**
@@ -226,7 +232,7 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaChatModel coderModel() {
-    return OllamaModelFactory.chat("coderModel", backendForRole("code"), Role.CODER);
+    return OllamaModelFactory.chat("coderModel", backendForRole("code"), Role.CODER, nodeGates);
   }
 
   /**
@@ -238,7 +244,8 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaStreamingChatModel coderStreamingModel() {
-    return OllamaModelFactory.streaming("coderStreamingModel", backendForRole("code"), Role.CODER);
+    return OllamaModelFactory.streaming(
+        "coderStreamingModel", backendForRole("code"), Role.CODER, nodeGates);
   }
 
   /**
@@ -248,7 +255,8 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaChatModel critic1Model() {
-    return OllamaModelFactory.chat("critic1Model", reviewBackend(0, "critic1Model"), Role.CRITIC);
+    return OllamaModelFactory.chat(
+        "critic1Model", reviewBackend(0, "critic1Model"), Role.CRITIC, nodeGates);
   }
 
   /**
@@ -260,7 +268,7 @@ public class ClusterConfig implements LocalConfig {
   @Bean
   public OllamaStreamingChatModel critic1StreamingModel() {
     return OllamaModelFactory.streaming(
-        "critic1StreamingModel", reviewBackend(0, "critic1StreamingModel"), Role.CRITIC);
+        "critic1StreamingModel", reviewBackend(0, "critic1StreamingModel"), Role.CRITIC, nodeGates);
   }
 
   /**
@@ -270,7 +278,8 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaChatModel critic2Model() {
-    return OllamaModelFactory.chat("critic2Model", reviewBackend(1, "critic2Model"), Role.CRITIC);
+    return OllamaModelFactory.chat(
+        "critic2Model", reviewBackend(1, "critic2Model"), Role.CRITIC, nodeGates);
   }
 
   /**
@@ -282,7 +291,7 @@ public class ClusterConfig implements LocalConfig {
   @Bean
   public OllamaStreamingChatModel critic2StreamingModel() {
     return OllamaModelFactory.streaming(
-        "critic2StreamingModel", reviewBackend(1, "critic2StreamingModel"), Role.CRITIC);
+        "critic2StreamingModel", reviewBackend(1, "critic2StreamingModel"), Role.CRITIC, nodeGates);
   }
 
   /**
@@ -292,7 +301,7 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaChatModel strongModel() {
-    return OllamaModelFactory.chat("strongModel", backendForRole(BRAINIAC), Role.STRONG);
+    return OllamaModelFactory.chat("strongModel", backendForRole(BRAINIAC), Role.STRONG, nodeGates);
   }
 
   /**
@@ -304,7 +313,7 @@ public class ClusterConfig implements LocalConfig {
   @Bean
   public OllamaStreamingChatModel strongStreamingModel() {
     return OllamaModelFactory.streaming(
-        "strongStreamingModel", backendForRole(BRAINIAC), Role.STRONG);
+        "strongStreamingModel", backendForRole(BRAINIAC), Role.STRONG, nodeGates);
   }
 
   /**
@@ -363,7 +372,7 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaChatModel fastModel() {
-    return OllamaModelFactory.chat("fastModel", fastBackend(), Role.FAST);
+    return OllamaModelFactory.chat("fastModel", fastBackend(), Role.FAST, nodeGates);
   }
 
   /**
@@ -375,7 +384,7 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public OllamaStreamingChatModel fastStreamingModel() {
-    return OllamaModelFactory.streaming("fastStreamingModel", fastBackend(), Role.FAST);
+    return OllamaModelFactory.streaming("fastStreamingModel", fastBackend(), Role.FAST, nodeGates);
   }
 
   // ── Qdrant ────────────────────────────────────────────────────────────────

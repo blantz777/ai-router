@@ -1,0 +1,94 @@
+package com.lantz.airouter.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Base64;
+import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+@DisplayName("ImageCaptioner")
+class ImageCaptionerTest {
+
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G'};
+
+  private final AppleRouteHandler apple = mock(AppleRouteHandler.class);
+
+  private static JsonNode answer(final String content) throws Exception {
+    return MAPPER.readTree(
+        "{\"choices\":[{\"message\":{\"content\":" + MAPPER.writeValueAsString(content) + "}}]}");
+  }
+
+  @Test
+  @DisplayName("sends the PNG as an image part to the apple route and returns its sentence")
+  void captions() throws Exception {
+    when(apple.passthrough(any(), eq(AppleRouteHandler.ALIAS)))
+        .thenReturn(Optional.of(answer("A red barn in a snowy field at dusk.")));
+
+    assertEquals(
+        Optional.of("A red barn in a snowy field at dusk."),
+        new ImageCaptioner(apple, true).caption(PNG));
+
+    ArgumentCaptor<JsonNode> body = ArgumentCaptor.forClass(JsonNode.class);
+    verify(apple).passthrough(body.capture(), eq(AppleRouteHandler.ALIAS));
+    JsonNode parts = body.getValue().path("messages").path(0).path("content");
+    assertTrue(parts.path(0).path("text").asText().contains("alt text"));
+    assertEquals(
+        "data:image/png;base64," + Base64.getEncoder().encodeToString(PNG),
+        parts.path(1).path("image_url").path("url").asText());
+    assertEquals(ImageCaptioner.MAX_TOKENS, body.getValue().path("max_tokens").asInt());
+  }
+
+  @Test
+  @DisplayName("tidies the model's wrapping into one plain line")
+  void tidies() {
+    assertEquals("A cat on a windowsill.", ImageCaptioner.tidy("**A cat on a windowsill.**"));
+    assertEquals("A cat on a windowsill.", ImageCaptioner.tidy("Alt text: A cat on a windowsill."));
+    assertEquals(
+        "A cat (tabby) on a windowsill.",
+        ImageCaptioner.tidy("**Caption:** \"A cat [tabby] on a\nwindowsill.\""));
+  }
+
+  @Test
+  @DisplayName("a long answer is cut at the limit")
+  void capped() throws Exception {
+    when(apple.passthrough(any(), any())).thenReturn(Optional.of(answer("word ".repeat(200))));
+    assertTrue(
+        new ImageCaptioner(apple, true).caption(PNG).orElseThrow().length()
+            <= ImageCaptioner.MAX_LENGTH);
+  }
+
+  @Test
+  @DisplayName("a failure, an empty answer or no route means no caption")
+  void noCaption() throws Exception {
+    when(apple.passthrough(any(), any())).thenThrow(new IllegalStateException("memory pressure"));
+    assertEquals(Optional.empty(), new ImageCaptioner(apple, true).caption(PNG));
+
+    AppleRouteHandler blank = mock(AppleRouteHandler.class);
+    when(blank.passthrough(any(), any())).thenReturn(Optional.of(answer("  ")));
+    assertEquals(Optional.empty(), new ImageCaptioner(blank, true).caption(PNG));
+
+    AppleRouteHandler none = mock(AppleRouteHandler.class);
+    when(none.passthrough(any(), any())).thenReturn(Optional.empty());
+    assertEquals(Optional.empty(), new ImageCaptioner(none, true).caption(PNG));
+  }
+
+  @Test
+  @DisplayName("turned off: never calls the model")
+  void off() {
+    AppleRouteHandler unused = mock(AppleRouteHandler.class);
+    assertEquals(Optional.empty(), new ImageCaptioner(unused, false).caption(PNG));
+    verifyNoInteractions(unused);
+  }
+}

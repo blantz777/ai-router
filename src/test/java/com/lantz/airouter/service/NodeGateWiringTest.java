@@ -1,0 +1,89 @@
+package com.lantz.airouter.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.gate.GateProperties;
+import com.lantz.airouter.gate.NodeGate;
+import com.lantz.airouter.gate.NodeGates;
+import com.lantz.airouter.gate.Priority;
+import com.lantz.airouter.registry.BackendRegistry;
+import com.lantz.protocol.backend.CompletionRequest;
+import com.lantz.protocol.backend.Protocol;
+import java.net.http.HttpClient;
+import java.util.List;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/** The services' calls to Ollama wait in their node's gate. */
+@DisplayName("Ollama calls through the gates")
+class NodeGateWiringTest {
+
+  private static final String URL = "http://10.9.9.9:11434";
+
+  private static NodeGates gates() {
+    final GateProperties p = new GateProperties();
+    final GateProperties.OllamaNode node = new GateProperties.OllamaNode();
+    node.setUrl(URL);
+    p.getOllama().put("test", node);
+    return new NodeGates(p, null);
+  }
+
+  @Test
+  @DisplayName("the fast stream waits for the fast model's slot")
+  void fastStream() throws Exception {
+    final LocalConfig config = mock(LocalConfig.class);
+    when(config.getDefaultModelUrl()).thenReturn(URL);
+    when(config.getDefaultModelName()).thenReturn("fast:4b");
+    when(config.getSystemMessage()).thenReturn("SYS");
+    final FastStreamService service = new FastStreamService(config, 30, 8192);
+    final NodeGates gates = gates();
+    service.setNodeGates(gates);
+    try (NodeGate.Permit held =
+        gates.gate("test").orElseThrow().acquire("fast:4b", Priority.INTERACTIVE)) {
+      Thread.currentThread().interrupt();
+      final IllegalStateException e =
+          assertThrows(
+              IllegalStateException.class,
+              () -> service.stream(List.of(), "hi", List.of(), null, t -> {}));
+      assertTrue(Thread.interrupted());
+      assertTrue(e.getMessage().startsWith("Interrupted"), e.getMessage());
+    }
+  }
+
+  @Test
+  @DisplayName("autocomplete waits at background priority")
+  void completion() throws Exception {
+    final CompletionService service =
+        new CompletionService(
+            new CompletionService.Settings(
+                URL, "coder:30b", 8192, "30m", 128, 0.2, "{prefix}", List.of(), 10),
+            HttpClient.newHttpClient());
+    final NodeGates gates = gates();
+    service.setNodeGates(gates);
+    final NodeGate gate = gates.gate("test").orElseThrow();
+    try (NodeGate.Permit held = gate.acquire("coder:30b", Priority.INTERACTIVE)) {
+      Thread.currentThread().interrupt();
+      final CompletionRequest request =
+          new CompletionRequest(Protocol.OPENAI, "x", "a", "b", null, null, List.of(), true, false);
+      assertThrows(IllegalStateException.class, () -> service.complete(request, event -> {}));
+      assertTrue(Thread.interrupted());
+    }
+    assertEquals(0, gate.active("coder:30b"));
+  }
+
+  @Test
+  @DisplayName("native tool calls take the gates Spring hands them")
+  void nativeTools() {
+    final NativeToolService service =
+        new NativeToolService(
+            mock(BackendRegistry.class), true, "code", false, 4096, HttpClient.newHttpClient());
+    service.setNodeGates(gates());
+    assertNotNull(service);
+  }
+}

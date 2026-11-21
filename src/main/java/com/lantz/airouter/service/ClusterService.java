@@ -79,7 +79,7 @@ public class ClusterService implements ChatBackend {
   private final KeywordToolDispatcher tools;
   private final ConversationMemoryService memory;
   private final ReviewRouteHandler review;
-  private final VisionRouteHandler vision;
+  private final List<PassthroughRoute> passthroughs;
   private final McpToolProvider mcpTools;
   @Getter private final BackendRegistry backendRegistry;
   private final LocalConfig localConfig;
@@ -100,7 +100,7 @@ public class ClusterService implements ChatBackend {
    * @param tools the keyword MCP tool step
    * @param memory session memory
    * @param review the parallel critic review
-   * @param vision the multimodal passthrough
+   * @param passthroughs the routes that take a whole request body (vision, apple)
    * @param mcpTools MCP tool provider
    * @param backendRegistry backend health and model index
    * @param localConfig deployment-specific configuration (the fast model, the model list)
@@ -119,7 +119,7 @@ public class ClusterService implements ChatBackend {
       final KeywordToolDispatcher tools,
       final ConversationMemoryService memory,
       final ReviewRouteHandler review,
-      final VisionRouteHandler vision,
+      final List<PassthroughRoute> passthroughs,
       final McpToolProvider mcpTools,
       final BackendRegistry backendRegistry,
       final LocalConfig localConfig,
@@ -135,7 +135,7 @@ public class ClusterService implements ChatBackend {
     this.tools = tools;
     this.memory = memory;
     this.review = review;
-    this.vision = vision;
+    this.passthroughs = List.copyOf(passthroughs);
     this.mcpTools = mcpTools;
     this.backendRegistry = backendRegistry;
     this.localConfig = localConfig;
@@ -309,18 +309,22 @@ public class ClusterService implements ChatBackend {
   }
 
   /**
-   * Handles {@code model="vision"} (or its alias) as a raw multimodal passthrough to the vision
-   * backend, bypassing the text-only {@link #dispatch} pipeline. See {@link Role#VISION}.
+   * Handles a model whose route takes the whole request body ({@code vision}, {@code apple}) as a
+   * raw passthrough, bypassing the text-only {@link #dispatch} pipeline. See {@link
+   * PassthroughRoute}.
    *
    * @param request the request; {@link ChatRequest#rawBody()} is the OpenAI-format body
-   * @return the vision backend's raw response, or {@link Optional#empty()} if the model doesn't
-   *     resolve to the vision role or no healthy vision backend is configured
-   * @see VisionRouteHandler#passthrough
+   * @return the backend's raw response, or {@link Optional#empty()} if no passthrough route takes
+   *     the model
    */
   @Override
   public Optional<JsonNode> passthrough(final ChatRequest request) {
     if (request.rawBody() == null) return Optional.empty();
-    return vision.passthrough(request.rawBody(), request.model());
+    for (final PassthroughRoute route : passthroughs) {
+      final Optional<JsonNode> raw = route.passthrough(request.rawBody(), request.model());
+      if (raw.isPresent()) return raw;
+    }
+    return Optional.empty();
   }
 
   // ── Routing ───────────────────────────────────────────────────────────────

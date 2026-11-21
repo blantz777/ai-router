@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.cloud.CloudGate;
+import com.lantz.airouter.gate.NodeGate;
+import com.lantz.airouter.gate.NodeGates;
+import com.lantz.airouter.gate.Priority;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendType;
 import com.lantz.cloudchat.AnthropicMessagesChatProvider;
@@ -64,6 +67,33 @@ public class ProxyService {
   @Autowired(required = false)
   void setCloudGate(final CloudGate gate) {
     this.cloudGate = gate;
+  }
+
+  /** Every call to an Ollama node waits in its gate (none in unit tests that build the service). */
+  private NodeGates nodeGates = NodeGates.ungated();
+
+  /**
+   * Makes each call to an Ollama node wait for a slot there.
+   *
+   * @param gates the gates
+   */
+  @Autowired(required = false)
+  void setNodeGates(final NodeGates gates) {
+    this.nodeGates = gates;
+  }
+
+  // Runs a call to a node inside its gate; a URL that is no node's passes at once.
+  private JsonNode throughGate(
+      final String url,
+      final String model,
+      final Priority priority,
+      final Supplier<JsonNode> call) {
+    try (NodeGate.Permit ignored = nodeGates.acquire(url, model, priority)) {
+      return call.get();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Interrupted while waiting for " + url, e);
+    }
   }
 
   private CloudChatProvider gated(final CloudChatProvider provider, final String url) {
@@ -170,7 +200,13 @@ public class ProxyService {
             url,
             modelName,
             body,
-            () -> http.postJson(name, url, Map.of(), body, parseDuration(backend.timeout())))
+            () ->
+                throughGate(
+                    url,
+                    modelName,
+                    Priority.INTERACTIVE,
+                    () ->
+                        http.postJson(name, url, Map.of(), body, parseDuration(backend.timeout()))))
         .path("message")
         .path("content")
         .asText();
@@ -200,30 +236,63 @@ public class ProxyService {
    * @throws RuntimeException if the backend returns a non-200 response or the call fails
    */
   public JsonNode forwardRawOpenAi(JsonNode requestBody, BackendEntry backend) {
-    log.info("ProxyService: raw multimodal passthrough → backend='{}'", backend.id());
-    long t = System.currentTimeMillis();
     final ObjectNode body = ((ObjectNode) requestBody).deepCopy();
     body.put(MODEL, backend.defaultModel());
     if (!body.has(REASONING_EFFORT)) {
       body.put(REASONING_EFFORT, "none");
     }
-    final String name = "Raw multimodal passthrough to '" + backend.id() + "'";
+    return postRaw(body, backend, backend.defaultModel(), "vision", "Raw multimodal passthrough");
+  }
+
+  /**
+   * Forwards a full OpenAI-format chat-completion request body to a backend's {@code
+   * /v1/chat/completions} as it is — system messages, {@code response_format}, {@code image_url}
+   * parts — naming {@code model} and asking for one unstreamed answer. For Apple's {@code fm
+   * serve}, which streams unless told not to and refuses {@code reasoning_effort} on its on-device
+   * model, so that field is dropped. The caller's body is not changed.
+   *
+   * @param requestBody the original OpenAI-format request body
+   * @param backend the backend to call
+   * @param model the model to name in the request
+   * @return the backend's raw JSON response
+   * @throws RuntimeException if the backend returns a non-200 response or the call fails
+   */
+  public JsonNode forwardRawChat(JsonNode requestBody, BackendEntry backend, String model) {
+    final ObjectNode body = ((ObjectNode) requestBody).deepCopy();
+    body.put(MODEL, model);
+    body.put("stream", false);
+    body.remove(REASONING_EFFORT);
+    return postRaw(body, backend, model, "apple", "Raw chat passthrough");
+  }
+
+  // One raw POST to /v1/chat/completions through the cloud gate, timed and logged.
+  private JsonNode postRaw(
+      ObjectNode body, BackendEntry backend, String model, String reason, String what) {
+    log.info("ProxyService: {} → backend='{}'", what, backend.id());
+    long t = System.currentTimeMillis();
+    final String name = what + " to '" + backend.id() + "'";
     final String url = backend.url() + "/v1/chat/completions";
     final JsonNode response =
         CloudGate.because(
-            "vision",
+            reason,
             () ->
                 guarded(
                     name,
                     url,
-                    backend.defaultModel(),
+                    model,
                     body,
                     () ->
-                        http.postJson(
-                            name, url, Map.of(), body, parseDuration(backend.timeout()))));
+                        throughGate(
+                            url,
+                            model,
+                            "vision".equals(reason) ? Priority.VISION : Priority.INTERACTIVE,
+                            () ->
+                                http.postJson(
+                                    name, url, Map.of(), body, parseDuration(backend.timeout())))));
     log.info(
-        "ProxyService: backend='{}' raw passthrough responded in {}ms",
+        "ProxyService: backend='{}' {} responded in {}ms",
         backend.id(),
+        what,
         System.currentTimeMillis() - t);
     return response;
   }

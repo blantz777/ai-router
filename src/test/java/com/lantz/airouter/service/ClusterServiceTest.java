@@ -635,6 +635,33 @@ class ClusterServiceTest {
     }
 
     @Test
+    @DisplayName("passthrough asks each route: apple answers what vision doesn't take")
+    void passthroughApple() {
+      ClusterService service = f.build();
+      BackendEntry apple =
+          new BackendEntry(
+              "apple-defiant",
+              "http://127.0.0.1:1976",
+              com.lantz.airouter.registry.BackendType.OPENAI,
+              "apple",
+              "",
+              "Apple",
+              "system",
+              "60s",
+              0,
+              4096,
+              List.of("system"));
+      when(f.backendRegistry.findAllByRole("apple")).thenReturn(List.of(apple));
+      ObjectNode body = new ObjectMapper().createObjectNode();
+      ObjectNode raw = new ObjectMapper().createObjectNode().put("object", "chat.completion");
+      when(f.proxyService.forwardRawChat(body, apple, "system")).thenReturn(raw);
+      assertEquals(
+          Optional.of(raw),
+          service.passthrough(
+              ChatRequest.builder(Protocol.OPENAI, "x").model("apple").rawBody(body).build()));
+    }
+
+    @Test
     @DisplayName("passthrough delegates to the vision route")
     void passthrough() {
       ClusterService service = f.build();

@@ -1,0 +1,48 @@
+package com.lantz.airouter.gate;
+
+import java.util.Locale;
+
+/**
+ * Where a request waits in a node's line, highest first. Within a priority, first come, first
+ * served; a request waiting longer than {@code cluster.gate.starvation-after} counts as {@link
+ * #INTERACTIVE}.
+ */
+public enum Priority {
+  /** Chat from Spock, Claude Code and every other client of the router's chat APIs. */
+  INTERACTIVE,
+
+  /** Vision requests (Recipe Helper, the vision route). */
+  VISION,
+
+  /** git-agent, autocomplete and other work nobody is watching. */
+  BACKGROUND;
+
+  /**
+   * The header a pass-through client sets: {@code interactive}, {@code vision}, {@code background}.
+   */
+  public static final String HEADER = "X-Cluster-Priority";
+
+  /**
+   * Parses a header value; anything unknown or missing is {@link #INTERACTIVE}.
+   *
+   * @param value the header value, or {@code null}
+   * @return the priority
+   */
+  public static Priority fromHeader(final String value) {
+    if (value != null) {
+      for (final Priority p : values()) {
+        if (p.name().equals(value.strip().toUpperCase(Locale.ROOT))) return p;
+      }
+    }
+    return INTERACTIVE;
+  }
+
+  /**
+   * The lower-case name used in metric tags and JSON.
+   *
+   * @return e.g. {@code background}
+   */
+  public String tag() {
+    return name().toLowerCase(Locale.ROOT);
+  }
+}

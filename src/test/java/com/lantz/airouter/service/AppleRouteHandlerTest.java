@@ -1,0 +1,161 @@
+package com.lantz.airouter.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.provider.ProxyService;
+import com.lantz.airouter.registry.BackendEntry;
+import com.lantz.airouter.registry.BackendRegistry;
+import com.lantz.airouter.registry.BackendType;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+@DisplayName("AppleRouteHandler")
+class AppleRouteHandlerTest {
+
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+
+  private final BackendRegistry registry = mock(BackendRegistry.class);
+  private final ProxyService proxy = mock(ProxyService.class);
+  private final AppleRouteHandler handler = new AppleRouteHandler(registry, proxy);
+
+  private final BackendEntry defiant = apple("apple-defiant", 4096);
+  private final BackendEntry shuttle = apple("apple-shuttle", 8192);
+
+  private static BackendEntry apple(String id, int contextTokens) {
+    return new BackendEntry(
+        id,
+        "http://" + id + ":1976",
+        BackendType.OPENAI,
+        "apple",
+        "",
+        id,
+        "system",
+        "60s",
+        0,
+        contextTokens,
+        List.of("system"));
+  }
+
+  private static ObjectNode request(String model, String text) {
+    ObjectNode body = MAPPER.createObjectNode().put("model", model);
+    body.putArray("messages").addObject().put("role", "user").put("content", text);
+    return body;
+  }
+
+  private static JsonNode reply(String content) {
+    ObjectNode r = MAPPER.createObjectNode();
+    r.putArray("choices").addObject().putObject("message").put("content", content);
+    return r;
+  }
+
+  @BeforeEach
+  void backends() {
+    when(registry.findAllByRole("apple")).thenReturn(List.of(defiant, shuttle));
+  }
+
+  @Test
+  @DisplayName("role, label, and only the apple aliases pass through")
+  void onlyAppleAliases() {
+    assertThat(handler.role()).isEqualTo(Role.APPLE);
+    assertThat(handler.label()).contains("Apple");
+    assertThat(handler.passthrough(request("vision", "hi"), "vision")).isEmpty();
+    assertThat(handler.passthrough(request("x", "hi"), null)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("a short request goes to the first backend it fits: defiant")
+  void shortRequest_defiant() {
+    ObjectNode body = request("apple", "Title this: how do I bake bread?");
+    when(proxy.forwardRawChat(body, defiant, "system")).thenReturn(reply("Baking Bread"));
+    assertThat(handler.passthrough(body, "apple")).contains(reply("Baking Bread"));
+    verify(proxy, never()).forwardRawChat(any(), eq(shuttle), any());
+  }
+
+  @Test
+  @DisplayName("a request too long for 4K goes to shuttle's 8K window")
+  void longRequest_shuttle() {
+    ObjectNode body = request("apple", "word ".repeat(3000)); // ~15000 bytes ≈ 4700 tokens
+    when(proxy.forwardRawChat(body, shuttle, "system")).thenReturn(reply("Long"));
+    assertThat(handler.passthrough(body, "apple")).contains(reply("Long"));
+    verify(proxy, never()).forwardRawChat(any(), eq(defiant), any());
+  }
+
+  @Test
+  @DisplayName("apple-advanced asks for the larger model first, defiant as its fallback")
+  void advanced_shuttleFirst() {
+    ObjectNode body = request("apple-advanced", "Summarize: a short chat");
+    when(proxy.forwardRawChat(body, shuttle, "system"))
+        .thenThrow(new IllegalStateException("connection refused"));
+    when(proxy.forwardRawChat(body, defiant, "system")).thenReturn(reply("Summary"));
+    assertThat(handler.passthrough(body, "apple-advanced")).contains(reply("Summary"));
+    verify(registry).markUnhealthy("apple-shuttle");
+  }
+
+  @Test
+  @DisplayName("the reply reserve counts: max_tokens is added to the prompt's estimate")
+  void maxTokensCounts() {
+    ObjectNode body = request("apple", "short").put("max_tokens", 5000);
+    when(proxy.forwardRawChat(body, shuttle, "system")).thenReturn(reply("ok"));
+    assertThat(handler.passthrough(body, "apple")).contains(reply("ok"));
+    assertThat(AppleRouteHandler.estimatedTokens(body)).isGreaterThan(5000);
+    // Text in content parts counts; images don't add text.
+    ObjectNode parts = MAPPER.createObjectNode();
+    var content = parts.putArray("messages").addObject().putArray("content");
+    content.addObject().put("type", "text").put("text", "x".repeat(3200));
+    content.addObject().put("type", "image_url").putObject("image_url").put("url", "data:…");
+    assertThat(AppleRouteHandler.estimatedTokens(parts))
+        .isEqualTo(1000 + AppleRouteHandler.REPLY_RESERVE_TOKENS);
+  }
+
+  @Test
+  @DisplayName("too long for every backend → a clear error, no call")
+  void tooLongForAll() {
+    ObjectNode body = request("apple", "word ".repeat(9000));
+    assertThatThrownBy(() -> handler.passthrough(body, "apple"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("too long for the Apple model")
+        .hasMessageContaining("8192");
+    verify(proxy, never()).forwardRawChat(any(), any(), any());
+  }
+
+  @Test
+  @DisplayName("no healthy Apple backend → a clear error")
+  void noBackend() {
+    when(registry.findAllByRole("apple")).thenReturn(List.of());
+    assertThatThrownBy(() -> handler.passthrough(request("apple", "hi"), "apple"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("No healthy Apple model backend");
+  }
+
+  @Test
+  @DisplayName("every backend fails → the last failure is thrown, each marked unhealthy")
+  void allFail() {
+    ObjectNode body = request("apple", "hi");
+    when(proxy.forwardRawChat(body, defiant, "system")).thenThrow(new IllegalStateException("a"));
+    when(proxy.forwardRawChat(body, shuttle, "system")).thenThrow(new IllegalStateException("b"));
+    assertThatThrownBy(() -> handler.passthrough(body, "apple")).hasMessage("b");
+    verify(registry).markUnhealthy("apple-defiant");
+    verify(registry).markUnhealthy("apple-shuttle");
+  }
+
+  @Test
+  @DisplayName("a text-only protocol's prompt is sent as one user message; the answer is its text")
+  void answer_plainPrompt() {
+    when(proxy.forwardRawChat(any(), eq(defiant), eq("system"))).thenReturn(reply("Hello"));
+    RouteDecision decision = mock(RouteDecision.class);
+    when(decision.modelHint()).thenReturn("apple");
+    assertThat(handler.answer(decision, "sid", "Say hello")).isEqualTo("Hello");
+  }
+}

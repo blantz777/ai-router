@@ -107,6 +107,19 @@ public class BackendConfig {
     private int numCtx;
 
     /**
+     * The model's context window in tokens, for routes that choose a backend by prompt size (the
+     * {@code apple} route), or {@code 0} when unknown.
+     */
+    private int contextTokens;
+
+    /**
+     * The discovered models this backend may serve; empty for all. An {@code fm serve} backend
+     * lists {@code system} and {@code pcc} (Private Cloud Compute, off the device), so it allows
+     * only {@code system}.
+     */
+    private List<String> models = new ArrayList<>();
+
+    /**
      * Returns the display label; falls back to the {@code id} when not explicitly configured.
      *
      * @return the label, or the id when no label was set
@@ -131,7 +144,9 @@ public class BackendConfig {
           getLabel(),
           defaultModel != null ? defaultModel : "",
           timeout != null ? timeout : "120s",
-          numCtx);
+          numCtx,
+          contextTokens,
+          models);
     }
 
     @Override

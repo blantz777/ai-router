@@ -427,4 +427,46 @@ class ProxyServiceTest {
         assertThrows(RuntimeException.class, () -> service.forwardRawOpenAi(body, cloudVision));
     assertTrue(e.getMessage().contains("cloud calls are off"), e.getMessage());
   }
+
+  @Test
+  @DisplayName("forwardRawChat sends the whole body to the backend's model, unstreamed, as is")
+  void forwardRawChat() {
+    wireMock.stubFor(
+        post(urlEqualTo("/v1/chat/completions"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withBody("{\"choices\":[{\"message\":{\"content\":\"Title\"}}]}")));
+    com.fasterxml.jackson.databind.node.ObjectNode body =
+        new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();
+    body.put("model", "apple").put("stream", true).put("reasoning_effort", "high");
+    body.putArray("messages").addObject().put("role", "system").put("content", "Title it");
+    body.putObject("response_format").put("type", "json_schema");
+    BackendEntry apple =
+        new BackendEntry(
+            "apple-defiant",
+            baseUrl,
+            BackendType.OPENAI,
+            "apple",
+            "",
+            "Apple",
+            "system",
+            "30s",
+            0,
+            4096,
+            java.util.List.of("system"));
+
+    com.fasterxml.jackson.databind.JsonNode out = service.forwardRawChat(body, apple, "system");
+
+    assertEquals("Title", out.path("choices").get(0).path("message").path("content").asText());
+    wireMock.verify(
+        postRequestedFor(urlEqualTo("/v1/chat/completions"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("system")))
+            .withRequestBody(matchingJsonPath("$.stream", equalTo("false")))
+            .withRequestBody(matchingJsonPath("$.messages[0].role", equalTo("system")))
+            .withRequestBody(matchingJsonPath("$.response_format.type", equalTo("json_schema")))
+            .withRequestBody(notMatching(".*reasoning_effort.*")));
+    // The caller's body is left as it was.
+    assertEquals("apple", body.path("model").asText());
+  }
 }

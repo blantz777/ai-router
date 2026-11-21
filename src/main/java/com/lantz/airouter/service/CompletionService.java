@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.gate.NodeGate;
+import com.lantz.airouter.gate.NodeGates;
+import com.lantz.airouter.gate.Priority;
 import com.lantz.protocol.backend.ChatEvent;
 import com.lantz.protocol.backend.ChatSink;
 import com.lantz.protocol.backend.CompletionBackend;
@@ -62,6 +65,20 @@ public class CompletionService implements CompletionBackend {
 
   private final Settings settings;
   private final HttpClient http;
+
+  /** The gates every Ollama call waits in; none until Spring sets them. */
+  private NodeGates gates = NodeGates.ungated();
+
+  /**
+   * Makes each call wait for a slot on its node.
+   *
+   * @param gates the gates
+   */
+  @Autowired(required = false)
+  void setNodeGates(final NodeGates gates) {
+    this.gates = gates;
+  }
+
   private final ObjectMapper mapper = new ObjectMapper();
 
   /**
@@ -175,33 +192,36 @@ public class CompletionService implements CompletionBackend {
             .timeout(Duration.ofSeconds(settings.timeoutSecs()))
             .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
             .build();
-    final HttpResponse<InputStream> response =
-        http.send(request, HttpResponse.BodyHandlers.ofInputStream());
-    Integer outputTokens = null;
-    // Closing the body drops the connection, so Ollama stops when the editor cancels.
-    try (BufferedReader reader =
-        new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
-      if (response.statusCode() != 200) {
-        throw new IllegalStateException(error(reader.readLine(), response.statusCode()));
-      }
-      String line;
-      while ((line = reader.readLine()) != null) {
-        if (line.isBlank()) continue;
-        final JsonNode chunk = mapper.readTree(line);
-        if (chunk.has("error")) throw new IllegalStateException(error(line, 200));
-        final String text = chunk.path("response").asText("");
-        if (!text.isEmpty()) sink.text(text);
-        if (chunk.path("done").asBoolean(false) && chunk.has("eval_count")) {
-          outputTokens = chunk.get("eval_count").asInt();
+    try (NodeGate.Permit ignored =
+        gates.acquire(settings.url(), settings.model(), Priority.BACKGROUND)) {
+      final HttpResponse<InputStream> response =
+          http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+      Integer outputTokens = null;
+      // Closing the body drops the connection, so Ollama stops when the editor cancels.
+      try (BufferedReader reader =
+          new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+        if (response.statusCode() != 200) {
+          throw new IllegalStateException(error(reader.readLine(), response.statusCode()));
+        }
+        String line;
+        while ((line = reader.readLine()) != null) {
+          if (line.isBlank()) continue;
+          final JsonNode chunk = mapper.readTree(line);
+          if (chunk.has("error")) throw new IllegalStateException(error(line, 200));
+          final String text = chunk.path("response").asText("");
+          if (!text.isEmpty()) sink.text(text);
+          if (chunk.path("done").asBoolean(false) && chunk.has("eval_count")) {
+            outputTokens = chunk.get("eval_count").asInt();
+          }
         }
       }
+      log.debug(
+          "Completion ← {} tokens in {}ms ({})",
+          outputTokens,
+          System.currentTimeMillis() - start,
+          settings.model());
+      sink.accept(new ChatEvent.Done(outputTokens));
     }
-    log.debug(
-        "Completion ← {} tokens in {}ms ({})",
-        outputTokens,
-        System.currentTimeMillis() - start,
-        settings.model());
-    sink.accept(new ChatEvent.Done(outputTokens));
   }
 
   private String error(final String line, final int status) {

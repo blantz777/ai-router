@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.gate.NodeGate;
+import com.lantz.airouter.gate.NodeGates;
+import com.lantz.airouter.gate.Priority;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendType;
@@ -81,6 +84,20 @@ public class NativeToolService {
   private final boolean think;
   private final int numPredict;
   private final HttpClient http;
+
+  /** The gates every Ollama call waits in; none until Spring sets them. */
+  private NodeGates gates = NodeGates.ungated();
+
+  /**
+   * Makes each call wait for a slot on its node.
+   *
+   * @param gates the gates
+   */
+  @Autowired(required = false)
+  void setNodeGates(final NodeGates gates) {
+    this.gates = gates;
+  }
+
   private final ObjectMapper mapper = new ObjectMapper();
 
   /**
@@ -261,63 +278,66 @@ public class NativeToolService {
             .timeout(Duration.ofSeconds(FastStreamService.timeoutSecs(target.backend().timeout())))
             .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
             .build();
-    final HttpResponse<InputStream> response =
-        http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+    try (NodeGate.Permit ignored =
+        gates.acquire(target.backend().url(), target.model(), Priority.INTERACTIVE)) {
+      final HttpResponse<InputStream> response =
+          http.send(request, HttpResponse.BodyHandlers.ofInputStream());
 
-    final List<ToolCall> calls = new ArrayList<>();
-    Integer outputTokens = null;
-    int promptTokens = 0;
-    // Closing the body drops the connection, so Ollama stops when the client goes away.
-    try (BufferedReader reader =
-        new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
-      if (response.statusCode() != 200) {
-        throw failure(reader.readLine(), response.statusCode(), target);
+      final List<ToolCall> calls = new ArrayList<>();
+      Integer outputTokens = null;
+      int promptTokens = 0;
+      // Closing the body drops the connection, so Ollama stops when the client goes away.
+      try (BufferedReader reader =
+          new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+        if (response.statusCode() != 200) {
+          throw failure(reader.readLine(), response.statusCode(), target);
+        }
+        String line;
+        while ((line = reader.readLine()) != null) {
+          if (line.isBlank()) continue;
+          final JsonNode chunk = mapper.readTree(line);
+          if (chunk.has("error")) {
+            throw failure(line, 200, target);
+          }
+          final JsonNode message = chunk.path("message");
+          final String text = message.path("content").asText("");
+          if (!text.isEmpty()) sink.text(text);
+          for (final JsonNode call : message.path("tool_calls")) {
+            final JsonNode fn = call.path("function");
+            final JsonNode args = fn.get("arguments");
+            calls.add(
+                new ToolCall(
+                    call.path("id").asText(null),
+                    fn.path("name").asText(),
+                    args != null && args.isObject() ? args : mapper.createObjectNode()));
+          }
+          if (chunk.path("done").asBoolean(false)) {
+            if (chunk.has("eval_count")) outputTokens = chunk.get("eval_count").asInt();
+            promptTokens = chunk.path("prompt_eval_count").asInt(0);
+          }
+        }
       }
-      String line;
-      while ((line = reader.readLine()) != null) {
-        if (line.isBlank()) continue;
-        final JsonNode chunk = mapper.readTree(line);
-        if (chunk.has("error")) {
-          throw failure(line, 200, target);
-        }
-        final JsonNode message = chunk.path("message");
-        final String text = message.path("content").asText("");
-        if (!text.isEmpty()) sink.text(text);
-        for (final JsonNode call : message.path("tool_calls")) {
-          final JsonNode fn = call.path("function");
-          final JsonNode args = fn.get("arguments");
-          calls.add(
-              new ToolCall(
-                  call.path("id").asText(null),
-                  fn.path("name").asText(),
-                  args != null && args.isObject() ? args : mapper.createObjectNode()));
-        }
-        if (chunk.path("done").asBoolean(false)) {
-          if (chunk.has("eval_count")) outputTokens = chunk.get("eval_count").asInt();
-          promptTokens = chunk.path("prompt_eval_count").asInt(0);
-        }
-      }
-    }
-    log.info(
-        "NativeTools ← {} tool call(s) {} prompt={} output={} tokens in {}ms",
-        calls.size(),
-        calls.stream().map(ToolCall::name).toList(),
-        promptTokens,
-        outputTokens,
-        System.currentTimeMillis() - start);
-    if (promptTokens > target.numCtx()) {
-      // Ollama's own engine (gpt-oss, qwen3.5) runs an over-long prompt instead of refusing it.
-      log.warn(
-          "NativeTools: prompt of {} tokens is over {}'s window (num_ctx {})",
+      log.info(
+          "NativeTools ← {} tool call(s) {} prompt={} output={} tokens in {}ms",
+          calls.size(),
+          calls.stream().map(ToolCall::name).toList(),
           promptTokens,
-          target.model(),
-          target.numCtx());
+          outputTokens,
+          System.currentTimeMillis() - start);
+      if (promptTokens > target.numCtx()) {
+        // Ollama's own engine (gpt-oss, qwen3.5) runs an over-long prompt instead of refusing it.
+        log.warn(
+            "NativeTools: prompt of {} tokens is over {}'s window (num_ctx {})",
+            promptTokens,
+            target.model(),
+            target.numCtx());
+      }
+      // The prompt's real size goes back to the client (Anthropic usage.input_tokens), so Claude
+      // Code knows how full the window is and compacts in time.
+      final Integer inputTokens = promptTokens > 0 ? promptTokens : null;
+      if (calls.isEmpty()) sink.accept(new ChatEvent.Done(outputTokens, inputTokens));
+      else sink.accept(new ChatEvent.ToolCalls(calls, outputTokens, inputTokens));
     }
-    // The prompt's real size goes back to the client (Anthropic usage.input_tokens), so Claude
-    // Code knows how full the window is and compacts in time.
-    final Integer inputTokens = promptTokens > 0 ? promptTokens : null;
-    if (calls.isEmpty()) sink.accept(new ChatEvent.Done(outputTokens, inputTokens));
-    else sink.accept(new ChatEvent.ToolCalls(calls, outputTokens, inputTokens));
   }
 
   /**

@@ -1,0 +1,72 @@
+package com.lantz.airouter.provider;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.gate.GateProperties;
+import com.lantz.airouter.gate.NodeGate;
+import com.lantz.airouter.gate.NodeGates;
+import com.lantz.airouter.gate.Priority;
+import com.lantz.airouter.registry.BackendEntry;
+import com.lantz.airouter.registry.BackendType;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/** ProxyService's calls to an Ollama node wait in its gate (here: a full slot, interrupted). */
+@DisplayName("ProxyService through the gates")
+class ProxyServiceGateTest {
+
+  private static final String URL = "http://10.9.9.9:11434";
+
+  private final ProxyService proxy = new ProxyService();
+  private NodeGate gate;
+  private NodeGate.Permit held;
+  private final BackendEntry backend =
+      new BackendEntry("vision", URL, BackendType.OLLAMA, "vision", "", "V", "vis:1", "5s");
+
+  @BeforeEach
+  void setUp() throws Exception {
+    final GateProperties p = new GateProperties();
+    final GateProperties.OllamaNode node = new GateProperties.OllamaNode();
+    node.setUrl(URL);
+    p.getOllama().put("test", node);
+    final NodeGates gates = new NodeGates(p, null);
+    proxy.setNodeGates(gates);
+    gate = gates.gate("test").orElseThrow();
+    held = gate.acquire("vis:1", Priority.INTERACTIVE);
+    Thread.currentThread().interrupt();
+  }
+
+  @AfterEach
+  void tearDown() {
+    Thread.interrupted();
+    held.close();
+  }
+
+  private static ObjectNode body() {
+    return new ObjectMapper().createObjectNode().put("model", "vision");
+  }
+
+  @Test
+  @DisplayName("a plain Ollama forward waits for its model")
+  void forward() {
+    assertThrows(IllegalStateException.class, () -> proxy.forward("hi", backend, "vis:1", "s"));
+    assertTrue(Thread.currentThread().isInterrupted());
+  }
+
+  @Test
+  @DisplayName("the vision passthrough waits at vision priority")
+  void vision() {
+    assertThrows(IllegalStateException.class, () -> proxy.forwardRawOpenAi(body(), backend));
+  }
+
+  @Test
+  @DisplayName("a raw chat to a node waits too")
+  void rawChat() {
+    assertThrows(IllegalStateException.class, () -> proxy.forwardRawChat(body(), backend, "vis:1"));
+  }
+}

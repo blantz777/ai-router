@@ -5,6 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.gate.NodeGate;
+import com.lantz.airouter.gate.NodeGates;
+import com.lantz.airouter.gate.Priority;
 import com.lantz.protocol.backend.ChatTurn;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -21,6 +24,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -53,6 +57,19 @@ public class FastStreamService {
   /** One client for every stream: an HttpClient owns a selector thread and connection pool. */
   private final HttpClient httpClient =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+
+  /** The gates every Ollama call waits in; none until Spring sets them. */
+  private NodeGates gates = NodeGates.ungated();
+
+  /**
+   * Makes each call wait for a slot on its node.
+   *
+   * @param gates the gates
+   */
+  @Autowired(required = false)
+  void setNodeGates(final NodeGates gates) {
+    this.gates = gates;
+  }
 
   /**
    * Creates the service.
@@ -151,39 +168,41 @@ public class FastStreamService {
             .timeout(Duration.ofSeconds(timeoutSecs(localConfig.getDefaultModelTimeout())))
             .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
             .build();
-    final HttpResponse<InputStream> response =
-        httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+    try (NodeGate.Permit ignored = gates.acquire(url, model, Priority.INTERACTIVE)) {
+      final HttpResponse<InputStream> response =
+          httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
 
-    int tokenCount = 0;
-    // Closing the body (try-with-resources) drops the connection, which makes Ollama stop
-    // generating — so a consumer failure (the client went away) ends the stream right here.
-    try (BufferedReader reader =
-        new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
-      if (response.statusCode() != 200) {
-        throw new IllegalStateException("Ollama returned HTTP " + response.statusCode());
+      int tokenCount = 0;
+      // Closing the body (try-with-resources) drops the connection, which makes Ollama stop
+      // generating — so a consumer failure (the client went away) ends the stream right here.
+      try (BufferedReader reader =
+          new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+        if (response.statusCode() != 200) {
+          throw new IllegalStateException("Ollama returned HTTP " + response.statusCode());
+        }
+        String line;
+        while ((line = reader.readLine()) != null) {
+          if (line.isBlank()) continue;
+          final JsonNode chunk;
+          try {
+            chunk = mapper.readTree(line);
+          } catch (IOException e) {
+            log.warn("FastStream: failed to parse chunk: {}", e.getMessage());
+            continue;
+          }
+          if (chunk.has("error")) {
+            throw new IllegalStateException("Ollama error: " + chunk.path("error").asText());
+          }
+          final String text = chunk.path("message").path("content").asText("");
+          if (!chunk.path("done").asBoolean(false) && !text.isEmpty()) {
+            tokenCount++;
+            onToken.accept(text);
+          }
+        }
       }
-      String line;
-      while ((line = reader.readLine()) != null) {
-        if (line.isBlank()) continue;
-        final JsonNode chunk;
-        try {
-          chunk = mapper.readTree(line);
-        } catch (IOException e) {
-          log.warn("FastStream: failed to parse chunk: {}", e.getMessage());
-          continue;
-        }
-        if (chunk.has("error")) {
-          throw new IllegalStateException("Ollama error: " + chunk.path("error").asText());
-        }
-        final String text = chunk.path("message").path("content").asText("");
-        if (!chunk.path("done").asBoolean(false) && !text.isEmpty()) {
-          tokenCount++;
-          onToken.accept(text);
-        }
-      }
+      log.info("FastStream ← {} tokens in {}ms", tokenCount, System.currentTimeMillis() - start);
+      return tokenCount;
     }
-    log.info("FastStream ← {} tokens in {}ms", tokenCount, System.currentTimeMillis() - start);
-    return tokenCount;
   }
 
   /** Parses a {@code "180s"} timeout; anything else is 180 seconds. */

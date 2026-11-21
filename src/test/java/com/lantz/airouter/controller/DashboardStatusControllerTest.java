@@ -80,7 +80,23 @@ class DashboardStatusControllerTest {
     DashboardStatusController c = new DashboardStatusController(props, mcpRegistry, pluginRegistry);
 
     assertFalse(c.services().get(0).containsKey("dashboard"));
+    assertFalse(c.services().get(0).containsKey("gate"));
     assertEquals("", new DashboardProperties().getIngestStatusUrl());
+  }
+
+  @Test
+  @DisplayName("an Ollama card names its node's gate; a blank gate is left off")
+  void gateOnCard() {
+    DashboardProperties.Service ollama = service("ollama", "http://127.0.0.1:9/", null, null);
+    ollama.setGate("m2max");
+    DashboardProperties.Service blank = service("blank", "http://127.0.0.1:9/", null, null);
+    blank.setGate(" ");
+    DashboardProperties props = new DashboardProperties();
+    props.setServices(List.of(ollama, blank));
+    DashboardStatusController c = new DashboardStatusController(props, mcpRegistry, pluginRegistry);
+
+    assertEquals("m2max", c.services().get(0).get("gate"));
+    assertFalse(c.services().get(1).containsKey("gate"));
   }
 
   @Test

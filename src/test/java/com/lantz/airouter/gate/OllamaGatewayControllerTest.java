@@ -1,0 +1,231 @@
+package com.lantz.airouter.gate;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.lantz.airouter.TestNet.LOOPBACK;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import java.io.IOException;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+
+@DisplayName("OllamaGatewayController")
+class OllamaGatewayControllerTest {
+
+  private static final String CHAT = "{\"model\":\"coder:1\",\"stream\":true}";
+  private static final String NDJSON =
+      "{\"message\":{\"content\":\"he\"},\"done\":false}\n"
+          + "{\"message\":{\"content\":\"llo\"},\"done\":false}\n"
+          + "{\"done\":true}\n";
+
+  private WireMockServer ollama;
+  private GateProperties properties;
+  private NodeGates gates;
+  private OllamaGatewayController controller;
+  private final ObjectMapper mapper = new ObjectMapper();
+
+  @BeforeEach
+  void setUp() {
+    ollama =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
+    ollama.start();
+    properties = new GateProperties();
+    properties
+        .getOllama()
+        .put("ultra64", NodeGatesTest.node("http://" + LOOPBACK + ":" + ollama.port()));
+    properties.getOllama().put("off", NodeGatesTest.node(""));
+    final GateProperties.Limits limits = new GateProperties.Limits();
+    limits.setMaxWait(Duration.ofMillis(50));
+    properties.getNode().put("ultra64", limits);
+    gates = new NodeGates(properties, null);
+    controller = new OllamaGatewayController(properties, gates);
+  }
+
+  @AfterEach
+  void tearDown() {
+    ollama.stop();
+  }
+
+  private static MockHttpServletRequest request(
+      final String method, final String uri, final String body) {
+    final MockHttpServletRequest r = new MockHttpServletRequest(method, uri);
+    if (body != null) {
+      r.setContent(body.getBytes(StandardCharsets.UTF_8));
+      r.setContentType("application/json");
+    }
+    return r;
+  }
+
+  private JsonNode json(final MockHttpServletResponse response) throws IOException {
+    return mapper.readTree(response.getContentAsByteArray());
+  }
+
+  @Test
+  @DisplayName("a chat is forwarded with its body and query and streamed back unchanged")
+  void forwardsChat() throws Exception {
+    ollama.stubFor(
+        post(urlEqualTo("/api/chat?x=1"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "application/x-ndjson")
+                    .withBody(NDJSON)));
+    final MockHttpServletRequest req = request("POST", "/ollama/ultra64/api/chat", CHAT);
+    req.setQueryString("x=1");
+    req.addHeader(Priority.HEADER, "background");
+    final MockHttpServletResponse res = new MockHttpServletResponse();
+
+    controller.forward("ultra64", req, res);
+
+    assertEquals(200, res.getStatus());
+    assertEquals("application/x-ndjson", res.getContentType());
+    assertEquals(NDJSON, res.getContentAsString());
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/chat?x=1"))
+            .withHeader("Content-Type", equalTo("application/json"))
+            .withRequestBody(equalToJson(CHAT)));
+    assertEquals(0, gates.gate("ultra64").orElseThrow().active("coder:1"));
+  }
+
+  @Test
+  @DisplayName("an Ollama error status is passed through")
+  void passesErrorStatus() throws Exception {
+    ollama.stubFor(
+        post(urlEqualTo("/api/generate"))
+            .willReturn(aResponse().withStatus(404).withBody("{\"error\":\"model not found\"}")));
+    final MockHttpServletResponse res = new MockHttpServletResponse();
+    controller.forward("ultra64", request("POST", "/ollama/ultra64/api/generate", CHAT), res);
+    assertEquals(404, res.getStatus());
+    assertEquals("model not found", json(res).path("error").asText());
+  }
+
+  @Test
+  @DisplayName("tags skip the gate even when the model's slot is taken")
+  void tagsUngated() throws Exception {
+    ollama.stubFor(
+        get(urlEqualTo("/api/tags")).willReturn(aResponse().withBody("{\"models\":[]}")));
+    try (NodeGate.Permit held =
+        gates.gate("ultra64").orElseThrow().acquire(null, Priority.INTERACTIVE)) {
+      final MockHttpServletResponse res = new MockHttpServletResponse();
+      controller.forward("ultra64", request("GET", "/ollama/ultra64/api/tags", null), res);
+      assertEquals(200, res.getStatus());
+      assertEquals("{\"models\":[]}", res.getContentAsString());
+    }
+    ollama.verify(getRequestedFor(urlEqualTo("/api/tags")));
+  }
+
+  @Test
+  @DisplayName("past max wait: 503 with the node, the model and the line")
+  void busy() throws Exception {
+    try (NodeGate.Permit held =
+        gates.gate("ultra64").orElseThrow().acquire("coder:1", Priority.INTERACTIVE)) {
+      final MockHttpServletResponse res = new MockHttpServletResponse();
+      controller.forward("ultra64", request("POST", "/ollama/ultra64/api/chat", CHAT), res);
+      assertEquals(503, res.getStatus());
+      assertEquals("application/json", res.getContentType());
+      final JsonNode body = json(res);
+      assertEquals("ultra64", body.path("node").asText());
+      assertEquals("coder:1", body.path("model").asText());
+      assertEquals(0, body.path("waiting").asInt());
+      assertTrue(body.path("error").asText().startsWith("Node busy"));
+    }
+    assertEquals(0, ollama.getAllServeEvents().size());
+  }
+
+  @Test
+  @DisplayName("interrupted while waiting: 503")
+  void interruptedWaiting() throws Exception {
+    try (NodeGate.Permit held =
+        gates.gate("ultra64").orElseThrow().acquire("coder:1", Priority.INTERACTIVE)) {
+      final MockHttpServletResponse res = new MockHttpServletResponse();
+      Thread.currentThread().interrupt();
+      controller.forward("ultra64", request("POST", "/ollama/ultra64/api/chat", CHAT), res);
+      assertTrue(Thread.interrupted());
+      assertEquals(503, res.getStatus());
+      assertEquals("interrupted", json(res).path("error").asText());
+    }
+  }
+
+  @Test
+  @DisplayName("an unknown or blank node is a 404")
+  void unknownNode() throws Exception {
+    final MockHttpServletResponse res = new MockHttpServletResponse();
+    controller.forward("nope", request("GET", "/ollama/nope/api/tags", null), res);
+    assertEquals(404, res.getStatus());
+    assertEquals("unknown node: nope", json(res).path("error").asText());
+    final MockHttpServletResponse off = new MockHttpServletResponse();
+    controller.forward("off", request("GET", "/ollama/off/api/tags", null), off);
+    assertEquals(404, off.getStatus());
+  }
+
+  @Test
+  @DisplayName("a node without a gate (no URL match) still forwards")
+  void nodeWithoutGate() throws Exception {
+    ollama.stubFor(get(urlEqualTo("/api/ps")).willReturn(aResponse().withBody("{}")));
+    final OllamaGatewayController plain =
+        new OllamaGatewayController(properties, NodeGates.ungated());
+    final MockHttpServletResponse res = new MockHttpServletResponse();
+    plain.forward("ultra64", request("GET", "/ollama/ultra64/api/ps", null), res);
+    assertEquals(200, res.getStatus());
+  }
+
+  @Test
+  @DisplayName("Ollama unreachable: 502")
+  void unreachable() throws Exception {
+    final HttpClient http = mock(HttpClient.class);
+    when(http.send(any(), any())).thenThrow(new IOException("Connection refused"));
+    final MockHttpServletResponse res = new MockHttpServletResponse();
+    new OllamaGatewayController(properties, gates, http)
+        .forward("ultra64", request("POST", "/ollama/ultra64/api/chat", CHAT), res);
+    assertEquals(502, res.getStatus());
+    assertTrue(json(res).path("error").asText().contains("Connection refused"));
+    assertEquals(0, gates.gate("ultra64").orElseThrow().active("coder:1"));
+  }
+
+  @Test
+  @DisplayName("interrupted during the call: 503")
+  void interruptedCall() throws Exception {
+    final HttpClient http = mock(HttpClient.class);
+    when(http.send(any(), any())).thenThrow(new InterruptedException());
+    final MockHttpServletResponse res = new MockHttpServletResponse();
+    new OllamaGatewayController(properties, gates, http)
+        .forward("ultra64", request("POST", "/ollama/ultra64/api/chat", CHAT), res);
+    assertTrue(Thread.interrupted());
+    assertEquals(503, res.getStatus());
+  }
+
+  @Test
+  @DisplayName("the endpoint is the first segment after /api/")
+  void endpoint() {
+    assertEquals("chat", OllamaGatewayController.endpoint("/api/chat"));
+    assertEquals("blobs", OllamaGatewayController.endpoint("/api/blobs/sha256-1"));
+    assertEquals("other", OllamaGatewayController.endpoint("other"));
+  }
+
+  @Test
+  @DisplayName("GET /api/gates lists every node's gate")
+  void gateStatus() {
+    assertEquals("ultra64", new GateStatusController(gates).gates().get(0).node());
+  }
+}

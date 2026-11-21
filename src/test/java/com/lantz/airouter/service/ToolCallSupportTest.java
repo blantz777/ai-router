@@ -508,6 +508,16 @@ class ToolCallSupportTest {
     }
 
     @Test
+    @DisplayName("a generated image with a caption as its alt text is found too")
+    void captionedImage() {
+      assertEquals(
+          "[[EDIT_IMAGE_URL:http://h/cap.png]] make that image darker",
+          toolCalls.withImageEdit(
+              "make that image darker",
+              List.of(new ChatTurn("assistant", "![A red barn at dusk.](http://h/cap.png)"))));
+    }
+
+    @Test
     @DisplayName("no image reference leaves the prompt alone")
     void noReference() {
       assertEquals("draw a dog", toolCalls.withImageEdit("draw a dog", history));

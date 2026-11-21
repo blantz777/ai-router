@@ -7,6 +7,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.gate.NodeGate;
+import com.lantz.airouter.gate.NodeGates;
+import com.lantz.airouter.gate.Priority;
+import com.lantz.airouter.service.ImageCaptioner;
 import com.lantz.mcp.api.ToolExecutor;
 import com.lantz.mcp.api.ToolParameter;
 import java.io.IOException;
@@ -27,6 +31,7 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -64,6 +69,32 @@ public class GenerateImageTool implements RouterTool {
 
   /** Required by Spring for {@code @Value} injection. */
   public GenerateImageTool() {}
+
+  /** Describes each generated image for its alt text; none when not set. */
+  private ImageCaptioner captioner;
+
+  /**
+   * Sets the captioner whose sentence goes on the result's {@code Caption:} line.
+   *
+   * @param captioner the captioner
+   */
+  @Autowired(required = false)
+  public void setCaptioner(final ImageCaptioner captioner) {
+    this.captioner = captioner;
+  }
+
+  /** The gates its Ollama calls wait in; none until Spring sets them. */
+  private NodeGates nodeGates = NodeGates.ungated();
+
+  /**
+   * Makes each Ollama call (the image node, the fast model's prompt enhancement) wait for a slot.
+   *
+   * @param gates the gates
+   */
+  @Autowired(required = false)
+  public void setNodeGates(final NodeGates gates) {
+    this.nodeGates = gates;
+  }
 
   private static final String PROMPT = "prompt";
   private static final String CONTENT = "content";
@@ -295,6 +326,7 @@ public class GenerateImageTool implements RouterTool {
               + "URL:    "
               + generatedUrl
               + "\n"
+              + captionLine(generatedUrl)
               + "Model:  "
               + imageModel
               + "\n"
@@ -354,6 +386,13 @@ public class GenerateImageTool implements RouterTool {
       if (imageHeight > 0) options.put("height", imageHeight);
     }
     return body;
+  }
+
+  // "Caption: …\n" for the saved image, or "" (no captioner, or it gave nothing).
+  private String captionLine(final String url) throws IOException {
+    if (captioner == null) return "";
+    final Path png = IMAGE_DIR.resolve(url.substring(url.lastIndexOf('/') + 1));
+    return captioner.caption(Files.readAllBytes(png)).map(c -> "Caption: " + c + "\n").orElse("");
   }
 
   private long parseTimeoutSeconds() {
@@ -446,8 +485,11 @@ public class GenerateImageTool implements RouterTool {
                     java.nio.charset.StandardCharsets.UTF_8))
             .build();
 
-    final HttpResponse<String> httpResponse =
-        client.send(request, HttpResponse.BodyHandlers.ofString());
+    final HttpResponse<String> httpResponse;
+    try (NodeGate.Permit ignored =
+        nodeGates.acquire(imageUrl, requestBody.path("model").asText(null), Priority.INTERACTIVE)) {
+      httpResponse = client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
     if (httpResponse.statusCode() != 200) {
       throw new IllegalStateException(
           "Ollama returned HTTP " + httpResponse.statusCode() + ": " + httpResponse.body());
@@ -504,7 +546,11 @@ public class GenerateImageTool implements RouterTool {
               .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
               .build();
 
-      HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+      final HttpResponse<String> response;
+      try (NodeGate.Permit ignored =
+          nodeGates.acquire(fastModelUrl, fastModelName, Priority.INTERACTIVE)) {
+        response = client.send(request, HttpResponse.BodyHandlers.ofString());
+      }
       if (response.statusCode() != 200) {
         log.warn(
             "GenerateImageTool.enhanceImagePrompt: Ollama returned {} — using original",

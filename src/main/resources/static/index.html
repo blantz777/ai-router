@@ -114,6 +114,15 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     .card-version .dirty { color: #fbbf24; }
+    /* Node gate: per model, requests running / slots and the line waiting (GET /api/gates). */
+    .card-gate {
+      font-size: 0.75rem;
+      color: #94a3b8;
+      margin-top: 0.5rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      line-height: 1.5;
+    }
+    .card-gate .busy { color: #fbbf24; }
 
     /* Feed status table */
     .feed-table {
@@ -199,6 +208,7 @@
         <a href="${svc.url}" target="_blank" rel="noopener">${svc.url}</a>
         ${svc.dashboard ? `<a href="${svc.dashboard}" target="_blank" rel="noopener" style="margin-top:0.4rem;display:block">Dashboard &rarr;</a>` : ''}
         <div class="card-version" id="version-${svc.key}"></div>
+        ${svc.gate ? `<div class="card-gate" id="gate-${svc.gate}"></div>` : ''}
       `;
       grid.appendChild(card);
     });
@@ -257,6 +267,7 @@
 
     await refreshFeeds();
     await refreshVersions();
+    await refreshGates();
 
     document.getElementById('last-checked').textContent =
       'Last checked: ' + new Date().toLocaleTimeString();
@@ -280,6 +291,34 @@
           .filter(Boolean).join(', ');
       });
     } catch (e) { /* versions are optional */ }
+  }
+
+  // Each Ollama node's gate: per model, requests running / slots, and who waits (interactive,
+  // vision, background) with the longest wait. From GET /api/gates (Node_Queues_Plan.md).
+  const esc = s => String(s).replace(/[&<>"']/g,
+    c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+  async function refreshGates() {
+    try {
+      const res = await fetch('/api/gates');
+      const nodes = await res.json();
+      nodes.forEach(n => {
+        const el = document.getElementById('gate-' + n.node);
+        if (!el) return;
+        const cap = n.maxInFlight > 0 ? ` \u00b7 node cap ${n.maxInFlight}` : '';
+        const head = `${n.slotsPerModel} slot${n.slotsPerModel === 1 ? '' : 's'} per model${cap}`;
+        const rows = n.models.map(m => {
+          const w = m.waiting;
+          const waiting = w.INTERACTIVE + w.VISION + w.BACKGROUND;
+          const line = waiting === 0 ? '' :
+            ` \u00b7 <span class="busy">${waiting} waiting</span>`
+            + ` (${w.INTERACTIVE} chat, ${w.VISION} vision, ${w.BACKGROUND} bg;`
+            + ` oldest ${Math.round(m.oldestWaitSeconds)} s)`;
+          return `${esc(m.model)}: ${m.active}/${n.slotsPerModel} running${line}`;
+        });
+        el.innerHTML = [head, ...rows].join('<br>');
+      });
+    } catch (e) { /* gates are optional */ }
   }
 
   // "Up since" from the router's JVM start time (ISO instant in /api/status), with the uptime.

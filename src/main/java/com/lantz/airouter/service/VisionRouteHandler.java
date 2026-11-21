@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
  * cannot carry images, so it refuses.
  */
 @Component
-public class VisionRouteHandler implements RouteHandler {
+public class VisionRouteHandler implements RouteHandler, PassthroughRoute {
 
   private final BackendRegistry backendRegistry;
   private final ProxyService proxyService;
@@ -62,6 +62,7 @@ public class VisionRouteHandler implements RouteHandler {
    * @return the vision backend's raw response, or empty if {@code modelHint} doesn't resolve to the
    *     vision role or no healthy vision backend is configured
    */
+  @Override
   public Optional<JsonNode> passthrough(final JsonNode requestBody, final String modelHint) {
     if (RouteResolver.aliasRole(modelHint) != Role.VISION) return Optional.empty();
     return backendRegistry

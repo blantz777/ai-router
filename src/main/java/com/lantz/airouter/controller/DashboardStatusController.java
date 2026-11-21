@@ -207,6 +207,9 @@ public class DashboardStatusController {
               if (s.getDashboard() != null && !s.getDashboard().isBlank()) {
                 card.put("dashboard", s.getDashboard());
               }
+              if (s.getGate() != null && !s.getGate().isBlank()) {
+                card.put("gate", s.getGate());
+              }
               return card;
             })
         .toList();

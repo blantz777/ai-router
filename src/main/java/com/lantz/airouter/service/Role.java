@@ -23,6 +23,11 @@ public enum Role {
    */
   VISION("vision"),
   /**
+   * Apple's on-device Foundation Model ({@code fm serve}) for short jobs: titles, summaries, tags,
+   * OCR. A raw passthrough that picks the backend by prompt size; see {@link AppleRouteHandler}.
+   */
+  APPLE("apple"),
+  /**
    * Directly selects the Groq cloud provider (Llama), bypassing {@code cluster.brainiac.provider}.
    * See {@link GroqService}.
    */

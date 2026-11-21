@@ -75,6 +75,7 @@ final class RoutingFixture {
   StrongAnswerService strong;
   ReviewRouteHandler review;
   VisionRouteHandler vision;
+  AppleRouteHandler apple;
   CategoryRouter router;
   RegistryDispatcher registry;
   ClusterService service;
@@ -170,6 +171,7 @@ final class RoutingFixture {
             strongAgent, groq, geminiBean, anthropicBean, verifier, provider, escalateTo);
     review = new ReviewRouteHandler(critic1Agent, critic2Agent);
     vision = new VisionRouteHandler(backendRegistry, proxyService);
+    apple = new AppleRouteHandler(backendRegistry, proxyService);
     final CloudRouteHandlers clouds = new CloudRouteHandlers();
     router =
         new CategoryRouter(
@@ -181,6 +183,7 @@ final class RoutingFixture {
                 new FastRouteHandler(fastAgent),
                 new StrongRouteHandler(strong),
                 vision,
+                apple,
                 clouds.groqRouteHandler(groq),
                 clouds.geminiRouteHandler(geminiBean),
                 clouds.anthropicRouteHandler(anthropicBean)),
@@ -201,7 +204,7 @@ final class RoutingFixture {
             tools,
             memory,
             review,
-            vision,
+            List.of(vision, apple),
             mcpTools,
             backendRegistry,
             localConfig,

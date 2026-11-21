@@ -174,10 +174,11 @@ public class ToolCallSupport {
           "\\b(that|this|the|previous|last)\\s+(image|picture|one)\\b", Pattern.CASE_INSENSITIVE);
 
   /**
-   * Matches the inline image Markdown {@link KeywordToolDispatcher} answers generate_image with.
+   * Matches the inline image Markdown {@link KeywordToolDispatcher} answers generate_image with;
+   * its alt text is the image's caption, or "Generated image" when there is none.
    */
   private static final Pattern GENERATED_IMAGE_MARKDOWN =
-      Pattern.compile("!\\[Generated image]\\((\\S+)\\)");
+      Pattern.compile("!\\[[^\\]\\n]*]\\((\\S+)\\)");
 
   /**
    * Routes a "that previous image, but instead…" follow-up to {@code generate_image}: when the

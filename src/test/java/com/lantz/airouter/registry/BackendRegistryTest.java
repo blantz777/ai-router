@@ -578,4 +578,59 @@ class BackendRegistryTest {
 
     assertFalse(reg.findByRole("vision").isPresent());
   }
+
+  // ── Apple (fm serve) backends: model allowlist, blank URL, role lookups ──
+
+  @Test
+  @DisplayName("a models allowlist keeps other discovered models (pcc) out of the index")
+  void modelsAllowlist() {
+    wireMock.stubFor(
+        get(urlEqualTo("/v1/models"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withBody("{\"data\":[{\"id\":\"system\"},{\"id\":\"pcc\"}]}")));
+    BackendConfig.Entry apple = prop("apple-defiant", baseUrl, "openai", "", "system");
+    apple.setRole("apple");
+    apple.setModels(List.of("system"));
+    apple.setContextTokens(4096);
+    BackendRegistry reg = registry(apple);
+    reg.refresh();
+
+    assertEquals(1, reg.resolve("system").size());
+    assertTrue(reg.resolve("pcc").isEmpty());
+    BackendEntry entry = reg.allBackends().get(0);
+    assertEquals(4096, entry.contextTokens());
+    assertEquals(List.of("system"), entry.models());
+  }
+
+  @Test
+  @DisplayName("a backend with a blank URL is left out (turned off in cluster.properties)")
+  void blankUrlSkipped() {
+    BackendConfig.Entry off = prop("apple-shuttle", "", "openai", "", "system");
+    BackendConfig.Entry unset = prop("apple-other", null, "openai", "", "system");
+    BackendConfig.Entry on = prop("apple-defiant", baseUrl, "openai", "", "system");
+    BackendRegistry reg = registry(off, unset, on);
+    assertEquals(
+        List.of("apple-defiant"), reg.allBackends().stream().map(BackendEntry::id).toList());
+    assertEquals(Map.of("apple-defiant", true), reg.healthSnapshot());
+  }
+
+  @Test
+  @DisplayName("findAllByRole lists the healthy backends of a role in priority order")
+  void findAllByRole() {
+    BackendConfig.Entry a = prop("apple-defiant", baseUrl, "openai", "", "system");
+    a.setRole("apple");
+    BackendConfig.Entry b = prop("apple-shuttle", baseUrl, "openai", "", "system");
+    b.setRole("apple");
+    BackendConfig.Entry other = prop("fast", baseUrl, "ollama", "", "m");
+    BackendRegistry reg = registry(a, other, b);
+    assertEquals(
+        List.of("apple-defiant", "apple-shuttle"),
+        reg.findAllByRole("apple").stream().map(BackendEntry::id).toList());
+    reg.markUnhealthy("apple-defiant");
+    assertEquals(
+        List.of("apple-shuttle"),
+        reg.findAllByRole("apple").stream().map(BackendEntry::id).toList());
+  }
 }
