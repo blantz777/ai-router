@@ -12,6 +12,7 @@ import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -46,6 +47,7 @@ class GenerateImageToolTest {
     ReflectionTestUtils.setField(tool, "imageHeight", 0);
     ReflectionTestUtils.setField(tool, "imageTimeout", "30s");
     ReflectionTestUtils.setField(tool, "routerBaseUrl", "http://router.test:8080");
+    tool.setAllowedUrls(List.of(baseUrl));
     // Fast (enhancement) model config
     ReflectionTestUtils.setField(tool, "fastModelUrl", baseUrl);
     ReflectionTestUtils.setField(tool, "fastModelName", "qwen-test");
@@ -626,11 +628,31 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("unreachable source URL throws IllegalArgumentException wrapping the IO failure")
   void sourceUnreachableThrows() {
+    tool.setAllowedUrls(List.of("http://localhost:1/"));
     IllegalArgumentException ex =
         assertThrows(
             IllegalArgumentException.class,
             () -> tool.generateImage("x", "http://localhost:1/a.png", null));
     assertTrue(ex.getMessage().contains("Could not fetch image URL"));
+  }
+
+  @Test
+  @DisplayName("a source image on this network is refused, the router's own images are not")
+  void localSourceRefused() {
+    tool.setAllowedUrls(List.of());
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> tool.generateImage("x", "http://10.0.0.247:11434/api/tags", null));
+    assertTrue(ex.getMessage().contains("addresses on this network"));
+    ReflectionTestUtils.setField(tool, "routerBaseUrl", baseUrl + "/");
+    wireMock.stubFor(
+        get(urlEqualTo("/images/missing.png")).willReturn(aResponse().withStatus(404)));
+    IllegalArgumentException notFound =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> tool.generateImage("x", baseUrl + "/images/missing.png", null));
+    assertFalse(notFound.getMessage().contains("addresses on this network"));
   }
 
   @Test

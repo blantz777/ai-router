@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -37,6 +38,13 @@ class FetchPageToolTest {
       wireMock.stop();
     }
 
+    /** A tool allowed to fetch WireMock, which listens on loopback. */
+    private FetchPageTool local(final int maxChars, final int timeout) {
+      final FetchPageTool tool = new FetchPageTool(maxChars, timeout);
+      tool.setAllowedUrls(List.of(baseUrl));
+      return tool;
+    }
+
     @Test
     @DisplayName("extracts <article> text and strips script/style/nav/footer boilerplate")
     void extractsArticleAndStripsBoilerplate() {
@@ -53,7 +61,7 @@ class FetchPageToolTest {
                       .withHeader("Content-Type", "text/html; charset=utf-8")
                       .withBody(html)));
 
-      FetchPageTool tool = new FetchPageTool(6000, 5);
+      FetchPageTool tool = local(6000, 5);
       String result = tool.fetch(baseUrl + "/page");
 
       assertAll(
@@ -77,7 +85,7 @@ class FetchPageToolTest {
                       .withHeader("Content-Type", "text/html")
                       .withBody(html)));
 
-      FetchPageTool tool = new FetchPageTool(6000, 5);
+      FetchPageTool tool = local(6000, 5);
       String result = tool.fetch(baseUrl + "/page");
 
       assertTrue(result.contains("Just a div with some text content here."));
@@ -97,7 +105,7 @@ class FetchPageToolTest {
                       .withHeader("Content-Type", "text/html")
                       .withBody(html)));
 
-      FetchPageTool tool = new FetchPageTool(20, 5);
+      FetchPageTool tool = local(20, 5);
       String result = tool.fetch(baseUrl + "/page");
 
       assertAll(
@@ -117,7 +125,7 @@ class FetchPageToolTest {
                       .withHeader("Content-Type", "application/pdf")
                       .withBody("%PDF-1.4 binary content")));
 
-      FetchPageTool tool = new FetchPageTool(6000, 5);
+      FetchPageTool tool = local(6000, 5);
       String result = tool.fetch(baseUrl + "/file.pdf");
 
       assertTrue(result.startsWith("This URL does not appear to be a readable HTML page"));
@@ -135,10 +143,64 @@ class FetchPageToolTest {
                       .withHeader("Content-Type", "text/html")
                       .withBody(html)));
 
-      FetchPageTool tool = new FetchPageTool(6000, 5);
+      FetchPageTool tool = local(6000, 5);
       String result = tool.fetch(baseUrl + "/empty");
 
       assertEquals("No readable text content found at this URL.", result);
+    }
+
+    @Test
+    @DisplayName("refuses addresses on this network unless listed")
+    void refusesLocal() {
+      String result = new FetchPageTool(6000, 2).fetch(baseUrl + "/page");
+      assertTrue(result.contains("addresses on this network can't be fetched"), result);
+    }
+
+    @Test
+    @DisplayName("follows a redirect, checking each hop")
+    void followsRedirects() {
+      wireMock.stubFor(
+          get(urlPathEqualTo("/old"))
+              .willReturn(aResponse().withStatus(302).withHeader("Location", "/new")));
+      wireMock.stubFor(
+          get(urlPathEqualTo("/new"))
+              .willReturn(
+                  aResponse()
+                      .withStatus(200)
+                      .withHeader("Content-Type", "text/html")
+                      .withBody("<html><body><p>Moved here.</p></body></html>")));
+      assertTrue(local(6000, 5).fetch(baseUrl + "/old").contains("Moved here."));
+    }
+
+    @Test
+    @DisplayName("a redirect to an address on this network is refused")
+    void redirectToLocalRefused() {
+      wireMock.stubFor(
+          get(urlPathEqualTo("/hop"))
+              .willReturn(
+                  aResponse()
+                      .withStatus(301)
+                      .withHeader("Location", "http://10.0.0.247:8080/actuator")));
+      String result = local(6000, 5).fetch(baseUrl + "/hop");
+      assertTrue(result.contains("addresses on this network can't be fetched"), result);
+    }
+
+    @Test
+    @DisplayName("stops after too many redirects")
+    void tooManyRedirects() {
+      wireMock.stubFor(
+          get(urlPathEqualTo("/loop"))
+              .willReturn(aResponse().withStatus(302).withHeader("Location", "/loop")));
+      String result = local(6000, 5).fetch(baseUrl + "/loop");
+      assertTrue(result.contains("too many redirects"), result);
+    }
+
+    @Test
+    @DisplayName("an HTTP error status is reported")
+    void httpError() {
+      wireMock.stubFor(get(urlPathEqualTo("/gone")).willReturn(aResponse().withStatus(404)));
+      String result = local(6000, 5).fetch(baseUrl + "/gone");
+      assertTrue(result.contains("HTTP 404"), result);
     }
 
     @Test

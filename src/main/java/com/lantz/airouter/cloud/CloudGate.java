@@ -8,7 +8,6 @@ import com.lantz.cloudchat.CloudChatProvider;
 import com.lantz.cloudchat.CloudChatRequest;
 import com.lantz.cloudchat.CloudChatResponse;
 import java.io.IOException;
-import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -368,19 +367,10 @@ public class CloudGate {
     if (host == null) return false;
     try {
       final InetAddress[] all = InetAddress.getAllByName(host);
-      return Stream.of(all).allMatch(CloudGate::isLocal);
+      return Stream.of(all).allMatch(com.lantz.airouter.utils.UrlGuard::isLocal);
     } catch (UnknownHostException e) {
       return false;
     }
-  }
-
-  private static boolean isLocal(final InetAddress address) {
-    if (address.isLoopbackAddress()
-        || address.isLinkLocalAddress()
-        || address.isSiteLocalAddress()) {
-      return true;
-    }
-    return address instanceof Inet6Address && (address.getAddress()[0] & 0xfe) == 0xfc;
   }
 
   /** The price per million tokens, {input, output}, for a model. */

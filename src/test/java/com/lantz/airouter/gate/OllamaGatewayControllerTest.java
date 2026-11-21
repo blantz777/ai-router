@@ -82,6 +82,60 @@ class OllamaGatewayControllerTest {
   }
 
   @Test
+  @DisplayName("Ai-router#11: endpoints that change a node's models are refused")
+  void refusesModelChanges() throws Exception {
+    for (final String path : new String[] {"pull", "create", "delete", "copy", "push", "blobs/x"}) {
+      final MockHttpServletResponse res = new MockHttpServletResponse();
+      controller.forward("ultra64", request("POST", "/ollama/ultra64/api/" + path, CHAT), res);
+      assertEquals(403, res.getStatus(), path);
+      assertEquals("not forwarded: /api/" + path, json(res).path("error").asText());
+    }
+    ollama.verify(0, postRequestedFor(com.github.tomakehurst.wiremock.client.WireMock.anyUrl()));
+  }
+
+  @Test
+  @DisplayName("Ai-router#11: a page from another origin is refused; the router's own is not")
+  void origins() throws Exception {
+    ollama.stubFor(post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(200)));
+    controller.setAllowedOrigins("http://Router.lan:8080/", " https://spock.lan , ");
+    final String[][] cases = {
+      {"http://evil.example", "403"},
+      {"null", "403"},
+      {"http://router.lan:8080", "200"},
+      {"https://spock.lan", "200"},
+      {"http://router.lan:9090", "403"},
+    };
+    for (final String[] c : cases) {
+      final MockHttpServletRequest req = request("POST", "/ollama/ultra64/api/chat", CHAT);
+      req.addHeader("Origin", c[0]);
+      final MockHttpServletResponse res = new MockHttpServletResponse();
+      controller.forward("ultra64", req, res);
+      assertEquals(Integer.parseInt(c[1]), res.getStatus(), c[0]);
+    }
+    // No Origin at all (git-agent, scripts) is allowed whatever the list says.
+    final MockHttpServletResponse plain = new MockHttpServletResponse();
+    controller.forward("ultra64", request("POST", "/ollama/ultra64/api/chat", CHAT), plain);
+    assertEquals(200, plain.getStatus());
+    controller.setAllowedOrigins("", "");
+    final MockHttpServletRequest any = request("POST", "/ollama/ultra64/api/chat", CHAT);
+    any.addHeader("Origin", "http://router.lan:8080");
+    final MockHttpServletResponse refused = new MockHttpServletResponse();
+    controller.forward("ultra64", any, refused);
+    assertEquals(403, refused.getStatus());
+  }
+
+  @Test
+  @DisplayName("Ai-router#11: a body over the limit is refused, not buffered whole")
+  void oversizedBody() throws Exception {
+    final MockHttpServletRequest req =
+        new MockHttpServletRequest("POST", "/ollama/ultra64/api/chat");
+    req.setContent(new byte[OllamaGatewayController.MAX_BODY + 1]);
+    final MockHttpServletResponse res = new MockHttpServletResponse();
+    controller.forward("ultra64", req, res);
+    assertEquals(413, res.getStatus());
+  }
+
+  @Test
   @DisplayName("a chat is forwarded with its body and query and streamed back unchanged")
   void forwardsChat() throws Exception {
     ollama.stubFor(

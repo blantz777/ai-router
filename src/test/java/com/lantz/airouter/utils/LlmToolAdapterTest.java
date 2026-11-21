@@ -117,7 +117,8 @@ class LlmToolAdapterTest {
 
     final String result = singleExecutor(tool).execute(request, "session-1");
 
-    assertEquals("first\nsecond", result);
+    assertEquals(LlmToolAdapter.untrusted("first\nsecond"), result);
+    assertTrue(result.contains("untrusted data"));
   }
 
   @Test
@@ -179,5 +180,68 @@ class LlmToolAdapterTest {
     final String result = singleExecutor(tool).execute(request, "session-1");
 
     assertEquals("Tool 'web_search' failed: boom", result);
+  }
+
+  private static ClusterToolDefinition writeTool(final List<String> ran) {
+    return new ClusterToolDefinition(
+            "git_apply_files",
+            "Writes files",
+            List.of(new ToolParameter("files", "The files")),
+            p -> true,
+            (args, key) -> {
+              ran.add(key);
+              return textContent("written");
+            })
+        .withConfirmation(true);
+  }
+
+  @Test
+  @DisplayName("a tool that needs confirmation is held for the user's yes, not run (Ai-router#9)")
+  void confirmationToolIsHeld() throws Exception {
+    final List<String> ran = new java.util.ArrayList<>();
+    final List<String> held = new java.util.ArrayList<>();
+    final ToolExecutor executor =
+        LlmToolAdapter.toLangChain4jTools(
+                List.of(writeTool(ran)),
+                (sid, name, args) -> held.add(sid + " " + name + " " + args.path("files").asText()))
+            .values()
+            .iterator()
+            .next();
+    final ToolExecutionRequest request =
+        ToolExecutionRequest.builder()
+            .name("git_apply_files")
+            .arguments("{\"files\":\"A.java\"}")
+            .build();
+
+    final String result = executor.execute(request, "s1");
+
+    assertTrue(ran.isEmpty());
+    assertEquals(List.of("s1 git_apply_files A.java"), held);
+    assertTrue(result.contains("was not run yet"));
+    assertTrue(result.contains("reply \"yes\""));
+  }
+
+  @Test
+  @DisplayName("with nowhere to hold it, a tool that needs confirmation is refused")
+  void confirmationToolWithoutHoldIsRefused() throws Exception {
+    final List<String> ran = new java.util.ArrayList<>();
+    final ToolExecutor executor = singleExecutor(writeTool(ran));
+    final ToolExecutionRequest request =
+        ToolExecutionRequest.builder()
+            .name("git_apply_files")
+            .arguments("{\"files\":\"A.java\"}")
+            .build();
+
+    assertTrue(executor.execute(request, "s1").contains("only the user can start it"));
+    final ToolExecutor held =
+        LlmToolAdapter.toLangChain4jTools(List.of(writeTool(ran)), (sid, name, args) -> {})
+            .values()
+            .iterator()
+            .next();
+    assertTrue(held.execute(request, null).contains("only the user can start it"));
+    final ToolExecutionRequest notAnObject =
+        ToolExecutionRequest.builder().name("git_apply_files").arguments("[1]").build();
+    assertTrue(held.execute(notAnObject, "s1").contains("only the user can start it"));
+    assertTrue(ran.isEmpty());
   }
 }

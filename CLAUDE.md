@@ -151,7 +151,11 @@ takes one request per model whatever that variable says, so those are 1, as is `
   It forwards the body to the node and streams the response back unchanged, flushing each chunk.
   It runs inside the gate of the body's `model`, at the priority in the `X-Cluster-Priority`
   header (default `interactive`). `tags`, `ps`, `show` and `version` skip the gate. A full line
-  gets 503 `{"error","node","model","waiting"}`. `cluster.ollama.<id>.gateway-url` names each
+  gets 503 `{"error","node","model","waiting"}`. Only `chat`, `generate`, `embed`, `embeddings`, `tags`, `ps`,
+  `show` and `version` are forwarded (403 for `pull`, `create`, `delete`, `copy`, `push`, `blobs`);
+  a request whose `Origin` isn't the router's own (`cluster.router.url`) or listed in
+  `cluster.gate.allowed-origins` is refused, since Ollama never sees the origin; bodies over 64 MB
+  get 413 (Ai-router#11). `cluster.ollama.<id>.gateway-url` names each
   node's pass-through; git-agent's calls use it, at `background` (Ai-router#2 step 5).
 - **Visibility**: `GET /api/gates` feeds the dashboard's Ollama cards
   (`dashboard.services[N].gate`). Prometheus (`/actuator/prometheus`) gets
@@ -206,7 +210,7 @@ this way. Text-only protocols (Ollama, Anthropic) reach it through `answer()` as
 | `/api/code/status`     | GET    | JSON                | Code index state: last run, per-repo counts, last error |
 | `/api/code/index`      | POST   | JSON (202)          | Queue a code re-index (the post-commit hook calls this) |
 | `/api/cloud/status`    | GET    | JSON                | Cloud gate: on/off, why blocked, today's spend and calls, escalation target, latest calls |
-| `/ollama/{node}/api/*` | GET/POST/DELETE | Ollama (pass-through) | One node's Ollama, inside its gate: body and NDJSON stream passed through; `X-Cluster-Priority` header; 503 when busy — see "Node gates" |
+| `/ollama/{node}/api/*` | GET/POST | Ollama (pass-through) | One node's Ollama, inside its gate: body and NDJSON stream passed through; `X-Cluster-Priority` header; 503 when busy — see "Node gates" |
 | `/api/gates`           | GET    | JSON                | Each node's gate: slots per model, in flight, each model's line (dashboard) |
 | `/chat`, `/mealie`     | GET    | redirect            | To Spock / mealie-helper |
 | `/evals/`              | GET    | HTML (static)       | The coding eval report, from `cluster.evals.report-dir` (`~/ai-env/evals/report`, written by `evals/run.py`; `config/EvalsWebConfig`) |
@@ -638,9 +642,9 @@ dispatch), `LLM` (callable by StrongAgent through LangChain4j tool-use, via `Llm
 
 | Tool | Mode | Input | Pipeline |
 |------|------|-------|----------|
-| `generate_image` | MCP | `prompt` | SCS enhancement → Ollama `/api/generate` on the image node → saves PNG → returns URL + inline base64 |
+| `generate_image` | MCP | `prompt` | SCS enhancement → Ollama `/api/generate` on the image node → saves PNG → returns URL + inline base64; a reference/edit image URL on this network is refused unless it is the router's own `/images/` or a `fetch-page.allowed-urls` prefix |
 | `web_search` | BOTH | `query` | SearXNG (`searxng.url`) → top-5 results as Markdown |
-| `fetch_page` | BOTH | `url` | Fetches a web page and returns its main readable text |
+| `fetch_page` | BOTH | `url` | Fetches a web page and returns its main readable text; refuses addresses on this network (loopback, 10/8, 172.16/12, 192.168/16, link-local, IPv6 ULA), checking every redirect hop, unless the URL starts with a `fetch-page.allowed-urls` prefix (Ai-router#10) |
 | `search_code` | MCP | `query` (+ `repo`, `include_tests`, `limit`) | Code search over `~/git/ai` (`code_v1`) — see "Code search" |
 
 When any Agent Skills are bundled, an `activate_skill` tool (input `skill_name`) is also
@@ -1155,8 +1159,16 @@ startup.
 | FastAgent    | fastModel     | fastMemoryProvider    | —                 | no retriever — RAG goes through RagAgent |
 | StrongAgent  | strongModel   | strongMemoryProvider  | generalRetriever  | minScore=0.40, maxResults=20, reranker; built programmatically in ClusterConfig with the LLM-mode tools |
 
-Only StrongAgent has tools (`web_search`, `fetch_page` via `ClusterMcpTools.llmTools()`); the other
-agents have no `@Tool` wiring — tool invocations go through the MCP / keyword path. (This is why
+Only StrongAgent has tools (`web_search`, `fetch_page` and every external MCP tool in `BOTH`/`LLM`
+mode, via `ClusterMcpTools.llmTools()`); the other agents have no `@Tool` wiring — tool invocations
+go through the MCP / keyword path.
+
+Untrusted text (Ai-router#9): a StrongAgent call to a tool with `requiresConfirmation` (every
+external tool that isn't read-only, e.g. git-agent's write tools) isn't run. `LlmToolAdapter` parks
+it in `PendingToolCallStore` and tells the model to ask the user; the user's "yes" next turn runs it
+through `KeywordToolDispatcher.toolStep`, "no" cancels. `web_search`/`fetch_page` results reach the
+model fenced as untrusted data, and the retrieved RAG chunks are injected under
+`ClusterConfig.RAG_TEMPLATE` (reference data, not instructions). (This is why
 the `activate_skill` tool does not work on the local chat path — see "Agent Skills".)
 
 ## Client connection settings

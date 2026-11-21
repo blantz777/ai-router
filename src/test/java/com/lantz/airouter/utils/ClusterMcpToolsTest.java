@@ -600,4 +600,46 @@ class ClusterMcpToolsTest {
       assertFalse(GenerateImageTool.isImageRequest("generate a poem"));
     }
   }
+
+  @Test
+  @DisplayName("an LLM call to a write tool waits in the session's pending store (Ai-router#9)")
+  void llmWriteToolIsHeldInThePendingStore() throws Exception {
+    final java.util.concurrent.atomic.AtomicBoolean ran =
+        new java.util.concurrent.atomic.AtomicBoolean();
+    final ToolDefinition write =
+        ToolDefinition.of(
+            "git_apply_files",
+            "desc",
+            List.of(new ToolParameter("files", "files")),
+            p -> false,
+            (args, key) -> {
+              ran.set(true);
+              return textContent("written");
+            });
+    when(localConfig.allToolDefinitions()).thenReturn(List.of(write));
+    mcpTools.refresh();
+    final dev.langchain4j.agent.tool.ToolExecutionRequest request =
+        dev.langchain4j.agent.tool.ToolExecutionRequest.builder()
+            .name("git_apply_files")
+            .arguments("{\"files\":\"A.java\"}")
+            .build();
+    final java.util.function.Supplier<dev.langchain4j.service.tool.ToolExecutor> executor =
+        () ->
+            mcpTools.llmTools().entrySet().stream()
+                .filter(e -> e.getKey().name().equals("git_apply_files"))
+                .findFirst()
+                .orElseThrow()
+                .getValue();
+
+    assertTrue(executor.get().execute(request, "s1").contains("nowhere to hold"));
+
+    final com.lantz.airouter.memory.PendingToolCallStore store =
+        new com.lantz.airouter.memory.PendingToolCallStore(10);
+    mcpTools.setPendingToolCalls(store);
+    assertTrue(executor.get().execute(request, "s1").contains("was not run yet"));
+    final var held = store.consume("s1").orElseThrow();
+    assertEquals("git_apply_files", held.toolName());
+    assertEquals("A.java", held.args().path("files").asText());
+    assertFalse(ran.get());
+  }
 }

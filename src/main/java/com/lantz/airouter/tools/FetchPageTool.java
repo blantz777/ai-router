@@ -4,6 +4,7 @@ import static com.lantz.airouter.utils.ClusterMcpTools.arg;
 import static com.lantz.airouter.utils.ClusterMcpTools.textContent;
 
 import com.lantz.airouter.utils.ToolMode;
+import com.lantz.airouter.utils.UrlGuard;
 import com.lantz.mcp.api.ToolExecutor;
 import com.lantz.mcp.api.ToolParameter;
 import java.util.List;
@@ -39,6 +40,8 @@ public class FetchPageTool implements RouterTool {
 
   private final int maxChars;
   private final int timeoutMillis;
+
+  private List<String> allowedUrls = List.of();
 
   /**
    * Creates the page-fetch tool.
@@ -103,13 +106,7 @@ public class FetchPageTool implements RouterTool {
   public String fetch(final String url) {
     log.info("FetchPageTool: model requested page — url='{}'", url);
     try {
-      final Connection.Response response =
-          Jsoup.connect(url)
-              .userAgent("Mozilla/5.0 (compatible; ai-router/1.0)")
-              .timeout(timeoutMillis)
-              .followRedirects(true)
-              .ignoreContentType(true)
-              .execute();
+      final Connection.Response response = follow(url);
 
       final String contentType = response.contentType();
       if (contentType == null || !contentType.toLowerCase(Locale.ROOT).contains("html")) {
@@ -136,6 +133,48 @@ public class FetchPageTool implements RouterTool {
       log.warn("FetchPageTool: fetch failed for '{}' -- {}", url, e.getMessage());
       return "Unable to fetch this page: " + e.getMessage();
     }
+  }
+
+  /** Redirects followed at most, each one checked like the first URL. */
+  static final int MAX_REDIRECTS = 5;
+
+  // Fetches url, following redirects by hand so each hop is checked against the LAN (Ai-router#10).
+  private Connection.Response follow(final String url) throws java.io.IOException {
+    String current = url;
+    for (int hop = 0; ; hop++) {
+      UrlGuard.check(current, allowedUrls);
+      final Connection.Response response =
+          Jsoup.connect(current)
+              .userAgent("Mozilla/5.0 (compatible; ai-router/1.0)")
+              .timeout(timeoutMillis)
+              .followRedirects(false)
+              .ignoreHttpErrors(true)
+              .ignoreContentType(true)
+              .execute();
+      final int status = response.statusCode();
+      final boolean redirect = status >= 300 && status < 400 && response.hasHeader("Location");
+      if (!redirect) {
+        if (status >= 400) {
+          throw new java.io.IOException("HTTP " + status + " from " + current);
+        }
+        return response;
+      }
+      if (hop >= MAX_REDIRECTS) {
+        throw new java.io.IOException("too many redirects from " + url);
+      }
+      current = java.net.URI.create(current).resolve(response.header("Location")).toString();
+    }
+  }
+
+  /**
+   * LAN pages fetch_page may read even though they are local ({@code fetch-page.allowed-urls}, URL
+   * prefixes, comma-separated); everything else on this network is refused.
+   *
+   * @param allowedUrls the prefixes
+   */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setAllowedUrls(@Value("${fetch-page.allowed-urls:}") final List<String> allowedUrls) {
+    this.allowedUrls = List.copyOf(allowedUrls);
   }
 
   /**

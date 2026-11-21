@@ -45,6 +45,7 @@ public class ClusterMcpTools implements McpToolProvider {
 
   @Getter private volatile List<ClusterToolDefinition> tools;
   private volatile Map<ToolSpecification, ToolExecutor> llmTools;
+  private volatile com.lantz.airouter.memory.PendingToolCallStore pending;
   private final LocalConfig localConfig;
   private final List<RouterTool> routerTools;
   private final com.lantz.airouter.skills.SkillRegistry skillRegistry;
@@ -157,7 +158,8 @@ public class ClusterMcpTools implements McpToolProvider {
 
     this.tools = java.util.Collections.unmodifiableList(filteredAll);
     this.llmTools =
-        java.util.Collections.unmodifiableMap(LlmToolAdapter.toLangChain4jTools(filteredLlmTools));
+        java.util.Collections.unmodifiableMap(
+            LlmToolAdapter.toLangChain4jTools(filteredLlmTools, this::hold));
 
     // Evict any stale cache entry for this class so the FIRST call to getToolInfo()
     // always builds from the just-constructed tool list.
@@ -170,6 +172,27 @@ public class ClusterMcpTools implements McpToolProvider {
         "LLMTools: tool catalog ready — {} tool(s): {}",
         this.llmTools.size(),
         this.llmTools.keySet().stream().map(ToolSpecification::name).toList());
+  }
+
+  /**
+   * Sets where an LLM tool call that needs the user's confirmation waits for it (Ai-router#9).
+   *
+   * @param pending the session's pending-call store, which {@code KeywordToolDispatcher} resolves
+   */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setPendingToolCalls(final com.lantz.airouter.memory.PendingToolCallStore pending) {
+    this.pending = pending;
+  }
+
+  // Parks an LLM tool call; with no store (tests, a stripped context) it can't wait, so it fails.
+  private void hold(
+      final String sid,
+      final String toolName,
+      final com.fasterxml.jackson.databind.node.ObjectNode args) {
+    if (pending == null) {
+      throw new IllegalStateException("nowhere to hold '" + toolName + "' for confirmation");
+    }
+    pending.put(sid, toolName, args);
   }
 
   @Override

@@ -11,6 +11,7 @@ import com.lantz.airouter.gate.NodeGate;
 import com.lantz.airouter.gate.NodeGates;
 import com.lantz.airouter.gate.Priority;
 import com.lantz.airouter.service.ImageCaptioner;
+import com.lantz.airouter.utils.UrlGuard;
 import com.lantz.mcp.api.ToolExecutor;
 import com.lantz.mcp.api.ToolParameter;
 import java.io.IOException;
@@ -241,6 +242,19 @@ public class GenerateImageTool implements RouterTool {
   @Value("${router.base-url:http://defiant.blantz.net:8080}")
   private String routerBaseUrl;
 
+  /** LAN URL prefixes a source image may come from, shared with fetch_page (Ai-router#10). */
+  private List<String> allowedUrls = List.of();
+
+  /**
+   * Sets the LAN URL prefixes a source image may come from.
+   *
+   * @param allowedUrls URL prefixes; empty allows only the router's own images
+   */
+  @Autowired(required = false)
+  public void setAllowedUrls(@Value("${fetch-page.allowed-urls:}") final List<String> allowedUrls) {
+    this.allowedUrls = List.copyOf(allowedUrls);
+  }
+
   // ── Fast model (used for prompt enhancement) ──────────────────────────────
   @Value("${langchain4j.ollama.chat-model.base-url}")
   private String fastModelUrl;
@@ -430,6 +444,11 @@ public class GenerateImageTool implements RouterTool {
     if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
       throw new IllegalArgumentException("Image URL must be http or https: " + url);
     }
+    // Ai-router#10: nothing on this network but the router's own generated images. The client
+    // doesn't follow redirects, so only this URL needs checking.
+    final List<String> allowed = new java.util.ArrayList<>(allowedUrls);
+    allowed.add(routerBaseUrl.strip().replaceAll("/+$", "") + "/images/");
+    UrlGuard.check(url, allowed);
 
     final HttpClient client =
         HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
