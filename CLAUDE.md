@@ -209,6 +209,7 @@ this way. Text-only protocols (Ollama, Anthropic) reach it through `answer()` as
 | `/ollama/{node}/api/*` | GET/POST/DELETE | Ollama (pass-through) | One node's Ollama, inside its gate: body and NDJSON stream passed through; `X-Cluster-Priority` header; 503 when busy — see "Node gates" |
 | `/api/gates`           | GET    | JSON                | Each node's gate: slots per model, in flight, each model's line (dashboard) |
 | `/chat`, `/mealie`     | GET    | redirect            | To Spock / mealie-helper |
+| `/evals/`              | GET    | HTML (static)       | The coding eval report, from `cluster.evals.report-dir` (`~/ai-env/evals/report`, written by `evals/run.py`; `config/EvalsWebConfig`) |
 | `/`                    | GET    | HTML                | Cluster dashboard |
 | `/actuator/health`     | GET    | Spring              | Health check     |
 
