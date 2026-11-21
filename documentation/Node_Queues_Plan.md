@@ -2,10 +2,11 @@
 
 Plan, 2026-11-15; revised 2026-11-20 after measuring the nodes (see "What the nodes can do").
 
-**Status (2026-11-20):** steps 1–4, 6 and 8 are done but not deployed: defiant's Ollama settings,
-the router's gates with its own calls through them, the pass-through, metrics, the dashboard and
-the docs. Left: step 5 (git-agent through the pass-through, a change in git-agent), step 7 (the
-`qwen3-coder` context) and the live check. The code is `com.lantz.airouter.gate`; see "Node
+**Status (2026-11-21):** steps 1–4, 6 and 8 are done and deployed (`f17a2c0`): defiant's Ollama
+settings, the router's gates with its own calls through them, the pass-through, metrics, the
+dashboard and the docs. Step 5 (git-agent through the pass-through at `background`) is built in
+git-agent; left: its deploy and the live check during a `create_app`. Step 7 moved to Ai-router#8
+(fixed and closed). The code is `com.lantz.airouter.gate`; see "Node
 gates" in Ai-router/CLAUDE.md. The router gates every Ollama call, and git-agent goes through it
 too.
 Changed in the revision: the limit is per model on a node, not per node. Only defiant gets more
@@ -166,7 +167,7 @@ Node ids are the existing `cluster.ollama.<id>.url` names: `ultra128`, `ultra64`
      `router.gate.oldest.wait{node, model}` (seconds),
      `router.gate.wait{node, model, priority, outcome}` (timer; outcome: ran / timeout / cancelled),
      which the router already serves at `/actuator/prometheus`.
-7. **The `qwen3-coder` context mismatch**: find which client loads it at 32k and align it with
+7. **Split into Ai-router#8 (2026-11-21).** The `qwen3-coder` context mismatch: find which client loads it at 32k and align it with
    `cluster.num-ctx.complete`. Same kind, found 2026-11-20: `GenerateImageTool.enhanceImagePrompt`
    calls the fast model with `num_ctx` 2048 while it is loaded at 16384 (`cluster.num-ctx.fast`), so
    each image prompt enhancement probably reloads the fast model.

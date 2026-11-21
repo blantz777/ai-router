@@ -152,7 +152,7 @@ takes one request per model whatever that variable says, so those are 1, as is `
   It runs inside the gate of the body's `model`, at the priority in the `X-Cluster-Priority`
   header (default `interactive`). `tags`, `ps`, `show` and `version` skip the gate. A full line
   gets 503 `{"error","node","model","waiting"}`. `cluster.ollama.<id>.gateway-url` names each
-  node's pass-through, for git-agent (at `background`; git-agent doesn't use it yet).
+  node's pass-through; git-agent's calls use it, at `background` (Ai-router#2 step 5).
 - **Visibility**: `GET /api/gates` feeds the dashboard's Ollama cards
   (`dashboard.services[N].gate`). Prometheus (`/actuator/prometheus`) gets
   `router_chat_in_flight{node}`, `router_gate_active{node,model}`,
