@@ -248,6 +248,10 @@ public class GenerateImageTool implements RouterTool {
   @Value("${langchain4j.ollama.chat-model.model-name}")
   private String fastModelName;
 
+  // The fast model's context, as every other client of it sends (Ai-router#8: 2048 reloaded it).
+  @Value("${ollama.stream.num-ctx:16384}")
+  private int fastNumCtx;
+
   @Value("${cluster.image.enhance-prompt:true}")
   private boolean enhancePrompt;
 
@@ -535,7 +539,7 @@ public class GenerateImageTool implements RouterTool {
       body.set("messages", mapper.createArrayNode().add(sysMsg).add(userMsg));
       body.put("stream", false);
       body.put("think", false);
-      body.putObject("options").put("num_ctx", 2048).put("num_predict", 256);
+      body.putObject("options").put("num_ctx", fastNumCtx).put("num_predict", 256);
 
       HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
       HttpRequest request =

@@ -226,6 +226,26 @@ class NativeToolServiceTest {
   }
 
   @Test
+  @DisplayName("a named model gets the context it is loaded with (Ai-router#8)")
+  void namedModelsKeepTheirContext() {
+    final BackendEntry fast =
+        new BackendEntry(
+            "fast", code.url(), BackendType.OLLAMA, "fast", "", "f", "qwen3.5:4b", "30s", 16384);
+    when(registry.resolve(anyString())).thenReturn(List.of(code));
+    when(registry.allBackends()).thenReturn(List.of(code, fast));
+    service.setCompletionModel("qwen3-coder:latest", 8192);
+
+    assertAll(
+        () -> assertEquals(32768, service.target("coder:27b").numCtx(), "the backend's own model"),
+        () -> assertEquals(16384, service.target("qwen3.5:4b").numCtx(), "another role's model"),
+        () -> assertEquals(8192, service.target("qwen3-coder").numCtx(), "autocomplete's model"),
+        () -> assertEquals(8192, service.target("qwen3-coder:latest").numCtx()),
+        () -> assertEquals(32768, service.target("unknown:1b").numCtx(), "else the default"));
+    service.setCompletionModel(null, 0);
+    assertEquals(32768, service.target("qwen3-coder").numCtx(), "no completion model");
+  }
+
+  @Test
   @DisplayName("errors name the context window when the conversation does not fit")
   void errors() throws Exception {
     ollama.stubFor(

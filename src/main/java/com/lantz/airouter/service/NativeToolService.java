@@ -84,6 +84,8 @@ public class NativeToolService {
   private final boolean think;
   private final int numPredict;
   private final HttpClient http;
+  private String completionModel = "";
+  private int completionNumCtx;
 
   /** The gates every Ollama call waits in; none until Spring sets them. */
   private NodeGates gates = NodeGates.ungated();
@@ -204,8 +206,7 @@ public class NativeToolService {
               .findFirst();
       if (serving.isPresent()) {
         final BackendEntry backend = serving.get();
-        final int numCtx = requested.equals(backend.defaultModel()) ? numCtx(backend) : 0;
-        return new Target(backend, requested, numCtx > 0 ? numCtx : DEFAULT_NUM_CTX);
+        return new Target(backend, requested, numCtxOf(requested, backend));
       }
     }
     final String role = aliasRole != null ? aliasRole : defaultRole;
@@ -218,6 +219,56 @@ public class NativeToolService {
                     new IllegalStateException(
                         "No healthy Ollama backend for role '" + role + "' to run tool calls"));
     return new Target(backend, backend.defaultModel(), numCtx(backend));
+  }
+
+  /**
+   * The context a model is loaded with, so a tool call doesn't make Ollama reload it (Ai-router#8:
+   * a client naming {@code qwen3-coder} got 32k while autocomplete loads it at 8192): the serving
+   * backend's when it is that backend's model, else that of the backend whose model it is, else the
+   * completion model's, else {@link #DEFAULT_NUM_CTX}.
+   *
+   * @param model the model the client named
+   * @param serving the backend that serves it
+   * @return its {@code num_ctx}
+   */
+  int numCtxOf(final String model, final BackendEntry serving) {
+    final String name = withoutLatest(model);
+    if (name.equals(withoutLatest(serving.defaultModel()))) {
+      return numCtx(serving);
+    }
+    final Optional<Integer> configured =
+        registry.allBackends().stream()
+            .filter(b -> b.numCtx() > 0 && name.equals(withoutLatest(b.defaultModel())))
+            .map(BackendEntry::numCtx)
+            .findFirst();
+    if (configured.isPresent()) {
+      return configured.get();
+    }
+    if (completionNumCtx > 0 && name.equals(withoutLatest(completionModel))) {
+      return completionNumCtx;
+    }
+    return DEFAULT_NUM_CTX;
+  }
+
+  /**
+   * The autocomplete model and the context it is loaded with ({@code cluster.completion.*}), so a
+   * client naming it for a tool call sends the same.
+   *
+   * @param model the completion model, or blank
+   * @param numCtx its {@code num_ctx}, or 0
+   */
+  @org.springframework.beans.factory.annotation.Autowired
+  void setCompletionModel(
+      @Value("${cluster.completion.model:}") final String model,
+      @Value("${cluster.completion.num-ctx:0}") final int numCtx) {
+    this.completionModel = model == null ? "" : model;
+    this.completionNumCtx = numCtx;
+  }
+
+  // Ollama's tag for a model with none: "qwen3-coder" and "qwen3-coder:latest" are one model.
+  private static String withoutLatest(final String model) {
+    final String name = model == null ? "" : model.toLowerCase(Locale.ROOT);
+    return name.endsWith(":latest") ? name.substring(0, name.length() - ":latest".length()) : name;
   }
 
   private static int numCtx(final BackendEntry backend) {

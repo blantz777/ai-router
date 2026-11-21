@@ -49,6 +49,7 @@ class GenerateImageToolTest {
     // Fast (enhancement) model config
     ReflectionTestUtils.setField(tool, "fastModelUrl", baseUrl);
     ReflectionTestUtils.setField(tool, "fastModelName", "qwen-test");
+    ReflectionTestUtils.setField(tool, "fastNumCtx", 16384);
   }
 
   @AfterEach
@@ -121,7 +122,9 @@ class GenerateImageToolTest {
       // enhancement endpoint was actually called, with thinking disabled
       wireMock.verify(
           postRequestedFor(urlEqualTo("/api/chat"))
-              .withRequestBody(matchingJsonPath("$.think", equalTo("false"))));
+              .withRequestBody(matchingJsonPath("$.think", equalTo("false")))
+              // Ai-router#8: the fast model's own context, not 2048, so Ollama doesn't reload it.
+              .withRequestBody(matchingJsonPath("$.options.num_ctx", equalTo("16384"))));
     } finally {
       cleanupGenerated(result);
     }
