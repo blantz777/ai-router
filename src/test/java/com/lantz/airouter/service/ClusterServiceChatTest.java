@@ -85,7 +85,25 @@ class ClusterServiceChatTest {
       final ClusterService service = f.build();
       when(f.fastAgent.chat("s", "hello")).thenReturn("Hi!");
       chat(service, request(Protocol.OPENAI, "hello").build());
-      assertEquals(List.of(new ChatEvent.Text("Hi!")), events);
+      assertEquals(List.of(new ChatEvent.Text("Hi!"), new ChatEvent.Done(null, null)), events);
+    }
+
+    @Test
+    @DisplayName("reports the tokens its model calls used")
+    void reportsTokens() {
+      final ClusterService service = f.build();
+      when(f.fastAgent.chat("s", "hello"))
+          .thenAnswer(
+              inv -> {
+                final java.lang.reflect.Method add =
+                    com.lantz.airouter.config.RequestTokens.class.getDeclaredMethod(
+                        "add", Integer.class, Integer.class);
+                add.setAccessible(true);
+                add.invoke(null, 120, 8);
+                return "Hi!";
+              });
+      chat(service, request(Protocol.OPENAI, "hello").build());
+      assertEquals(new ChatEvent.Done(8, 120), events.get(events.size() - 1));
     }
 
     @Test

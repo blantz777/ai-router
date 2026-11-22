@@ -59,4 +59,17 @@ class TokenUsageMetricsTest {
     assertThat(tokens("gpt-oss:120b", "completion")).isZero();
     assertThat(tokens("unknown", "completion")).isEqualTo(5);
   }
+
+  @Test
+  @org.junit.jupiter.api.DisplayName("adds each call to the request being counted on its thread")
+  void countsTheRequest() {
+    final RequestTokens.Counted<String> counted =
+        RequestTokens.count(
+            () -> {
+              TokenUsageMetrics.INSTANCE.onResponse(context("m", null, new TokenUsage(30, 4)));
+              return "a";
+            });
+    org.junit.jupiter.api.Assertions.assertEquals(30, counted.inputTokens());
+    org.junit.jupiter.api.Assertions.assertEquals(4, counted.outputTokens());
+  }
 }

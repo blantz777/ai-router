@@ -520,7 +520,11 @@ the `ChatEvent`s back (`Text`, `Progress`, `ToolUse`, `Error`, `Done`).
 4. An image-edit follow-up in the client history gets the `[[EDIT_IMAGE_URL:…]]` marker
    (`ToolCallSupport.withImageEdit`).
 5. Streaming Claude Code (`CLIENT_TOOLS`) + a slash command or keyword tool → `tool_use`.
-6. Non-streaming → `dispatch`, one piece.
+6. Non-streaming → `dispatch`, one piece, then `Done` with the tokens its agent model calls
+   reported on the request's thread (`config/RequestTokens`, fed by `TokenUsageMetrics`; Ollama's
+   `prompt_eval_count`/`eval_count`), which frontend-protocols reports as the reply's `usage`
+   (OpenAI, Anthropic) or `prompt_eval_count`/`eval_count` (Ollama). A call on another thread (the
+   second critic) isn't counted; with no agent call, the counts stay 0.
 7. Streaming: the specialist category (`STRUCTURED_OUTPUT` skips classification) →
    `streamByCategory` (Claude Code: through `SpecialistCoalescer.stream`, so the first of a
    duplicate pair streams);

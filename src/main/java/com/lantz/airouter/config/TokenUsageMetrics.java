@@ -11,6 +11,9 @@ import io.micrometer.core.instrument.Metrics;
  * airouter.tokens{model, kind=prompt|completion}} in {@code /actuator/prometheus}: Ollama's own
  * {@code prompt_eval_count} and {@code eval_count}, through LangChain4j's {@link TokenUsage}.
  *
+ * <p>It also adds them to the request being counted on the calling thread ({@link RequestTokens}),
+ * for a non-streamed answer's {@code usage}.
+ *
  * <p>Not used to size the chat memory window: Ollama reuses the cached prefix of a conversation and
  * reports only the prompt tokens it had to evaluate, so a follow-up turn of thousands of tokens can
  * report a few dozen. The window keeps its 4-characters-a-token estimate.
@@ -33,6 +36,7 @@ final class TokenUsageMetrics implements ChatModelListener {
     final String tag = model == null ? "unknown" : model;
     count(tag, "prompt", usage.inputTokenCount());
     count(tag, "completion", usage.outputTokenCount());
+    RequestTokens.add(usage.inputTokenCount(), usage.outputTokenCount());
   }
 
   private static void count(final String model, final String kind, final Integer tokens) {

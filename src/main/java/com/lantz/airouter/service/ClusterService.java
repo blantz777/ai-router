@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.lantz.airouter.classifier.FollowUp;
 import com.lantz.airouter.code.ProjectScope;
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.config.RequestTokens;
 import com.lantz.airouter.effort.ReasoningEffort;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.utils.ProgressContext;
@@ -219,7 +220,11 @@ public class ClusterService implements ChatBackend {
       }
     }
     if (!request.stream()) {
-      sink.text(dispatch(prompt, request.model(), sid));
+      // The usage of a non-streamed answer: what its model calls reported (Ai-router#21).
+      final RequestTokens.Counted<String> answer =
+          RequestTokens.count(() -> dispatch(prompt, request.model(), sid));
+      sink.text(answer.value());
+      sink.accept(new ChatEvent.Done(answer.outputTokens(), answer.inputTokens()));
       return;
     }
     streamAnswer(request, prompt, sid, sink);
