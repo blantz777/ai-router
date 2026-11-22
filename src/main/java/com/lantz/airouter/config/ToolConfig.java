@@ -1,11 +1,7 @@
 package com.lantz.airouter.config;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.utils.ToolMode;
-import dev.langchain4j.agent.tool.P;
 import java.util.*;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
@@ -129,22 +125,5 @@ public class ToolConfig {
 
   private static boolean isReadOnly(final String toolName) {
     return READ_ONLY_PREFIXES.stream().anyMatch(toolName::startsWith);
-  }
-
-  //  @Tool(
-  //      "Use this tool whenever the user asks about the weather, temperature, "
-  //          + "forecast, or climate conditions for any location. "
-  //          + "Returns current conditions plus a 3-day forecast including temperature, "
-  //          + "weather description, humidity, and wind speed.")
-  String getWeatherForecast(@P("location") String location) throws Exception {
-    Optional<ClusterToolDefinition> definition =
-        externalTools.stream().filter(t -> "get_weather_forecast".equals(t.name())).findFirst();
-    if (definition.isPresent()) {
-      final JsonNodeFactory factory = JsonNodeFactory.instance;
-      JsonNode args = factory.objectNode().put("location", location);
-      ArrayNode result = definition.get().executor().execute(args, null);
-      return result.get(0).path("text").asText();
-    }
-    return ("Weather Forecast not available, missing configuration");
   }
 }

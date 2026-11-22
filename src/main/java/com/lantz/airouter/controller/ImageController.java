@@ -21,18 +21,18 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Serves generated images stored under /tmp/ai-router-images/ and automatically evicts files older
- * than {@code image.eviction-days} (default 14 days).
+ * Serves generated images stored under {@code image.dir} ({@code ~/ai-env/router/images}) and
+ * automatically evicts files older than {@code image.eviction-days} (default 14 days).
  *
- * <p>Images are created by ClusterTools.generateImage() and McpController.generateImage() and saved
- * as PNG files with UUID-based filenames. This endpoint makes them accessible to any client on the
- * LAN by URL rather than requiring direct filesystem access to the router machine.
+ * <p>Images are created by {@code GenerateImageTool} and saved as PNG files with UUID-based
+ * filenames. This endpoint makes them accessible to any client on the LAN by URL rather than
+ * requiring direct filesystem access to the router machine.
  *
  * <p>Retention is measured in days, not minutes — an image referenced by a conversation's {@code
  * edit_image_url} (see {@code GenerateImageTool}) needs to survive long enough to still be usable
  * as an edit source days or weeks later, not just within the same session. Eviction runs once a day
- * on a daemon thread, keeping /tmp/ai-router-images/ from growing unboundedly without needing
- * finer-grained scheduling for a retention window this long.
+ * on a daemon thread, keeping the folder from growing unboundedly without needing finer-grained
+ * scheduling for a retention window this long.
  *
  * <p>Example: GET http://&lt;router-host&gt;:8080/images/generated_abc123.png
  */
@@ -50,7 +50,7 @@ public class ImageController {
    * @param evictionDays number of days after which generated images are deleted (default: 14,
    *     configurable via {@code image.eviction-days})
    * @param imageDir directory the generated images are served from and evicted in (default {@code
-   *     /tmp/ai-router-images}, configurable via {@code image.dir})
+   *     /tmp/ai-router-images}; application.properties sets {@code image.dir})
    */
   public ImageController(
       @Value("${image.eviction-days:14}") final long evictionDays,

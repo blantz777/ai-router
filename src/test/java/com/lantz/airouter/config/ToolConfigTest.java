@@ -3,8 +3,6 @@ package com.lantz.airouter.config;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.utils.ToolMode;
 import com.lantz.mcp.api.ToolExecutor;
@@ -104,34 +102,6 @@ class ToolConfigTest {
                     .findFirst()
                     .orElseThrow()
                     .needsNarration()));
-  }
-
-  @Test
-  @DisplayName("getWeatherForecast returns text from executor when tool is present")
-  void getWeatherForecastExecutorPresent() throws Exception {
-    ArrayNode fakeResult = JsonNodeFactory.instance.arrayNode();
-    fakeResult.addObject().put("text", "Sunny, 72F");
-
-    ToolExecutor executor = (args, key) -> fakeResult;
-    config.filterTools(List.of(tool("get_weather_forecast", ToolMode.MCP, executor)));
-
-    java.lang.reflect.Method method =
-        ToolConfig.class.getDeclaredMethod("getWeatherForecast", String.class);
-    method.setAccessible(true);
-    String result = (String) method.invoke(config, "London");
-    assertEquals("Sunny, 72F", result);
-  }
-
-  @Test
-  @DisplayName("getWeatherForecast returns fallback message when tool is absent")
-  void getWeatherForecastToolAbsent() throws Exception {
-    config.filterTools(List.of(tool("some_other_tool", ToolMode.MCP)));
-
-    java.lang.reflect.Method method =
-        ToolConfig.class.getDeclaredMethod("getWeatherForecast", String.class);
-    method.setAccessible(true);
-    String result = (String) method.invoke(config, "London");
-    assertTrue(result.contains("not available") || result.contains("missing"));
   }
 
   // ── isDisabled / disabledNames ────────────────────────────────────────────
