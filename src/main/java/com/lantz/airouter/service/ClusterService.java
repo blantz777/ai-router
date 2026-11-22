@@ -396,7 +396,10 @@ public class ClusterService implements ChatBackend {
     // ── Dynamic backend registry (includes FastAgent fallback) ──────────
     // A proxied registry model skips keyword tools; an agent-backed one runs them in its route.
     final Role role = decision.role();
-    if (role == null) return registry.dispatch(decision, sid);
+    if (role == null) {
+      com.lantz.airouter.feedback.RequestTrace.route("registry");
+      return registry.dispatch(decision, sid);
+    }
 
     // ── Short role aliases: the keyword-tool step first (scorer sessions excluded) ──
     final Optional<String> toolAnswer = tools.toolStep(decision, sid, prompt);
@@ -408,6 +411,7 @@ public class ClusterService implements ChatBackend {
       return router.route(classified, classified.category(), sid, prompt);
     }
     if (role == Role.FAST) {
+      com.lantz.airouter.feedback.RequestTrace.route(Role.FAST.key());
       log.info("Dispatch: alias 'fast' → FastAgent session={}", sid);
       return router.fast(routed, sid, prompt);
     }
