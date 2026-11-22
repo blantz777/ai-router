@@ -183,6 +183,7 @@ public final class NodeGate {
       while (waiter.lease == null) {
         if (remaining <= 0) {
           waiters.remove(waiter);
+          prune(key);
           final long waited = clock.getAsLong() - start;
           listener.waited(key, priority, waited, "timeout");
           log.warn(
@@ -198,6 +199,7 @@ public final class NodeGate {
         } catch (InterruptedException e) {
           if (waiter.lease == null) {
             waiters.remove(waiter);
+            prune(key);
           } else {
             release(waiter.lease);
           }
@@ -363,7 +365,16 @@ public final class NodeGate {
     leases.remove(lease);
     active.merge(lease.model, -1, Integer::sum);
     inFlight--;
+    prune(lease.model);
     return true;
+  }
+
+  // Forgets a model with nothing in flight or waiting, so a client can't grow the map with model
+  // names (Ai-router#22). Lock held.
+  private void prune(final String key) {
+    if (active.getOrDefault(key, 0) == 0 && waiting(key) == 0) {
+      active.remove(key);
+    }
   }
 
   /** A request in line. Its fields are guarded by the gate's lock. */

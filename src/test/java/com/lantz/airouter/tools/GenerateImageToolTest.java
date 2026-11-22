@@ -792,4 +792,21 @@ class GenerateImageToolTest {
       cleanupGenerated(empty);
     }
   }
+
+  @Test
+  @DisplayName("images go to image.dir when it is set (Ai-router#22)")
+  void imagesGoToTheConfiguredFolder(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    stubGenerateOk();
+    tool.setImageDir(dir.resolve("images").toString());
+
+    String result = tool.generateImage("a mountain");
+
+    String url = null;
+    for (String line : result.split("\n")) {
+      if (line.startsWith("URL:")) url = line.substring(4).strip();
+    }
+    assertTrue(
+        Files.exists(dir.resolve("images").resolve(url.substring(url.lastIndexOf('/') + 1))));
+  }
 }

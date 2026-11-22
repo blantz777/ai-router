@@ -42,7 +42,7 @@ import org.springframework.stereotype.Component;
  *
  * <p>Generates an image by calling Ollama's {@code /api/generate} endpoint directly
  * (OllamaImageModel is not available in langchain4j-ollama:1.0.0-beta1). The PNG is decoded from
- * the base64 {@code response} field and saved under {@link #IMAGE_DIR}.
+ * the base64 {@code response} field and saved under {@code image.dir}.
  *
  * <p>Prompt enhancement uses the Subject-Context-Style framework via the fast model before
  * dispatching to the image model. Controlled by {@code cluster.image.enhance-prompt}.
@@ -183,8 +183,21 @@ public class GenerateImageTool implements RouterTool {
 
   private static final Logger log = LoggerFactory.getLogger(GenerateImageTool.class);
 
-  /** Where generated images are saved. Created on first use. */
+  /** Where generated images are saved when {@code image.dir} isn't set. Created on first use. */
   public static final Path IMAGE_DIR = Path.of("/tmp/ai-router-images");
+
+  /** Where images are written: {@code image.dir}, the folder ImageController serves. */
+  private Path imageDir = IMAGE_DIR;
+
+  /**
+   * Sets where generated images are written ({@code image.dir}, shared with ImageController).
+   *
+   * @param dir the folder
+   */
+  @Autowired(required = false)
+  public void setImageDir(@Value("${image.dir:/tmp/ai-router-images}") final String dir) {
+    this.imageDir = Path.of(dir);
+  }
 
   /**
    * System prompt for the Subject-Context-Style image prompt enhancement. Distilled from the SCS
@@ -409,7 +422,7 @@ public class GenerateImageTool implements RouterTool {
   // "Caption: …\n" for the saved image, or "" (no captioner, or it gave nothing).
   private String captionLine(final String url) throws IOException {
     if (captioner == null) return "";
-    final Path png = IMAGE_DIR.resolve(url.substring(url.lastIndexOf('/') + 1));
+    final Path png = imageDir.resolve(url.substring(url.lastIndexOf('/') + 1));
     return captioner.caption(Files.readAllBytes(png)).map(c -> "Caption: " + c + "\n").orElse("");
   }
 
@@ -532,9 +545,9 @@ public class GenerateImageTool implements RouterTool {
     }
     if (base64Data.contains(",")) base64Data = base64Data.substring(base64Data.indexOf(',') + 1);
 
-    Files.createDirectories(IMAGE_DIR);
+    Files.createDirectories(imageDir);
     final String filename = "generated_" + UUID.randomUUID() + ".png";
-    final Path outPath = IMAGE_DIR.resolve(filename);
+    final Path outPath = imageDir.resolve(filename);
     Files.write(outPath, Base64.getDecoder().decode(base64Data));
 
     final String url = routerBaseUrl.stripTrailing() + "/images/" + filename;
@@ -626,7 +639,7 @@ public class GenerateImageTool implements RouterTool {
 
     if (!imageUrl2.isBlank()) {
       final String filename = imageUrl2.substring(imageUrl2.lastIndexOf('/') + 1);
-      final Path imagePath = IMAGE_DIR.resolve(filename);
+      final Path imagePath = imageDir.resolve(filename);
       if (Files.exists(imagePath)) {
         final String base64 = Base64.getEncoder().encodeToString(Files.readAllBytes(imagePath));
         content.add(

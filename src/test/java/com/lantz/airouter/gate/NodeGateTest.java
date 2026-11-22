@@ -306,14 +306,14 @@ class NodeGateTest {
     final List<String> order = Collections.synchronizedList(new ArrayList<>());
     final Thread t = waiter(gate, A, Priority.VISION, "v", order);
     await(() -> gate.waiting(A, Priority.VISION) == 1);
-    gate.acquire(B, Priority.BACKGROUND).close();
+    final NodeGate.Permit heldB = gate.acquire(B, Priority.BACKGROUND);
     clock.addAndGet(Duration.ofSeconds(3).toNanos());
 
     final NodeGate.Snapshot snap = gate.snapshot();
     assertEquals("n", snap.node());
     assertEquals(1, snap.slotsPerModel());
     assertEquals(3, snap.maxInFlight());
-    assertEquals(1, snap.inFlight());
+    assertEquals(2, snap.inFlight());
     assertEquals(2, snap.models().size());
     final NodeGate.ModelState a = snap.models().get(0);
     assertEquals(A, a.model());
@@ -322,9 +322,10 @@ class NodeGateTest {
     assertEquals(0, a.waiting().get(Priority.BACKGROUND));
     assertEquals(3.0, a.oldestWaitSeconds(), 0.001);
     final NodeGate.ModelState b = snap.models().get(1);
-    assertEquals(0, b.active());
+    assertEquals(1, b.active());
     assertEquals(0.0, b.oldestWaitSeconds(), 0.001);
 
+    heldB.close();
     held.close();
     t.join(5000);
     assertEquals(List.of("v"), order);
@@ -335,5 +336,21 @@ class NodeGateTest {
   void nonePermit() {
     NodeGate.NONE.close();
     assertSame(NodeGate.NONE, NodeGate.NONE);
+  }
+
+  @Test
+  @DisplayName("a model with nothing in flight or waiting is forgotten (Ai-router#22)")
+  void idleModelsAreForgotten() throws Exception {
+    final NodeGate gate = gate(1, 0, Duration.ZERO);
+    try (NodeGate.Permit p = gate.acquire(A, Priority.INTERACTIVE)) {
+      assertEquals(1, gate.snapshot().models().size());
+      // A request that gives up waiting leaves nothing behind either.
+      assertThrows(NodeBusyException.class, () -> gate.acquire(A, Priority.BACKGROUND));
+      assertEquals(1, gate.snapshot().models().size());
+    }
+    for (int i = 0; i < 50; i++) {
+      gate.acquire("junk-" + i, Priority.INTERACTIVE).close();
+    }
+    assertTrue(gate.snapshot().models().isEmpty());
   }
 }

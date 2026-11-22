@@ -689,7 +689,7 @@ INFO  GenerateImageTool.generateImage: sending to model='x/flux2-klein:4b' (enha
 
 ### Image serving
 
-Generated images are saved to the image directory (default `/tmp/ai-router-images/`, configurable
+Generated images are saved to the image directory (`image.dir`, `~/ai-env/router/images/`, configurable
 via `image.dir`) on the router machine and served at:
 ```
 GET http://<router-host>:8080/images/{uuid}.png
@@ -992,7 +992,7 @@ steps in its header). Check `grep -oE "OLLAMA_(NUM_PARALLEL|MAX_LOADED_MODELS|KE
 
 ## Access logging
 
-Tomcat's access log is enabled and writes one line per request to `/tmp/ai-router-access.yyyy-MM-dd.log`:
+Tomcat's access log is enabled and writes one line per request to `~/ai-env/router/logs/ai-router-access.yyyy-MM-dd.log`:
 
 ```
 2026-06-13 20:34:47 192.168.1.50 "POST /api/chat HTTP/1.1" 200 142 3821ms
@@ -1004,7 +1004,7 @@ Fields: timestamp, client IP, request line, HTTP status, response bytes, elapsed
 Controlled by `application.properties`:
 ```properties
 server.tomcat.accesslog.enabled=true
-server.tomcat.accesslog.directory=/tmp
+server.tomcat.accesslog.directory=${user.home}/ai-env/router/logs
 server.tomcat.accesslog.prefix=ai-router-access
 server.tomcat.accesslog.suffix=.log
 server.tomcat.accesslog.file-date-format=.yyyy-MM-dd
@@ -1015,7 +1015,7 @@ server.tomcat.accesslog.rename-on-rotate=true
 
 To tail live:
 ```bash
-tail -f /tmp/ai-router-access.$(date +%Y-%m-%d).log
+tail -f ~/ai-env/router/logs/ai-router-access.$(date +%Y-%m-%d).log
 ```
 
 ## Source layout

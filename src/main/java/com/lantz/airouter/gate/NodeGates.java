@@ -45,6 +45,9 @@ public class NodeGates {
   private final MeterRegistry meters;
   private final Set<String> metered = ConcurrentHashMap.newKeySet();
 
+  /** Models metered per node at most: the names come from clients (Ai-router#22). */
+  static final int MAX_METERED_MODELS = 32;
+
   /**
    * Creates the gates from {@code cluster.ollama.*}, {@code cluster.node.*} and {@code
    * cluster.gate.*}.
@@ -175,7 +178,12 @@ public class NodeGates {
   // Registers a (node, model)'s gauges the first time the model is seen there.
   private void meter(final NodeGate gate, final String model) {
     final String key = NodeGate.modelKey(model);
-    if (meters == null || !metered.add(gate.node() + '\u0000' + key)) return;
+    final String prefix = gate.node() + '\u0000';
+    if (meters == null || metered.contains(prefix + key)) return;
+    if (metered.stream().filter(m -> m.startsWith(prefix)).count() >= MAX_METERED_MODELS) {
+      return; // past the cap: still gated, just not metered
+    }
+    if (!metered.add(prefix + key)) return;
     Gauge.builder("router.gate.active", gate, g -> g.active(key))
         .description("Requests in flight for a model on a node")
         .tags(NODE, gate.node(), MODEL, key)

@@ -155,4 +155,18 @@ class NodeGatesTest {
           () -> gates.acquire("http://10.0.1.246:11434", "m", Priority.BACKGROUND));
     }
   }
+
+  @Test
+  @DisplayName("metered models per node are capped: client model names can't grow the meters")
+  void meteredModelsAreCapped() throws Exception {
+    final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    final NodeGates gates = new NodeGates(properties(), meters);
+    final NodeGate m2 = gates.gate("m2max").orElseThrow();
+    for (int i = 0; i < NodeGates.MAX_METERED_MODELS + 10; i++) {
+      gates.acquire(m2, "junk-" + i, Priority.INTERACTIVE).close();
+    }
+    assertEquals(
+        NodeGates.MAX_METERED_MODELS,
+        meters.find("router.gate.active").tag("node", "m2max").gauges().size());
+  }
 }
