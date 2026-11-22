@@ -71,7 +71,16 @@ public final class BackgroundChat {
   }
 
   /**
-   * Asks the fast model.
+   * An answer and Ollama's token counts.
+   *
+   * @param text the answer text, {@code ""} when empty
+   * @param inputTokens {@code prompt_eval_count}, or {@code null}
+   * @param outputTokens {@code eval_count}, or {@code null}
+   */
+  public record Reply(String text, Integer inputTokens, Integer outputTokens) {}
+
+  /**
+   * Asks the model, at {@code background} priority.
    *
    * @param system the system message
    * @param user the user message
@@ -82,13 +91,35 @@ public final class BackgroundChat {
    */
   public String chat(final String system, final String user, final int numPredict)
       throws IOException, InterruptedException {
+    final ArrayNode messages = mapper.createArrayNode();
+    messages.addObject().put("role", "system").put("content", system);
+    messages.addObject().put("role", "user").put("content", user);
+    return call(messages, null, numPredict, Priority.BACKGROUND).text();
+  }
+
+  /**
+   * One {@code /api/chat} call, not streamed, thinking off.
+   *
+   * @param messages the messages ({@code role}, {@code content})
+   * @param format Ollama's {@code format} (a JSON schema, or {@code "json"}), or {@code null}
+   * @param numPredict the answer's token cap
+   * @param priority the place in the node's line
+   * @return the answer and its token counts
+   * @throws IOException if the call fails or Ollama answers with an error status
+   * @throws InterruptedException if interrupted while waiting or calling
+   */
+  public Reply call(
+      final ArrayNode messages,
+      final JsonNode format,
+      final int numPredict,
+      final Priority priority)
+      throws IOException, InterruptedException {
     final String url = this.url.get();
     final String model = this.model.get();
     final ObjectNode body = mapper.createObjectNode().put("model", model).put("stream", false);
     body.put("think", false);
-    final ArrayNode messages = body.putArray("messages");
-    messages.addObject().put("role", "system").put("content", system);
-    messages.addObject().put("role", "user").put("content", user);
+    body.set("messages", messages);
+    if (format != null) body.set("format", format);
     body.putObject("options").put("num_ctx", numCtx).put("num_predict", numPredict);
     final HttpRequest request =
         HttpRequest.newBuilder()
@@ -97,14 +128,17 @@ public final class BackgroundChat {
             .timeout(Duration.ofMillis(timeoutMs))
             .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
             .build();
-    try (NodeGate.Permit ignored = gates.acquire(url, model, Priority.BACKGROUND)) {
+    try (NodeGate.Permit ignored = gates.acquire(url, model, priority)) {
       final HttpResponse<String> response =
           http.send(request, HttpResponse.BodyHandlers.ofString());
       if (response.statusCode() != 200) {
         throw new IOException("Ollama returned HTTP " + response.statusCode());
       }
       final JsonNode reply = mapper.readTree(response.body());
-      return reply.path("message").path("content").asText("");
+      return new Reply(
+          reply.path("message").path("content").asText(""),
+          reply.has("prompt_eval_count") ? reply.get("prompt_eval_count").asInt() : null,
+          reply.has("eval_count") ? reply.get("eval_count").asInt() : null);
     }
   }
 }

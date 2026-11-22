@@ -209,6 +209,7 @@ this way. Text-only protocols (Ollama, Anthropic) reach it through `answer()` as
 | `/api/code/search`     | GET    | JSON                | Code search (`q`, `repo`, `tests`, `limit`) — see "Code search" |
 | `/api/code/status`     | GET    | JSON                | Code index state: last run, per-repo counts, last error |
 | `/api/code/index`      | POST   | JSON (202)          | Queue a code re-index (the post-commit hook calls this) |
+| `/v1/feedback`         | POST   | JSON                | A thumbs up/down (and note) on an answer, logged with its request's route and models — see "Feedback on answers" |
 | `/api/jobs`            | GET    | JSON                | Scheduled jobs and their last run (the morning briefing) — see "Scheduled jobs" |
 | `/api/jobs/briefing/run` | POST | JSON                | Build the briefing now (`send=true` mails it); this host only |
 | `/api/jobs/briefing/latest` | GET | HTML               | The newest briefing |
@@ -254,6 +255,35 @@ resent the request unstreamed.
 The MLX runner does not enforce `num_ctx` (it reports a 262144 context), so this works at
 `num_ctx` 32768 today. Its every request carries `output_config: {"effort": …}`; only
 `output_config.format` marks structured output (frontend-protocols 3.2.0+).
+
+## Feedback on answers (spock#12)
+
+A client that puts `metadata.request_id` in a chat body (Spock does, for the router's presets) has
+the request traced while it runs (`feedback/RequestTrace`, on the request's thread): the route
+(`CategoryRouter`, the fast stream, native tools, structured output), the models that answered
+(`TokenUsageMetrics`; the fast stream's own), the chunks retrieval gave the model
+(`QdrantDirectRetriever`) and the keyword or MCP tool that ran (`KeywordToolDispatcher`). The
+newest 2,000 traces stay in memory. `POST /v1/feedback` `{"request_id", "rating": "up"|"down",
+"note"?}` (under `/v1` for Spock's CORS) appends one JSON line to `cluster.feedback.log-file`
+(`~/ai-env/router/feedback.jsonl`) with the vote, the note (at most 2,000 characters) and the trace
+(each model with its node), and counts `airouter_feedback_total{rating, route}`. A changed vote
+is another line; the newest wins. Work handed to another thread (the review route's second
+critic, a streaming agent's model call) isn't seen by the trace; its route still is.
+
+## Structured output (Ai-router#14)
+
+A request that asks for JSON — OpenAI `response_format` (`json_schema` → its schema,
+`json_object` → `"json"`), Anthropic `output_config.format` (its `schema`, else `"json"`), Ollama
+`format` — is answered by `StructuredOutputService` before routing (`ClusterService.answer`, after
+native tool calling): one non-streamed Ollama call with that `format`, so the model's answer is
+held to the schema, with the client's system text, its earlier turns and the prompt; no agent, no
+session memory, no keyword tools. The model is the one the request names (a role alias, or a model
+an Ollama node serves), else the fast model, at `interactive` in its node's gate; thinking off;
+`max_tokens` (or `max_completion_tokens`, `options.num_predict`) up to 8192, default 2048. The
+answer carries Ollama's token counts. Cloud aliases and models, and the pass-through routes (Apple,
+vision, which forward `response_format` themselves), are left as before. Gemini's
+`responseSchema` isn't read yet. Claude Code's own structured side requests (titles, summaries)
+take this path too.
 
 ## Code autocomplete and embeddings
 
@@ -978,9 +1008,16 @@ Each agent holds per-session history in `SessionMemoryStore` (30-minute idle evi
 | Client       | Session ID source                          |
 |--------------|--------------------------------------------|
 | OpenWebUI    | `id` field in the OpenAI request body      |
-| Claude Code  | SHA-256 hash of API key + hour bucket      |
+| Claude Code  | its own session id (`X-Claude-Code-Session-Id`, or `metadata.user_id`); without one, SHA-256 of API key (or IP) + hour bucket |
 | React app    | `X-Session-Id` request header              |
 | Other OpenAI clients (Spock, Continue.dev) | `openai:` + SHA-256 of client IP + the conversation's first user message |
+| Ollama clients (OpenWebUI without an id, Ollama CLI, Reins) | `ollama:` + SHA-256 of client IP + the conversation's first user message; the bare IP only when there is no user message |
+| Gemini clients | `X-Session-Id`, else `gemini:` + SHA-256 of client IP + the first user message, else the IP |
+
+Since Ai-router#18 (2026-11-22) no client is keyed by its machine alone when it sends a
+conversation, so two windows on one machine keep apart their memory and their held tool calls
+(`PendingToolCallStore`, keyed by session). A project scope (`ProjectScope`) is counted per
+request, so one request of a session ending doesn't clear another's.
 
 OpenAI clients that send no session id resend the whole conversation every turn, so the first user
 message identifies the conversation (`SessionIdExtractor.fromConversation`). The live fast stream

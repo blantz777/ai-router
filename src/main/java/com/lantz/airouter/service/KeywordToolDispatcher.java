@@ -275,6 +275,7 @@ public class KeywordToolDispatcher {
   private String executeMcpTool(
       final String toolName, final ObjectNode args, final String sid, final String question)
       throws Exception {
+    com.lantz.airouter.feedback.RequestTrace.tool(toolName);
     final var result = mcpTools.dispatchToolCall(toolName, args, sid);
     final String toolText = toolCalls.extractTextFromToolResult(result);
     if (toolText.contains("Image generated successfully")) {

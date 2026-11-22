@@ -36,4 +36,17 @@ class ProjectScopeTest {
         () -> assertFalse(scope.set(null, "Ai-router")),
         () -> assertEquals(Optional.empty(), scope.repoFor("s")));
   }
+
+  @org.junit.jupiter.api.Test
+  @org.junit.jupiter.api.DisplayName("two requests of a session: the first to end leaves the scope")
+  void counted() {
+    scope.set("s", "spock");
+    scope.set("s", "spock");
+    scope.clear("s");
+    org.junit.jupiter.api.Assertions.assertEquals(
+        java.util.Optional.of("spock"), scope.repoFor("s"));
+    scope.clear("s");
+    org.junit.jupiter.api.Assertions.assertEquals(java.util.Optional.empty(), scope.repoFor("s"));
+    scope.clear("s");
+  }
 }

@@ -113,6 +113,7 @@ public class CategoryRouter {
     final Optional<String> handled = tools.toolStep(decision, sid, prompt);
     if (handled.isPresent()) return handled.get();
     final RouteHandler handler = handler(category);
+    com.lantz.airouter.feedback.RequestTrace.route(category);
     log.info("Dispatch: category='{}' → {} session={}", category, handler.label(), sid);
     final long t = System.currentTimeMillis();
     final String result = handler.answer(decision.afterToolStep(), sid, withSkills(prompt));
@@ -201,6 +202,7 @@ public class CategoryRouter {
         return route(classified, category, sid, prompt);
       }
     }
+    com.lantz.airouter.feedback.RequestTrace.route(Role.FAST.key());
     log.info("Dispatch: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
     return fast.answer(routed, sid, prompt);
   }

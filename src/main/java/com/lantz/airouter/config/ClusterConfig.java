@@ -693,7 +693,9 @@ public class ClusterConfig implements LocalConfig {
             hits.size(),
             hits.stream().map(h -> String.format("%.4f", h.score())).toList());
         final List<Content> contents = hits.stream().map(h -> Content.from(h.segment())).toList();
-        return applyReranking(contents, searchText);
+        final List<Content> kept = applyReranking(contents, searchText);
+        com.lantz.airouter.feedback.RequestTrace.retrieved(kept.size());
+        return kept;
       } catch (Exception e) {
         log.warn(
             "Qdrant retrieval failed for collection '{}' — proceeding without context",

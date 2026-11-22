@@ -29,6 +29,8 @@ final class TokenUsageMetrics implements ChatModelListener {
   public void onResponse(final ChatModelResponseContext context) {
     // LangChain4j never passes a null response or request.
     final ChatResponse response = context.chatResponse();
+    com.lantz.airouter.feedback.RequestTrace.model(
+        response.modelName() != null ? response.modelName() : context.chatRequest().modelName());
     final TokenUsage usage = response.tokenUsage();
     if (usage == null) return;
     String model = response.modelName();

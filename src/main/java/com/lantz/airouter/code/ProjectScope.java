@@ -17,7 +17,10 @@ public class ProjectScope {
 
   private static final Pattern REPO = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,99}");
 
-  private final Map<String, String> bySession = new ConcurrentHashMap<>();
+  /** A session's repo and how many of its requests are running with it. */
+  private record Scope(String repo, int requests) {}
+
+  private final Map<String, Scope> bySession = new ConcurrentHashMap<>();
 
   /**
    * Scopes a session to a repo until {@link #clear}. A blank or malformed name scopes nothing.
@@ -28,17 +31,25 @@ public class ProjectScope {
    */
   public boolean set(final String sessionId, final String repo) {
     if (sessionId == null || repo == null || !REPO.matcher(repo.strip()).matches()) return false;
-    bySession.put(sessionId, repo.strip());
+    // Counted, so a request of the session that ends first doesn't clear another's (Ai-router#18).
+    bySession.merge(
+        sessionId,
+        new Scope(repo.strip(), 1),
+        (old, add) -> new Scope(add.repo(), old.requests() + 1));
     return true;
   }
 
   /**
-   * Ends a session's scope.
+   * Ends one request's hold on a session's scope; the scope goes with the last.
    *
    * @param sessionId the session id
    */
   public void clear(final String sessionId) {
-    if (sessionId != null) bySession.remove(sessionId);
+    if (sessionId != null) {
+      bySession.computeIfPresent(
+          sessionId,
+          (k, old) -> old.requests() <= 1 ? null : new Scope(old.repo(), old.requests() - 1));
+    }
   }
 
   /**
@@ -50,11 +61,11 @@ public class ProjectScope {
   public Optional<String> repoFor(final Object memoryId) {
     if (memoryId == null) return Optional.empty();
     final String id = memoryId.toString();
-    final String exact = bySession.get(id);
-    if (exact != null) return Optional.of(exact);
+    final Scope exact = bySession.get(id);
+    if (exact != null) return Optional.of(exact.repo());
     final int colon = id.lastIndexOf(':');
     return colon > 0
-        ? Optional.ofNullable(bySession.get(id.substring(0, colon)))
+        ? Optional.ofNullable(bySession.get(id.substring(0, colon))).map(Scope::repo)
         : Optional.empty();
   }
 }

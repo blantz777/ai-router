@@ -174,13 +174,29 @@ public class ClusterService implements ChatBackend {
     // Spock's project (OpenAI metadata.project) limits code context to that repo.
     final boolean scoped = projects != null && projects.set(sid, projectOf(request));
     try {
-      // Ai-router#5: the client's reasoning effort reaches the gpt-oss calls this request makes.
-      ReasoningEffort.during(
-          ReasoningEffort.fromRequest(request.rawBody()), () -> answer(request, sid, sink));
+      // spock#12: what the request did, for feedback on its answer (a client's request id only).
+      com.lantz.airouter.feedback.RequestTrace.during(
+          requestIdOf(request),
+          sid,
+          request.protocol().name(),
+          request.model(),
+          // Ai-router#5: the client's reasoning effort reaches the gpt-oss calls this request
+          // makes.
+          () ->
+              ReasoningEffort.during(
+                  ReasoningEffort.fromRequest(request.rawBody()),
+                  () -> answer(request, sid, sink)));
     } finally {
       if (request.stream()) ProgressContext.clear();
       if (scoped) projects.clear(sid);
     }
+  }
+
+  /** {@code metadata.request_id} from the request body (Spock sends one), or {@code null}. */
+  private static String requestIdOf(final ChatRequest request) {
+    final JsonNode id =
+        request.rawBody() == null ? null : request.rawBody().path("metadata").path("request_id");
+    return id != null && id.isTextual() ? id.asText() : null;
   }
 
   /** {@code metadata.project} from the request body, or {@code null}. */
@@ -200,8 +216,22 @@ public class ClusterService implements ChatBackend {
     this.projects = projects;
   }
 
+  /** Answers requests that ask for JSON on local routes; none in tests that don't set it. */
+  private StructuredOutputService structuredOutput;
+
+  /**
+   * Answers structured-output requests with Ollama's {@code format} (Ai-router#14).
+   *
+   * @param structuredOutput the service
+   */
+  @Autowired(required = false)
+  public void setStructuredOutput(final StructuredOutputService structuredOutput) {
+    this.structuredOutput = structuredOutput;
+  }
+
   private void answer(final ChatRequest request, final String sid, final ChatSink sink) {
     if (nativeTools.handles(request)) {
+      com.lantz.airouter.feedback.RequestTrace.route("native-tools");
       // The client offers its own tools: the model calls them natively; the client runs the loop.
       nativeTools.answer(request, sink);
       return;
@@ -209,6 +239,12 @@ public class ClusterService implements ChatBackend {
     if (request.toolResult() != null) {
       clientTools.answerToolResult(
           request, narration -> dispatch(narration, request.model(), sid), sink);
+      return;
+    }
+    if (structuredOutput != null && structuredOutput.handles(request)) {
+      com.lantz.airouter.feedback.RequestTrace.route("structured");
+      // JSON asked for: one call with Ollama's format, no agent or memory (Ai-router#14).
+      structuredOutput.answer(request, sink);
       return;
     }
     final String prompt = toolCalls.withImageEdit(request.prompt(), request.history());
@@ -270,6 +306,9 @@ public class ClusterService implements ChatBackend {
       streamByCategory(Role.FAST.key(), sid, prompt, sink::text);
       return;
     }
+    com.lantz.airouter.feedback.RequestTrace.route("fast-stream");
+    com.lantz.airouter.feedback.RequestTrace.model(
+        fastModel.orElse(localConfig.getDefaultModelName()));
     final int tokens =
         fastStream.stream(
             sid,
@@ -412,6 +451,7 @@ public class ClusterService implements ChatBackend {
       final String prompt,
       final Consumer<String> onText) {
     final String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
+    com.lantz.airouter.feedback.RequestTrace.route(category);
     router.stream(resolver.decisionFor(sid, prompt), category, sid, prompt, onText);
   }
 
