@@ -176,8 +176,9 @@ public class CodeIndexStore {
   }
 
   /**
-   * Replaces a file's points: deletes the old ones, then writes {@code points} (none deletes the
-   * file from the index).
+   * Replaces a file's points: writes {@code points}, then deletes the file's other points (none
+   * deletes the file from the index). Writing first means a failure between the two leaves the old
+   * and new points, not neither (Ai-router#24); the next pass cleans up.
    *
    * @param repo the repo name
    * @param path the file's repo-relative path
@@ -187,8 +188,20 @@ public class CodeIndexStore {
    */
   public void replaceFile(final String repo, final String path, final List<PointStruct> points)
       throws ExecutionException, InterruptedException {
-    client.deleteAsync(collection, fileFilter(repo, path)).get();
-    if (!points.isEmpty()) client.upsertAsync(collection, points).get();
+    if (points.isEmpty()) {
+      client.deleteAsync(collection, fileFilter(repo, path)).get();
+      return;
+    }
+    client.upsertAsync(collection, points).get();
+    client
+        .deleteAsync(
+            collection,
+            fileFilter(repo, path).toBuilder()
+                .addMustNot(
+                    io.qdrant.client.ConditionFactory.hasId(
+                        points.stream().map(PointStruct::getId).toList()))
+                .build())
+        .get();
   }
 
   /**

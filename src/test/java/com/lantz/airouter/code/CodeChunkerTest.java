@@ -30,6 +30,21 @@ class CodeChunkerTest {
     assertNull(CodeChunker.language("Makefile"));
     assertNull(CodeChunker.language("dir.d/file"));
     assertNull(CodeChunker.language("x.bin"));
+    // Ai-router#24: properties files can hold secrets; they aren't indexed.
+    assertNull(CodeChunker.language("src/main/resources/application.properties"));
+  }
+
+  @Test
+  @DisplayName("Java: a field declared after a method gets its own chunk (Ai-router#24)")
+  void lateFields() {
+    final List<CodeChunk> chunks =
+        chunker.chunk(
+            "L.java",
+            "class L {\n  int a;\n  void run() {}\n  private static final int MAX = 3, MIN = 1;\n}\n");
+    assertTrue(
+        chunks.stream().anyMatch(c -> c.symbol().equals("L.MAX, MIN") && c.kind().equals("field")),
+        chunks.toString());
+    assertTrue(chunks.stream().noneMatch(c -> c.symbol().equals("L.a")), "a is in the header");
   }
 
   @Test

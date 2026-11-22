@@ -11,9 +11,7 @@ import io.qdrant.client.VectorsFactory;
 import io.qdrant.client.grpc.JsonWithInt.Value;
 import io.qdrant.client.grpc.Points.PointStruct;
 import jakarta.annotation.PreDestroy;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -60,7 +58,7 @@ public class CodeIndexer {
   private static final Logger log = LoggerFactory.getLogger(CodeIndexer.class);
 
   /** Bump to re-embed everything after a change to the chunker or the embedded text. */
-  static final String CHUNKER_VERSION = "1";
+  static final String CHUNKER_VERSION = "2"; // 2: fields after methods (Ai-router#24)
 
   private static final Pattern TEST_FILE =
       Pattern.compile(
@@ -416,7 +414,8 @@ public class CodeIndexer {
   }
 
   /**
-   * Lists a repo's tracked files plus untracked ones git does not ignore.
+   * Lists a repo's tracked files: not untracked ones, which may be scratch or secrets
+   * (Ai-router#24). git's output goes to a file, so the timeout holds even when git hangs.
    *
    * @param repo the repo folder
    * @return repo-relative paths
@@ -424,27 +423,22 @@ public class CodeIndexer {
    * @throws InterruptedException if interrupted
    */
   static List<String> gitFiles(final Path repo) throws IOException, InterruptedException {
+    final Path listingFile = Files.createTempFile("code-index-ls-files", ".txt");
     final Process git =
-        new ProcessBuilder(
-                "git",
-                "-C",
-                repo.toString(),
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard")
+        new ProcessBuilder("git", "-C", repo.toString(), "ls-files", "-z", "--cached")
             .redirectErrorStream(true)
+            .redirectOutput(listingFile.toFile())
             .start();
-    final ByteArrayOutputStream out = new ByteArrayOutputStream();
-    try (InputStream in = git.getInputStream()) {
-      in.transferTo(out);
+    final String listing;
+    try {
+      if (!git.waitFor(GIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+        git.destroyForcibly();
+        throw new IOException("git ls-files timed out");
+      }
+      listing = Files.readString(listingFile, StandardCharsets.UTF_8);
+    } finally {
+      Files.deleteIfExists(listingFile);
     }
-    if (!git.waitFor(GIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-      git.destroyForcibly();
-      throw new IOException("git ls-files timed out");
-    }
-    final String listing = out.toString(StandardCharsets.UTF_8);
     if (git.exitValue() != 0) throw new IOException("git ls-files failed: " + listing.strip());
     final List<String> files = new ArrayList<>();
     for (final String path : listing.split("\0")) {

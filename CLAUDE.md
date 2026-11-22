@@ -280,16 +280,18 @@ Semantic search over the user's own repos (package `com.lantz.airouter.code`, se
 `cluster.code-search.*`; `enabled=false` removes every bean below).
 
 - **Index** (`CodeIndexer`): each root in `roots` (default `~/git/ai`) is a git repo or a folder of
-  repos (`CodeRepos`). Files come from `git ls-files --cached --others --exclude-standard`, so
-  uncommitted work is searchable; `exclude-dirs` (build output, `node_modules`, `golden`, …),
+  repos (`CodeRepos`). Files come from `git ls-files --cached`: tracked files only, so changes to
+  tracked files are searchable before commit but untracked scratch isn't (Ai-router#24); `exclude-dirs` (build output, `node_modules`, `golden`, …),
   files over `max-file-bytes` and binaries are skipped. Runs `initial-delay` after startup, then
   every `sweep-interval`, and on `POST /api/code/index` (cluster-build's post-commit hook); one at
   a time on the `code-indexer` thread. A file is re-embedded only when its content, the repo's
   knowledge graph or `CodeIndexer.CHUNKER_VERSION` changes (`doc_hash`); deleted files and
-  repos are dropped. A full first run of `~/git/ai` is ~5,400 chunks, ~20 s of embedding.
+  repos are dropped. A changed file's new points are written before its old ones are deleted.
+  A full first run of `~/git/ai` is ~5,400 chunks, ~20 s of embedding.
 - **Chunks** (`CodeChunker`): Java is parsed with JavaParser — one chunk per method/constructor
   (Javadoc included, symbol `Type.method(ParamTypes)`) plus one `type` chunk per class/record/
-  enum/interface with its fields; Python, JS/TS, shell, Markdown, Gradle, properties, YAML, HTML,
+  enum/interface with its fields (a field declared after the first method gets a `field` chunk);
+  `.properties` files aren't indexed (they can hold secrets); Python, JS/TS, shell, Markdown, Gradle, YAML, HTML,
   CSS, SQL and TOML cut at their top-level definitions/headings, packed to 60 lines. Pieces over
   100 lines are split into 60-line windows (10 overlap). Unparseable Java falls back to lines.
 - **Knowledge graph** (`CodeGraph`, from each repo's `.ua/knowledge-graph.json`): the smallest
@@ -1026,7 +1028,6 @@ src/main/java/com/lantz/airouter/
 ├── agents/                        @AiService interfaces (EXPLICIT wiring)
 │   ├── PlannerAgent.java          plannerModel (role=plan), plannerRetriever
 │   ├── CoderAgent.java            coderModel (role=code), coderRetriever
-│   ├── CoderReviewAgent.java
 │   ├── Critic1Agent.java          critic1Model (role=review) — correctness/bugs
 │   ├── Critic2Agent.java          critic2Model (role=review) — design/security
 │   ├── RagAgent.java              fastModel + fastStreamingModel (role=fast), ragRetriever

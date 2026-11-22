@@ -229,17 +229,18 @@ class CodeIndexerTest {
   }
 
   @Test
-  @DisplayName("gitFiles lists tracked and untracked files; a non-repo fails")
+  @DisplayName("gitFiles lists tracked files only (Ai-router#24); a non-repo fails")
   void gitFiles() throws Exception {
     final Path dir = root.resolve("g");
     Files.createDirectories(dir);
     assertEquals(0, new ProcessBuilder("git", "init", "-q", dir.toString()).start().waitFor());
     Files.writeString(dir.resolve("a.py"), "x");
-    Files.writeString(dir.resolve(".gitignore"), "ignored.py\n");
-    Files.writeString(dir.resolve("ignored.py"), "x");
+    Files.writeString(dir.resolve("scratch.py"), "x");
+    assertEquals(
+        0, new ProcessBuilder("git", "-C", dir.toString(), "add", "a.py").start().waitFor());
     final List<String> files = CodeIndexer.gitFiles(dir);
     assertTrue(files.contains("a.py"));
-    assertFalse(files.contains("ignored.py"));
+    assertFalse(files.contains("scratch.py"));
     final Path plain = Files.createDirectories(root.resolve("plain"));
     assertThrows(IOException.class, () -> CodeIndexer.gitFiles(plain));
   }

@@ -132,7 +132,7 @@ class CodeIndexStoreTest {
   }
 
   @Test
-  @DisplayName("replaceFile deletes by repo+path, then upserts; no points means delete only")
+  @DisplayName("replaceFile upserts, then deletes the file's other points; none means delete only")
   void replaceFile() throws Exception {
     when(client.deleteAsync(eq("code_v1"), any(Filter.class)))
         .thenReturn(Futures.immediateFuture(null));
@@ -143,8 +143,14 @@ class CodeIndexStoreTest {
     final ArgumentCaptor<Filter> filters = ArgumentCaptor.forClass(Filter.class);
     verify(client, org.mockito.Mockito.times(3)).deleteAsync(eq("code_v1"), filters.capture());
     assertEquals(2, filters.getAllValues().get(0).getMustCount());
+    assertEquals(1, filters.getAllValues().get(0).getMustNotCount(), "keeps the new points");
+    assertEquals(0, filters.getAllValues().get(1).getMustNotCount());
     assertEquals(1, filters.getAllValues().get(2).getMustCount());
-    verify(client).upsertAsync(eq("code_v1"), anyList());
+    final org.mockito.InOrder order = org.mockito.Mockito.inOrder(client);
+    order.verify(client).upsertAsync(eq("code_v1"), anyList());
+    order
+        .verify(client, org.mockito.Mockito.calls(1))
+        .deleteAsync(eq("code_v1"), any(Filter.class));
   }
 
   @Test

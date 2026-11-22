@@ -8,7 +8,9 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.BodyDeclaration;
 import com.github.javaparser.ast.body.CallableDeclaration;
 import com.github.javaparser.ast.body.ConstructorDeclaration;
+import com.github.javaparser.ast.body.FieldDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
+import com.github.javaparser.ast.body.VariableDeclarator;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -61,7 +63,6 @@ public final class CodeChunker {
           Map.entry("gradle", "gradle"),
           Map.entry("kts", "gradle"),
           Map.entry("md", "markdown"),
-          Map.entry("properties", "properties"),
           Map.entry("yml", "yaml"),
           Map.entry("yaml", "yaml"),
           Map.entry("html", "html"),
@@ -175,6 +176,17 @@ public final class CodeChunker {
       final String symbol = typeName + "." + callable.getNameAsString() + "(" + params + ")";
       final int end = callable.getEnd().map(p -> p.line).orElse(start(callable));
       addSplit(out, lines, symbol, kind, start(callable), end);
+    }
+    // Fields declared after the first method aren't in the header chunk (Ai-router#24).
+    for (final BodyDeclaration<?> member : type.getMembers()) {
+      if (member instanceof FieldDeclaration field && start(field) > headerEnd) {
+        final String names =
+            field.getVariables().stream()
+                .map(VariableDeclarator::getNameAsString)
+                .collect(Collectors.joining(", "));
+        final int end = field.getEnd().map(p -> p.line).orElse(start(field));
+        add(out, lines, typeName + "." + names, "field", start(field), end);
+      }
     }
   }
 
