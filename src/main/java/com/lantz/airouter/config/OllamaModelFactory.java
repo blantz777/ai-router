@@ -110,6 +110,7 @@ public final class OllamaModelFactory {
         .httpClientBuilder(httpClientBuilder(gates, backend))
         .logRequests(role.options().logRequests())
         .defaultRequestParameters(requestParameters(backend, role.options()))
+        .listeners(java.util.List.of(TokenUsageMetrics.INSTANCE))
         .build();
   }
 
@@ -134,6 +135,7 @@ public final class OllamaModelFactory {
         .httpClientBuilder(httpClientBuilder(gates, backend))
         .logRequests(role.options().logRequests())
         .defaultRequestParameters(requestParameters(backend, role.options()))
+        .listeners(java.util.List.of(TokenUsageMetrics.INSTANCE))
         .build();
   }
 
