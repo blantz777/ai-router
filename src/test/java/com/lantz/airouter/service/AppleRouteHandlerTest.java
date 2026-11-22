@@ -151,6 +151,60 @@ class AppleRouteHandlerTest {
   }
 
   @Test
+  @DisplayName("a guardrail refusal is answered as content_filter; no backend is marked or retried")
+  void guardrailRefusal() {
+    ObjectNode body = request("apple", "a news item");
+    when(registry.findAllByRole("apple")).thenReturn(List.of(defiant, shuttle));
+    when(proxy.forwardRawChat(body, defiant, "system"))
+        .thenThrow(
+            new IllegalStateException(
+                "Raw chat passthrough to 'apple-defiant' error (HTTP 500: The model's safety"
+                    + " guardrails were triggered.)"));
+
+    JsonNode answer = handler.passthrough(body, "apple").orElseThrow();
+
+    assertThat(answer.path("choices").path(0).path("finish_reason").asText())
+        .isEqualTo("content_filter");
+    assertThat(answer.path("choices").path(0).path("message").path("content").asText()).isEmpty();
+    verify(registry, never()).markUnhealthy(any());
+    verify(proxy, never()).forwardRawChat(body, shuttle, "system");
+
+    // The next request goes through as usual.
+    ObjectNode next = request("apple", "another");
+    when(proxy.forwardRawChat(next, defiant, "system")).thenReturn(reply("ok"));
+    assertThat(handler.passthrough(next, "apple").orElseThrow().toString()).contains("ok");
+  }
+
+  @Test
+  @DisplayName("a refusal found in the cause chain counts; a text-only protocol gets a note")
+  void guardrailRefusal_causeAndTextProtocol() {
+    assertThat(
+            AppleRouteHandler.refused(
+                new RuntimeException("wrapped", new IllegalStateException("Safety guardrails"))))
+        .isTrue();
+    assertThat(AppleRouteHandler.refused(new RuntimeException((String) null))).isFalse();
+    when(registry.findAllByRole("apple")).thenReturn(List.of(defiant));
+    when(proxy.forwardRawChat(any(), eq(defiant), eq("system")))
+        .thenThrow(new IllegalStateException("HTTP 500: The model's safety guardrails were"));
+    RouteDecision decision = mock(RouteDecision.class);
+    when(decision.modelHint()).thenReturn("apple");
+    assertThat(handler.answer(decision, "sid", "x")).isEqualTo(AppleRouteHandler.REFUSAL_NOTE);
+  }
+
+  @Test
+  @DisplayName("one error never marks the role's last healthy backend unhealthy")
+  void lastHealthyBackendStays() {
+    ObjectNode body = request("apple", "hi");
+    when(registry.findAllByRole("apple"))
+        .thenReturn(List.of(defiant, shuttle), List.of(defiant, shuttle), List.of(shuttle));
+    when(proxy.forwardRawChat(body, defiant, "system")).thenThrow(new IllegalStateException("a"));
+    when(proxy.forwardRawChat(body, shuttle, "system")).thenThrow(new IllegalStateException("b"));
+    assertThatThrownBy(() -> handler.passthrough(body, "apple")).hasMessage("b");
+    verify(registry).markUnhealthy("apple-defiant");
+    verify(registry, never()).markUnhealthy("apple-shuttle");
+  }
+
+  @Test
   @DisplayName("a text-only protocol's prompt is sent as one user message; the answer is its text")
   void answer_plainPrompt() {
     when(proxy.forwardRawChat(any(), eq(defiant), eq("system"))).thenReturn(reply("Hello"));

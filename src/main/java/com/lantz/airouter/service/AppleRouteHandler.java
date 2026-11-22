@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,8 +26,13 @@ import org.springframework.stereotype.Component;
  * ({@code fm count-tokens} on our documents), plus room for the reply. So a short job runs on
  * defiant (AFM 3 Core, 4K) and a longer one on shuttle (AFM 3 Core Advanced, 8K). {@code
  * apple-advanced} asks for the larger model: backends by context size, largest first. A backend
- * that fails is marked unhealthy and the next one tried. Only the on-device model {@code system} is
- * ever named; the off-device {@code pcc} is not discovered either ({@code backends[*].models}).
+ * that fails is marked unhealthy and the next one tried, but never the role's last healthy one on a
+ * single error. A prompt the model's safety guardrails refuse (HTTP 500 from {@code fm serve}) is
+ * an answer about the prompt, not a sick backend: it is returned as a refusal ({@code
+ * finish_reason: content_filter}), nothing is marked and no other backend is tried, since every one
+ * runs the same model (Ai-router#26: one refused RSS summary took the route down for a minute, 126
+ * failed calls). Only the on-device model {@code system} is ever named; the off-device {@code pcc}
+ * is not discovered either ({@code backends[*].models}).
  */
 @Component
 public class AppleRouteHandler implements RouteHandler, PassthroughRoute {
@@ -42,6 +48,10 @@ public class AppleRouteHandler implements RouteHandler, PassthroughRoute {
 
   /** Room left for the reply when a request sets no {@code max_tokens}. */
   static final int REPLY_RESERVE_TOKENS = 512;
+
+  /** What a text-only protocol gets when the guardrails refuse its prompt. */
+  static final String REFUSAL_NOTE =
+      "The Apple on-device model declined to answer this prompt (its safety guardrails).";
 
   /** Bytes of English text per token, measured with {@code fm count-tokens}. */
   static final double BYTES_PER_TOKEN = 3.2;
@@ -85,12 +95,11 @@ public class AppleRouteHandler implements RouteHandler, PassthroughRoute {
   public String answer(final RouteDecision decision, final String sid, final String prompt) {
     final ObjectNode body = MAPPER.createObjectNode();
     body.putArray("messages").addObject().put("role", "user").put("content", prompt);
-    return send(body, decision.modelHint())
-        .path("choices")
-        .path(0)
-        .path("message")
-        .path("content")
-        .asText();
+    final JsonNode choice = send(body, decision.modelHint()).path("choices").path(0);
+    if ("content_filter".equals(choice.path("finish_reason").asText())) {
+      return REFUSAL_NOTE;
+    }
+    return choice.path("message").path("content").asText();
   }
 
   @Override
@@ -131,12 +140,58 @@ public class AppleRouteHandler implements RouteHandler, PassthroughRoute {
             advanced ? " [advanced]" : "");
         return proxyService.forwardRawChat(body, backend, MODEL);
       } catch (RuntimeException e) {
+        if (refused(e)) {
+          log.info(
+              "Apple: backend '{}' refused the prompt (safety guardrails); answered as"
+                  + " content_filter, backend kept",
+              backend.id());
+          return refusal();
+        }
         log.warn("Apple: backend '{}' failed: {}", backend.id(), e.getMessage());
-        backendRegistry.markUnhealthy(backend.id());
+        if (backendRegistry.findAllByRole(ALIAS).size() > 1) {
+          backendRegistry.markUnhealthy(backend.id());
+        } else {
+          log.warn("Apple: '{}' is the last healthy Apple backend; not marking it", backend.id());
+        }
         last = e;
       }
     }
     throw last;
+  }
+
+  /**
+   * Whether a failure is the model's safety guardrails refusing the prompt ({@code fm serve}
+   * answers HTTP 500 "The model's safety guardrails were triggered").
+   *
+   * @param e the failure
+   * @return true for a refusal
+   */
+  static boolean refused(final RuntimeException e) {
+    for (Throwable t = e; t != null; t = t.getCause()) {
+      final String message = t.getMessage();
+      if (message != null && message.toLowerCase(Locale.ROOT).contains("safety guardrails")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * An OpenAI chat completion with no content and {@code finish_reason: content_filter}: how
+   * OpenAI-format clients learn the prompt was refused, not that the service failed.
+   *
+   * @return the response body
+   */
+  static JsonNode refusal() {
+    final ObjectNode body = MAPPER.createObjectNode();
+    body.put("id", "apple-refusal");
+    body.put("object", "chat.completion");
+    body.put("model", MODEL);
+    final ObjectNode choice = body.putArray("choices").addObject();
+    choice.put("index", 0);
+    choice.putObject("message").put("role", "assistant").put("content", "");
+    choice.put("finish_reason", "content_filter");
+    return body;
   }
 
   private static boolean fits(final BackendEntry backend, final int tokens) {

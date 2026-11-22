@@ -42,7 +42,10 @@ import org.springframework.stereotype.Component;
  * client's history and the prompt (dropping whole user/assistant pairs so the last message stays
  * the user's), {@code think: false} (no reasoning before the first visible token), {@code num_ctx}
  * from {@code ollama.stream.num-ctx} (must match the fast agents', or Ollama reloads the model) and
- * {@code num_predict: 2048}.
+ * {@code num_predict} from {@code ollama.stream.num-predict} (2048). History that wouldn't leave
+ * room for the answer in {@code num_ctx} loses its oldest pairs too, by an estimate of 4 characters
+ * a token. The token count reported is Ollama's own {@code eval_count} from its final chunk
+ * (Ai-router#21), or the number of chunks when it sends none.
  */
 @Component
 public class FastStreamService {
@@ -52,6 +55,7 @@ public class FastStreamService {
   private final LocalConfig localConfig;
   private final int maxTurns;
   private final int numCtx;
+  private final int numPredict;
   private final ObjectMapper mapper = new ObjectMapper();
 
   /** One client for every stream: an HttpClient owns a selector thread and connection pool. */
@@ -77,14 +81,17 @@ public class FastStreamService {
    * @param localConfig the fast node's URL, model, timeout and system message
    * @param maxTurns history messages kept ({@code ollama.stream.max-turns}, default 30)
    * @param numCtx Ollama context window ({@code ollama.stream.num-ctx}, default 32768)
+   * @param numPredict answer length cap ({@code ollama.stream.num-predict}, default 2048)
    */
   public FastStreamService(
       final LocalConfig localConfig,
       @Value("${ollama.stream.max-turns:30}") final int maxTurns,
-      @Value("${ollama.stream.num-ctx:32768}") final int numCtx) {
+      @Value("${ollama.stream.num-ctx:32768}") final int numCtx,
+      @Value("${ollama.stream.num-predict:2048}") final int numPredict) {
     this.localConfig = localConfig;
     this.maxTurns = maxTurns;
     this.numCtx = numCtx;
+    this.numPredict = numPredict;
   }
 
   /**
@@ -117,12 +124,30 @@ public class FastStreamService {
     }
   }
 
-  /** Keeps the most recent turns, dropping an even number so the last stays the user's. */
-  private List<ChatTurn> trim(final List<ChatTurn> turns) {
-    if (turns.size() <= maxTurns) return turns;
-    int drop = turns.size() - maxTurns;
+  /**
+   * Keeps the most recent turns, dropping an even number so the last stays the user's: at most
+   * {@code max-turns}, and no more than leave room for the system message and the answer in {@code
+   * num_ctx}. The prompt itself is always kept.
+   */
+  List<ChatTurn> trim(final List<ChatTurn> turns) {
+    int drop = Math.max(0, turns.size() - maxTurns);
     if (drop % 2 != 0) drop++;
-    return turns.subList(drop, turns.size());
+    final int budget = numCtx - numPredict - estimateTokens(localConfig.getSystemMessage());
+    while (drop + 2 < turns.size() && estimate(turns.subList(drop, turns.size())) > budget) {
+      drop += 2;
+    }
+    return turns.subList(Math.min(drop, turns.size() - 1), turns.size());
+  }
+
+  private static int estimate(final List<ChatTurn> turns) {
+    int total = 0;
+    for (final ChatTurn t : turns) total += estimateTokens(t.text()) + 4;
+    return total;
+  }
+
+  /** About 4 characters a token: the same estimate as chat memory's. */
+  static int estimateTokens(final String text) {
+    return text == null ? 0 : (text.length() + 3) / 4;
   }
 
   private int send(
@@ -158,7 +183,7 @@ public class FastStreamService {
     // Never let a thinking-capable model (e.g. qwen3.5) spend the token budget on reasoning before
     // the first visible token. Ignored by models without thinking support.
     body.put("think", false);
-    body.putObject("options").put("num_ctx", numCtx).put("num_predict", 2048);
+    body.putObject("options").put("num_ctx", numCtx).put("num_predict", numPredict);
 
     final long start = System.currentTimeMillis();
     final HttpRequest request =
@@ -173,6 +198,8 @@ public class FastStreamService {
           httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
 
       int tokenCount = 0;
+      int evalCount = -1;
+      int promptCount = -1;
       // Closing the body (try-with-resources) drops the connection, which makes Ollama stop
       // generating — so a consumer failure (the client went away) ends the stream right here.
       try (BufferedReader reader =
@@ -194,14 +221,23 @@ public class FastStreamService {
             throw new IllegalStateException("Ollama error: " + chunk.path("error").asText());
           }
           final String text = chunk.path("message").path("content").asText("");
-          if (!chunk.path("done").asBoolean(false) && !text.isEmpty()) {
+          if (chunk.path("done").asBoolean(false)) {
+            evalCount = chunk.path("eval_count").asInt(-1);
+            promptCount = chunk.path("prompt_eval_count").asInt(-1);
+          } else if (!text.isEmpty()) {
             tokenCount++;
             onToken.accept(text);
           }
         }
       }
-      log.info("FastStream ← {} tokens in {}ms", tokenCount, System.currentTimeMillis() - start);
-      return tokenCount;
+      final int tokens = evalCount >= 0 ? evalCount : tokenCount;
+      log.info(
+          "FastStream ← {} tokens ({}), prompt {} tokens, in {}ms",
+          tokens,
+          evalCount >= 0 ? "eval_count" : "chunks",
+          promptCount >= 0 ? promptCount : "?",
+          System.currentTimeMillis() - start);
+      return tokens;
     }
   }
 

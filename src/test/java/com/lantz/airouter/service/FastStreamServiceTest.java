@@ -58,7 +58,7 @@ class FastStreamServiceTest {
     when(localConfig.getDefaultModelName()).thenReturn("qwen-fast");
     when(localConfig.getDefaultModelTimeout()).thenReturn("30s");
     when(localConfig.getSystemMessage()).thenReturn("SYS");
-    service = new FastStreamService(localConfig, 30, 8192);
+    service = new FastStreamService(localConfig, 30, 8192, 2048);
   }
 
   private static String line(final String content, final boolean done) {
@@ -90,6 +90,40 @@ class FastStreamServiceTest {
     assertAll(
         () -> assertEquals(2, stream(List.of(), null)),
         () -> assertEquals(List.of("Hel", "lo"), tokens));
+  }
+
+  @Test
+  @DisplayName("reports Ollama's eval_count from the final chunk when it sends one")
+  void reportsEvalCount() {
+    respond(
+        200,
+        line("Hel", false)
+            + line("lo", false)
+            + "{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,"
+            + "\"eval_count\":7,\"prompt_eval_count\":42}\n");
+    assertEquals(7, stream(List.of(), null));
+    assertEquals(List.of("Hel", "lo"), tokens);
+  }
+
+  @Test
+  @DisplayName("history that would crowd out the answer loses its oldest pairs, never the prompt")
+  void trimsHistoryToTheTokenBudget() {
+    // num_ctx 8192 - num_predict 2048 - "SYS" (1) leaves ~6143 tokens; each turn is ~1000.
+    final String big = "x".repeat(4000);
+    final List<ChatTurn> turns = new ArrayList<>();
+    for (int i = 0; i < 10; i++) {
+      turns.add(new ChatTurn(i % 2 == 0 ? "user" : "assistant", big + i));
+    }
+    final List<ChatTurn> kept = service.trim(turns);
+    assertEquals(turns.get(turns.size() - 1), kept.get(kept.size() - 1));
+    assertTrue(kept.size() % 2 == 0, "pairs are dropped whole");
+    assertTrue(kept.size() <= 6, "kept " + kept.size());
+    assertEquals("user", kept.get(0).role());
+
+    // A prompt alone bigger than the budget is still sent.
+    final List<ChatTurn> huge = List.of(new ChatTurn("user", "y".repeat(40_000)));
+    assertEquals(huge, service.trim(huge));
+    assertEquals(0, FastStreamService.estimateTokens(null));
   }
 
   @Test

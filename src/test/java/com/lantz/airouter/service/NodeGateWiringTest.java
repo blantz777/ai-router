@@ -41,7 +41,7 @@ class NodeGateWiringTest {
     when(config.getDefaultModelUrl()).thenReturn(URL);
     when(config.getDefaultModelName()).thenReturn("fast:4b");
     when(config.getSystemMessage()).thenReturn("SYS");
-    final FastStreamService service = new FastStreamService(config, 30, 8192);
+    final FastStreamService service = new FastStreamService(config, 30, 8192, 2048);
     final NodeGates gates = gates();
     service.setNodeGates(gates);
     try (NodeGate.Permit held =
