@@ -994,6 +994,10 @@ steps in its header). Check `grep -oE "OLLAMA_(NUM_PARALLEL|MAX_LOADED_MODELS|KE
 
 ## Access logging
 
+The router's own log is `~/ai-env/router/router.log` (the previous run's is `router.log.last`);
+`run.sh` also keeps each run's log as `logs/router-<time>.log` and prunes those and the access logs
+after 30 days (cluster-build#20).
+
 Tomcat's access log is enabled and writes one line per request to `~/ai-env/router/logs/ai-router-access.yyyy-MM-dd.log`:
 
 ```

@@ -79,8 +79,15 @@ if [[ -z "$JAR" ]]; then
     exit 1
 fi
 
+# Each run's log is also kept as logs/router-<start time>.log for 30 days (cluster-build#20), so
+# yesterday's logs survive a day of deploys; router.log and router.log.last stay where they were.
 if [ -e $SCRIPT_DIR/router.log ]
 then
+	mkdir -p "$SCRIPT_DIR/logs"
+	cp -p "$SCRIPT_DIR/router.log" \
+		"$SCRIPT_DIR/logs/router-$(date -r "$SCRIPT_DIR/router.log" +%Y%m%d-%H%M%S).log" || true
+	find "$SCRIPT_DIR/logs" \( -name 'router-*.log' -o -name 'ai-router-access.*.log' \) -mtime +30 \
+		-delete 2>/dev/null || true
 	rm -f $SCRIPT_DIR/router.log.last
 	mv $SCRIPT_DIR/router.log $SCRIPT_DIR/router.log.last
 fi
