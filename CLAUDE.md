@@ -671,7 +671,7 @@ cloud aliases, a cloud brainiac) are wrapped as a single SSE/NDJSON payload with
 events; the SSE keepalive (frontend-protocols) covers the silence before it.
 
 **MCP tool_use:** When a streaming Claude Code request names an MCP tool (via
-`ClusterMcpTools.findMcpTool()` or a slash command), `ClientToolResponder` emits a
+`McpToolProvider.findMcpTool()` (mcpserver; `ClusterMcpTools` is the provider) or a slash command), `ClientToolResponder` emits a
 `ChatEvent.ToolUse` that frontend-protocols writes as an Anthropic `tool_use` SSE sequence
 (`stop_reason: "tool_use"`; a duplicate parallel request replays the same id). Claude Code then
 calls `POST /mcp tools/call` directly. The tool result comes back as a `tool_result` follow-up
@@ -818,7 +818,7 @@ When Claude Code is connected to the router, step 2 can't come from the local ag
 `@AiService` agents return no Anthropic-format `tool_use` blocks). The router compensates by
 detecting tool requests via the keyword-matching predicates each tool registers (e.g.
 `GenerateImageTool::isImageRequest`, `WebSearchTool::isWebSearchRequest`) through
-`ClusterMcpTools.findMcpTool()`, then emitting synthetic `tool_use` SSE blocks so Claude Code still
+`McpToolProvider.findMcpTool()` (mcpserver; `ClusterMcpTools` is the provider), then emitting synthetic `tool_use` SSE blocks so Claude Code still
 calls `/mcp` correctly.
 
 ## Agent Skills
