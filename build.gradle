@@ -55,6 +55,7 @@ dependencies {
     // bean on Jackson 2 (build-logic README, "Spring Boot 4 and Jackson").
     implementation 'org.springframework.boot:spring-boot-jackson2'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'org.springframework.boot:spring-boot-starter-mail'   // jobs: the briefing by email
     implementation 'io.micrometer:micrometer-registry-prometheus'
     implementation 'dev.langchain4j:langchain4j-spring-boot4-starter'
     implementation 'dev.langchain4j:langchain4j-ollama'

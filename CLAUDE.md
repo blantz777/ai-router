@@ -209,6 +209,9 @@ this way. Text-only protocols (Ollama, Anthropic) reach it through `answer()` as
 | `/api/code/search`     | GET    | JSON                | Code search (`q`, `repo`, `tests`, `limit`) — see "Code search" |
 | `/api/code/status`     | GET    | JSON                | Code index state: last run, per-repo counts, last error |
 | `/api/code/index`      | POST   | JSON (202)          | Queue a code re-index (the post-commit hook calls this) |
+| `/api/jobs`            | GET    | JSON                | Scheduled jobs and their last run (the morning briefing) — see "Scheduled jobs" |
+| `/api/jobs/briefing/run` | POST | JSON                | Build the briefing now (`send=true` mails it); this host only |
+| `/api/jobs/briefing/latest` | GET | HTML               | The newest briefing |
 | `/api/cloud/status`    | GET    | JSON                | Cloud gate: on/off, why blocked, today's spend and calls, escalation target, latest calls |
 | `/ollama/{node}/api/*` | GET/POST | Ollama (pass-through) | One node's Ollama, inside its gate: body and NDJSON stream passed through; `X-Cluster-Priority` header; 503 when busy — see "Node gates" |
 | `/api/gates`           | GET    | JSON                | Each node's gate: slots per model, in flight, each model's line (dashboard) |
@@ -324,6 +327,49 @@ Semantic search over the user's own repos (package `com.lantz.airouter.code`, se
     project's repo) is scoped to that repo while it runs (`ProjectScope`, keyed by session;
     `ClusterService.chat` sets and clears it). `CodeContextRetriever` reads the scope from the
     query's chat memory id (the session id, or `<session>:<suffix>`) and searches only that repo.
+
+## Scheduled jobs: the morning briefing (cluster-build#11)
+
+Package `com.lantz.airouter.jobs`, settings `cluster.briefing.*` in `jobs.properties`. The start
+of cluster-build#9's scheduler (one job, in code) and #10's outbound channel (email); both issues
+keep the general versions.
+
+- **When:** `cron` (08:00, `zone` America/New_York), after the daily feed fetches on mini3.
+  `enabled=false` stops the schedule. `POST /api/jobs/briefing/run?send=false|true` runs it now,
+  from the router's own host only (`config/ThisHost`); `GET /api/jobs` gives the last run;
+  `GET /api/jobs/briefing/latest` shows the newest briefing.
+- **What it reads** (`FeedItems`): the first chunk of every RSS item in `documents_v2` published
+  since the last briefing *sent* (`out-dir/briefing-last-sent.txt`; `first-lookback` 24 h
+  before the first, never more than `max-lookback` 3 days), from ingest-watcher's per-item
+  documents (`published_at`, `link`, Apple's `summary`).
+- **Sorting** (`TopicClassifier`): `classify-model`, gpt-oss:120b on brainiac, at `background`
+  in its gate, 40 items per call: lettered topics, numbered items, one `number: letter` line back
+  (`-` for none), parsed strictly. Measured 2026-11-22 on 47 items: the 4B fast model put UK
+  politics under US politics and made Science a catch-all; gpt-oss sorted them correctly, in 28 s.
+  An item the model leaves unsorted (failure, omission) joins the topic of its closest
+  description phrase at `fallback-min-score` (0.4, all-MiniLM on title and summary).
+- **Stories** (`BriefingSelector`, no model): per topic, the same story from several sources is
+  folded into one (title-and-summary embedding ≥ `same-story` 0.75, the same link or title), more
+  sources first, then newest, at most `per-topic` 6.
+- **Overview and more reading:** per topic, gpt-oss (`overview-with-classifier`; else the fast
+  model) writes 2–3 sentences from the stories' titles and summaries, the items fenced as data
+  (`BackgroundChat`, also used by the conversation summaries). `MoreReading` asks SearXNG for the
+  lead story's title and keeps the first result from a site the topic's links aren't on, by name
+  (`bbc.com` = `bbc.co.uk`).
+- **The email** (`BriefingRenderer`): HTML with inline styles and a text part. Every title,
+  summary and link comes from the feed items, escaped; only `http(s)` links. No model holds a
+  tool or chooses an address.
+- **Mail** (`Mailer`, Spring's `JavaMailSenderImpl`): settings read on each send from
+  `mail-settings` (`~/ai-env/router/smtp.properties`: `host`, `port`, `username`,
+  `password-file` (here `~/.config/mailer/email-token`, the iCloud app-specific password Forgejo's
+  mailer uses) or `password`, `from`, `to`, `starttls`). Without the file the briefing is only
+  saved. Only a briefing actually sent moves the "since" mark; nothing new sends nothing.
+- **Saved:** each briefing as `out-dir/briefing-<time>.html` (`~/ai-env/router/jobs`, newest
+  `keep` 14).
+- **Live check without the router:** `BriefingLiveTest` builds one from the real Qdrant, models
+  and SearXNG when `BRIEFING_LIVE_DIR` is set (mails it with `BRIEFING_LIVE_SEND=1`); run it with
+  `./gradlew :ai-router:test --rerun --tests '*BriefingLiveTest'`. 2026-11-22: 45 items, 17
+  stories in 5 topics, 54 s, mailed.
 
 ## Cloud gate: privacy switch, budget, escalation
 
@@ -1105,6 +1151,9 @@ src/main/java/com/lantz/airouter/
 │   ├── AdminController.java            POST /api/admin/refresh, GET /api/admin/health
 │   ├── DashboardStatusController.java  GET /api/status health proxy
 │   └── ImageController.java            GET /images/{filename}; image.dir + eviction
+├── jobs/                          Scheduled jobs (see "Scheduled jobs"): BriefingJob, FeedItems,
+│                                  TopicClassifier, BriefingSelector, MoreReading,
+│                                  BriefingRenderer, Mailer, JobsController
 ├── gate/                          Node gates (see "Node gates")
 │   ├── NodeGate.java              one node: slots per model, priority line, max wait, starvation
 │   ├── NodeGates.java             all nodes (by id or URL), Micrometer gauges + wait timer

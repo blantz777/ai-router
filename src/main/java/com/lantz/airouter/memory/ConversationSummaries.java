@@ -1,23 +1,14 @@
 package com.lantz.airouter.memory;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.config.LocalConfig;
-import com.lantz.airouter.gate.NodeGate;
 import com.lantz.airouter.gate.NodeGates;
-import com.lantz.airouter.gate.Priority;
+import com.lantz.airouter.service.BackgroundChat;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -81,16 +72,11 @@ public class ConversationSummaries {
   }
 
   private final Map<Object, State> sessions = new ConcurrentHashMap<>();
-  private final LocalConfig localConfig;
-  private final int numCtx;
+  private final BackgroundChat chat;
   private final int maxWords;
   private final int maxTurnChars;
   private final int numPredict;
-  private final ObjectMapper mapper = new ObjectMapper();
-  private final HttpClient http =
-      HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
   private final ExecutorService executor;
-  private NodeGates gates = NodeGates.ungated();
 
   /**
    * Creates the summaries.
@@ -109,8 +95,7 @@ public class ConversationSummaries {
       @Value("${memory.summary.max-words:200}") final int maxWords,
       @Value("${memory.summary.max-turn-chars:2000}") final int maxTurnChars,
       @Value("${memory.summary.num-predict:600}") final int numPredict) {
-    this.localConfig = localConfig;
-    this.numCtx = numCtx;
+    this.chat = new BackgroundChat(localConfig, numCtx);
     this.maxWords = maxWords;
     this.maxTurnChars = maxTurnChars;
     this.numPredict = numPredict;
@@ -130,7 +115,7 @@ public class ConversationSummaries {
    */
   @Autowired(required = false)
   void setNodeGates(final NodeGates gates) {
-    this.gates = gates;
+    chat.setNodeGates(gates);
   }
 
   /**
@@ -268,39 +253,14 @@ public class ConversationSummaries {
   /** One call to the fast model: the summary so far plus the lost turns. */
   String summarize(final String before, final List<String> turns)
       throws IOException, InterruptedException {
-    final String url = localConfig.getDefaultModelUrl();
-    final String model = localConfig.getDefaultModelName();
-    final ObjectNode body = mapper.createObjectNode().put("model", model).put("stream", false);
-    body.put("think", false);
-    final var messages = body.putArray("messages");
-    messages.addObject().put("role", "system").put("content", INSTRUCTIONS.formatted(maxWords));
-    messages
-        .addObject()
-        .put("role", "user")
-        .put(
-            "content",
-            "Summary so far:\n"
-                + (before.isEmpty() ? "(none)" : before)
-                + "\n\nOlder turns to add to it:\n"
-                + String.join("\n", turns)
-                + "\n\nWrite the updated summary.");
-    body.putObject("options").put("num_ctx", numCtx).put("num_predict", numPredict);
-    final HttpRequest request =
-        HttpRequest.newBuilder()
-            .uri(URI.create(url + "/api/chat"))
-            .header("Content-Type", "application/json")
-            .timeout(Duration.ofMillis(Math.max(60_000L, localConfig.getDefaultModelTimeoutMs())))
-            .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
-            .build();
-    try (NodeGate.Permit ignored = gates.acquire(url, model, Priority.BACKGROUND)) {
-      final HttpResponse<String> response =
-          http.send(request, HttpResponse.BodyHandlers.ofString());
-      if (response.statusCode() != 200) {
-        throw new IllegalStateException("Ollama returned HTTP " + response.statusCode());
-      }
-      final JsonNode reply = mapper.readTree(response.body());
-      return reply.path("message").path("content").asText("");
-    }
+    return chat.chat(
+        INSTRUCTIONS.formatted(maxWords),
+        "Summary so far:\n"
+            + (before.isEmpty() ? "(none)" : before)
+            + "\n\nOlder turns to add to it:\n"
+            + String.join("\n", turns)
+            + "\n\nWrite the updated summary.",
+        numPredict);
   }
 
   /** "User: …" or "Assistant: …", cut to {@code max-turn-chars}; {@code null} for other turns. */
