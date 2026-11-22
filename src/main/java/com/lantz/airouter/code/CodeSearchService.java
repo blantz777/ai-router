@@ -130,16 +130,41 @@ public class CodeSearchService {
       final int limit,
       final double minScore)
       throws ExecutionException, InterruptedException {
+    return search(query, repo, includeTests, limit, minScore, true);
+  }
+
+  /**
+   * {@link #search(String, String, boolean, int, double)}, with the reranker or without it (the
+   * vector order, for the retrieval eval: Ai-router#13).
+   *
+   * @param query what to look for
+   * @param repo only this repo, or {@code null}
+   * @param includeTests whether test code may be returned
+   * @param limit number of results
+   * @param minScore vector score floor
+   * @param rerank whether the reranker reorders the hits (when it's on)
+   * @return the hits, best first
+   * @throws ExecutionException if Qdrant fails
+   * @throws InterruptedException if interrupted
+   */
+  public List<CodeHit> search(
+      final String query,
+      final String repo,
+      final boolean includeTests,
+      final int limit,
+      final double minScore,
+      final boolean rerank)
+      throws ExecutionException, InterruptedException {
     final String text =
         query.length() > MAX_QUERY_CHARS ? query.substring(0, MAX_QUERY_CHARS) : query;
     final float[] vector = embeddingModel.embed(text).content().vector();
-    final int fetch = reranker == null ? limit : limit * RERANK_FACTOR;
+    final int fetch = reranker == null || !rerank ? limit : limit * RERANK_FACTOR;
     final String onlyRepo = repo == null || repo.isBlank() ? null : repo.strip();
     final List<CodeHit> hits = new ArrayList<>();
     for (final ScoredPoint point : store.search(vector, fetch, minScore, onlyRepo, includeTests)) {
       hits.add(hit(point.getScore(), point.getPayloadMap()));
     }
-    return rerank(text, hits).stream().limit(limit).toList();
+    return (rerank ? rerank(text, hits) : hits).stream().limit(limit).toList();
   }
 
   private List<CodeHit> rerank(final String query, final List<CodeHit> hits) {

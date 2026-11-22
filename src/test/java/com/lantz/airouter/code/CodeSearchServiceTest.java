@@ -108,6 +108,19 @@ class CodeSearchServiceTest {
   }
 
   @Test
+  @DisplayName("rerank=false: the vector order, without over-fetching (the retrieval eval)")
+  void noRerank() throws Exception {
+    when(store.search(any(), eq(2), anyDouble(), eq("r"), eq(true)))
+        .thenReturn(List.of(point(0.9f, "first"), point(0.8f, "second")));
+    final TeiScoringModel reranker = mock(TeiScoringModel.class);
+    final CodeSearchService service = new CodeSearchService(store, repos, model, reranker);
+    assertEquals(
+        List.of("first", "second"),
+        service.search("q", "r", true, 2, 0.2, false).stream().map(h -> h.symbol()).toList());
+    org.mockito.Mockito.verifyNoInteractions(reranker);
+  }
+
+  @Test
   @DisplayName("a failed reranker keeps the vector order (Ai-router#12)")
   void rerankerFailureKeepsVectorOrder() throws Exception {
     when(store.search(any(), eq(6), anyDouble(), eq("r"), eq(true)))

@@ -52,6 +52,7 @@ public class CodeSearchController {
    * @param repo only this repo
    * @param tests whether test code may be returned
    * @param limit number of results
+   * @param rerank {@code false} for the vector order (the retrieval eval)
    * @param request the HTTP request (its caller's address)
    * @return the hits, best first
    * @throws ExecutionException if Qdrant fails
@@ -63,6 +64,7 @@ public class CodeSearchController {
       @RequestParam(required = false) final String repo,
       @RequestParam(defaultValue = "false") final boolean tests,
       @RequestParam(required = false) final Integer limit,
+      @RequestParam(defaultValue = "true") final boolean rerank,
       final jakarta.servlet.http.HttpServletRequest request)
       throws ExecutionException, InterruptedException {
     if (!access.allowed(request.getRemoteAddr())) {
@@ -70,7 +72,8 @@ public class CodeSearchController {
     }
     final int n = limit == null ? properties.getSearch().getMaxResults() : limit;
     return ResponseEntity.ok(
-        search.search(q, repo, tests, Math.clamp(n, 1, 50), properties.getSearch().getMinScore()));
+        search.search(
+            q, repo, tests, Math.clamp(n, 1, 50), properties.getSearch().getMinScore(), rerank));
   }
 
   /**

@@ -30,20 +30,22 @@ class CodeSearchControllerTest {
   @DisplayName("search uses the default limit, clamps a given one, and passes the filters")
   void search() throws Exception {
     final List<CodeSearchService.CodeHit> hits = List.of(CodeContextRetrieverTest.hit(""));
-    when(search.search("q", null, false, 8, 0.2)).thenReturn(hits);
-    when(search.search("q", "r", true, 50, 0.2)).thenReturn(hits);
-    when(search.search("q", "r", true, 1, 0.2)).thenReturn(List.of());
+    when(search.search("q", null, false, 8, 0.2, true)).thenReturn(hits);
+    when(search.search("q", "r", true, 50, 0.2, true)).thenReturn(hits);
+    when(search.search("q", "r", true, 1, 0.2, true)).thenReturn(List.of());
     when(access.allowed("127.0.0.1")).thenReturn(true);
-    assertSame(hits, controller.search("q", null, false, null, from("127.0.0.1")).getBody());
-    assertSame(hits, controller.search("q", "r", true, 500, from("127.0.0.1")).getBody());
-    assertEquals(List.of(), controller.search("q", "r", true, 0, from("127.0.0.1")).getBody());
+    assertSame(hits, controller.search("q", null, false, null, true, from("127.0.0.1")).getBody());
+    assertSame(hits, controller.search("q", "r", true, 500, true, from("127.0.0.1")).getBody());
+    assertEquals(
+        List.of(), controller.search("q", "r", true, 0, true, from("127.0.0.1")).getBody());
   }
 
   @Test
   @DisplayName("search refuses a caller other than this host or Spock's with 403")
   void searchRefused() throws Exception {
     assertEquals(
-        403, controller.search("q", null, false, null, from("10.0.1.50")).getStatusCode().value());
+        403,
+        controller.search("q", null, false, null, true, from("10.0.1.50")).getStatusCode().value());
     org.mockito.Mockito.verifyNoInteractions(search);
   }
 
