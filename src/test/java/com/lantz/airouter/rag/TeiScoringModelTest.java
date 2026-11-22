@@ -71,20 +71,33 @@ class TeiScoringModelTest {
     }
 
     @Test
-    @DisplayName("returns default zeros on HTTP non-200 response")
-    void httpErrorReturnsDefaults() {
+    @DisplayName("throws Unavailable on a non-200 response")
+    void httpErrorThrows() {
       wireMock.stubFor(
           post(urlPathEqualTo("/rerank"))
               .willReturn(aResponse().withStatus(503).withBody("Service Unavailable")));
 
       List<TextSegment> segments =
           List.of(TextSegment.from("chunk A"), TextSegment.from("chunk B"));
-      List<Double> scores = model.scoreAll(segments, "some query");
+      TeiScoringModel.Unavailable e =
+          assertThrows(
+              TeiScoringModel.Unavailable.class, () -> model.scoreAll(segments, "some query"));
+      assertTrue(e.getMessage().contains("HTTP 503"));
+    }
 
-      assertAll(
-          () -> assertEquals(2, scores.size()),
-          () -> assertEquals(0.0, scores.get(0)),
-          () -> assertEquals(0.0, scores.get(1)));
+    @Test
+    @DisplayName("a slow reranker times out instead of stalling the chat (Ai-router#12)")
+    void slowRerankerTimesOut() {
+      wireMock.stubFor(
+          post(urlPathEqualTo("/rerank"))
+              .willReturn(aResponse().withStatus(200).withBody("[]").withFixedDelay(2000)));
+      TeiScoringModel quick =
+          new TeiScoringModel(
+              "http://" + LOOPBACK + ":" + wireMock.port(), java.time.Duration.ofMillis(200));
+
+      assertThrows(
+          TeiScoringModel.Unavailable.class,
+          () -> quick.scoreAll(List.of(TextSegment.from("a")), "q"));
     }
 
     @Test
@@ -113,32 +126,30 @@ class TeiScoringModelTest {
     @Mock private HttpClient httpClient;
 
     @Test
-    @DisplayName("returns default zeros on IOException")
-    void ioExceptionReturnsDefaults() throws Exception {
+    @DisplayName("throws Unavailable on IOException")
+    void ioExceptionThrows() throws Exception {
       Mockito.when(httpClient.send(Mockito.any(HttpRequest.class), Mockito.any()))
           .thenThrow(new IOException("connection refused"));
 
       TeiScoringModel model = new TeiScoringModel("http://10.0.1.252:8090", httpClient);
 
-      List<Double> scores = model.scoreAll(List.of(TextSegment.from("chunk")), "query");
-
-      assertAll(() -> assertEquals(1, scores.size()), () -> assertEquals(0.0, scores.get(0)));
+      assertThrows(
+          TeiScoringModel.Unavailable.class,
+          () -> model.scoreAll(List.of(TextSegment.from("chunk")), "query"));
     }
 
     @Test
-    @DisplayName("returns default zeros and restores interrupt flag on InterruptedException")
-    void interruptedExceptionReturnsDefaults() throws Exception {
+    @DisplayName("throws Unavailable and restores interrupt flag on InterruptedException")
+    void interruptedExceptionThrows() throws Exception {
       Mockito.when(httpClient.send(Mockito.any(HttpRequest.class), Mockito.any()))
           .thenThrow(new InterruptedException("interrupted"));
 
       TeiScoringModel model = new TeiScoringModel("http://10.0.1.252:8090", httpClient);
 
-      List<Double> scores = model.scoreAll(List.of(TextSegment.from("chunk")), "query");
-
-      assertAll(
-          () -> assertEquals(1, scores.size()),
-          () -> assertEquals(0.0, scores.get(0)),
-          () -> assertTrue(Thread.interrupted(), "interrupt flag must be restored"));
+      assertThrows(
+          TeiScoringModel.Unavailable.class,
+          () -> model.scoreAll(List.of(TextSegment.from("chunk")), "query"));
+      assertTrue(Thread.interrupted(), "interrupt flag must be restored");
     }
   }
 

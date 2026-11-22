@@ -605,7 +605,7 @@ public class ClusterConfig implements LocalConfig {
           "ClusterConfig: TEI reranker enabled — {}, minScore={}",
           baseUrl,
           rerankerConfig.getMinScore());
-      return new TeiScoringModel(baseUrl);
+      return new TeiScoringModel(baseUrl, rerankerConfig.getTimeout());
     }
     return null;
   }
@@ -708,7 +708,15 @@ public class ClusterConfig implements LocalConfig {
         return contents;
       }
       List<TextSegment> segments = contents.stream().map(Content::textSegment).toList();
-      List<Double> scores = scoringModel.scoreAll(segments, queryText);
+      List<Double> scores;
+      try {
+        scores = scoringModel.scoreAll(segments, queryText);
+      } catch (TeiScoringModel.Unavailable e) {
+        // Ai-router#12: Qdrant's best few, not "nothing matched".
+        final int keep = maxSurvivors > 0 ? maxSurvivors : contents.size();
+        log.info("Reranker: unavailable, keeping Qdrant's top {} of {}", keep, contents.size());
+        return contents.subList(0, Math.min(keep, contents.size()));
+      }
       record Scored(Content content, double score) {}
       List<Scored> filtered = new ArrayList<>();
       for (int i = 0; i < contents.size(); i++) {

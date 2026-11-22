@@ -106,7 +106,9 @@ public class CodeSearchService {
 
   private static TeiScoringModel reranker(final RerankerConfig config) {
     final String url = config.getBaseUrl();
-    return config.isEnabled() && url != null && !url.isBlank() ? new TeiScoringModel(url) : null;
+    return config.isEnabled() && url != null && !url.isBlank()
+        ? new TeiScoringModel(url, config.getTimeout())
+        : null;
   }
 
   /**
@@ -146,7 +148,12 @@ public class CodeSearchService {
         hits.stream()
             .map(h -> TextSegment.from(h.symbol() + "\n" + h.summary() + "\n" + h.code()))
             .toList();
-    final List<Double> scores = reranker.scoreAll(segments, query);
+    final List<Double> scores;
+    try {
+      scores = reranker.scoreAll(segments, query);
+    } catch (TeiScoringModel.Unavailable e) {
+      return hits; // the vector order (Ai-router#12)
+    }
     final List<CodeHit> reranked = new ArrayList<>(hits.size());
     for (int i = 0; i < hits.size(); i++) {
       final CodeHit h = hits.get(i);

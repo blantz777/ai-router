@@ -962,6 +962,24 @@ class ClusterConfigTest {
     }
 
     @Test
+    @DisplayName("a failed reranker keeps Qdrant's top chunks, not none (Ai-router#12)")
+    void rerankerFailureKeepsQdrantOrder() throws Exception {
+      stubEmbedding();
+      stubSearch(
+          List.of(textPoint("alpha", 0.9f), textPoint("beta", 0.8f), textPoint("gamma", 0.7f)));
+      TeiScoringModel scorer = mock(TeiScoringModel.class);
+      when(scorer.scoreAll(any(), any())).thenThrow(new TeiScoringModel.Unavailable("down", null));
+
+      List<Content> capped = newRetriever(5, 0.65f, scorer, 0.5, 2).retrieve(Query.from("q"));
+      List<Content> all = newRetriever(5, 0.65f, scorer, 0.5, 0).retrieve(Query.from("q"));
+
+      assertEquals(2, capped.size());
+      assertTrue(capped.get(0).textSegment().text().contains("alpha"));
+      assertTrue(capped.get(1).textSegment().text().contains("beta"));
+      assertEquals(3, all.size());
+    }
+
+    @Test
     @DisplayName("applyReranking drops all chunks when every score is below minScore")
     void rerankingDropsAllWhenAllScoresLow() throws Exception {
       stubEmbedding();

@@ -23,16 +23,36 @@ import org.slf4j.LoggerFactory;
  * relevance scores in the same order as the input segments. Scores are in [0.0, 1.0] and represent
  * true relevance probabilities from {@code bge-reranker-v2-m3}.
  *
- * <p>On any I/O error or non-200 response, returns 0.0 for every segment so that the caller's
- * min-score filter drops all chunks rather than injecting potentially wrong context.
+ * <p>On an I/O error, a timeout or a non-200 response it throws {@link Unavailable} and counts
+ * {@code airouter.reranker.failures}: the caller keeps the vector search's order (Ai-router#12).
+ * Scoring every chunk 0.0 instead, as it once did, read as "no document matched".
  */
 public class TeiScoringModel {
 
   private static final Logger log = LoggerFactory.getLogger(TeiScoringModel.class);
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
+  /** Timeout of one call when none is given. */
+  static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(10);
+
   private final String baseUrl;
   private final HttpClient httpClient;
+  private final Duration timeout;
+
+  /** The reranker didn't answer with scores; the caller goes on without them. */
+  public static class Unavailable extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    /**
+     * Creates the failure.
+     *
+     * @param message what went wrong
+     * @param cause the underlying error, or null
+     */
+    public Unavailable(final String message, final Throwable cause) {
+      super(message, cause);
+    }
+  }
 
   /**
    * Creates a model pointing at the given TEI service URL.
@@ -40,7 +60,18 @@ public class TeiScoringModel {
    * @param baseUrl base URL of the TEI reranker service (e.g. {@code http://host:8090})
    */
   public TeiScoringModel(String baseUrl) {
+    this(baseUrl, DEFAULT_TIMEOUT);
+  }
+
+  /**
+   * Creates a model pointing at the given TEI service URL, with a timeout per call.
+   *
+   * @param baseUrl base URL of the TEI reranker service
+   * @param timeout how long one call may take
+   */
+  public TeiScoringModel(String baseUrl, Duration timeout) {
     this.baseUrl = baseUrl;
+    this.timeout = timeout;
     this.httpClient =
         HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
@@ -57,6 +88,7 @@ public class TeiScoringModel {
   TeiScoringModel(String baseUrl, HttpClient httpClient) {
     this.baseUrl = baseUrl;
     this.httpClient = httpClient;
+    this.timeout = DEFAULT_TIMEOUT;
   }
 
   /**
@@ -66,6 +98,7 @@ public class TeiScoringModel {
    * @param segments candidate text segments
    * @param query the user's retrieval query
    * @return relevance scores in [0.0, 1.0], one per segment
+   * @throws Unavailable when the reranker fails, times out or answers with an error
    */
   public List<Double> scoreAll(List<TextSegment> segments, String query) {
     if (segments.isEmpty()) {
@@ -78,22 +111,19 @@ public class TeiScoringModel {
               .uri(URI.create(baseUrl + "/rerank"))
               .header("Content-Type", "application/json")
               .POST(HttpRequest.BodyPublishers.ofString(body))
-              .timeout(Duration.ofSeconds(120))
+              .timeout(timeout)
               .build();
       HttpResponse<String> response =
           httpClient.send(request, HttpResponse.BodyHandlers.ofString());
       if (response.statusCode() != 200) {
-        log.warn("TEI reranker HTTP {}: {}", response.statusCode(), response.body());
-        return defaultScores(segments.size());
+        throw failed("HTTP " + response.statusCode() + ": " + response.body(), null);
       }
       return parseScores(response.body(), segments.size());
     } catch (IOException e) {
-      log.warn("TEI reranker I/O error — using default scores", e);
-      return defaultScores(segments.size());
+      throw failed(e.toString(), e);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      log.warn("TEI reranker interrupted — using default scores", e);
-      return defaultScores(segments.size());
+      throw failed("interrupted", e);
     }
   }
 
@@ -129,11 +159,9 @@ public class TeiScoringModel {
     return result;
   }
 
-  private static List<Double> defaultScores(int count) {
-    List<Double> scores = new ArrayList<>();
-    for (int i = 0; i < count; i++) {
-      scores.add(0.0);
-    }
-    return scores;
+  private static Unavailable failed(final String why, final Throwable cause) {
+    io.micrometer.core.instrument.Metrics.counter("airouter.reranker.failures").increment();
+    log.warn("TEI reranker failed, keeping the vector order: {}", why);
+    return new Unavailable("reranker failed: " + why, cause);
   }
 }

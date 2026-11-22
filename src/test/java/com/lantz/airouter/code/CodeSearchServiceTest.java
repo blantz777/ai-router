@@ -108,6 +108,19 @@ class CodeSearchServiceTest {
   }
 
   @Test
+  @DisplayName("a failed reranker keeps the vector order (Ai-router#12)")
+  void rerankerFailureKeepsVectorOrder() throws Exception {
+    when(store.search(any(), eq(6), anyDouble(), eq("r"), eq(true)))
+        .thenReturn(List.of(point(0.9f, "first"), point(0.8f, "second"), point(0.7f, "third")));
+    final TeiScoringModel reranker = mock(TeiScoringModel.class);
+    when(reranker.scoreAll(anyList(), eq("q")))
+        .thenThrow(new TeiScoringModel.Unavailable("down", null));
+    final CodeSearchService service = new CodeSearchService(store, repos, model, reranker);
+    final List<CodeSearchService.CodeHit> hits = service.search("q", "r", true, 2, 0.2);
+    assertEquals(List.of("first", "second"), hits.stream().map(h -> h.symbol()).toList());
+  }
+
+  @Test
   @DisplayName("a single hit is not reranked")
   void singleHitNotReranked() throws Exception {
     when(store.search(any(), anyInt(), anyDouble(), any(), anyBoolean()))

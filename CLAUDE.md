@@ -879,6 +879,9 @@ at `cluster.reranker.url`. The cross-encoder sees the full query + each chunk to
 true relevance probabilities in [0, 1]. Any chunk scoring below `cluster.reranker.min-score` (0.7
 in `reranker.properties`) is dropped before the agent sees it. When all chunks are dropped, the
 agent receives no RAG context (RagAgent gets the `NO_MATCHING_DOCUMENTS` line instead).
+When the reranker itself fails (an error, or no answer within `cluster.reranker.timeout`, 10 s),
+the chunks keep Qdrant's order and the top `max-survivors` go through, counted as
+`airouter.reranker.failures` (Ai-router#12); code search keeps its vector order the same way.
 
 This two-stage approach fixes bi-encoder false positives (e.g. "Flash TV series" retrieving Star
 Wars chunks from a Star Trek/Star Wars-dominated collection) by adding a second filter that scores

@@ -38,4 +38,10 @@ public class RerankerConfig {
    * change.
    */
   @Getter @Setter private boolean enabled;
+
+  /**
+   * How long one rerank call may take before the retrieval goes on without it (Ai-router#12): the
+   * chunks then keep Qdrant's order.
+   */
+  @Getter @Setter private java.time.Duration timeout = java.time.Duration.ofSeconds(10);
 }
