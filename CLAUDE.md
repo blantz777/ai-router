@@ -1,6 +1,6 @@
 # Private AI Cluster — LangChain4j Router
 
-Spring Boot 3.5.16 application that acts as the single entry point for all AI clients on the LAN.
+Spring Boot 4.2.0 application that acts as the single entry point for all AI clients on the LAN.
 Accepts OpenAI, Anthropic, Ollama, and Gemini wire formats (via `com.lantz:frontend-protocols`);
 routes to the correct LangChain4j agent on the correct cluster node (or proxies to a cloud
 backend); exposes MCP tools via the `com.lantz:mcpserver` library.
@@ -42,7 +42,7 @@ require JVM flags that cannot be embedded in the JAR manifest:
 | Flag | Library | Reason |
 |---|---|---|
 | `--enable-native-access=ALL-UNNAMED` | ONNX Runtime 1.23.2 | Loads a bundled `.dylib`/`.so` via `System::load` |
-| `-Dio.grpc.netty.shaded.io.netty.noUnsafe=true` | gRPC Netty shaded 1.73.0 | Prevents shaded Netty from acquiring `sun.misc.Unsafe`. The property is **not** `io.netty.noUnsafe` — gRPC's shade plugin relocates it. Confirmed via `javap -verbose PlatformDependent0.class` constant pool entry `#83`. |
+| `-Dio.grpc.netty.shaded.io.netty.noUnsafe=true` | gRPC Netty shaded 1.84.1 | Prevents shaded Netty from acquiring `sun.misc.Unsafe`. The property is **not** `io.netty.noUnsafe` — gRPC's shade plugin relocates it. Confirmed via `javap -verbose PlatformDependent0.class` constant pool entry `#83`. |
 
 On **JDK 26+** only, `run.sh` also adds `--enable-final-field-mutation=ALL-UNNAMED` (detected at
 launch via `java -XshowSettings:properties`, so it's a no-op and safe to leave in on older JDKs; the router runs on JDK 27, so it is active).
@@ -1221,16 +1221,28 @@ const client = new OpenAI({
 
 ## Key dependency notes
 
-- **Spring Boot `3.5.16`** (Boot 4 deferred — LangChain4j still requires Jackson 2).
-- **LangChain4j BOM `1.23.0`** — imported in `build.gradle` (`dev.langchain4j:langchain4j-bom`).
-  `langchain4j-mcp` (via `com.lantz:mcpclient`) is on its separate beta line (`1.23.0-beta33`) —
-  see `mcpclient`'s CLAUDE.md if it needs bumping independently of the main BOM version.
-- **Jackson `2.21.8`**, not Boot 3.5.16's 2.21.4 (DoS advisories, 2026-10): set for every app in
-  `build-logic`'s `lantz.app-conventions` (`ext['jackson-bom.version']`) and in each library's
-  `jacksonVersion`. LangChain4j 1.23 asks for 2.22.4; 2.21.8 carries the same fixes and wins.
-- **Logback pinned to `1.5.34`** (`dependencyManagement` in `build.gradle`, Spring Boot 3.5.16's
-  version) so no transitive dependency can pair an older logback-classic with logback-core 1.5.x
+- **Spring Boot `4.2.0`** (Spring Framework 7.1, Tomcat 11 / Servlet 6.1; since 2026-11-21).
+  `spring-boot-starter-webmvc` (Boot 4's name for the web starter); `TomcatServletWebServerFactory`
+  is `org.springframework.boot.tomcat.servlet` now. Tomcat is pinned to `11.0.29` by
+  `build-logic`'s `lantz.app-conventions` (Boot 4.2.0 manages 11.0.27).
+- **Jackson 2 everywhere in our code, Jackson 3 only inside Boot.** Boot 4 defaults to Jackson 3
+  (`tools.jackson.*`); the router, the `com.lantz` libraries (`JsonNode`/`ObjectNode` in
+  frontend-protocols' controllers) and LangChain4j are Jackson 2. `spring-boot-jackson2` (in
+  `build.gradle`) plus `spring.http.converters.preferred-json-mapper=jackson2` keep Spring MVC's
+  converters and the injected `ObjectMapper` bean (`CloudGate`, `GeminiCloudService`) on Jackson 2
+  (`build-logic/README.md`, "Spring Boot 4 and Jackson"). Jackson 2 is Boot 4.2.0's managed
+  `2.21.8`; never set `jackson-bom.version` (the Jackson 3 BOM in Boot 4).
+- **LangChain4j BOM `1.24.0`** — imported in `build.gradle` (`dev.langchain4j:langchain4j-bom`),
+  with the Boot 4 starter `langchain4j-spring-boot4-starter` (`1.24.0-beta34`, built against Boot
+  4.1.2). `langchain4j-mcp`, `langchain4j-embeddings-all-minilm-l6-v2` and the Qdrant store are on
+  the beta line (`1.24.0-beta34`), managed by the same BOM; the Qdrant client resolves to `1.20.0`.
+- **gRPC `1.84.1`** (Qdrant client): Boot 4.2.0 manages grpc-java, so the old force to
+  grpc-netty-shaded 1.73.0 is gone; any gRPC since 1.73.0 bundles a Netty that uses VarHandles.
+- **Logback pinned to `1.6.6`** (`dependencyManagement` in `build.gradle`, Spring Boot 4.2.0's
+  version) so no transitive dependency can pair an older logback-classic with a newer logback-core
   (`AbstractMethodError` at startup).
+- **SSE**: Spring 7's `SseEmitter` writes `data: ` (with a space) and `event:`; the Gemini stream
+  is written straight to the `HttpServletResponse` as `data: {json}` (the Gemini CLI needs the space).
 - **Exactly one `HttpClientBuilderFactory` on the classpath, and no `-D` pin.**
   `langchain4j-http-client-jdk` (via `langchain4j-mcp`) is the only implementation. The plain
   `langchain4j-ollama` module is used rather than `langchain4j-ollama-spring-boot-starter`: the
@@ -1241,7 +1253,7 @@ const client = new OpenAI({
   built in `ClusterConfig` / `OllamaModelFactory`. The `langchain4j.ollama.chat-model.*` keys in
   `application.properties` are plain config read by `GenerateImageTool`, not starter
   configuration. Don't re-add the starter (or anything else that pulls in
-  `langchain4j-http-client-spring-restclient`) without removing the other implementation.
+  `langchain4j-http-client-spring-restclient` / `langchain4j-http-client-spring-boot4-restclient`) without removing the other implementation.
 - **`truncate(false)` on every `OllamaChatModel`/`OllamaStreamingChatModel` bean.** Ollama's
   server-side default (`truncate=true`) silently drops the front of an over-long prompt and answers
   from what's left, with a normal `200` and no signal anywhere that content was lost. With

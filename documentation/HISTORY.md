@@ -152,6 +152,9 @@ for current hosts and models see `~/git/ai/cluster-build/config/cluster.properti
   incompatible with Spring Boot's logback-core 1.5.x (`AbstractMethodError` at startup), so
   `build.gradle` pins both logback artifacts; the pin now tracks Spring Boot 3.5.16's 1.5.34.
 - **Spring Boot 3.5.3 → 3.5.16** (Boot 4 deferred — LangChain4j still requires Jackson 2).
+- **2026-11-21 — Spring Boot 3.5.16 → 4.2.0** (Spring Framework 7.1, Tomcat 11): Jackson 2 kept
+  through `spring-boot-jackson2`; LangChain4j 1.23.0 → 1.24.0 with `langchain4j-spring-boot4-starter`;
+  logback pin 1.5.34 → 1.6.6; gRPC now Boot-managed (1.84.1), the 1.73.0 force removed.
 - **`ToolConfig`** was renamed from the former `ExternalMcpConfig`.
 - **Temp files.** `mcp-*.jar` (~24 MB each, extracted stdio MCP servers) and Tomcat's
   `tomcat.8080.*` / `tomcat-docbase.8080.*` dirs used to pile up in `java.io.tmpdir`, one set per

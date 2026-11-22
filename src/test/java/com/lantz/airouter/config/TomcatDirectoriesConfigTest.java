@@ -10,7 +10,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory;
+import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 
 @DisplayName("TomcatDirectoriesConfig")
@@ -48,7 +48,8 @@ class TomcatDirectoriesConfigTest {
             assertEquals(
                 root.resolve("base").toFile(),
                 ReflectionTestUtils.getField(factory, "baseDirectory")),
-        () -> assertEquals(root.resolve("docbase").toFile(), factory.getDocumentRoot()),
+        () ->
+            assertEquals(root.resolve("docbase").toFile(), factory.getSettings().getDocumentRoot()),
         () -> assertTrue(Files.isDirectory(root.resolve("base"))),
         () -> assertTrue(Files.isDirectory(root.resolve("docbase"))));
   }
@@ -82,7 +83,7 @@ class TomcatDirectoriesConfigTest {
 
     assertAll(
         () -> assertNull(ReflectionTestUtils.getField(factory, "baseDirectory")),
-        () -> assertNull(factory.getDocumentRoot()),
+        () -> assertNull(factory.getSettings().getDocumentRoot()),
         () -> assertTrue(Files.exists(old), "leftovers are kept while still in use"));
   }
 

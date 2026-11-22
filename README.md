@@ -1,6 +1,6 @@
 # Ai-router — Private AI Cluster Router
 
-Spring Boot 3.5.16 application that is the single entry point for all AI clients on the LAN. It accepts
+Spring Boot 4.2.0 application that is the single entry point for all AI clients on the LAN. It accepts
 **OpenAI, Anthropic, Ollama, and Gemini** wire formats, routes each request to the right
 LangChain4j agent on the right cluster node, and exposes MCP tools to Claude Code.
 
