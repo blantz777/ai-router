@@ -97,15 +97,32 @@ public class RegistryDispatcher {
         if (unreachable) backendRegistry.markUnhealthy(backend.id());
       }
     }
+    String downgradeNote = null;
     if (imageOnlyNote == null && !candidates.isEmpty()) {
       log.warn(
           "Dispatch: all backends for model='{}' failed — falling back to FastAgent", modelHint);
+      downgradeNote = downgradeNote(modelHint);
     } else if (imageOnlyNote == null) {
       log.debug(
           "Dispatch: model='{}' not in registry — routing to FastAgent session={}", modelHint, sid);
     }
     final String response = router.fastOrStrong(current, sid, prompt);
-    return imageOnlyNote != null ? response + imageOnlyNote : response;
+    if (imageOnlyNote != null) return response + imageOnlyNote;
+    return downgradeNote != null ? response + downgradeNote : response;
+  }
+
+  /**
+   * The note on an answer whose model failed on every backend, so the user knows a smaller model
+   * answered (Ai-router#17).
+   *
+   * @param modelHint the model asked for
+   * @return the note
+   */
+  static String downgradeNote(final String modelHint) {
+    return "\n\n---\n_Note: `"
+        + modelHint
+        + "` didn't answer (every backend for it failed), so the router's fast model answered"
+        + " instead._";
   }
 
   /**

@@ -102,7 +102,11 @@ class RegistryDispatcherTest {
     fastFallback("sess-b5", "hi", "fast fallback");
 
     assertAll(
-        () -> assertEquals("fast fallback", dispatch("hi", "cloud-model", "sess-b5")),
+        () ->
+            assertEquals(
+                "fast fallback" + RegistryDispatcher.downgradeNote("cloud-model"),
+                dispatch("hi", "cloud-model", "sess-b5")),
+        () -> assertTrue(RegistryDispatcher.downgradeNote("m").contains("fast model answered")),
         () -> verify(f.backendRegistry, never()).markUnhealthy(anyString()));
   }
 
@@ -135,7 +139,10 @@ class RegistryDispatcherTest {
     fastFallback("sess-bn", "hi", "fast after null err");
 
     assertAll(
-        () -> assertEquals("fast after null err", dispatch("hi", "cloud-model", "sess-bn")),
+        () ->
+            assertEquals(
+                "fast after null err" + RegistryDispatcher.downgradeNote("cloud-model"),
+                dispatch("hi", "cloud-model", "sess-bn")),
         () -> verify(f.backendRegistry, never()).markUnhealthy(anyString()));
   }
 
