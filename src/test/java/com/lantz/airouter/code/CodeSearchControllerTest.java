@@ -16,8 +16,15 @@ class CodeSearchControllerTest {
 
   private final CodeSearchService search = mock(CodeSearchService.class);
   private final CodeIndexer indexer = mock(CodeIndexer.class);
+  private final CodeSearchAccess access = mock(CodeSearchAccess.class);
   private final CodeSearchController controller =
-      new CodeSearchController(search, indexer, new CodeSearchProperties());
+      new CodeSearchController(search, indexer, new CodeSearchProperties(), access);
+
+  private static org.springframework.mock.web.MockHttpServletRequest from(final String address) {
+    final var request = new org.springframework.mock.web.MockHttpServletRequest();
+    request.setRemoteAddr(address);
+    return request;
+  }
 
   @Test
   @DisplayName("search uses the default limit, clamps a given one, and passes the filters")
@@ -26,9 +33,18 @@ class CodeSearchControllerTest {
     when(search.search("q", null, false, 8, 0.2)).thenReturn(hits);
     when(search.search("q", "r", true, 50, 0.2)).thenReturn(hits);
     when(search.search("q", "r", true, 1, 0.2)).thenReturn(List.of());
-    assertSame(hits, controller.search("q", null, false, null));
-    assertSame(hits, controller.search("q", "r", true, 500));
-    assertEquals(List.of(), controller.search("q", "r", true, 0));
+    when(access.allowed("127.0.0.1")).thenReturn(true);
+    assertSame(hits, controller.search("q", null, false, null, from("127.0.0.1")).getBody());
+    assertSame(hits, controller.search("q", "r", true, 500, from("127.0.0.1")).getBody());
+    assertEquals(List.of(), controller.search("q", "r", true, 0, from("127.0.0.1")).getBody());
+  }
+
+  @Test
+  @DisplayName("search refuses a caller other than this host or Spock's with 403")
+  void searchRefused() throws Exception {
+    assertEquals(
+        403, controller.search("q", null, false, null, from("10.0.1.50")).getStatusCode().value());
+    org.mockito.Mockito.verifyNoInteractions(search);
   }
 
   @Test

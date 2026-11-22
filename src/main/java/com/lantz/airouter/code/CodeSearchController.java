@@ -24,6 +24,7 @@ public class CodeSearchController {
   private final CodeSearchService search;
   private final CodeIndexer indexer;
   private final CodeSearchProperties properties;
+  private final CodeSearchAccess access;
 
   /**
    * Creates the controller.
@@ -31,37 +32,45 @@ public class CodeSearchController {
    * @param search the code search
    * @param indexer the indexer
    * @param properties the defaults
+   * @param access who may search (this host and Spock's)
    */
   public CodeSearchController(
       final CodeSearchService search,
       final CodeIndexer indexer,
-      final CodeSearchProperties properties) {
+      final CodeSearchProperties properties,
+      final CodeSearchAccess access) {
     this.search = search;
     this.indexer = indexer;
     this.properties = properties;
+    this.access = access;
   }
 
   /**
-   * Searches the code.
+   * Searches the code; 403 for a caller other than this host or Spock's (Ai-router#24).
    *
    * @param q what to look for
    * @param repo only this repo
    * @param tests whether test code may be returned
    * @param limit number of results
+   * @param request the HTTP request (its caller's address)
    * @return the hits, best first
    * @throws ExecutionException if Qdrant fails
    * @throws InterruptedException if interrupted
    */
   @GetMapping("/search")
-  public List<CodeSearchService.CodeHit> search(
+  public ResponseEntity<List<CodeSearchService.CodeHit>> search(
       @RequestParam final String q,
       @RequestParam(required = false) final String repo,
       @RequestParam(defaultValue = "false") final boolean tests,
-      @RequestParam(required = false) final Integer limit)
+      @RequestParam(required = false) final Integer limit,
+      final jakarta.servlet.http.HttpServletRequest request)
       throws ExecutionException, InterruptedException {
+    if (!access.allowed(request.getRemoteAddr())) {
+      return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+    }
     final int n = limit == null ? properties.getSearch().getMaxResults() : limit;
-    return search.search(
-        q, repo, tests, Math.clamp(n, 1, 50), properties.getSearch().getMinScore());
+    return ResponseEntity.ok(
+        search.search(q, repo, tests, Math.clamp(n, 1, 50), properties.getSearch().getMinScore()));
   }
 
   /**

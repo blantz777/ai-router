@@ -303,6 +303,13 @@ Semantic search over the user's own repos (package `com.lantz.airouter.code`, se
   run; keyword indexes on `repo`/`path`, bool index on `test`). Payload: `text_segment` (code),
   `repo`, `path`, `language`, `kind`, `symbol`, `start_line`, `end_line`, `test`, `summary`,
   `doc_hash`, `ingested_at`.
+- **Who may search** (`CodeSearchAccess`, Ai-router#24): the router's own host (loopback or one
+  of its addresses: Claude Code, scripts) and Spock's host (`cluster.spock.url`). Anyone else
+  gets 403 from `/api/code/search`, and a JSON-RPC error (code -32001) for an MCP `tools/call`
+  of `search_code`. The MCP server runs tools off the request thread, so `CodeSearchMcpFilter`
+  reads a `POST /mcp` body from another host, refuses that call (alone or in a batch) and passes
+  everything else on unchanged. `/api/code/status` and `/index` stay open. The working tree only:
+  no branch awareness, by decision.
 - **Search** (`CodeSearchService`): embeds the question (first 2,000 chars), filters by repo and
   (by default) out test files; with the reranker enabled it fetches 3× and reorders by the
   cross-encoder. Used by:
