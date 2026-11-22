@@ -32,6 +32,7 @@ public class SessionMemoryStore implements ChatMemoryStore {
 
   private final Map<Object, Session> store = new ConcurrentHashMap<>();
   private final long timeoutMinutes;
+  private volatile java.util.function.Consumer<Object> onRemove = id -> {};
 
   /**
    * Creates the store and starts the background eviction scheduler.
@@ -105,6 +106,16 @@ public class SessionMemoryStore implements ChatMemoryStore {
   @Override
   public void deleteMessages(final Object memoryId) {
     store.remove(memoryId);
+    onRemove.accept(memoryId);
+  }
+
+  /**
+   * Hears each session removed, deleted or evicted (the rolling summary goes with it).
+   *
+   * @param onRemove called with the session key
+   */
+  public void setOnRemove(final java.util.function.Consumer<Object> onRemove) {
+    this.onRemove = onRemove;
   }
 
   /**
@@ -119,6 +130,13 @@ public class SessionMemoryStore implements ChatMemoryStore {
 
   private void evictExpiredSessions() {
     final Instant cutoff = Instant.now().minusSeconds(timeoutMinutes * 60);
-    store.entrySet().removeIf(e -> e.getValue().lastAccess().isBefore(cutoff));
+    store
+        .entrySet()
+        .removeIf(
+            e -> {
+              final boolean idle = e.getValue().lastAccess().isBefore(cutoff);
+              if (idle) onRemove.accept(e.getKey());
+              return idle;
+            });
   }
 }

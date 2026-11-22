@@ -50,7 +50,7 @@ class NodeGateWiringTest {
       final IllegalStateException e =
           assertThrows(
               IllegalStateException.class,
-              () -> service.stream(List.of(), "hi", List.of(), null, t -> {}));
+              () -> service.stream("s", List.of(), "hi", List.of(), null, t -> {}));
       assertTrue(Thread.interrupted());
       assertTrue(e.getMessage().startsWith("Interrupted"), e.getMessage());
     }

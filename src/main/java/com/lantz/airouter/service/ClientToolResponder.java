@@ -100,7 +100,7 @@ public class ClientToolResponder {
         ToolCallSupport.toolResultNarrationPrompt(result.question(), result.text());
     log.info("ClientTools: tool_result for '{}' — narrating", result.toolName());
     if (request.stream()) {
-      final int tokens = fastStream.stream(List.of(), narration, List.of(), null, sink::text);
+      final int tokens = fastStream.stream(null, List.of(), narration, List.of(), null, sink::text);
       sink.accept(new ChatEvent.Done(tokens));
     } else {
       sink.text(dispatch.apply(narration));

@@ -65,10 +65,10 @@ class ClusterServiceChatTest {
   /** Stubs the live fast stream to hand over {@code tokens}. */
   @SuppressWarnings("unchecked")
   private void fastStreams(final String... tokens) {
-    when(f.fastStream.stream(anyList(), anyString(), anyList(), any(), any(Consumer.class)))
+    when(f.fastStream.stream(any(), anyList(), anyString(), anyList(), any(), any(Consumer.class)))
         .thenAnswer(
             inv -> {
-              final Consumer<String> onToken = inv.getArgument(4);
+              final Consumer<String> onToken = inv.getArgument(5);
               ProgressContext.get().accept("working");
               for (final String t : tokens) onToken.accept(t);
               return tokens.length;
@@ -324,6 +324,7 @@ class ClusterServiceChatTest {
           () -> assertEquals(List.of("It's", " sunny."), texts()),
           () -> assertEquals(new ChatEvent.Done(2), events.get(events.size() - 1)));
       verify(f.fastStream).stream(
+          any(),
           eq(List.of()),
           startsWith("Question: What is the weather in Boston?"),
           eq(List.of()),
@@ -400,7 +401,8 @@ class ClusterServiceChatTest {
               new ChatEvent.Text("lo"),
               new ChatEvent.Done(2)),
           events);
-      verify(f.fastStream).stream(eq(history), eq("hello"), eq(List.of("img")), isNull(), any());
+      verify(f.fastStream).stream(
+          any(), eq(history), eq("hello"), eq(List.of("img")), isNull(), any());
       assertFalse(ProgressContext.isSet(), "progress sink cleared afterwards");
     }
 
@@ -411,7 +413,7 @@ class ClusterServiceChatTest {
       when(f.localConfig.getDefaultModelName()).thenReturn("qwen-fast");
       fastStreams("x");
       chat(service, request(Protocol.OLLAMA, "hello").model("fast").stream(true).build());
-      verify(f.fastStream).stream(anyList(), eq("hello"), anyList(), eq("qwen-fast"), any());
+      verify(f.fastStream).stream(any(), anyList(), eq("hello"), anyList(), eq("qwen-fast"), any());
     }
 
     @Test
@@ -424,7 +426,7 @@ class ClusterServiceChatTest {
       when(f.plannerAgent.plan("s", "hello")).thenReturn("From llama.");
       chat(service, request(Protocol.OLLAMA, "hello").model("llama3:70b").stream(true).build());
       assertFalse(texts().isEmpty());
-      verify(f.fastStream, never()).stream(anyList(), anyString(), anyList(), any(), any());
+      verify(f.fastStream, never()).stream(any(), anyList(), anyString(), anyList(), any(), any());
     }
 
     @Test
@@ -460,7 +462,7 @@ class ClusterServiceChatTest {
       when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("It's sunny.");
       chat(service, request(Protocol.OPENAI, "weather in Boston?").stream(true).build());
       assertEquals(List.of("It's sunny."), texts());
-      verify(f.fastStream, never()).stream(anyList(), anyString(), anyList(), any(), any());
+      verify(f.fastStream, never()).stream(any(), anyList(), anyString(), anyList(), any(), any());
     }
 
     @Test
@@ -472,7 +474,7 @@ class ClusterServiceChatTest {
       when(f.fastAgent.chat("s", "and Dallas?")).thenReturn("Warm.");
       chat(service, request(Protocol.OPENAI, "and Dallas?").stream(true).build());
       assertFalse(texts().isEmpty());
-      verify(f.fastStream, never()).stream(anyList(), anyString(), anyList(), any(), any());
+      verify(f.fastStream, never()).stream(any(), anyList(), anyString(), anyList(), any(), any());
     }
 
     @Test

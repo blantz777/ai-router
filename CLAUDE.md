@@ -959,6 +959,23 @@ at 8 192 tokens (`memory.token-limit.planner` / `.coder` / `.default`); Critics 
 (`memory.token-limit.critic`); FastAgent uses `MessageWindowChatMemory` (40 messages,
 `memory.message-limit.fast`). Idle eviction is `memory.session-timeout-minutes` (30).
 
+**Rolling summary of lost turns** (Ai-router#21, `memory/ConversationSummaries`). A conversation
+loses turns in three places: a shared window drops its oldest (`SummarizingMemoryStore`, the
+store view the planner, coder, RAG, strong and fast windows use; not the critics), the client
+history beyond memory's 40 messages (`useClientHistory`), and the turns the live fast stream's
+`trim` leaves out. Each goes to `ConversationSummaries.fold`, which asks the fast model, in the
+background on one `conversation-summary` thread at `background` priority in the fast node's gate,
+to fold them into the session's summary (at most `memory.summary.max-words`, 200). Each user or
+assistant turn is folded once however often it is dropped again (clients resend the whole
+conversation every turn); a failed call forgets the batch so the next drop retries. The summary
+joins the system message after `ConversationSummaries.MARKER` ("Summary of the earlier
+conversation …"): the agents read it through the view, which counts it in the window and strips
+it again before storing, and the fast stream adds it to its own system message. A request never
+waits for it, so the turn that first overflows goes without. It is forgotten with the session's
+memory (delete or idle eviction, `SessionMemoryStore.setOnRemove`). Settings `memory.summary.*`
+in `memory.properties`; `enabled=false` removes the bean. Logs `Summary: session=… folded N
+turn(s)`.
+
 ## Warmup
 
 `ModelWarmupService` fires on `ApplicationReadyEvent` and sends a `keep_alive: -1` request
@@ -1088,6 +1105,8 @@ src/main/java/com/lantz/airouter/
 ├── memory/
 │   ├── ChatMemoryConfig.java      ChatMemoryProvider beans per agent
 │   ├── SessionMemoryStore.java    ConcurrentHashMap with idle eviction
+│   ├── ConversationSummaries.java rolling summary of lost turns (fast model, background)
+│   ├── SummarizingMemoryStore.java the shared windows' view: summary in, dropped turns out
 │   └── PendingToolCallStore.java  tool calls awaiting confirmation
 ├── plugins/                       Plugins (see "Plugins")
 │   ├── PluginProperties.java      @ConfigurationProperties("plugins") — plugins.entries[*]

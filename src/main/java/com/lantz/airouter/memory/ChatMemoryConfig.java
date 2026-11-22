@@ -38,6 +38,10 @@ import org.springframework.context.annotation.Configuration;
  * fast/RAG, planner and coder models, which run with {@code truncate(false)}) with room left for
  * the system prompt, retrieved chunks and the reply — hence 8 192, not the model's full window.
  *
+ * <p>The shared windows read the session's rolling summary of the turns they dropped in their
+ * system message and hand the turns they drop to it ({@link ConversationSummaries}, {@link
+ * SummarizingMemoryStore}; Ai-router#21).
+ *
  * <p>Token estimation is handled by a local {@code SimpleTokenizer} (1 token ≈ 4 characters)
  * because no client-side BPE tokenizer is available for the Ollama models used here.
  */
@@ -63,6 +67,30 @@ public class ChatMemoryConfig {
   private int fastMessageLimit;
 
   /**
+   * The rolling summary of dropped turns, looked up when a window is built (not at startup: the
+   * summaries need {@code LocalConfig}, whose configuration needs these providers); empty when it
+   * is off.
+   */
+  private org.springframework.beans.factory.ObjectProvider<ConversationSummaries> summaries;
+
+  /**
+   * Adds the rolling summary to the shared windows (not the critics', which run on their own ids).
+   *
+   * @param summaries the summaries, if any
+   */
+  @org.springframework.beans.factory.annotation.Autowired
+  void setSummaries(
+      final org.springframework.beans.factory.ObjectProvider<ConversationSummaries> summaries) {
+    this.summaries = summaries;
+  }
+
+  /** The store the shared windows use: with the rolling summary when it is on. */
+  private dev.langchain4j.store.memory.chat.ChatMemoryStore shared(final SessionMemoryStore store) {
+    final ConversationSummaries s = summaries == null ? null : summaries.getIfAvailable();
+    return s == null ? store : new SummarizingMemoryStore(store, s);
+  }
+
+  /**
    * Per-session memory provider for {@link com.lantz.airouter.agents.PlannerAgent}.
    *
    * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.planner} (default:
@@ -79,7 +107,7 @@ public class ChatMemoryConfig {
         TokenWindowChatMemory.builder()
             .id(sessionId)
             .maxTokens(plannerTokenLimit, new SimpleTokenizer())
-            .chatMemoryStore(store)
+            .chatMemoryStore(shared(store))
             .build();
   }
 
@@ -98,7 +126,7 @@ public class ChatMemoryConfig {
         TokenWindowChatMemory.builder()
             .id(sessionId)
             .maxTokens(coderTokenLimit, new SimpleTokenizer())
-            .chatMemoryStore(store)
+            .chatMemoryStore(shared(store))
             .build();
   }
 
@@ -155,7 +183,7 @@ public class ChatMemoryConfig {
         TokenWindowChatMemory.builder()
             .id(sessionId)
             .maxTokens(defaultTokenLimit, new SimpleTokenizer())
-            .chatMemoryStore(store)
+            .chatMemoryStore(shared(store))
             .build();
   }
 
@@ -175,7 +203,7 @@ public class ChatMemoryConfig {
         TokenWindowChatMemory.builder()
             .id(sessionId)
             .maxTokens(defaultTokenLimit, new SimpleTokenizer())
-            .chatMemoryStore(store)
+            .chatMemoryStore(shared(store))
             .build();
   }
 
@@ -195,7 +223,7 @@ public class ChatMemoryConfig {
         MessageWindowChatMemory.builder()
             .id(sessionId)
             .maxMessages(fastMessageLimit)
-            .chatMemoryStore(store)
+            .chatMemoryStore(shared(store))
             .build();
   }
 

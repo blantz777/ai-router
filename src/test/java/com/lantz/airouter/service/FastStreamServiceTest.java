@@ -80,7 +80,7 @@ class FastStreamServiceTest {
   }
 
   private int stream(final List<ChatTurn> history, final String model) {
-    return service.stream(history, "hello", List.of(), model, tokens::add);
+    return service.stream("s", history, "hello", List.of(), model, tokens::add);
   }
 
   @Test
@@ -131,6 +131,7 @@ class FastStreamServiceTest {
   void requestShape() {
     respond(200, line("", true));
     service.stream(
+        "s",
         List.of(new ChatTurn("user", "earlier"), new ChatTurn("assistant", "reply")),
         "now",
         List.of("aW1n"),
@@ -148,6 +149,47 @@ class FastStreamServiceTest {
             .withRequestBody(matchingJsonPath("$.stream", equalTo("true")))
             .withRequestBody(matchingJsonPath("$.options.num_ctx", equalTo("8192")))
             .withRequestBody(matchingJsonPath("$.options.num_predict", equalTo("2048"))));
+  }
+
+  @Test
+  @DisplayName("the session's summary joins the system message and the turns left out are folded")
+  @SuppressWarnings("unchecked")
+  void summary() {
+    final com.lantz.airouter.memory.ConversationSummaries summaries =
+        mock(com.lantz.airouter.memory.ConversationSummaries.class);
+    when(summaries.withSummary("SYS", "s")).thenReturn("SYS + summary");
+    service.setSummaries(summaries);
+    service = new FastStreamService(localConfig, 3, 8192, 2048);
+    service.setSummaries(summaries);
+    respond(200, line("", true));
+    service.stream(
+        "s",
+        List.of(
+            new ChatTurn("user", "old"),
+            new ChatTurn("assistant", "older answer"),
+            new ChatTurn("system", "skip"),
+            new ChatTurn("user", " "),
+            new ChatTurn("user", "recent")),
+        "now",
+        List.of(),
+        null,
+        tokens::add);
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(matchingJsonPath("$.messages[0].content", equalTo("SYS + summary"))));
+    org.mockito.Mockito.verify(summaries)
+        .fold(
+            org.mockito.ArgumentMatchers.eq("s"),
+            org.mockito.ArgumentMatchers.eq(
+                List.of(
+                    dev.langchain4j.data.message.UserMessage.from("old"),
+                    dev.langchain4j.data.message.AiMessage.from("older answer"))));
+
+    // Nothing left out: nothing folded.
+    org.mockito.Mockito.clearInvocations(summaries);
+    stream(List.of(), null);
+    org.mockito.Mockito.verify(summaries, org.mockito.Mockito.never())
+        .fold(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyList());
   }
 
   @Test
@@ -216,6 +258,7 @@ class FastStreamServiceTest {
             ClientDisconnectedException.class,
             () ->
                 service.stream(
+                    "s",
                     List.of(),
                     "hello",
                     List.of(),

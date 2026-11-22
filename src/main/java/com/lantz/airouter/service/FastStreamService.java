@@ -75,6 +75,20 @@ public class FastStreamService {
     this.gates = gates;
   }
 
+  /** The rolling summary of lost turns; none until Spring sets it (or when it is off). */
+  private com.lantz.airouter.memory.ConversationSummaries summaries;
+
+  /**
+   * Adds the session's rolling summary to the system message and folds the turns {@link #trim}
+   * leaves out into it.
+   *
+   * @param summaries the summaries
+   */
+  @Autowired(required = false)
+  void setSummaries(final com.lantz.airouter.memory.ConversationSummaries summaries) {
+    this.summaries = summaries;
+  }
+
   /**
    * Creates the service.
    *
@@ -97,6 +111,8 @@ public class FastStreamService {
   /**
    * Streams an answer from the fast node.
    *
+   * @param sid the session: its rolling summary joins the system message, and the turns left out
+   *     are folded into it ({@code null} for neither)
    * @param history the client's earlier turns, oldest first
    * @param prompt the current user message
    * @param images base64 images attached to the current message
@@ -107,6 +123,7 @@ public class FastStreamService {
    * @throws IllegalStateException if Ollama answers with an error status or the call fails
    */
   public int stream(
+      final String sid,
       final List<ChatTurn> history,
       final String prompt,
       final List<String> images,
@@ -114,8 +131,16 @@ public class FastStreamService {
       final Consumer<String> onToken) {
     final List<ChatTurn> turns = new ArrayList<>(history);
     turns.add(new ChatTurn("user", prompt, images));
+    final String system =
+        summaries == null
+            ? localConfig.getSystemMessage()
+            : summaries.withSummary(localConfig.getSystemMessage(), sid);
+    final List<ChatTurn> kept = trim(turns, system);
+    if (summaries != null && kept.size() < turns.size()) {
+      summaries.fold(sid, messages(turns.subList(0, turns.size() - kept.size())));
+    }
     try {
-      return send(trim(turns), model, onToken);
+      return send(kept, system, model, onToken);
     } catch (IOException e) {
       throw new IllegalStateException("Fast stream failed: " + e.getMessage(), e);
     } catch (InterruptedException e) {
@@ -130,13 +155,31 @@ public class FastStreamService {
    * num_ctx}. The prompt itself is always kept.
    */
   List<ChatTurn> trim(final List<ChatTurn> turns) {
+    return trim(turns, localConfig.getSystemMessage());
+  }
+
+  private List<ChatTurn> trim(final List<ChatTurn> turns, final String system) {
     int drop = Math.max(0, turns.size() - maxTurns);
     if (drop % 2 != 0) drop++;
-    final int budget = numCtx - numPredict - estimateTokens(localConfig.getSystemMessage());
+    final int budget = numCtx - numPredict - estimateTokens(system);
     while (drop + 2 < turns.size() && estimate(turns.subList(drop, turns.size())) > budget) {
       drop += 2;
     }
     return turns.subList(Math.min(drop, turns.size() - 1), turns.size());
+  }
+
+  /** User and assistant turns as chat messages, for the summary. */
+  private static List<dev.langchain4j.data.message.ChatMessage> messages(
+      final List<ChatTurn> turns) {
+    final List<dev.langchain4j.data.message.ChatMessage> out = new ArrayList<>(turns.size());
+    for (final ChatTurn t : turns) {
+      if ("assistant".equals(t.role())) {
+        out.add(dev.langchain4j.data.message.AiMessage.from(t.text()));
+      } else if ("user".equals(t.role()) && t.text() != null && !t.text().isBlank()) {
+        out.add(dev.langchain4j.data.message.UserMessage.from(t.text()));
+      }
+    }
+    return out;
   }
 
   private static int estimate(final List<ChatTurn> turns) {
@@ -151,7 +194,10 @@ public class FastStreamService {
   }
 
   private int send(
-      final List<ChatTurn> turns, final String modelOverride, final Consumer<String> onToken)
+      final List<ChatTurn> turns,
+      final String system,
+      final String modelOverride,
+      final Consumer<String> onToken)
       throws IOException, InterruptedException {
     final String url = localConfig.getDefaultModelUrl();
     final String model =
@@ -160,7 +206,7 @@ public class FastStreamService {
             : localConfig.getDefaultModelName();
 
     final ArrayNode messages = mapper.createArrayNode();
-    messages.addObject().put("role", "system").put("content", localConfig.getSystemMessage());
+    messages.addObject().put("role", "system").put("content", system);
     for (final ChatTurn turn : turns) {
       final ObjectNode msg =
           messages.addObject().put("role", turn.role()).put("content", turn.text());

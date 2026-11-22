@@ -34,6 +34,35 @@ class ChatMemoryConfigTest {
   }
 
   @Test
+  @DisplayName("the shared windows read and fold the rolling summary when it is on")
+  @SuppressWarnings("unchecked")
+  void sharedWindowsUseTheSummary() {
+    final ConversationSummaries summaries = org.mockito.Mockito.mock(ConversationSummaries.class);
+    org.mockito.Mockito.when(summaries.summary("s")).thenReturn("Earlier.");
+    org.mockito.Mockito.when(summaries.withSummary(null, "s")).thenReturn("SUMMARY");
+    final org.springframework.beans.factory.ObjectProvider<ConversationSummaries> provider =
+        org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+    org.mockito.Mockito.when(provider.getIfAvailable()).thenReturn(summaries);
+    config.setSummaries(provider);
+    store.updateMessages("s", List.of(UserMessage.from("q")));
+    for (ChatMemoryProvider p :
+        List.of(
+            config.plannerMemoryProvider(store),
+            config.coderMemoryProvider(store),
+            config.ragMemoryProvider(store),
+            config.strongMemoryProvider(store),
+            config.fastMemoryProvider(store))) {
+      assertEquals(SystemMessage.from("SUMMARY"), p.get("s").messages().get(0));
+    }
+    // The critics run on their own ids, without it.
+    assertEquals(
+        UserMessage.from("q"), config.critic1MemoryProvider(store).get("s").messages().get(0));
+
+    org.mockito.Mockito.when(provider.getIfAvailable()).thenReturn(null);
+    assertEquals(UserMessage.from("q"), config.ragMemoryProvider(store).get("s").messages().get(0));
+  }
+
+  @Test
   @DisplayName("plannerMemoryProvider creates a TokenWindowChatMemory per session")
   void plannerMemoryProvider() {
     ChatMemoryProvider provider = config.plannerMemoryProvider(store);

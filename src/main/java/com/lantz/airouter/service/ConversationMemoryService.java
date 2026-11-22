@@ -34,6 +34,24 @@ public class ConversationMemoryService {
 
   private final SessionMemoryStore sessionMemoryStore;
 
+  /** The rolling summary of lost turns; none until Spring sets it (or when it is off). */
+  private org.springframework.beans.factory.ObjectProvider<
+          com.lantz.airouter.memory.ConversationSummaries>
+      summaries;
+
+  /**
+   * Folds the client history memory leaves out into the session's rolling summary.
+   *
+   * @param summaries the summaries, if any
+   */
+  @org.springframework.beans.factory.annotation.Autowired
+  void setSummaries(
+      final org.springframework.beans.factory.ObjectProvider<
+              com.lantz.airouter.memory.ConversationSummaries>
+          summaries) {
+    this.summaries = summaries;
+  }
+
   /**
    * Creates the service.
    *
@@ -50,7 +68,9 @@ public class ConversationMemoryService {
    * agent's memory, so a brainiac follow-up asked "whose JPA course?". The client's copy is the
    * full record, so it replaces whatever the session held (including RAG questions stored with
    * their retrieved chunks attached). Only the most recent {@link #CLIENT_HISTORY_LIMIT} messages
-   * are kept; an empty list (a new conversation) clears the session.
+   * are kept, and the older ones are folded into the session's rolling summary ({@link
+   * com.lantz.airouter.memory.ConversationSummaries}); an empty list (a new conversation) clears
+   * the session.
    *
    * @param sessionId the session (no-op when {@code null})
    * @param turns the client's earlier turns, oldest first (no-op when {@code null})
@@ -63,14 +83,17 @@ public class ConversationMemoryService {
       log.info("Memory: new conversation — cleared session={}", sessionId);
       return;
     }
-    final List<ChatMessage> messages = new ArrayList<>();
-    for (final ChatTurn turn :
-        turns.subList(Math.max(0, turns.size() - CLIENT_HISTORY_LIMIT), turns.size())) {
-      messages.add(
+    final List<ChatMessage> all = new ArrayList<>(turns.size());
+    for (final ChatTurn turn : turns) {
+      all.add(
           "assistant".equals(turn.role())
               ? AiMessage.from(turn.text())
               : UserMessage.from(turn.text()));
     }
+    final int from = Math.max(0, all.size() - CLIENT_HISTORY_LIMIT);
+    final List<ChatMessage> messages = new ArrayList<>(all.subList(from, all.size()));
+    final var s = summaries == null ? null : summaries.getIfAvailable();
+    if (from > 0 && s != null) s.fold(sessionId, all.subList(0, from));
     sessionMemoryStore.updateMessages(sessionId, messages);
     log.info("Memory: loaded {} client turn(s) into session={}", messages.size(), sessionId);
   }

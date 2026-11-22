@@ -56,6 +56,36 @@ class ConversationMemoryServiceTest {
     }
 
     @Test
+    @DisplayName("folds the turns it leaves out into the rolling summary, when there is one")
+    @SuppressWarnings("unchecked")
+    void clientHistoryFoldsTheRest() {
+      final com.lantz.airouter.memory.ConversationSummaries summaries =
+          org.mockito.Mockito.mock(com.lantz.airouter.memory.ConversationSummaries.class);
+      final org.springframework.beans.factory.ObjectProvider<
+              com.lantz.airouter.memory.ConversationSummaries>
+          provider =
+              org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+      org.mockito.Mockito.when(provider.getIfAvailable()).thenReturn(summaries);
+      memory.setSummaries(provider);
+      List<ChatTurn> turns = new ArrayList<>();
+      for (int i = 0; i < ConversationMemoryService.CLIENT_HISTORY_LIMIT + 2; i++) {
+        turns.add(new ChatTurn(i % 2 == 0 ? "user" : "assistant", "turn " + i));
+      }
+      memory.useClientHistory("hist-f", turns);
+      verify(summaries)
+          .fold("hist-f", List.of(UserMessage.from("turn 0"), AiMessage.from("turn 1")));
+
+      // Nothing left out: nothing folded; no summaries: nothing either.
+      org.mockito.Mockito.clearInvocations(summaries);
+      memory.useClientHistory("hist-g", turns.subList(0, 2));
+      org.mockito.Mockito.verifyNoInteractions(summaries);
+      org.mockito.Mockito.when(provider.getIfAvailable()).thenReturn(null);
+      memory.useClientHistory("hist-h", turns);
+      assertEquals(
+          ConversationMemoryService.CLIENT_HISTORY_LIMIT, store.getMessages("hist-h").size());
+    }
+
+    @Test
     @DisplayName("is a no-op without a store, session or turns")
     void clientHistoryNoOps() {
       List<ChatTurn> one = List.of(new ChatTurn("user", "hi"));

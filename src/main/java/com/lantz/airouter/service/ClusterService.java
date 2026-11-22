@@ -267,6 +267,7 @@ public class ClusterService implements ChatBackend {
     }
     final int tokens =
         fastStream.stream(
+            sid,
             request.history(),
             router.withSkills(prompt),
             request.images(),

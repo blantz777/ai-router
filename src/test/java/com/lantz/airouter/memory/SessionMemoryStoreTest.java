@@ -110,6 +110,22 @@ class SessionMemoryStoreTest {
   }
 
   @Test
+  @DisplayName("deleting or evicting a session tells the listener")
+  void onRemove() throws Exception {
+    final List<Object> removed = new java.util.ArrayList<>();
+    SessionMemoryStore shortStore = new SessionMemoryStore(0);
+    shortStore.setOnRemove(removed::add);
+    shortStore.updateMessages("a", List.of(UserMessage.from("hi")));
+    shortStore.deleteMessages("a");
+    shortStore.updateMessages("b", List.of(UserMessage.from("hi")));
+    Thread.sleep(10);
+    Method evict = SessionMemoryStore.class.getDeclaredMethod("evictExpiredSessions");
+    evict.setAccessible(true);
+    evict.invoke(shortStore);
+    assertEquals(List.of("a", "b"), removed);
+  }
+
+  @Test
   @DisplayName("evictExpiredSessions keeps sessions within the timeout window")
   void evictKeepsActiveSessions() throws Exception {
     store.updateMessages("active-session", List.of(UserMessage.from("recent")));
