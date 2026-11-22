@@ -169,6 +169,31 @@ class ChatMemoryConfigTest {
     }
 
     @Test
+    @DisplayName("a tool call's arguments are counted, not 0 (Ai-router#21)")
+    void messageAiToolArguments() throws Exception {
+      AiMessage msg =
+          AiMessage.from(
+              List.of(
+                  ToolExecutionRequest.builder()
+                      .id("x")
+                      .name("fetch_page")
+                      .arguments("{\"url\":\"https://example.com/a/long/path\"}")
+                      .build()));
+      assertEquals(12, tokenizer().estimateTokenCountInMessage(msg));
+    }
+
+    @Test
+    @DisplayName("a user message with an image counts its text parts instead of throwing")
+    void messageUserWithImage() throws Exception {
+      UserMessage msg =
+          UserMessage.from(
+              dev.langchain4j.data.message.TextContent.from("12345678"),
+              dev.langchain4j.data.message.ImageContent.from("https://example.com/a.png"),
+              dev.langchain4j.data.message.TextContent.from("1234567"));
+      assertEquals(4, tokenizer().estimateTokenCountInMessage(msg));
+    }
+
+    @Test
     @DisplayName("estimateTokenCountInMessage: ToolExecutionResultMessage")
     void messageToolResult() throws Exception {
       ToolExecutionResultMessage msg =

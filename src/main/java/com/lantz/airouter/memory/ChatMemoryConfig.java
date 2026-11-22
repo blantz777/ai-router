@@ -217,8 +217,20 @@ public class ChatMemoryConfig {
       final String text =
           switch (message) {
             case SystemMessage sysMsg -> sysMsg.text();
-            case UserMessage userMsg -> userMsg.singleText();
-            case AiMessage aiMsg -> aiMsg.text() != null ? aiMsg.text() : "";
+            // Every text part: singleText() throws on a message with an image (Ai-router#21).
+            case UserMessage userMsg ->
+                userMsg.contents().stream()
+                    .filter(dev.langchain4j.data.message.TextContent.class::isInstance)
+                    .map(c -> ((dev.langchain4j.data.message.TextContent) c).text())
+                    .collect(java.util.stream.Collectors.joining("\n"));
+            // A tool call's arguments are tokens too, not 0.
+            case AiMessage aiMsg ->
+                (aiMsg.text() != null ? aiMsg.text() : "")
+                    + (aiMsg.hasToolExecutionRequests()
+                        ? aiMsg.toolExecutionRequests().stream()
+                            .map(r -> r.name() + r.arguments())
+                            .collect(java.util.stream.Collectors.joining())
+                        : "");
             case ToolExecutionResultMessage resultMsg -> resultMsg.text();
             default -> message.toString();
           };
