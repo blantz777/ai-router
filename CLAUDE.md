@@ -93,7 +93,7 @@ order). `BackendRegistry` discovers each node's live models at startup and re-di
 | ultra-plan        | plan     | `ultra64`                     | `plan`                        |
 | ultra-code        | code     | `ultra64`                     | `code`                        |
 | macstudio-critic1 | review   | `m2max`                       | `critic`                      |
-| macstudio-critic2 | review   | `m2max`                       | `critic`                      |
+| ultra64-critic2   | review   | `ultra64` (same model as plan; runs beside critic 1, Ai-router#20) | `critic` |
 | ultra-fast        | fast     | `ultra128` (defiant)          | `fast`                        |
 | m2max-vision      | vision   | `m2max`                       | `vision`                      |
 | apple-defiant     | apple    | `cluster.apple.defiant.url`   | `system` (Apple on-device, 4K) |
@@ -268,8 +268,9 @@ carries Ollama's `prompt_eval_count` as `ChatEvent.Done/ToolCalls.inputTokens`, 
 reports as `usage.input_tokens`, so Claude Code sees how full the window is and compacts in time
 (launcher and thresholds: `cluster-build/ops/claude-local`,
 `documentation/pending/Claude_Code_Frontend_Design.md`). Settings: `cluster.tools.native.{enabled,role,
-think,num-predict}` in `application.properties`; `enabled=false` restores the old keyword-matched
-synthetic `tool_use` (`ClientToolResponder`). One log line each way (`NativeTools →` / `←` with
+think,num-predict}` in `application.properties`; `enabled=false` sends such requests through
+routing and keyword tools like any other (the old synthetic `tool_use` flow, `ClientToolResponder`,
+was removed in Ai-router#25: every tool-offering client takes this path). One log line each way (`NativeTools →` / `←` with
 tool-call names and prompt/output token counts).
 
 Claude Code's own request (2.1.x) is ~35K tokens before any conversation — a ~28K-character system
@@ -610,7 +611,6 @@ from memory.
 | `ClusterService` | `ChatBackend` implementation: the one `chat()` flow for every protocol (history, client tools, memory commands, structured output, the streaming choices) |
 | `ChatRouting` | the routing facade split out of `ClusterService` (Ai-router#25): `dispatch` by model hint, `routeByCategory` / `streamByCategory`, the model lookups (`fastStreamModel`, `isKnownModel`, specialist and streaming category, `findMcpTool`) |
 | `FastStreamService` | the live fast stream: direct streaming `/api/chat` to the fast node (system message, trimmed history, `think:false`, `num_ctx`, `num_predict`); a gone client closes the body so Ollama stops |
-| `ClientToolResponder` | Claude Code's client-executed tools: synthetic `tool_use` (`mcp__<server>__<tool>` + arguments), `tool_result` narration or verbatim pass-through |
 | `SpecialistCoalescer` | duplicate parallel Claude Code specialist requests answered once (session + category, 3 s window): `stream` — the first request streams, a duplicate gets the whole answer as one piece |
 | `ToolCallSupport` | tool arguments from free text (locations, paths, code, image URLs, the image-edit marker), image-edit follow-ups, narration prompts |
 | `RouteResolver` / `RouteDecision` | `SHORT_ALIASES`; one decision per request (routing + search text, tool match, pending-confirmation flag; `auto` classification + RAG probe via `classified()`) |
@@ -641,16 +641,14 @@ the `ChatEvent`s back (`Text`, `Progress`, `ToolUse`, `Error`, `Done`).
    summary ("Current state: …") matched `web_search` and sent the task text to SearXNG.
 2. History: an authoritative client history (OpenAI and Ollama clients resend the conversation)
    replaces the session's memory via `useClientHistory`.
-3. A Claude Code `tool_result` → `ClientToolResponder` (narrated or verbatim).
-4. An image-edit follow-up in the client history gets the `[[EDIT_IMAGE_URL:…]]` marker
+3. An image-edit follow-up in the client history gets the `[[EDIT_IMAGE_URL:…]]` marker
    (`ToolCallSupport.withImageEdit`).
-5. Streaming Claude Code (`CLIENT_TOOLS`) + a slash command or keyword tool → `tool_use`.
-6. Non-streaming → `dispatch`, one piece, then `Done` with the tokens its agent model calls
+4. Non-streaming → `dispatch`, one piece, then `Done` with the tokens its agent model calls
    reported on the request's thread (`config/RequestTokens`, fed by `TokenUsageMetrics`; Ollama's
    `prompt_eval_count`/`eval_count`), which frontend-protocols reports as the reply's `usage`
    (OpenAI, Anthropic) or `prompt_eval_count`/`eval_count` (Ollama). A call on another thread (the
    second critic) isn't counted; with no agent call, the counts stay 0.
-7. Streaming: the specialist category (`STRUCTURED_OUTPUT` skips classification) →
+5. Streaming: the specialist category (`STRUCTURED_OUTPUT` skips classification) →
    `streamByCategory` (Claude Code: through `SpecialistCoalescer.stream`, so the first of a
    duplicate pair streams);
    else a known model off the fast node → `dispatch`; else, for Ollama only,
@@ -716,29 +714,16 @@ runs in parallel, then Critic 2's whole section — the same text as the non-str
 step, vision, the cloud aliases and cloud registry models, a cloud brainiac) are wrapped as a single SSE/NDJSON payload with correct stop
 events; the SSE keepalive (frontend-protocols) covers the silence before it.
 
-**MCP tool_use:** When a streaming Claude Code request names an MCP tool (via
-`McpToolProvider.findMcpTool()` (mcpserver; `ClusterMcpTools` is the provider) or a slash command), `ClientToolResponder` emits a
-`ChatEvent.ToolUse` that frontend-protocols writes as an Anthropic `tool_use` SSE sequence
-(`stop_reason: "tool_use"`; a duplicate parallel request replays the same id). Claude Code then
-calls `POST /mcp tools/call` directly. The tool result comes back as a `tool_result` follow-up
-`/v1/messages` request.
+**Tool narration:** `needsNarration = true` only for `get_weather_forecast` (structured
+markdown report, loaded externally from the bundled `mcpsample` server;
+`ToolConfig.NARRATION_TOOLS_LIST`); internal router tools default to `false`
+(`RouterTool.needsNarration()`). Claude Code and other tool-offering clients run tools themselves
+(native tool calling, above); the router's synthetic `tool_use` / `tool_result` flow for them
+(`ClientToolResponder`) was removed in Ai-router#25.
 
-**Tool result narration:** frontend-protocols' `AnthropicService` decodes the `tool_result`
-follow-up (the tool name from the assistant's `tool_use` block without its `mcp__server__` prefix,
-the result text, the user's question); `ClientToolResponder` looks up the matching
-`ToolDefinition`. If `ToolDefinition.needsNarration()` is `true`, the result is sent to the fast
-model with a narration prompt so the LLM presents it conversationally. If `false`, the result text
-is returned to Claude Code verbatim without any LLM pass.
-
-`needsNarration = true` only for `get_weather_forecast` (structured markdown report, loaded
-externally from the bundled `mcpsample` server; `ToolConfig.NARRATION_TOOLS_LIST`). Internal
-router tools default to `false` (`RouterTool.needsNarration()`).
-
-That flag governs Claude Code's `tool_result` follow-ups only. On the keyword-dispatch path every
-client hits (OpenAI/Ollama/Gemini, and `rag`/`auto` before RAG runs),
+On the keyword-dispatch path every client without its own tools hits (OpenAI/Ollama/Gemini, and `rag`/`auto` before RAG runs),
 `KeywordToolDispatcher.executeMcpTool` narrates every non-image tool result through FastAgent with
-`ToolCallSupport.narrationPrompt(question, toolText)` (Claude Code's `tool_result` narration uses
-the same prompt). It passes the user's question and tells the model to lead with the answer.
+`ToolCallSupport.narrationPrompt(question, toolText)`. It passes the user's question and tells the model to lead with the answer.
 `web_search` matches only explicit search intent, the news, a whole-word recency word (current,
 latest, recent, today, last night, this week…), real-time topics and "who is the new/next…"; a
 plain "who is X?" or "what happened at Y?" is left to the classifier and RAG probe.

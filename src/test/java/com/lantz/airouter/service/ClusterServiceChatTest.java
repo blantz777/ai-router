@@ -4,13 +4,11 @@ import static com.lantz.airouter.service.RoutingFixture.ollamaBackend;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -22,8 +20,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.TestTokenStream;
 import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.airouter.utils.ProgressContext;
-import com.lantz.mcp.api.ToolDefinition;
-import com.lantz.mcp.api.ToolParameter;
 import com.lantz.protocol.backend.ChatEvent;
 import com.lantz.protocol.backend.ChatRequest;
 import com.lantz.protocol.backend.ChatTurn;
@@ -257,148 +253,6 @@ class ClusterServiceChatTest {
                   true)
               .build());
       verify(f.mcpTools).findMcpTool("[[EDIT_IMAGE_URL:http://h/cat.png]] make that image darker");
-    }
-  }
-
-  @Nested
-  @DisplayName("client tools (Claude Code)")
-  class ClientTools {
-
-    @Test
-    @DisplayName("a tool match asks the client to run it, named as the client knows it")
-    void toolUse() {
-      final ClusterService service = f.build();
-      when(f.mcpTools.findMcpTool("draw a red fox")).thenReturn("generate_image");
-      when(f.mcpTools.mcpServerName()).thenReturn("private-cluster");
-      chat(
-          service,
-          request(Protocol.ANTHROPIC, "draw a red fox").stream(true)
-              .flag(ChatRequest.Flag.CLIENT_TOOLS)
-              .build());
-      assertEquals(
-          List.of(
-              new ChatEvent.ToolUse(
-                  "mcp__private-cluster__generate_image",
-                  new ObjectMapper().createObjectNode().put("prompt", "draw a red fox"))),
-          events);
-    }
-
-    @Test
-    @DisplayName("a slash command names the tool directly")
-    void slashTool() {
-      final ClusterService service = f.build();
-      when(f.mcpTools.mcpServerName()).thenReturn("private-cluster");
-      chat(
-          service,
-          request(Protocol.ANTHROPIC, "a red fox").stream(true)
-              .slashTool("generate_image")
-              .flag(ChatRequest.Flag.CLIENT_TOOLS)
-              .build());
-      assertEquals(
-          "mcp__private-cluster__generate_image", ((ChatEvent.ToolUse) events.get(0)).name());
-    }
-
-    @Test
-    @DisplayName("a tool whose required arguments are missing gets a message instead")
-    void missingArguments() {
-      final ClusterService service = f.build();
-      when(f.mcpTools.findMcpTool("comment on the issue")).thenReturn("add_comment");
-      when(f.mcpTools.toolDefinitions())
-          .thenReturn(
-              List.of(
-                  ToolDefinition.of(
-                      "add_comment",
-                      "comment",
-                      List.of(new ToolParameter("body", "text"), new ToolParameter("repo", "r")),
-                      p -> true,
-                      (a, k) -> null)));
-      chat(
-          service,
-          request(Protocol.ANTHROPIC, "comment on the issue").stream(true)
-              .flag(ChatRequest.Flag.CLIENT_TOOLS)
-              .build());
-      assertTrue(texts().get(0).contains("missing required information: repo"));
-    }
-
-    @Test
-    @DisplayName("without a tool match a client-tools request is answered normally")
-    void noMatch() {
-      final ClusterService service = f.build();
-      fastStreams("Hi");
-      chat(
-          service,
-          request(Protocol.ANTHROPIC, "hello").model("claude-sonnet-4-6").stream(true)
-              .flag(ChatRequest.Flag.CLIENT_TOOLS)
-              .build());
-      assertEquals(List.of("Hi"), texts());
-    }
-  }
-
-  @Nested
-  @DisplayName("client tool results")
-  class ToolResults {
-
-    private ChatRequest result(final String tool, final boolean stream) {
-      return request(Protocol.ANTHROPIC, "").stream(stream)
-          .toolResult(new ChatRequest.ToolResult(tool, "# Weather for Boston\nSunny", "Boston"))
-          .build();
-    }
-
-    private void narratedTool() {
-      final ToolDefinition weather =
-          new ToolDefinition("get_weather_forecast", "w", List.of(), p -> false, (a, k) -> null) {
-            @Override
-            public boolean needsNarration() {
-              return true;
-            }
-          };
-      when(f.mcpTools.toolDefinitions()).thenReturn(List.of(weather));
-    }
-
-    @Test
-    @DisplayName("a tool that needs no narration is passed through verbatim")
-    void verbatim() {
-      final ClusterService service = f.build();
-      chat(service, result("generate_image", true));
-      assertEquals(List.of("# Weather for Boston\nSunny"), texts());
-    }
-
-    @Test
-    @DisplayName("an unnamed tool is passed through verbatim")
-    void unnamed() {
-      final ClusterService service = f.build();
-      chat(service, result(null, false));
-      assertEquals(List.of("# Weather for Boston\nSunny"), texts());
-    }
-
-    @Test
-    @DisplayName("a narrated tool streams the fast model's narration of the question")
-    void narratedStream() {
-      final ClusterService service = f.build();
-      narratedTool();
-      fastStreams("It's", " sunny.");
-      chat(service, result("get_weather_forecast", true));
-      assertAll(
-          () -> assertEquals(List.of("It's", " sunny."), texts()),
-          () -> assertEquals(new ChatEvent.Done(2), events.get(events.size() - 1)));
-      verify(f.fastStream).stream(
-          any(),
-          eq(List.of()),
-          startsWith("Question: What is the weather in Boston?"),
-          eq(List.of()),
-          isNull(),
-          any());
-    }
-
-    @Test
-    @DisplayName("a narrated tool on a non-streaming request is narrated through dispatch")
-    void narratedNonStream() {
-      final ClusterService service = f.build();
-      narratedTool();
-      when(f.fastAgent.chat(eq("s"), startsWith("Question: What is the weather in Boston?")))
-          .thenReturn("Sunny.");
-      chat(service, result("get_weather_forecast", false));
-      assertEquals(List.of("Sunny."), texts());
     }
   }
 

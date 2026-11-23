@@ -80,7 +80,6 @@ final class RoutingFixture {
   RegistryDispatcher registry;
   ClusterService service;
   ChatRouting routing;
-  ClientToolResponder clientTools;
   SpecialistCoalescer coalescer;
 
   /** The native tool-calling service; {@code null} wires a disabled one. */
@@ -194,8 +193,6 @@ final class RoutingFixture {
             localConfig,
             autoUpgrade);
     registry = new RegistryDispatcher(backendRegistry, proxyService, router);
-    clientTools =
-        new ClientToolResponder(mcpTools, new ToolCallSupport(), fastStream, new ObjectMapper());
     coalescer = new SpecialistCoalescer();
     routing =
         new ChatRouting(
@@ -214,7 +211,6 @@ final class RoutingFixture {
             List.of(vision, apple),
             localConfig,
             fastStream,
-            clientTools,
             new ToolCallSupport(),
             coalescer,
             nativeTools != null

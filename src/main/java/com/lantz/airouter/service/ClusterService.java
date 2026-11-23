@@ -31,8 +31,7 @@ import org.springframework.stereotype.Service;
  * <h2>Answering a chat</h2>
  *
  * One flow for every protocol ({@link #chat}): adopt the client's history when it is authoritative;
- * answer a client tool result or request a client tool ({@link ClientToolResponder}); a
- * non-streaming request goes through {@link ChatRouting#dispatch}; a streaming one runs a
+ * a non-streaming request goes through {@link ChatRouting#dispatch}; a streaming one runs a
  * specialist route ({@link ChatRouting#streamByCategory}, or once per duplicate pair for Claude
  * Code, {@link SpecialistCoalescer}), a known model, the Ollama fallback category, a tool route, or
  * the live fast stream ({@link FastStreamService}). Tool progress is forwarded to the client.
@@ -74,7 +73,6 @@ public class ClusterService implements ChatBackend {
   private final List<PassthroughRoute> passthroughs;
   private final LocalConfig localConfig;
   private final FastStreamService fastStream;
-  private final ClientToolResponder clientTools;
   private final ToolCallSupport toolCalls;
   private final SpecialistCoalescer coalescer;
   private final NativeToolService nativeTools;
@@ -88,7 +86,6 @@ public class ClusterService implements ChatBackend {
    * @param passthroughs the routes that take a whole request body (vision, apple)
    * @param localConfig deployment-specific configuration (the fast model, the model list)
    * @param fastStream the live fast stream
-   * @param clientTools client-executed tools (Claude Code)
    * @param toolCalls tool prompt helpers (image-edit follow-ups)
    * @param coalescer answers duplicate specialist requests once
    * @param nativeTools answers requests whose client offers its own tools (native tool calling)
@@ -100,7 +97,6 @@ public class ClusterService implements ChatBackend {
       final List<PassthroughRoute> passthroughs,
       final LocalConfig localConfig,
       final FastStreamService fastStream,
-      final ClientToolResponder clientTools,
       final ToolCallSupport toolCalls,
       final SpecialistCoalescer coalescer,
       final NativeToolService nativeTools,
@@ -109,7 +105,6 @@ public class ClusterService implements ChatBackend {
     this.passthroughs = List.copyOf(passthroughs);
     this.localConfig = localConfig;
     this.fastStream = fastStream;
-    this.clientTools = clientTools;
     this.toolCalls = toolCalls;
     this.coalescer = coalescer;
     this.nativeTools = nativeTools;
@@ -249,11 +244,6 @@ public class ClusterService implements ChatBackend {
       nativeTools.answer(request, sink);
       return;
     }
-    if (request.toolResult() != null) {
-      clientTools.answerToolResult(
-          request, narration -> routing.dispatch(narration, request.model(), sid), sink);
-      return;
-    }
     if (structuredOutput != null && structuredOutput.handles(request)) {
       com.lantz.airouter.feedback.RequestTrace.route("structured");
       // JSON asked for: one call with Ollama's format, no agent or memory (Ai-router#14).
@@ -272,14 +262,6 @@ public class ClusterService implements ChatBackend {
       }
     }
     final String prompt = toolCalls.withImageEdit(request.prompt(), request.history());
-    if (request.has(ChatRequest.Flag.CLIENT_TOOLS)) {
-      final String tool =
-          request.slashTool() != null ? request.slashTool() : routing.findMcpTool(prompt);
-      if (tool != null) {
-        clientTools.requestToolUse(tool, prompt, sink);
-        return;
-      }
-    }
     if (!request.stream()) {
       // The usage of a non-streamed answer: what its model calls reported (Ai-router#21).
       final RequestTokens.Counted<String> answer =

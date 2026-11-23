@@ -10,7 +10,6 @@ import com.lantz.mcp.api.ToolParameter;
 import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.protocol.backend.ChatTurn;
 import java.util.List;
-import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -26,8 +25,7 @@ import org.springframework.stereotype.Component;
  *       blocks, image URLs and the image-edit marker);
  *   <li>{@link #withImageEdit}: a "that image, but…" follow-up routed to {@code generate_image}
  *       with the earlier image's URL;
- *   <li>{@link #narrationPrompt} / {@link #toolResultNarrationPrompt}: the prompt that has the fast
- *       model present a tool result.
+ *   <li>{@link #narrationPrompt}: the prompt that has the fast model present a tool result.
  * </ul>
  *
  * <p>Moved here from {@code com.lantz:frontend-protocols} 2.x ({@code ProtocolUtils}) in 3.0: it is
@@ -201,41 +199,6 @@ public class ToolCallSupport {
       if (m.find()) return "[[EDIT_IMAGE_URL:" + m.group(1) + "]] " + prompt;
     }
     return prompt;
-  }
-
-  // ── Client tool results (Claude Code) ─────────────────────────────────────
-
-  /**
-   * The narration prompt for a tool result Claude Code sends back: the question it answers is the
-   * user's message without a {@code "Use <tool>:"} prompt-template prefix or a {@code /mcp__…}
-   * slash-command name, and a bare place name ("Tampa") asked of the weather tool becomes "What is
-   * the weather in Tampa?".
-   *
-   * @param question the user message that led to the tool call, or {@code null}
-   * @param toolResult the tool's text result
-   * @return the narration prompt
-   */
-  public static String toolResultNarrationPrompt(final String question, final String toolResult) {
-    String q = question;
-    if (q != null) {
-      final String stripped = q.replaceFirst("(?i)^Use [\\w_]+:\\s*", "").strip();
-      if (!stripped.isEmpty()) q = stripped;
-      q = q.replaceFirst("(?i)^/?mcp__[^_\\s]+__\\S+\\s+", "").strip();
-    }
-    if (q != null && !q.isBlank() && toolResult != null && toolResult.startsWith("# Weather for")) {
-      final String lower = q.toLowerCase(Locale.ROOT);
-      final boolean hasWeatherContext =
-          lower.contains("weather")
-              || lower.contains("forecast")
-              || lower.contains("temperature")
-              || lower.contains("rain")
-              || lower.contains("snow")
-              || lower.contains("wind")
-              || lower.contains("humid")
-              || lower.contains("climate");
-      if (!hasWeatherContext) q = "What is the weather in " + q + "?";
-    }
-    return narrationPrompt(q, toolResult);
   }
 
   // ── Private helpers ───────────────────────────────────────────────────────
