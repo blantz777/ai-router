@@ -239,6 +239,19 @@ public class ClusterService implements ChatBackend {
     this.ragScope = ragScope;
   }
 
+  /** Remembered facts and their commands (Ai-router#15); none in tests that don't set it. */
+  private com.lantz.airouter.memory.DurableMemory durable;
+
+  /**
+   * Answers "remember …", "forget …" and "what do you remember?" (Ai-router#15).
+   *
+   * @param durable the durable memory
+   */
+  @Autowired(required = false)
+  public void setDurableMemory(final com.lantz.airouter.memory.DurableMemory durable) {
+    this.durable = durable;
+  }
+
   /** Answers requests that ask for JSON on local routes; none in tests that don't set it. */
   private StructuredOutputService structuredOutput;
 
@@ -269,6 +282,17 @@ public class ClusterService implements ChatBackend {
       // JSON asked for: one call with Ollama's format, no agent or memory (Ai-router#14).
       structuredOutput.answer(request, sink);
       return;
+    }
+    if (durable != null && !request.has(ChatRequest.Flag.AUXILIARY)) {
+      // Ai-router#15: "remember …", "forget …", "what do you remember?" need no model.
+      final Optional<String> memoryAnswer = durable.command(request.prompt());
+      if (memoryAnswer.isPresent()) {
+        com.lantz.airouter.feedback.RequestTrace.route("memory");
+        memory.recordToMemory(request.prompt(), memoryAnswer.get(), sid);
+        sink.text(memoryAnswer.get());
+        sink.accept(new ChatEvent.Done(0));
+        return;
+      }
     }
     final String prompt = toolCalls.withImageEdit(request.prompt(), request.history());
     if (request.has(ChatRequest.Flag.CLIENT_TOOLS)) {

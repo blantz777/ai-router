@@ -110,6 +110,20 @@ class CategoryRouterTest {
     }
 
     @Test
+    @DisplayName("remembered facts follow the skills, matched on the prompt alone (Ai-router#15)")
+    void durableFacts() {
+      f.build();
+      SkillMatcher skills = mock(SkillMatcher.class);
+      when(skills.inject("hello")).thenReturn("hello + skill");
+      f.router.setSkillMatcher(skills);
+      com.lantz.airouter.memory.DurableMemory durable =
+          mock(com.lantz.airouter.memory.DurableMemory.class);
+      when(durable.block("hello")).thenReturn(" + facts");
+      f.router.setDurableMemory(durable);
+      assertEquals("hello + skill + facts", f.router.withSkills("hello"));
+    }
+
+    @Test
     @DisplayName("a prompt answered by an MCP tool never reaches the category's agent")
     void toolAnswers() throws Exception {
       f.build();

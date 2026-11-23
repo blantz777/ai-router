@@ -84,7 +84,22 @@ public class CategoryRouter {
    * @return the prompt, with skill instructions appended when a skill matches
    */
   public String withSkills(final String prompt) {
-    return skills == null ? prompt : skills.inject(prompt);
+    final String withSkill = skills == null ? prompt : skills.inject(prompt);
+    // Ai-router#15: remembered facts that bear on the prompt, matched against the prompt alone.
+    return durable == null ? withSkill : withSkill + durable.block(prompt);
+  }
+
+  /** Remembered facts (Ai-router#15); none in tests that don't set it. */
+  private com.lantz.airouter.memory.DurableMemory durable;
+
+  /**
+   * Adds remembered facts to the prompts this router sends (Ai-router#15).
+   *
+   * @param durable the durable memory
+   */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setDurableMemory(final com.lantz.airouter.memory.DurableMemory durable) {
+    this.durable = durable;
   }
 
   /**

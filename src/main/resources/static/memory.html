@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Durable memory</title>
+<style>
+:root { --bg:#fbfaf7; --fg:#1f1d1a; --muted:#7a746b; --line:#e5e0d6; --accent:#2f5d8a; --bad:#b4442c; }
+@media (prefers-color-scheme: dark) { :root { --bg:#17181a; --fg:#e8e6e1; --muted:#9a958c;
+  --line:#2c2e31; --accent:#8bb6e0; --bad:#ef8a6f; } }
+body { background:var(--bg); color:var(--fg); font:15px/1.5 -apple-system,system-ui,sans-serif;
+  margin:0 auto; padding:16px; max-width:820px; }
+h1 { font-size:22px; margin:8px 0 4px; } .muted { color:var(--muted); }
+a { color:inherit; }
+form { display:flex; gap:8px; margin:16px 0; flex-wrap:wrap; }
+input { flex:1; min-width:200px; padding:8px 10px; border:1px solid var(--line); border-radius:6px;
+  background:transparent; color:inherit; font:inherit; }
+button { padding:7px 12px; border:1px solid var(--line); border-radius:6px; background:transparent;
+  color:inherit; font:inherit; cursor:pointer; }
+button.primary { background:var(--accent); border-color:var(--accent); color:var(--bg); }
+ul { list-style:none; padding:0; margin:0; }
+li { display:flex; gap:12px; align-items:flex-start; padding:10px 0; border-bottom:1px solid var(--line); }
+li .text { flex:1; } li .when { color:var(--muted); font-size:12.5px; white-space:nowrap; }
+#error { color:var(--bad); }
+</style>
+</head>
+<body>
+<p class="muted"><a href="/">← Cluster dashboard</a></p>
+<h1>Durable memory</h1>
+<p class="muted">Facts the router keeps across conversations and restarts (Ai-router#15). Say
+"remember …" in any chat to add one, "forget …" to remove it, "what do you remember?" to list them.
+The ones that bear on a prompt are added to it as notes.</p>
+<form id="add">
+  <input id="text" placeholder="Something to remember" maxlength="500" aria-label="Fact">
+  <button class="primary" type="submit">Remember</button>
+</form>
+<p id="error" hidden></p>
+<ul id="facts"></ul>
+<p id="empty" class="muted" hidden>Nothing remembered yet.</p>
+<script>
+const list = document.getElementById('facts');
+const error = document.getElementById('error');
+function show(msg) { error.textContent = msg; error.hidden = !msg; }
+async function load() {
+  const r = await fetch('/api/memory/facts');
+  const body = await r.json();
+  if (!r.ok) { show(body.error || ('HTTP ' + r.status)); return; }
+  show('');
+  list.replaceChildren();
+  document.getElementById('empty').hidden = body.length > 0;
+  for (const f of body.slice().reverse()) {
+    const li = document.createElement('li');
+    const text = document.createElement('span'); text.className = 'text'; text.textContent = f.text;
+    const when = document.createElement('span'); when.className = 'when';
+    when.textContent = new Date(f.created).toLocaleString();
+    const del = document.createElement('button'); del.textContent = 'Delete';
+    del.onclick = async () => {
+      if (del.dataset.armed !== '1') { del.dataset.armed = '1'; del.textContent = 'Really delete?'; return; }
+      const d = await fetch('/api/memory/facts/' + encodeURIComponent(f.id), {method: 'DELETE'});
+      if (!d.ok) show('Delete failed: HTTP ' + d.status);
+      load();
+    };
+    li.append(text, when, del);
+    list.append(li);
+  }
+}
+document.getElementById('add').onsubmit = async (e) => {
+  e.preventDefault();
+  const input = document.getElementById('text');
+  if (!input.value.trim()) return;
+  const r = await fetch('/api/memory/facts', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({text: input.value})});
+  if (!r.ok) { const b = await r.json().catch(() => ({})); show(b.error || ('HTTP ' + r.status)); return; }
+  input.value = '';
+  load();
+};
+load();
+</script>
+</body>
+</html>

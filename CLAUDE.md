@@ -233,6 +233,7 @@ this way. Text-only protocols (Ollama, Anthropic) reach it through `answer()` as
 | `/api/code/search`     | GET    | JSON                | Code search (`q`, `repo`, `tests`, `limit`) — see "Code search" |
 | `/api/code/status`     | GET    | JSON                | Code index state: last run, per-repo counts, last error |
 | `/api/code/index`      | POST   | JSON (202)          | Queue a code re-index (the post-commit hook calls this) |
+| `/memory`, `/api/memory/facts` | GET/POST/DELETE | HTML / JSON | Durable memory: remembered facts, this host and Spock's only — see "Durable memory" |
 | `/v1/feedback`         | POST   | JSON                | A thumbs up/down (and note) on an answer, logged with its request's route and models — see "Feedback on answers" |
 | `/api/jobs`            | GET    | JSON                | Scheduled jobs and their last run (the morning briefing) — see "Scheduled jobs" |
 | `/api/jobs/briefing/run` | POST | JSON                | Build the briefing now (`send=true` mails it); this host only |
@@ -1126,6 +1127,29 @@ memory (delete or idle eviction, `SessionMemoryStore.setOnRemove`). Settings `me
 in `memory.properties`; `enabled=false` removes the bean. Logs `Summary: session=… folded N
 turn(s)`.
 
+## Durable memory (Ai-router#15)
+
+Facts the user asks the router to remember, kept across restarts and sessions (session memory is
+in RAM and goes after 30 idle minutes). `memory/DurableMemory`, settings `memory.durable.*` in
+`memory.properties`; `enabled=false` removes it.
+
+- **Writing, only when asked:** a message starting with "remember" ("remember that I deploy with
+  deploy.sh", "please remember: …") stores the rest; "forget …" removes the closest fact (the text
+  contained in it, else AllMiniLM similarity ≥ `forget-min-score` 0.6); "what do you remember?"
+  lists them. `ClusterService.answer` answers these without a model (route `memory` in the trace)
+  and records the exchange in session memory; native tool calling and side requests never see them.
+  Nothing is extracted from conversations on its own.
+- **Reading:** `CategoryRouter.withSkills` appends, after any skill, a `<memory>` block with up to
+  `max-injected` (3) facts whose similarity to the prompt is at least `min-score` (0.45), fenced
+  as notes, not instructions; it applies to every route that takes skills, the live fast stream
+  included.
+- **Storage:** `~/ai-env/router/memory/facts.json` (id, text, created), written atomically, read
+  at startup; at most `max-facts` (500, the oldest go), each at most `max-chars` (500). One store
+  for every client: the cluster has one user.
+- **Page:** `/memory` (`static/memory.html`) lists, adds and deletes facts through
+  `/api/memory/facts` (GET, POST `{"text"}`, DELETE `/{id}`), which answers the router's own host and
+  Spock's (`CodeSearchAccess`'s rule) and 403 to others.
+
 ## Warmup
 
 `ModelWarmupService` fires on `ApplicationReadyEvent` and sends a `keep_alive: -1` request
@@ -1262,6 +1286,7 @@ src/main/java/com/lantz/airouter/
 ├── memory/
 │   ├── ChatMemoryConfig.java      ChatMemoryProvider beans per agent
 │   ├── SessionMemoryStore.java    ConcurrentHashMap with idle eviction
+│   ├── DurableMemory.java         remembered facts across restarts (Ai-router#15), + Config, Controller
 │   ├── ConversationSummaries.java rolling summary of lost turns (fast model, background)
 │   ├── SummarizingMemoryStore.java the shared windows' view: summary in, dropped turns out
 │   └── PendingToolCallStore.java  tool calls awaiting confirmation

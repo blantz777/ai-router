@@ -129,6 +129,24 @@ class ClusterServiceChatTest {
     }
 
     @Test
+    @DisplayName("a memory command is answered without a model and recorded (Ai-router#15)")
+    void durableMemoryCommand() {
+      final ClusterService service = f.build();
+      final com.lantz.airouter.memory.DurableMemory durable =
+          mock(com.lantz.airouter.memory.DurableMemory.class);
+      when(durable.command("remember that I use Gradle"))
+          .thenReturn(java.util.Optional.of("OK, I'll remember that: I use Gradle."));
+      when(durable.command("hello")).thenReturn(java.util.Optional.empty());
+      when(f.fastAgent.chat("s", "hello")).thenReturn("Hi!");
+      service.setDurableMemory(durable);
+      chat(service, request(Protocol.OPENAI, "remember that I use Gradle").build());
+      assertEquals(List.of("OK, I'll remember that: I use Gradle."), texts());
+      verify(f.fastAgent, never()).chat(anyString(), anyString());
+      chat(service, request(Protocol.OPENAI, "hello").build());
+      verify(f.fastAgent).chat("s", "hello");
+    }
+
+    @Test
     @DisplayName("metadata.rag_sources scopes the session's knowledge-base search while it runs")
     void ragScope() throws Exception {
       final ClusterService service = f.build();
