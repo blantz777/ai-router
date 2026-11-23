@@ -235,6 +235,7 @@ this way. Text-only protocols (Ollama, Anthropic) reach it through `answer()` as
 | `/api/code/index`      | POST   | JSON (202)          | Queue a code re-index (the post-commit hook calls this) |
 | `/memory`, `/api/memory/facts` | GET/POST/DELETE | HTML / JSON | Durable memory: remembered facts, this host and Spock's only — see "Durable memory" |
 | `/v1/feedback`         | POST   | JSON                | A thumbs up/down (and note) on an answer, logged with its request's route and models — see "Feedback on answers" |
+| `/v1/audio/speech`     | POST   | JSON → `audio/wav`  | OpenAI text to speech in a configured voice (Spock's 🔊) — see "Text to speech" |
 | `/api/jobs`            | GET    | JSON                | Scheduled jobs and their last run (the morning briefing) — see "Scheduled jobs" |
 | `/api/jobs/briefing/run` | POST | JSON                | Build the briefing now (`send=true` mails it); this host only |
 | `/api/jobs/briefing/latest` | GET | HTML               | The newest briefing |
@@ -294,6 +295,18 @@ newest 2,000 traces stay in memory. `POST /v1/feedback` `{"request_id", "rating"
 (each model with its node), and counts `airouter_feedback_total{rating, route}`. A changed vote
 is another line; the newest wins. Work handed to another thread (the review route's second
 critic, a streaming agent's model call) isn't seen by the trace; its route still is.
+
+## Text to speech (cluster-build#19)
+
+`POST /v1/audio/speech` `{"input", "voice"?}` (`speech/SpeechController`, settings in
+`tts.properties` as `tts.*`) speaks the input with the mlx-audio server on defiant's loopback
+(`cluster.tts.url`, launchd agent `com.lantz.tts`, set up by `cluster-build/ops/tts/install.sh`).
+The router adds the model (Qwen3-TTS Base) and the voice's reference clip and transcript
+(`tts.voices.<name>.ref-audio`/`ref-text`); an unknown or missing voice gets `tts.default-voice`
+(`spock`), so OpenAI clients' "alloy" works. `model` and `response_format` are ignored: the answer
+is always WAV. 400 for no input or more than `tts.max-input-chars` (1500); 503 when
+`cluster.tts.url` is blank or the server fails. Counts `airouter_tts_total{result}`. No node gate:
+the server queues its own requests.
 
 ## Structured output (Ai-router#14)
 
