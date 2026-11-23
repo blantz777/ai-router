@@ -9,6 +9,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -160,6 +161,7 @@ public class BackendRegistry {
             models.size());
       } catch (Exception e) {
         healthMap.get(backend.id()).set(false);
+        lastFailure.put(backend.id(), Instant.now());
         log.warn(
             "BackendRegistry: {} unreachable during refresh — {}", backend.id(), e.getMessage());
         // This backend's models are NOT added to the new index.
@@ -234,10 +236,74 @@ public class BackendRegistry {
   public void markUnhealthy(String backendId) {
     AtomicBoolean flag = healthMap.get(backendId);
     if (flag != null) {
-      flag.set(false);
-      log.warn("BackendRegistry: marked '{}' unhealthy (dispatch failure)", backendId);
+      lastFailure.put(backendId, Instant.now());
+      if (flag.getAndSet(false)) {
+        log.warn("BackendRegistry: marked '{}' unhealthy (dispatch failure)", backendId);
+      }
     }
   }
+
+  /**
+   * Marks a backend healthy again, as the health monitor does when it answers (Ai-router#17).
+   *
+   * @param backendId the backend's id
+   * @return whether it was unhealthy before
+   */
+  public boolean markHealthy(String backendId) {
+    AtomicBoolean flag = healthMap.get(backendId);
+    return flag != null && !flag.getAndSet(true);
+  }
+
+  /**
+   * Whether a backend is currently marked healthy.
+   *
+   * @param backendId the backend's id
+   * @return {@code false} for an unhealthy or unknown backend
+   */
+  public boolean isHealthy(String backendId) {
+    AtomicBoolean flag = healthMap.get(backendId);
+    return flag != null && flag.get();
+  }
+
+  /**
+   * Records what the health monitor read from a backend's {@code /api/ps}.
+   *
+   * @param backendId the backend's id
+   * @param loaded the models loaded on its node
+   */
+  public void recordLoaded(String backendId, List<String> loaded) {
+    loadedModels.put(backendId, new Loaded(List.copyOf(loaded), Instant.now()));
+  }
+
+  /**
+   * Each backend's state for {@code /api/admin/health}: healthy, the models its node had loaded at
+   * the last probe and when, and its last failure.
+   *
+   * @return backend id → details, in declaration order
+   */
+  public Map<String, Map<String, Object>> healthDetails() {
+    Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+    for (BackendEntry b : backends) {
+      Map<String, Object> d = new LinkedHashMap<>();
+      d.put("healthy", isHealthy(b.id()));
+      Loaded l = loadedModels.get(b.id());
+      if (l != null) {
+        d.put("loaded", l.models());
+        d.put("modelLoaded", l.models().contains(b.defaultModel()));
+        d.put("probedAt", l.at().toString());
+      }
+      Instant f = lastFailure.get(b.id());
+      if (f != null) d.put("lastFailureAt", f.toString());
+      out.put(b.id(), d);
+    }
+    return out;
+  }
+
+  /** The models a node had loaded, and when that was read. */
+  private record Loaded(List<String> models, Instant at) {}
+
+  private final Map<String, Loaded> loadedModels = new ConcurrentHashMap<>();
+  private final Map<String, Instant> lastFailure = new ConcurrentHashMap<>();
 
   // ── Informational ─────────────────────────────────────────────────────────
 

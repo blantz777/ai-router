@@ -17,6 +17,8 @@ import com.lantz.rag.ScoredSegment;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.model.ollama.OllamaChatModel;
@@ -219,8 +221,8 @@ public class ClusterConfig implements LocalConfig {
    * @return the planner {@link OllamaChatModel} bean
    */
   @Bean
-  public OllamaChatModel plannerModel() {
-    return OllamaModelFactory.chat("plannerModel", backendForRole("plan"), Role.PLANNER, nodeGates);
+  public ChatModel plannerModel() {
+    return roleChat("plannerModel", "plan", Role.PLANNER);
   }
 
   /**
@@ -230,9 +232,8 @@ public class ClusterConfig implements LocalConfig {
    * @return the planner {@link OllamaStreamingChatModel} bean
    */
   @Bean
-  public OllamaStreamingChatModel plannerStreamingModel() {
-    return OllamaModelFactory.streaming(
-        "plannerStreamingModel", backendForRole("plan"), Role.PLANNER, nodeGates);
+  public StreamingChatModel plannerStreamingModel() {
+    return roleStreaming("plannerStreamingModel", "plan", Role.PLANNER);
   }
 
   /**
@@ -241,8 +242,8 @@ public class ClusterConfig implements LocalConfig {
    * @return the coder {@link OllamaChatModel} bean
    */
   @Bean
-  public OllamaChatModel coderModel() {
-    return OllamaModelFactory.chat("coderModel", backendForRole("code"), Role.CODER, nodeGates);
+  public ChatModel coderModel() {
+    return roleChat("coderModel", "code", Role.CODER);
   }
 
   /**
@@ -253,9 +254,8 @@ public class ClusterConfig implements LocalConfig {
    * @return the coder {@link OllamaStreamingChatModel} bean
    */
   @Bean
-  public OllamaStreamingChatModel coderStreamingModel() {
-    return OllamaModelFactory.streaming(
-        "coderStreamingModel", backendForRole("code"), Role.CODER, nodeGates);
+  public StreamingChatModel coderStreamingModel() {
+    return roleStreaming("coderStreamingModel", "code", Role.CODER);
   }
 
   /**
@@ -310,8 +310,8 @@ public class ClusterConfig implements LocalConfig {
    * @return the strong {@link OllamaChatModel} bean
    */
   @Bean
-  public OllamaChatModel strongModel() {
-    return OllamaModelFactory.chat("strongModel", backendForRole(BRAINIAC), Role.STRONG, nodeGates);
+  public ChatModel strongModel() {
+    return roleChat("strongModel", BRAINIAC, Role.STRONG);
   }
 
   /**
@@ -321,9 +321,8 @@ public class ClusterConfig implements LocalConfig {
    * @return the strong {@link OllamaStreamingChatModel} bean used by {@code StrongAgent.chatStream}
    */
   @Bean
-  public OllamaStreamingChatModel strongStreamingModel() {
-    return OllamaModelFactory.streaming(
-        "strongStreamingModel", backendForRole(BRAINIAC), Role.STRONG, nodeGates);
+  public StreamingChatModel strongStreamingModel() {
+    return roleStreaming("strongStreamingModel", BRAINIAC, Role.STRONG);
   }
 
   /**
@@ -349,10 +348,9 @@ public class ClusterConfig implements LocalConfig {
    */
   @Bean
   public StrongAgent strongAgent(
-      @org.springframework.beans.factory.annotation.Qualifier("strongModel")
-          OllamaChatModel strongModel,
+      @org.springframework.beans.factory.annotation.Qualifier("strongModel") ChatModel strongModel,
       @org.springframework.beans.factory.annotation.Qualifier("strongStreamingModel")
-          OllamaStreamingChatModel strongStreamingModel,
+          StreamingChatModel strongStreamingModel,
       @org.springframework.beans.factory.annotation.Qualifier("strongMemoryProvider")
           ChatMemoryProvider strongMemoryProvider,
       @org.springframework.beans.factory.annotation.Qualifier("generalRetriever")
@@ -410,8 +408,8 @@ public class ClusterConfig implements LocalConfig {
    * @return the fast {@link OllamaChatModel} bean (shared by FastAgent and RagAgent)
    */
   @Bean
-  public OllamaChatModel fastModel() {
-    return OllamaModelFactory.chat("fastModel", fastBackend(), Role.FAST, nodeGates);
+  public ChatModel fastModel() {
+    return roleChat("fastModel", "fast", Role.FAST);
   }
 
   /**
@@ -422,8 +420,8 @@ public class ClusterConfig implements LocalConfig {
    * @return the fast {@link OllamaStreamingChatModel} bean
    */
   @Bean
-  public OllamaStreamingChatModel fastStreamingModel() {
-    return OllamaModelFactory.streaming("fastStreamingModel", fastBackend(), Role.FAST, nodeGates);
+  public StreamingChatModel fastStreamingModel() {
+    return roleStreaming("fastStreamingModel", "fast", Role.FAST);
   }
 
   // ── Qdrant ────────────────────────────────────────────────────────────────
@@ -571,6 +569,52 @@ public class ClusterConfig implements LocalConfig {
   }
 
   // ── Private helpers ───────────────────────────────────────────────────────
+
+  /** The Ollama backends configured with a role, in failover order; fails startup when none is. */
+  private List<BackendConfig.Entry> ollamaBackendsForRole(final String role) {
+    final List<BackendConfig.Entry> found =
+        backendConfig.findByType("ollama").stream()
+            .filter(b -> role.equals(b.getRole()))
+            .filter(b -> b.getUrl() != null && !b.getUrl().isBlank())
+            .toList();
+    return found.isEmpty() ? List.of(backendForRole(role)) : found;
+  }
+
+  /**
+   * A role's chat model: the plain model for its one backend, or a {@link FailoverChatModel} over
+   * all of them (Ai-router#17).
+   */
+  private ChatModel roleChat(final String beanName, final String role, final Role options) {
+    final List<BackendConfig.Entry> all = ollamaBackendsForRole(role);
+    if (all.size() == 1) return OllamaModelFactory.chat(beanName, all.get(0), options, nodeGates);
+    return new FailoverChatModel(
+        role,
+        all.stream()
+            .map(
+                b ->
+                    new FailoverChatModel.Member<ChatModel>(
+                        b.getId(), OllamaModelFactory.chat(beanName, b, options, nodeGates)))
+            .toList(),
+        backendRegistry);
+  }
+
+  /** The streaming twin of {@link #roleChat}. */
+  private StreamingChatModel roleStreaming(
+      final String beanName, final String role, final Role options) {
+    final List<BackendConfig.Entry> all = ollamaBackendsForRole(role);
+    if (all.size() == 1) {
+      return OllamaModelFactory.streaming(beanName, all.get(0), options, nodeGates);
+    }
+    return new FailoverStreamingChatModel(
+        role,
+        all.stream()
+            .map(
+                b ->
+                    new FailoverChatModel.Member<StreamingChatModel>(
+                        b.getId(), OllamaModelFactory.streaming(beanName, b, options, nodeGates)))
+            .toList(),
+        backendRegistry);
+  }
 
   /** Returns the first backend configured with {@code role=fast}. */
   private BackendConfig.Entry fastBackend() {

@@ -82,13 +82,16 @@ public class AdminController {
    *   curl http://&lt;router-host&gt;:8080/api/admin/health
    * </pre>
    *
-   * @return a JSON summary with {@code timestamp}, {@code health}, and {@code modelCount} fields
+   * @return a JSON summary with {@code timestamp}, {@code health}, {@code backends} (each one's
+   *     health, the models its node had loaded at the last probe and its last failure;
+   *     Ai-router#17) and {@code modelCount} fields
    */
   @GetMapping("/health")
   public ResponseEntity<Map<String, Object>> health() {
     final Map<String, Object> response = new LinkedHashMap<>();
     response.put("timestamp", Instant.now().toString());
     response.put("health", backendRegistry.healthSnapshot());
+    response.put("backends", backendRegistry.healthDetails());
     response.put("modelCount", backendRegistry.allModels().size());
     return ResponseEntity.ok(response);
   }

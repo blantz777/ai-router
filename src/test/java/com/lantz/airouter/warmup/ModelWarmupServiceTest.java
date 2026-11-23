@@ -135,6 +135,29 @@ class ModelWarmupServiceTest {
   }
 
   @Test
+  @DisplayName("rewarm loads one backend's model again; a backend without a model is skipped")
+  void rewarm() throws Exception {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(200).withBody("{}")));
+    ModelWarmupService svc = new ModelWarmupService(backendRegistry);
+    ReflectionTestUtils.setField(svc, "retryDelayMs", 10L);
+    svc.rewarm(
+        new BackendEntry("none", baseUrl, BackendType.OLLAMA, "fast", "", "None", "", "60s"));
+    svc.rewarm(
+        new BackendEntry("one", baseUrl, BackendType.OLLAMA, "fast", "", "One", "m1", "60s", 4096));
+    for (int i = 0;
+        i < 50 && wireMock.findAll(postRequestedFor(urlEqualTo("/api/chat"))).isEmpty();
+        i++) {
+      Thread.sleep(50);
+    }
+    wireMock.verify(
+        1,
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(containing("\"model\":\"m1\""))
+            .withRequestBody(containing("\"num_ctx\":4096")));
+  }
+
+  @Test
   @DisplayName("warmUp skips backends that have a blank default-model")
   void warmUpSkipsBlankDefaultModel() {
     when(backendRegistry.ollamaBackends())

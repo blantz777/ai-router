@@ -162,15 +162,6 @@ public class RegistryDispatcher {
    * @return {@code true} for a connectivity failure anywhere in the cause chain
    */
   static boolean isConnectivityFailure(final Throwable e) {
-    for (Throwable t = e; t != null; t = t.getCause()) {
-      if (t instanceof java.net.ConnectException
-          || t instanceof java.net.NoRouteToHostException
-          || t instanceof java.net.UnknownHostException
-          || t instanceof java.net.SocketTimeoutException
-          || t instanceof java.net.http.HttpTimeoutException
-          || t instanceof java.nio.channels.ClosedChannelException
-          || t instanceof dev.langchain4j.exception.TimeoutException) return true;
-    }
-    return false;
+    return com.lantz.airouter.registry.Connectivity.isFailure(e);
   }
 }

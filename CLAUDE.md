@@ -124,6 +124,30 @@ Notes that still matter when changing models:
   which discovered models a backend serves; `backends[*].context-tokens` is its context window, for
   routes that choose by prompt size.
 
+### Failover and backend health (Ai-router#17)
+
+- **A role on several hosts.** `ClusterConfig` builds each role's model (planner, coder, brainiac,
+  fast, and their streaming twins) over every Ollama backend configured with that role:
+  `FailoverChatModel` / `FailoverStreamingChatModel` call the first healthy one and, when it can't
+  be reached (`registry/Connectivity`: refused, unknown host, timeout), mark it unhealthy and try
+  the next, each with its own model, `num_ctx` and options. A stream fails over only before its
+  first piece. A failure of the request itself isn't retried elsewhere. With one backend per role
+  (today) the bean is the plain model, so adding a second `backends[N]` with the same role (the
+  commented cold fallback, say) is all a second host needs. The critics stay one backend each.
+- **Health probes** (`registry/BackendHealthMonitor`, `backends.health.*` in
+  `backends.properties`): every 30 s each Ollama node's `/api/ps` is read. A node that misses two
+  probes in a row is marked unhealthy; an unhealthy one that answers is back at once (and the model index
+  refreshed) instead of at the next 5-minute discovery. Dispatch failures still mark a backend at
+  once.
+- **Re-warming:** a node that answers but no longer has a backend's model loaded (Ollama or the
+  machine restarted; the warmup keeps every model loaded with `keep_alive -1`) gets it warmed
+  again (`ModelWarmupService.rewarm`), at most once per `rewarm-after` (10 min) per backend, and
+  only for a model the node has.
+- `GET /api/admin/health` adds `backends`: each one's health, what its node had loaded at the last
+  probe, and its last failure.
+- When every backend for a requested model fails, the fast model's answer ends with a note saying
+  so (`RegistryDispatcher.downgradeNote`).
+
 ### Node gates (per-model queues, enhancement #9)
 
 Every Ollama call goes through a gate (package `com.lantz.airouter.gate`; plan and measurements:
@@ -205,7 +229,7 @@ this way. Text-only protocols (Ollama, Anthropic) reach it through `answer()` as
 | `/api/status`          | GET    | JSON                | Dashboard health proxy |
 | `/api/versions`        | GET    | JSON                | Commit, dirty flag and build time of each service with a `dashboard.services[N].info` URL (its `/actuator/info`); shown on the dashboard cards |
 | `/api/admin/refresh`   | POST   | JSON                | Force BackendRegistry model re-discovery |
-| `/api/admin/health`    | GET    | JSON                | Per-backend health status |
+| `/api/admin/health`    | GET    | JSON                | Per-backend health, loaded models, last failure — see "Failover and backend health" |
 | `/api/code/search`     | GET    | JSON                | Code search (`q`, `repo`, `tests`, `limit`) — see "Code search" |
 | `/api/code/status`     | GET    | JSON                | Code index state: last run, per-repo counts, last error |
 | `/api/code/index`      | POST   | JSON (202)          | Queue a code re-index (the post-commit hook calls this) |

@@ -159,6 +159,32 @@ public class ModelWarmupService {
   }
 
   /**
+   * Loads one backend's model again, as at startup (Ai-router#17): the health monitor calls it when
+   * the node answers but no longer has the model loaded, after a restart of Ollama or the machine.
+   * Runs on a virtual thread; the caller doesn't wait.
+   *
+   * @param backend an Ollama backend with a default model
+   */
+  public void rewarm(final BackendEntry backend) {
+    if (backend.defaultModel().isBlank()) return;
+    Thread.ofVirtual()
+        .name("rewarm-" + backend.id())
+        .start(
+            () -> {
+              log.info(
+                  "ModelWarmup: {} isn't loaded on {} — warming it again",
+                  backend.defaultModel(),
+                  backend.url());
+              warmUpModel(
+                  HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
+                  backend.label() + " (" + backend.defaultModel() + ")",
+                  backend.url(),
+                  backend.defaultModel(),
+                  backend.numCtx());
+            });
+  }
+
+  /**
    * Sends a minimal {@code /api/chat} request with {@code keep_alive=-1} to the given Ollama
    * endpoint. The {@code -1} value keeps the model in GPU memory indefinitely, preventing Ollama's
    * 5-minute idle eviction.

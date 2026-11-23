@@ -189,8 +189,31 @@ class ClusterConfigTest {
     BackendConfig.Entry b = backend("http://plan:11434", "llama3.2", "60s");
     b.setNumCtx(8192);
     when(backendConfig.findByRole("plan")).thenReturn(Optional.of(b));
-    dev.langchain4j.model.ollama.OllamaChatModel model = config.plannerModel();
+    dev.langchain4j.model.ollama.OllamaChatModel model =
+        (dev.langchain4j.model.ollama.OllamaChatModel) config.plannerModel();
     assertEquals(8192, model.defaultRequestParameters().numCtx());
+  }
+
+  @Test
+  @DisplayName("a role with two Ollama backends gets failover models over both (Ai-router#17)")
+  void roleFailoverModels() {
+    BackendConfig.Entry a = backend("http://a:11434", "m1", "60s");
+    BackendConfig.Entry b = backend("http://b:11434", "m2", "60s");
+    a.setId("a");
+    b.setId("b");
+    a.setRole("plan");
+    b.setRole("plan");
+    BackendConfig.Entry off = backend("", "m3", "60s");
+    off.setRole("plan");
+    BackendConfig.Entry other = backend("http://c:11434", "m4", "60s");
+    other.setRole("code");
+    when(backendConfig.findByType("ollama")).thenReturn(List.of(a, off, other, b));
+    assertAll(
+        () -> assertInstanceOf(FailoverChatModel.class, config.plannerModel()),
+        () -> assertInstanceOf(FailoverStreamingChatModel.class, config.plannerStreamingModel()),
+        () ->
+            assertInstanceOf(
+                dev.langchain4j.model.ollama.OllamaChatModel.class, config.coderModel()));
   }
 
   @Test
