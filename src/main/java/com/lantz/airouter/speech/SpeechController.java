@@ -45,7 +45,13 @@ public class SpeechController {
    */
   @Autowired
   public SpeechController(final SpeechProperties props) {
-    this(props, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
+    // HTTP/1.1: the default h2c upgrade header makes the TTS server (uvicorn) refuse the body.
+    this(
+        props,
+        HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(5))
+            .build());
   }
 
   /**

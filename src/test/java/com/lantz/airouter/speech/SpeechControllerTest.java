@@ -75,7 +75,9 @@ class SpeechControllerTest {
             .withRequestBody(matchingJsonPath("$.input", equalTo("Four nodes are idle.")))
             .withRequestBody(matchingJsonPath("$.ref_audio", equalTo("/voices/spock.wav")))
             .withRequestBody(matchingJsonPath("$.ref_text", equalTo("Fascinating.")))
-            .withRequestBody(matchingJsonPath("$.response_format", equalTo("wav"))));
+            .withRequestBody(matchingJsonPath("$.response_format", equalTo("wav")))
+            // No h2c upgrade: uvicorn refuses a body that comes with one.
+            .withoutHeader("Upgrade"));
   }
 
   @Test
