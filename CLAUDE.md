@@ -1141,8 +1141,9 @@ in RAM and goes after 30 idle minutes). `memory/DurableMemory`, settings `memory
   Nothing is extracted from conversations on its own.
 - **Reading:** `CategoryRouter.withSkills` appends, after any skill, a `<memory>` block with up to
   `max-injected` (3) facts whose similarity to the prompt is at least `min-score` (0.45), fenced
-  as notes, not instructions; it applies to every route that takes skills, the live fast stream
-  included.
+  as notes, not instructions; it applies to every route that takes skills: the category routes,
+  the fast and default routes (`fast`, `fastOrStrong`, which skipped skills before) and the live
+  fast stream.
 - **Storage:** `~/ai-env/router/memory/facts.json` (id, text, created), written atomically, read
   at startup; at most `max-facts` (500, the oldest go), each at most `max-chars` (500). One store
   for every client: the cluster has one user.

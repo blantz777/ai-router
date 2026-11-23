@@ -187,7 +187,7 @@ public class CategoryRouter {
   public String fast(final RouteDecision decision, final String sid, final String prompt) {
     final Optional<String> handled = tools.toolStep(decision, sid, prompt);
     if (handled.isPresent()) return handled.get();
-    return fast.answer(decision.afterToolStep(), sid, prompt);
+    return fast.answer(decision.afterToolStep(), sid, withSkills(prompt));
   }
 
   /**
@@ -209,7 +209,7 @@ public class CategoryRouter {
       final String category = classified.category();
       if (Role.STRONG.key().equals(category)) {
         log.info("Dispatch: auto-upgrade → StrongAgent (classifier='brainiac') session={}", sid);
-        return strong.generate(classified, sid, prompt);
+        return strong.generate(classified, sid, withSkills(prompt));
       }
       if (!Role.FAST.key().equals(category)) {
         // classifier picked a specialist (code/plan/review/rag) — honour it
@@ -219,6 +219,6 @@ public class CategoryRouter {
     }
     com.lantz.airouter.feedback.RequestTrace.route(Role.FAST.key());
     log.info("Dispatch: → FastAgent ({}) session={}", localConfig.getDefaultModelName(), sid);
-    return fast.answer(routed, sid, prompt);
+    return fast.answer(routed, sid, withSkills(prompt));
   }
 }
