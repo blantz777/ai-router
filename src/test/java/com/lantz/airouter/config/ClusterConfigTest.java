@@ -34,6 +34,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -738,6 +739,64 @@ class ClusterConfigTest {
               .textSegment()
               .text());
       assertTrue(config.coderRetriever(codeProvider(null)).retrieve(Query.from("x")).isEmpty());
+    }
+
+    private ContentRetriever gated(
+        TeiScoringModel scorer, java.util.function.Function<Object, java.util.Set<String>> scope) {
+      return new ClusterConfig.QdrantDirectRetriever(
+          qdrantClient, embeddingModel, "documents", 5, 0.4f, scorer, 0.5, 0, 0.5, scope);
+    }
+
+    private Query inSession(String text) {
+      return Query.from(
+          text,
+          new dev.langchain4j.rag.query.Metadata.Builder()
+              .chatMessage(UserMessage.from(text))
+              .invocationContext(
+                  dev.langchain4j.invocation.InvocationContext.builder().chatMemoryId("s").build())
+              .build());
+    }
+
+    @Test
+    @DisplayName("probe gate: below the gate nothing is retrieved and the reranker isn't asked")
+    void gateBelow() throws Exception {
+      stubEmbedding();
+      TeiScoringModel scorer = mock(TeiScoringModel.class);
+      stubSearch(List.of(textPoint("weak", 0.45f)));
+      assertTrue(gated(scorer, id -> java.util.Set.of()).retrieve(Query.from("x")).isEmpty());
+      stubSearch(List.of());
+      assertTrue(gated(scorer, id -> java.util.Set.of()).retrieve(Query.from("x")).isEmpty());
+      verifyNoInteractions(scorer);
+    }
+
+    @Test
+    @DisplayName("probe gate: at or above the gate the chunks go on as before")
+    void gateAbove() throws Exception {
+      stubEmbedding();
+      stubSearch(List.of(textPoint("strong", 0.55f), textPoint("weak", 0.45f)));
+      assertEquals(2, gated(null, id -> java.util.Set.of()).retrieve(Query.from("x")).size());
+    }
+
+    @Test
+    @DisplayName("sources a session names filter the search and lift the gate")
+    void sourcesScope() throws Exception {
+      stubEmbedding();
+      stubSearch(List.of(textPoint("weak", 0.45f)));
+      List<Content> found =
+          gated(null, id -> "s".equals(id) ? java.util.Set.of("baeldung") : java.util.Set.of())
+              .retrieve(inSession("x"));
+      assertEquals(1, found.size());
+      ArgumentCaptor<SearchPoints> req = ArgumentCaptor.forClass(SearchPoints.class);
+      verify(qdrantClient).searchAsync(req.capture());
+      assertEquals(
+          List.of("baeldung"),
+          req.getValue()
+              .getFilter()
+              .getMust(0)
+              .getField()
+              .getMatch()
+              .getKeywords()
+              .getStringsList());
     }
 
     @Test

@@ -981,12 +981,33 @@ Tuned via `retriever.*` (`retriever.properties`) and `cluster.reranker.*`
 
 | Agent | Retriever | Qdrant minScore | maxResults | Reranker minScore |
 |-------|-----------|-----------------|------------|-------------------|
-| PlannerAgent | plannerRetriever | 0.40 | 20 | 0.7 |
+| PlannerAgent | plannerRetriever | 0.40 (gate 0.5) | 20 | 0.7 |
 | CoderAgent   | coderRetriever   | 0.40 | 20 | 0.7 |
 | RagAgent     | ragRetriever     | 0.30 | 20 | 0.7 |
-| StrongAgent / FastAgent | generalRetriever | 0.40 | 20 | 0.7 |
+| StrongAgent / FastAgent | generalRetriever | 0.40 (gate 0.5) | 20 | 0.7 |
 
 `maxResults` is 20 to give the reranker enough candidates to find the 1–3 truly relevant chunks.
+
+**RAG in chat (Ai-router#23, 2026-11-22):**
+- **Probe gate** (`retriever.planner.gate-min-score`, `retriever.general.gate-min-score`, 0.5;
+  0 = off): when the best Qdrant score is below it, the planner's and StrongAgent's retrievers add
+  no document and don't ask the reranker (log: "best score … below the gate"). Measured on the
+  golden knowledge-base questions (best scores 0.507 and up, median 0.715) and off-topic prompts
+  (coding, math, networking: 0.37–0.43; some chit-chat still scores 0.64–0.74, which the reranker
+  then drops). `ragRetriever` has no gate: the RAG route always retrieves.
+- **Source filter:** a chat request's `metadata.rag_sources` (an array, or one comma-separated
+  string, of `source` names such as `baeldung`, `memory-alpha`) limits every knowledge-base
+  retriever to those sources while it runs (`rag/RagScope`, a `config/SessionScope` like
+  `ProjectScope`, set and cleared in `ClusterService.chat`; rag-common's
+  `QdrantSearcher.search(…, sources)` filters on the `source` keyword index). Named sources lift
+  the gate. The RAG probe (`auto` routing) still searches every source.
+- **Citations:** a RAG answer ends with `**Sources:**` and the documents its chunks came from
+  (`rag/RagSources`): best first, one per document, at most 5; a document is its file name without
+  extension (an `index.*` page its folder, an RSS feed file its source), with its source in
+  brackets, or a link for an RSS item. `RagAgent.answer` returns a `Result` with the retrieved
+  contents; streamed, `RagRouteHandler` collects them from `TokenStream.onRetrieved` and sends the
+  line after the answer. Session memory keeps the answer without it. The model itself still
+  doesn't cite (its system message).
 
 **Reranker service** (`bge-reranker-v2-m3`):
 - Runs as the launchd login agent `com.lantz.reranker` on defiant, on its GPU (`--device mps`) —
@@ -1215,6 +1236,8 @@ src/main/java/com/lantz/airouter/
 │    CloudChatRequest/Response/Exception, CloudHttp → com.lantz:cloud-chat, ../cloud-chat)
 ├── rag/
 │   ├── RagProbe.java              top-1 Qdrant check: does an auto factual question go to RAG?
+│   ├── RagScope.java              per-session sources from metadata.rag_sources (Ai-router#23)
+│   ├── RagSources.java            the "Sources:" line under a RAG answer
 │   ├── QdrantCollectionCheck.java startup collection check (rag-common)
 │   └── TeiScoringModel.java       cross-encoder reranker client (/rerank)
 ├── registry/                      dynamic backend topology (backends[*] props)

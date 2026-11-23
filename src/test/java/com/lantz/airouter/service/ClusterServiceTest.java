@@ -81,7 +81,8 @@ class ClusterServiceTest {
     void routesToRag() {
       ClusterService service = f.build();
       when(f.ragAgent.answer(eq("sess3"), eq("what does the doc say"), any()))
-          .thenReturn("rag result");
+          .thenReturn(
+              dev.langchain4j.service.Result.<String>builder().content("rag result").build());
       assertEquals("rag result", service.dispatch("what does the doc say", "rag", "sess3"));
       verify(f.mcpTools, times(1)).findMcpTool("what does the doc say");
     }
@@ -358,7 +359,9 @@ class ClusterServiceTest {
     void probeMatchGoesToRag() {
       ClusterService service = f.probe().decides("What is IDIC?", "probe").build();
       when(f.ragProbe.hasRelevantDocuments("What is IDIC?")).thenReturn(true);
-      when(f.ragAgent.answer(eq("sess-p1"), eq("What is IDIC?"), any())).thenReturn("rag reply");
+      when(f.ragAgent.answer(eq("sess-p1"), eq("What is IDIC?"), any()))
+          .thenReturn(
+              dev.langchain4j.service.Result.<String>builder().content("rag reply").build());
       assertAll(
           () -> assertEquals("rag reply", service.dispatch("What is IDIC?", "auto", "sess-p1")),
           () -> verifyNoInteractions(f.fastAgent));
@@ -381,7 +384,9 @@ class ClusterServiceTest {
     void probeOnDefaultPath() {
       ClusterService service = f.probe().autoUpgrade().decides("Who was Surak?", "probe").build();
       when(f.ragProbe.hasRelevantDocuments("Who was Surak?")).thenReturn(true);
-      when(f.ragAgent.answer(eq("sess-p3"), eq("Who was Surak?"), any())).thenReturn("rag reply");
+      when(f.ragAgent.answer(eq("sess-p3"), eq("Who was Surak?"), any()))
+          .thenReturn(
+              dev.langchain4j.service.Result.<String>builder().content("rag reply").build());
       assertEquals("rag reply", service.dispatch("Who was Surak?", null, "sess-p3"));
     }
 
@@ -428,7 +433,9 @@ class ClusterServiceTest {
           "sess-c",
           List.of(
               new ChatTurn("user", previous), new ChatTurn("assistant", "Learn Spring Data JPA")));
-      when(f.ragAgent.answer(eq("sess-c"), eq(prompt), any())).thenReturn("rag answer");
+      when(f.ragAgent.answer(eq("sess-c"), eq(prompt), any()))
+          .thenReturn(
+              dev.langchain4j.service.Result.<String>builder().content("rag answer").build());
       when(f.strongAgent.chat(eq("sess-c"), eq(prompt), any())).thenReturn(strongResult("strong"));
 
       service.routeByCategory("rag", "sess-c", prompt);
@@ -447,7 +454,8 @@ class ClusterServiceTest {
     void sourceQuestionSearchedByTopic() {
       ClusterService service = f.build();
       String q = "How does Memory Alpha describe the Borg Queen?";
-      when(f.ragAgent.answer(eq("sid"), eq(q), any())).thenReturn("x");
+      when(f.ragAgent.answer(eq("sid"), eq(q), any()))
+          .thenReturn(dev.langchain4j.service.Result.<String>builder().content("x").build());
       service.routeByCategory("rag", "sid", q);
       verify(f.ragAgent)
           .answer(

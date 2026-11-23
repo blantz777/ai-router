@@ -38,6 +38,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -93,6 +95,10 @@ public class ClusterConfig implements LocalConfig {
   /** The gates every Ollama call waits in (absent in unit tests that build this config). */
   @Autowired(required = false)
   private com.lantz.airouter.gate.NodeGates nodeGates;
+
+  /** The sources a request limits the knowledge base to (absent in unit tests). */
+  @Autowired(required = false)
+  private com.lantz.airouter.rag.RagScope ragScope;
 
   // ── LocalConfig ───────────────────────────────────────────────────────────
 
@@ -480,6 +486,7 @@ public class ClusterConfig implements LocalConfig {
             embeddingModel,
             retrieverConfig.getPlanner().getMaxResults(),
             retrieverConfig.getPlanner().getMinScore(),
+            retrieverConfig.getPlanner().getGateMinScore(),
             buildScoringModel());
     final CodeContextRetriever code = codeContext.getIfAvailable();
     if (code == null) return documents;
@@ -523,6 +530,7 @@ public class ClusterConfig implements LocalConfig {
             embeddingModel,
             retrieverConfig.getRag().getMaxResults(),
             retrieverConfig.getRag().getMinScore(),
+            0,
             buildScoringModel());
     // With no chunks LangChain4j injects nothing, and the 4B model answered from memory — e.g.
     // "Baeldung covers lifecycle annotations such as @New and @Inserted", which don't exist.
@@ -549,14 +557,16 @@ public class ClusterConfig implements LocalConfig {
   public ContentRetriever generalRetriever(
       final QdrantClient qdrantClient, final AllMiniLmL6V2EmbeddingModel embeddingModel) {
     log.info(
-        "ClusterConfig: generalRetriever created minScore={} maxResults={}",
+        "ClusterConfig: generalRetriever created minScore={} gate={} maxResults={}",
         retrieverConfig.getGeneral().getMinScore(),
+        retrieverConfig.getGeneral().getGateMinScore(),
         retrieverConfig.getGeneral().getMaxResults());
     return buildRetriever(
         qdrantClient,
         embeddingModel,
         retrieverConfig.getGeneral().getMaxResults(),
         retrieverConfig.getGeneral().getMinScore(),
+        retrieverConfig.getGeneral().getGateMinScore(),
         buildScoringModel());
   }
 
@@ -615,6 +625,7 @@ public class ClusterConfig implements LocalConfig {
       final AllMiniLmL6V2EmbeddingModel embeddingModel,
       final int maxResults,
       final double minScore,
+      final double gateMinScore,
       final TeiScoringModel scoringModel) {
     return new QdrantDirectRetriever(
         qdrantClient,
@@ -624,7 +635,9 @@ public class ClusterConfig implements LocalConfig {
         (float) minScore,
         scoringModel,
         rerankerConfig.getMinScore(),
-        rerankerConfig.getMaxSurvivors());
+        rerankerConfig.getMaxSurvivors(),
+        gateMinScore,
+        memoryId -> ragScope == null ? Set.of() : ragScope.sourcesFor(memoryId));
   }
 
   /**
@@ -634,7 +647,7 @@ public class ClusterConfig implements LocalConfig {
    * <p>Payload contract (written by ingest-watcher) lives in rag-common: {@link RagContract} for
    * the keys, {@link QdrantSearcher} for the search and payload decoding.
    */
-  private static class QdrantDirectRetriever implements ContentRetriever {
+  static class QdrantDirectRetriever implements ContentRetriever {
     private final QdrantSearcher searcher;
     private final String collectionName;
     private final int maxResults;
@@ -642,6 +655,8 @@ public class ClusterConfig implements LocalConfig {
     private final TeiScoringModel scoringModel;
     private final double rerankerMinScore;
     private final int maxSurvivors;
+    private final double gateMinScore;
+    private final Function<Object, Set<String>> sourcesFor;
 
     QdrantDirectRetriever(
         final QdrantClient qdrantClient,
@@ -652,6 +667,39 @@ public class ClusterConfig implements LocalConfig {
         final TeiScoringModel scoringModel,
         final double rerankerMinScore,
         final int maxSurvivors) {
+      this(
+          qdrantClient,
+          embeddingModel,
+          collectionName,
+          maxResults,
+          minScore,
+          scoringModel,
+          rerankerMinScore,
+          maxSurvivors,
+          0,
+          memoryId -> Set.of());
+    }
+
+    /**
+     * Creates the retriever with a probe gate and a source scope (Ai-router#23).
+     *
+     * @param gateMinScore below this best score nothing is retrieved; {@code 0}: no gate
+     * @param sourcesFor the sources a query's chat memory id is limited to; empty: all
+     */
+    @SuppressWarnings("PMD.ExcessiveParameterList")
+    QdrantDirectRetriever(
+        final QdrantClient qdrantClient,
+        final AllMiniLmL6V2EmbeddingModel embeddingModel,
+        final String collectionName,
+        final int maxResults,
+        final float minScore,
+        final TeiScoringModel scoringModel,
+        final double rerankerMinScore,
+        final int maxSurvivors,
+        final double gateMinScore,
+        final Function<Object, Set<String>> sourcesFor) {
+      this.gateMinScore = gateMinScore;
+      this.sourcesFor = sourcesFor;
       this.searcher = new QdrantSearcher(qdrantClient, collectionName, embeddingModel);
       this.collectionName = collectionName;
       this.maxResults = maxResults;
@@ -682,16 +730,31 @@ public class ClusterConfig implements LocalConfig {
     public List<Content> retrieve(final Query query) {
       try {
         final String searchText = searchText(query);
+        final Set<String> sources =
+            query.metadata() == null ? Set.of() : sourcesFor.apply(query.metadata().chatMemoryId());
         log.info(
-            "Qdrant retrieval: querying '{}' minScore={} maxResults={}",
+            "Qdrant retrieval: querying '{}' minScore={} maxResults={}{}",
             collectionName,
             minScore,
-            maxResults);
-        final List<ScoredSegment> hits = searcher.search(searchText, maxResults, minScore);
+            maxResults,
+            sources.isEmpty() ? "" : " sources=" + sources);
+        final List<ScoredSegment> hits = searcher.search(searchText, maxResults, minScore, sources);
         log.info(
             "Qdrant retrieval: got {} results — scores: {}",
             hits.size(),
             hits.stream().map(h -> String.format("%.4f", h.score())).toList());
+        // Ai-router#23: a prompt that isn't about the knowledge base gets nothing, and the
+        // reranker isn't asked. Sources the client named are asked for on purpose: no gate.
+        if (gateMinScore > 0
+            && sources.isEmpty()
+            && (hits.isEmpty() || hits.get(0).score() < gateMinScore)) {
+          log.info(
+              "Qdrant retrieval: best score {} below the gate {} — nothing retrieved",
+              hits.isEmpty() ? "none" : String.format("%.4f", hits.get(0).score()),
+              gateMinScore);
+          com.lantz.airouter.feedback.RequestTrace.retrieved(0);
+          return Collections.emptyList();
+        }
         final List<Content> contents = hits.stream().map(h -> Content.from(h.segment())).toList();
         final List<Content> kept = applyReranking(contents, searchText);
         com.lantz.airouter.feedback.RequestTrace.retrieved(kept.size());

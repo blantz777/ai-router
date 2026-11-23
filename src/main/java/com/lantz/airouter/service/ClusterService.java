@@ -173,6 +173,9 @@ public class ClusterService implements ChatBackend {
     if (request.stream()) ProgressContext.set(sink::progress);
     // Spock's project (OpenAI metadata.project) limits code context to that repo.
     final boolean scoped = projects != null && projects.set(sid, projectOf(request));
+    // Ai-router#23: metadata.rag_sources limits the knowledge-base search to those sources.
+    final boolean ragScoped =
+        ragScope != null && ragScope.set(sid, metadata(request, "rag_sources"));
     try {
       // spock#12: what the request did, for feedback on its answer (a client's request id only).
       com.lantz.airouter.feedback.RequestTrace.during(
@@ -189,7 +192,13 @@ public class ClusterService implements ChatBackend {
     } finally {
       if (request.stream()) ProgressContext.clear();
       if (scoped) projects.clear(sid);
+      if (ragScoped) ragScope.clear(sid);
     }
+  }
+
+  /** {@code metadata.<key>} from the request body, or {@code null}. */
+  private static JsonNode metadata(final ChatRequest request, final String key) {
+    return request.rawBody() == null ? null : request.rawBody().path("metadata").get(key);
   }
 
   /** {@code metadata.request_id} from the request body (Spock sends one), or {@code null}. */
@@ -214,6 +223,20 @@ public class ClusterService implements ChatBackend {
   @Autowired(required = false)
   public void setProjectScope(final ProjectScope projects) {
     this.projects = projects;
+  }
+
+  /** The knowledge-base sources a request names; none in tests that don't set it. */
+  private com.lantz.airouter.rag.RagScope ragScope;
+
+  /**
+   * Scopes the knowledge-base search to a request's {@code metadata.rag_sources}. Optional: without
+   * it (tests) no scope is set.
+   *
+   * @param ragScope the per-session source scope
+   */
+  @Autowired(required = false)
+  public void setRagScope(final com.lantz.airouter.rag.RagScope ragScope) {
+    this.ragScope = ragScope;
   }
 
   /** Answers requests that ask for JSON on local routes; none in tests that don't set it. */

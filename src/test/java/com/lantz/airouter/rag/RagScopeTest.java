@@ -1,0 +1,51 @@
+package com.lantz.airouter.rag;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Set;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+@DisplayName("RagScope")
+class RagScopeTest {
+
+  private final ObjectMapper mapper = new ObjectMapper();
+  private final RagScope scope = new RagScope();
+
+  private JsonNode json(String text) throws Exception {
+    return mapper.readTree(text);
+  }
+
+  @Test
+  @DisplayName("reads an array or a comma string, leaving out malformed names")
+  void sourcesOf() throws Exception {
+    assertAll(
+        () ->
+            assertEquals(
+                Set.of("baeldung", "memory-alpha"),
+                RagScope.sourcesOf(json("[\"baeldung\", \" memory-alpha \", 3, \"../x\"]"))),
+        () -> assertEquals(Set.of("a", "b"), RagScope.sourcesOf(json("\"a, b,,\""))),
+        () -> assertTrue(RagScope.sourcesOf(json("{\"a\":1}")).isEmpty()),
+        () -> assertTrue(RagScope.sourcesOf(null).isEmpty()));
+    StringBuilder many = new StringBuilder("\"");
+    for (int i = 0; i < 60; i++) many.append("s").append(i).append(',');
+    assertEquals(RagScope.MAX_SOURCES, RagScope.sourcesOf(json(many + "\"")).size());
+  }
+
+  @Test
+  @DisplayName("holds a session's sources while its requests run")
+  void scope() throws Exception {
+    assertFalse(scope.set("s", json("[]")));
+    assertFalse(scope.set(null, json("[\"a\"]")));
+    assertTrue(scope.set("s", json("[\"a\"]")));
+    assertTrue(scope.set("s", json("\"b\"")));
+    assertEquals(Set.of("b"), scope.sourcesFor("s:critic1"));
+    scope.clear("s");
+    assertEquals(Set.of("b"), scope.sourcesFor("s"));
+    scope.clear("s");
+    assertEquals(Set.of(), scope.sourcesFor("s"));
+    assertEquals(Set.of(), scope.sourcesFor(null));
+  }
+}

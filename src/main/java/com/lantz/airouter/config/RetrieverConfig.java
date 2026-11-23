@@ -33,6 +33,12 @@ public class RetrieverConfig {
 
     private int maxResults = 5;
     private double minScore = 0.72;
+
+    /**
+     * Probe gate (Ai-router#23): when the best Qdrant score is below this, nothing is retrieved and
+     * the reranker isn't asked; {@code 0} turns it off.
+     */
+    private double gateMinScore = 0.5;
   }
 
   /** Retrieval settings for {@code CoderAgent}. */
@@ -69,5 +75,11 @@ public class RetrieverConfig {
 
     private int maxResults = 5;
     private double minScore = 0.45;
+
+    /**
+     * Probe gate (Ai-router#23): when the best Qdrant score is below this, nothing is retrieved and
+     * the reranker isn't asked; {@code 0} turns it off.
+     */
+    private double gateMinScore = 0.5;
   }
 }

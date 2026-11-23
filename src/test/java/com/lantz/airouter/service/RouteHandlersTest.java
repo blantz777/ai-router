@@ -114,7 +114,8 @@ class RouteHandlersTest {
     @Test
     @DisplayName("answers with the decision's search parameters")
     void ragCategory() {
-      when(f.ragAgent.answer(eq("sid"), eq("q"), any())).thenReturn("rag out");
+      when(f.ragAgent.answer(eq("sid"), eq("q"), any()))
+          .thenReturn(dev.langchain4j.service.Result.<String>builder().content("rag out").build());
       assertEquals("rag out", answer("rag", "sid", "q"));
     }
 
@@ -129,6 +130,29 @@ class RouteHandlersTest {
           () -> assertTrue(rag.streams()),
           () -> assertEquals(List.of("Infinite ", "Diversity"), pieces),
           () -> verify(f.ragAgent, never()).answer(anyString(), anyString(), any()));
+    }
+
+    @Test
+    @DisplayName("ends the answer with the documents it drew on, streamed or not (Ai-router#23)")
+    void ragSources() {
+      final dev.langchain4j.rag.content.Content doc =
+          dev.langchain4j.rag.content.Content.from(
+              dev.langchain4j.data.segment.TextSegment.from(
+                  "IDIC means…",
+                  dev.langchain4j.data.document.Metadata.from(
+                      java.util.Map.of("path", "memory-alpha/IDIC.md", "source", "memory-alpha"))));
+      when(f.ragAgent.answer(eq("sid"), eq("q"), any()))
+          .thenReturn(
+              dev.langchain4j.service.Result.<String>builder()
+                  .content("Infinite Diversity")
+                  .sources(List.of(doc))
+                  .build());
+      assertEquals(
+          "Infinite Diversity\n\n**Sources:** IDIC (memory-alpha)", answer("rag", "sid", "q"));
+      when(f.ragAgent.answerStream(eq("sid"), eq("q"), any()))
+          .thenReturn(com.lantz.airouter.TestTokenStream.grounded(List.of(doc), List.of(), "A"));
+      f.router.handler("rag").stream(plain("q", "sid"), "sid", "q", pieces::add);
+      assertEquals(List.of("A", "\n\n**Sources:** IDIC (memory-alpha)"), pieces);
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.lantz.airouter.agents;
 
 import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.Result;
 import dev.langchain4j.service.SystemMessage;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.UserMessage;
@@ -24,6 +25,11 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  * provided text…" opener, citations or quotes. It keeps the instruction to say so when the
  * documents lack the answer: tested 2026-10-30 on qwen3.5:4b, prompts that also forbade mentioning
  * the documents made it invent answers instead (IDIC → "Inertial Damping Inhibitor Constant").
+ *
+ * <p>The answer names its sources after it, from the retrieved chunks rather than the model
+ * (Ai-router#23, {@link com.lantz.airouter.rag.RagSources}): {@link #answer} returns a {@link
+ * Result} with them, and the route handler reads them from {@link TokenStream#onRetrieved} when
+ * streaming. The model itself still doesn't cite.
  *
  * <p>Session memory is bounded by a {@code TokenWindowChatMemory} ({@code
  * memory.token-limit.default}) defined in {@link
@@ -49,12 +55,12 @@ public interface RagAgent {
    *
    * @param sessionId LangChain4j memory key for conversation continuity
    * @param question user question to answer from the document store
-   * @return an answer citing the relevant source documents, or an explicit statement that the
-   *     answer is not present in the documents
+   * @return the answer, or an explicit statement that it is not in the documents, with the
+   *     retrieved contents ({@link Result#sources()})
    * @param params per-call parameters; {@code searchText} replaces the question as the
    *     knowledge-base query (see {@link com.lantz.airouter.classifier.FollowUp#SEARCH_TEXT})
    */
-  String answer(
+  Result<String> answer(
       @MemoryId String sessionId, @UserMessage String question, InvocationParameters params);
 
   /**

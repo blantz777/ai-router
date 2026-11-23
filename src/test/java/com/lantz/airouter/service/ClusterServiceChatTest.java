@@ -129,6 +129,28 @@ class ClusterServiceChatTest {
     }
 
     @Test
+    @DisplayName("metadata.rag_sources scopes the session's knowledge-base search while it runs")
+    void ragScope() throws Exception {
+      final ClusterService service = f.build();
+      final com.lantz.airouter.rag.RagScope scope = new com.lantz.airouter.rag.RagScope();
+      service.setRagScope(scope);
+      final java.util.List<java.util.Set<String>> seen = new java.util.ArrayList<>();
+      when(f.fastAgent.chat("s", "hello"))
+          .thenAnswer(
+              inv -> {
+                seen.add(scope.sourcesFor("s"));
+                return "Hi!";
+              });
+      final com.fasterxml.jackson.databind.JsonNode body =
+          new com.fasterxml.jackson.databind.ObjectMapper()
+              .readTree("{\"metadata\":{\"rag_sources\":[\"baeldung\"]}}");
+      chat(service, request(Protocol.OPENAI, "hello").rawBody(body).build());
+      chat(service, request(Protocol.OPENAI, "hello").build());
+      assertEquals(List.of(java.util.Set.of("baeldung"), java.util.Set.of()), seen);
+      assertEquals(java.util.Set.of(), scope.sourcesFor("s"));
+    }
+
+    @Test
     @DisplayName("an auxiliary request (Gemini scorer) runs on the session's :scorer twin")
     void auxiliary() {
       final ClusterService service = f.build();

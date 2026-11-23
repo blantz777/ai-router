@@ -261,7 +261,9 @@ class RouteResolverTest {
     void dispatchAuto() {
       f.probe().decides("What is IDIC?", "probe").build();
       when(f.ragProbe.hasRelevantDocuments("What is IDIC?")).thenReturn(true);
-      when(f.ragAgent.answer(eq("s"), eq("What is IDIC?"), any())).thenReturn("rag reply");
+      when(f.ragAgent.answer(eq("s"), eq("What is IDIC?"), any()))
+          .thenReturn(
+              dev.langchain4j.service.Result.<String>builder().content("rag reply").build());
 
       assertEquals("rag reply", f.service.dispatch("What is IDIC?", "auto", "s"));
 
@@ -282,7 +284,8 @@ class RouteResolverTest {
           List.of(
               new ChatTurn("user", PREVIOUS), new ChatTurn("assistant", "Learn Spring Data JPA")));
       when(f.ragProbe.hasRelevantDocuments(EXCHANGE)).thenReturn(true);
-      when(f.ragAgent.answer(eq("sess-c"), eq(PROMPT), any())).thenReturn("outline");
+      when(f.ragAgent.answer(eq("sess-c"), eq(PROMPT), any()))
+          .thenReturn(dev.langchain4j.service.Result.<String>builder().content("outline").build());
       clearInvocations(store);
 
       assertEquals("outline", f.service.dispatch(PROMPT, "auto", "sess-c"));
