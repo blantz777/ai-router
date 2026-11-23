@@ -84,6 +84,41 @@ class FastStreamServiceTest {
   }
 
   @Test
+  @DisplayName("streamFrom: any node and model; num_ctx and think only when the target sets them")
+  void streamsFromAnotherNode() {
+    respond(200, line("Hi", false) + line("", true));
+    final String url = "http://" + LOOPBACK + ":" + ollama.port();
+    assertEquals(
+        1,
+        service.streamFrom(
+            new FastStreamService.Target(url, "other:7b", null, "20s", null),
+            "s",
+            List.of(new ChatTurn("user", "before"), new ChatTurn("assistant", "reply")),
+            "hello",
+            List.of(),
+            tokens::add));
+    service.streamFrom(
+        new FastStreamService.Target(url, "main:7b", 4096, "20s", true),
+        null,
+        List.of(),
+        "hello",
+        List.of(),
+        tokens::add);
+    assertEquals(List.of("Hi", "Hi"), tokens);
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("other:7b")))
+            .withRequestBody(matchingJsonPath("$.messages[1].content", equalTo("before")))
+            .withRequestBody(notMatching(".*num_ctx.*"))
+            .withRequestBody(notMatching(".*\"think\".*")));
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("main:7b")))
+            .withRequestBody(matchingJsonPath("$.options.num_ctx", equalTo("4096")))
+            .withRequestBody(matchingJsonPath("$.think", equalTo("true"))));
+  }
+
+  @Test
   @DisplayName("hands over each non-empty token and returns the count")
   void streamsTokens() {
     respond(200, line("Hel", false) + line("", false) + line("lo", false) + line("", true));

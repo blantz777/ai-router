@@ -669,9 +669,13 @@ answer as one piece.
 
 **Ollama-format clients (`/api/chat`, `stream: true`):** specialist aliases run as above. `fast`,
 `auto` classified as fast, or a model served on the fast node stream live from the fast model
-(`ClusterService.fastStreamModel`). Any other model the registry knows goes through normal
-dispatch. Only an unrecognised model name — a client that can't choose one, e.g. Reins — gets
-`ollama.fallback-category` (currently `brainiac`).
+(`ClusterService.fastStreamModel`). Any other model the registry knows streams too (Ai-router#20,
+`RegistryDispatcher.stream`; any protocol): a role's own model through its category's stream, a
+model proxied to an Ollama node straight from that node (`FastStreamService.streamFrom`, with the
+router's system message and the client's history, `num_ctx` only for the node's primary model, as
+the non-streamed proxy sends), a cloud model in one piece. Failover works until the first piece
+has reached the client. Only an unrecognised model name — a client that can't choose one, e.g.
+Reins — gets `ollama.fallback-category` (currently `brainiac`), which streams as brainiac does.
 
 **RAG streams progressively** (all three formats). Specialist routes go through
 `ClusterService.streamByCategory(category, sid, prompt, onText)`. `ClusterService` streams `rag`
@@ -693,8 +697,8 @@ successful tool call skips it, and otherwise any claims the verifier flags are a
 `TokenStream`; `plan` uses `PlannerAgent.planStream` on `plannerStreamingModel` (the streaming twin
 of `plannerModel`); `review` sends Critic 1's heading and report as it is written while Critic 2
 runs in parallel, then Critic 2's whole section — the same text as the non-streamed answer. All use
-`StreamAwait.forward`. Routes that still arrive as one piece (fast through FastAgent, vision, the
-cloud aliases, a cloud brainiac) are wrapped as a single SSE/NDJSON payload with correct stop
+`StreamAwait.forward`. Routes that still arrive as one piece (fast through FastAgent after a tool
+step, vision, the cloud aliases and cloud registry models, a cloud brainiac) are wrapped as a single SSE/NDJSON payload with correct stop
 events; the SSE keepalive (frontend-protocols) covers the silence before it.
 
 **MCP tool_use:** When a streaming Claude Code request names an MCP tool (via

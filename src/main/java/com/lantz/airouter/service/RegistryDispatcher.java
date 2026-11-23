@@ -5,6 +5,8 @@ import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendType;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -109,6 +111,101 @@ public class RegistryDispatcher {
     final String response = router.fastOrStrong(current, sid, prompt);
     if (imageOnlyNote != null) return response + imageOnlyNote;
     return downgradeNote != null ? response + downgradeNote : response;
+  }
+
+  /** Streams a proxied Ollama model; without it (tests) such a model arrives in one piece. */
+  private FastStreamService fastStream;
+
+  /**
+   * Lets a proxied Ollama model stream (Ai-router#20).
+   *
+   * @param fastStream the streaming client
+   */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setFastStream(final FastStreamService fastStream) {
+    this.fastStream = fastStream;
+  }
+
+  /**
+   * Streams the answer of a model the registry knows (Ai-router#20; it used to arrive in one
+   * piece): an agent-backed model through its category's stream (keyword tools included), a model
+   * proxied to an Ollama node straight from that node with the client's history, a cloud model in
+   * one piece. Failover is as in {@link #dispatch}, but only until the first piece reached the
+   * client; after that a failure is the answer's.
+   *
+   * @param decision the request's route decision
+   * @param sid the session id
+   * @param history the client's earlier turns
+   * @param images images attached to the prompt
+   * @param onText receives each piece of the answer
+   */
+  public void stream(
+      final RouteDecision decision,
+      final String sid,
+      final List<com.lantz.protocol.backend.ChatTurn> history,
+      final List<String> images,
+      final Consumer<String> onText) {
+    final String modelHint = decision.modelHint();
+    final String prompt = decision.prompt();
+    final List<BackendEntry> candidates = backendRegistry.resolve(modelHint);
+    String note = null;
+    RouteDecision current = decision;
+    for (final BackendEntry backend : candidates) {
+      final AtomicBoolean sent = new AtomicBoolean();
+      final Consumer<String> counted =
+          text -> {
+            sent.set(true);
+            onText.accept(text);
+          };
+      try {
+        log.info(
+            "Dispatch: model='{}' → backend='{}' (role={}, streaming) session={}",
+            modelHint,
+            backend.id(),
+            backend.role(),
+            sid);
+        if (isAgentBacked(backend, modelHint)) {
+          final RouteDecision attempt = current;
+          current = current.afterToolStep();
+          router.stream(attempt, backend.role(), sid, prompt, counted);
+        } else if (backend.type() == BackendType.OLLAMA && fastStream != null) {
+          fastStream.streamFrom(
+              new FastStreamService.Target(
+                  backend.url(),
+                  modelHint,
+                  modelHint.equals(backend.defaultModel()) && backend.numCtx() > 0
+                      ? backend.numCtx()
+                      : null,
+                  backend.timeout(),
+                  null),
+              sid,
+              history,
+              prompt,
+              images,
+              counted);
+        } else {
+          counted.accept(proxyService.forward(prompt, backend, modelHint, sid));
+        }
+        return;
+      } catch (RuntimeException e) {
+        if (sent.get()) throw e;
+        if (isImageOnlyError(e)) {
+          note = imageOnlyNote(modelHint);
+          break;
+        }
+        final boolean unreachable = isConnectivityFailure(e);
+        log.warn(
+            "Dispatch: backend='{}' failed for model='{}'{}, trying next: {}",
+            backend.id(),
+            modelHint,
+            unreachable ? " (unreachable, marked unhealthy)" : "",
+            e.getMessage());
+        if (unreachable) backendRegistry.markUnhealthy(backend.id());
+      }
+    }
+    if (note == null && !candidates.isEmpty()) note = downgradeNote(modelHint);
+    final String response = router.fastOrStrong(current, sid, prompt);
+    onText.accept(note == null ? response : response + note);
   }
 
   /**

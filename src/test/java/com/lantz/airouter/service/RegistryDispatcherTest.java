@@ -208,4 +208,114 @@ class RegistryDispatcherTest {
                     new RuntimeException("x", new IllegalStateException("y")))),
         () -> assertFalse(RegistryDispatcher.isConnectivityFailure(null)));
   }
+
+  // ── stream (Ai-router#20) ─────────────────────────────────────────────────
+
+  private final java.util.List<String> pieces = new java.util.ArrayList<>();
+
+  private void stream(String prompt, String model, String sid) {
+    f.registry.stream(
+        f.resolver.resolve(prompt, model, sid), sid, List.of(), List.of(), pieces::add);
+  }
+
+  @Test
+  @DisplayName("stream: an agent-backed model streams through its category")
+  void streamAgentBacked() {
+    BackendEntry backend = ollamaBackend("coder-node", "qwen2.5-coder:7b", "code");
+    when(f.backendRegistry.resolve("qwen2.5-coder:7b")).thenReturn(List.of(backend));
+    when(f.coderAgent.code("s", "build it")).thenReturn(TestTokenStream.of("a", "b"));
+    stream("build it", "qwen2.5-coder:7b", "s");
+    assertEquals(List.of("a", "b"), pieces);
+  }
+
+  @Test
+  @DisplayName("stream: a proxied Ollama model streams from its node with its own settings")
+  void streamProxiedOllama() {
+    FastStreamService fast = mock(FastStreamService.class);
+    f.registry.setFastStream(fast);
+    BackendEntry backend =
+        new BackendEntry(
+            "n", "http://n:11434", BackendType.OLLAMA, "fast", "", "N", "main:7b", "90s", 8192);
+    when(f.backendRegistry.resolve("other:7b")).thenReturn(List.of(backend));
+    when(f.backendRegistry.resolve("main:7b")).thenReturn(List.of(backend));
+    when(fast.streamFrom(any(), eq("s"), any(), eq("hi"), any(), any()))
+        .thenAnswer(
+            inv -> {
+              inv.<java.util.function.Consumer<String>>getArgument(5).accept("x");
+              return 1;
+            });
+    stream("hi", "other:7b", "s");
+    org.mockito.ArgumentCaptor<FastStreamService.Target> target =
+        org.mockito.ArgumentCaptor.forClass(FastStreamService.Target.class);
+    verify(fast).streamFrom(target.capture(), eq("s"), any(), eq("hi"), any(), any());
+    assertEquals(
+        new FastStreamService.Target("http://n:11434", "other:7b", null, "90s", null),
+        target.getValue());
+    assertEquals(List.of("x"), pieces);
+    verifyNoInteractions(f.proxyService);
+  }
+
+  @Test
+  @DisplayName("stream: a cloud model, or Ollama without the streamer, arrives in one piece")
+  void streamOnePiece() {
+    BackendEntry cloud = cloudBackend("groq", BackendType.OPENAI);
+    when(f.backendRegistry.resolve("cloud-model")).thenReturn(List.of(cloud));
+    when(f.proxyService.forward("hi", cloud, "cloud-model", "s")).thenReturn("whole");
+    BackendEntry node = ollamaBackend("img-node", "qwen2.5:7b", "fast");
+    when(f.backendRegistry.resolve("other:7b")).thenReturn(List.of(node));
+    when(f.proxyService.forward("hi", node, "other:7b", "s")).thenReturn("also whole");
+    stream("hi", "cloud-model", "s");
+    stream("hi", "other:7b", "s");
+    assertEquals(List.of("whole", "also whole"), pieces);
+  }
+
+  @Test
+  @DisplayName("stream: an unreachable backend before the first piece fails over; after, it fails")
+  void streamFailover() {
+    BackendEntry a = cloudBackend("a", BackendType.OPENAI);
+    BackendEntry b = cloudBackend("b", BackendType.OPENAI);
+    when(f.backendRegistry.resolve("m")).thenReturn(List.of(a, b));
+    when(f.proxyService.forward("hi", a, "m", "s"))
+        .thenThrow(new RuntimeException(new java.net.ConnectException("down")));
+    when(f.proxyService.forward("hi", b, "m", "s")).thenReturn("from b");
+    stream("hi", "m", "s");
+    assertEquals(List.of("from b"), pieces);
+    verify(f.backendRegistry).markUnhealthy("a");
+
+    FastStreamService fast = mock(FastStreamService.class);
+    f.registry.setFastStream(fast);
+    BackendEntry node = ollamaBackend("n", "main:7b", "fast");
+    when(f.backendRegistry.resolve("other:7b")).thenReturn(List.of(node, node));
+    when(fast.streamFrom(any(), any(), any(), any(), any(), any()))
+        .thenAnswer(
+            inv -> {
+              inv.<java.util.function.Consumer<String>>getArgument(5).accept("half");
+              throw new IllegalStateException(new java.net.SocketTimeoutException("cut"));
+            });
+    assertThrows(IllegalStateException.class, () -> stream("hi", "other:7b", "s"));
+    verify(fast, times(1)).streamFrom(any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  @DisplayName(
+      "stream: every backend failing, or an image model, ends on the fast model with a note")
+  void streamFallbacks() {
+    BackendEntry a = cloudBackend("a", BackendType.OPENAI);
+    when(f.backendRegistry.resolve("m")).thenReturn(List.of(a));
+    when(f.proxyService.forward("hi", a, "m", "s")).thenThrow(new IllegalStateException("bad"));
+    fastFallback("s", "hi", "fast says");
+    stream("hi", "m", "s");
+    assertEquals("fast says" + RegistryDispatcher.downgradeNote("m"), pieces.get(0));
+
+    BackendEntry img = ollamaBackend("img", "qwen2.5:7b", "fast");
+    when(f.backendRegistry.resolve("x/flux2-klein:4b")).thenReturn(List.of(img));
+    when(f.proxyService.forward("hi", img, "x/flux2-klein:4b", "s"))
+        .thenThrow(new IllegalStateException("x/flux2-klein:4b does not support chat"));
+    stream("hi", "x/flux2-klein:4b", "s");
+    assertEquals("fast says" + RegistryDispatcher.imageOnlyNote("x/flux2-klein:4b"), pieces.get(1));
+
+    when(f.backendRegistry.resolve("unknown")).thenReturn(List.of());
+    stream("hi", "unknown", "s");
+    assertEquals("fast says", pieces.get(2));
+  }
 }

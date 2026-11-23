@@ -139,8 +139,66 @@ public class FastStreamService {
     if (summaries != null && kept.size() < turns.size()) {
       summaries.fold(sid, messages(turns.subList(0, turns.size() - kept.size())));
     }
+    final Target target =
+        new Target(
+            localConfig.getDefaultModelUrl(),
+            model != null && !model.isBlank() ? model : localConfig.getDefaultModelName(),
+            numCtx,
+            localConfig.getDefaultModelTimeout(),
+            false);
+    return send(target, kept, system, onToken);
+  }
+
+  /**
+   * Where a stream goes: an Ollama node's base URL and model, its {@code num_ctx} ({@code null}:
+   * Ollama's, as the non-streamed proxy sends), the timeout ({@code "180s"}) and {@code think}
+   * ({@code null}: not sent).
+   *
+   * @param url the node's base URL
+   * @param model the model
+   * @param numCtx the context window, or {@code null}
+   * @param timeout the request timeout
+   * @param think whether the model may reason first, or {@code null} to leave it
+   */
+  public record Target(String url, String model, Integer numCtx, String timeout, Boolean think) {}
+
+  /**
+   * Streams an answer from any Ollama node (Ai-router#20: a registry model asked for by name, which
+   * used to arrive in one piece): the router's system message and the client's history, as on the
+   * fast node, in the node's gate.
+   *
+   * @param target the node and model
+   * @param sid the session (its summary joins the system message), or {@code null}
+   * @param history the client's earlier turns, oldest first
+   * @param prompt the current user message
+   * @param images base64 images attached to the current message
+   * @param onToken receives each non-empty token
+   * @return the number of tokens received
+   * @throws IllegalStateException if Ollama answers with an error status or the call fails
+   */
+  public int streamFrom(
+      final Target target,
+      final String sid,
+      final List<ChatTurn> history,
+      final String prompt,
+      final List<String> images,
+      final Consumer<String> onToken) {
+    final List<ChatTurn> turns = new ArrayList<>(history);
+    turns.add(new ChatTurn("user", prompt, images));
+    final String system =
+        summaries == null
+            ? localConfig.getSystemMessage()
+            : summaries.withSummary(localConfig.getSystemMessage(), sid);
+    return send(target, trim(turns, system), system, onToken);
+  }
+
+  private int send(
+      final Target target,
+      final List<ChatTurn> turns,
+      final String system,
+      final Consumer<String> onToken) {
     try {
-      return send(kept, system, model, onToken);
+      return sendTo(target, turns, system, onToken);
     } catch (IOException e) {
       throw new IllegalStateException("Fast stream failed: " + e.getMessage(), e);
     } catch (InterruptedException e) {
@@ -193,17 +251,14 @@ public class FastStreamService {
     return text == null ? 0 : (text.length() + 3) / 4;
   }
 
-  private int send(
+  private int sendTo(
+      final Target target,
       final List<ChatTurn> turns,
       final String system,
-      final String modelOverride,
       final Consumer<String> onToken)
       throws IOException, InterruptedException {
-    final String url = localConfig.getDefaultModelUrl();
-    final String model =
-        modelOverride != null && !modelOverride.isBlank()
-            ? modelOverride
-            : localConfig.getDefaultModelName();
+    final String url = target.url();
+    final String model = target.model();
 
     final ArrayNode messages = mapper.createArrayNode();
     messages.addObject().put("role", "system").put("content", system);
@@ -226,17 +281,18 @@ public class FastStreamService {
     body.put("model", model);
     body.set("messages", messages);
     body.put("stream", true);
-    // Never let a thinking-capable model (e.g. qwen3.5) spend the token budget on reasoning before
-    // the first visible token. Ignored by models without thinking support.
-    body.put("think", false);
-    body.putObject("options").put("num_ctx", numCtx).put("num_predict", numPredict);
+    // The fast stream never lets a thinking-capable model (e.g. qwen3.5) spend the token budget on
+    // reasoning before the first visible token; a registry model keeps its own default.
+    if (target.think() != null) body.put("think", target.think());
+    final ObjectNode options = body.putObject("options").put("num_predict", numPredict);
+    if (target.numCtx() != null) options.put("num_ctx", target.numCtx());
 
     final long start = System.currentTimeMillis();
     final HttpRequest request =
         HttpRequest.newBuilder()
             .uri(URI.create(url + "/api/chat"))
             .header("Content-Type", "application/json")
-            .timeout(Duration.ofSeconds(timeoutSecs(localConfig.getDefaultModelTimeout())))
+            .timeout(Duration.ofSeconds(timeoutSecs(target.timeout())))
             .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
             .build();
     try (NodeGate.Permit ignored = gates.acquire(url, model, Priority.INTERACTIVE)) {

@@ -311,13 +311,20 @@ public class ClusterService implements ChatBackend {
     }
     final Optional<String> fastModel = fastStreamModel(model);
     if (fastModel.isEmpty() && isKnownModel(model)) {
-      sink.text(dispatch(prompt, model, sid));
+      final RouteDecision decision = resolver.resolve(prompt, model, sid);
+      if (decision.role() == null) {
+        // Ai-router#20: a registry model streams (it arrived in one piece).
+        com.lantz.airouter.feedback.RequestTrace.route("registry");
+        registry.stream(decision, sid, request.history(), request.images(), sink::text);
+      } else {
+        sink.text(dispatch(prompt, model, sid));
+      }
       return;
     }
     if (fastModel.isEmpty()
         && request.protocol() == Protocol.OLLAMA
         && !ollamaFallbackCategory.isBlank()) {
-      sink.text(routeByCategory(ollamaFallbackCategory, sid, prompt));
+      streamByCategory(ollamaFallbackCategory, sid, prompt, sink::text);
       return;
     }
     // The live stream skips keyword tools and confirmations; a prompt that needs either goes
