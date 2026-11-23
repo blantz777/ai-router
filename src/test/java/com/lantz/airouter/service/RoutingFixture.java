@@ -79,6 +79,7 @@ final class RoutingFixture {
   CategoryRouter router;
   RegistryDispatcher registry;
   ClusterService service;
+  ChatRouting routing;
   ClientToolResponder clientTools;
   SpecialistCoalescer coalescer;
 
@@ -196,17 +197,21 @@ final class RoutingFixture {
     clientTools =
         new ClientToolResponder(mcpTools, new ToolCallSupport(), fastStream, new ObjectMapper());
     coalescer = new SpecialistCoalescer();
-    service =
-        new ClusterService(
+    routing =
+        new ChatRouting(
             resolver,
             router,
             registry,
             tools,
             memory,
             review,
-            List.of(vision, apple),
             mcpTools,
             backendRegistry,
+            localConfig);
+    service =
+        new ClusterService(
+            routing,
+            List.of(vision, apple),
             localConfig,
             fastStream,
             clientTools,

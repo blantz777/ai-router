@@ -65,7 +65,7 @@ class ClusterServiceTest {
     void routesToPlanner() {
       ClusterService service = f.build();
       when(f.plannerAgent.plan("sess1", "make a plan")).thenReturn("plan result");
-      assertEquals("plan result", service.dispatch("make a plan", "planner", "sess1"));
+      assertEquals("plan result", service.routing().dispatch("make a plan", "planner", "sess1"));
     }
 
     @Test
@@ -73,7 +73,7 @@ class ClusterServiceTest {
     void routesToCoder() {
       ClusterService service = f.build();
       when(f.coderAgent.code("sess2", "write code")).thenReturn(TestTokenStream.of("code result"));
-      assertEquals("code result", service.dispatch("write code", "coder", "sess2"));
+      assertEquals("code result", service.routing().dispatch("write code", "coder", "sess2"));
     }
 
     @Test
@@ -83,7 +83,8 @@ class ClusterServiceTest {
       when(f.ragAgent.answer(eq("sess3"), eq("what does the doc say"), any()))
           .thenReturn(
               dev.langchain4j.service.Result.<String>builder().content("rag result").build());
-      assertEquals("rag result", service.dispatch("what does the doc say", "rag", "sess3"));
+      assertEquals(
+          "rag result", service.routing().dispatch("what does the doc say", "rag", "sess3"));
       verify(f.mcpTools, times(1)).findMcpTool("what does the doc say");
     }
 
@@ -93,8 +94,8 @@ class ClusterServiceTest {
       ClusterService service = f.build();
       when(f.mcpTools.findMcpTool("hi")).thenReturn(null);
       assertAll(
-          () -> assertNull(service.findMcpTool("```java A.java\n// create app\n```")),
-          () -> assertNull(service.findMcpTool("hi\n```java A.java\n// create app\n```")),
+          () -> assertNull(service.routing().findMcpTool("```java A.java\n// create app\n```")),
+          () -> assertNull(service.routing().findMcpTool("hi\n```java A.java\n// create app\n```")),
           () -> verify(f.mcpTools).findMcpTool("hi"),
           () -> verify(f.mcpTools, never()).findMcpTool(contains("create")));
     }
@@ -104,7 +105,7 @@ class ClusterServiceTest {
     void routesFastToFastAgent() {
       ClusterService service = f.build();
       when(f.fastAgent.chat("sess4", "hello")).thenReturn("fast result");
-      assertEquals("fast result", service.dispatch("hello", "fast", "sess4"));
+      assertEquals("fast result", service.routing().dispatch("hello", "fast", "sess4"));
     }
 
     @Test
@@ -113,7 +114,8 @@ class ClusterServiceTest {
       ClusterService service = f.build();
       when(f.localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
       when(f.fastAgent.chat("sess5", "hello")).thenReturn("fast fallback");
-      assertEquals("fast fallback", service.dispatch("hello", "unknown-model-xyz", "sess5"));
+      assertEquals(
+          "fast fallback", service.routing().dispatch("hello", "unknown-model-xyz", "sess5"));
     }
 
     @Test
@@ -122,7 +124,7 @@ class ClusterServiceTest {
       ClusterService service = f.build();
       when(f.localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
       when(f.fastAgent.chat("sess6", "hello")).thenReturn("fast default");
-      assertEquals("fast default", service.dispatch("hello", null, "sess6"));
+      assertEquals("fast default", service.routing().dispatch("hello", null, "sess6"));
     }
 
     @Test
@@ -131,7 +133,7 @@ class ClusterServiceTest {
       ClusterService service = f.build();
       when(f.localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
       when(f.fastAgent.chat(anyString(), eq("hello"))).thenReturn("ok");
-      service.dispatch("hello", null, null);
+      service.routing().dispatch("hello", null, null);
       verify(f.fastAgent).chat(argThat(id -> id != null && !id.isEmpty()), eq("hello"));
     }
 
@@ -143,7 +145,7 @@ class ClusterServiceTest {
           .thenReturn(TestTokenStream.of("c1 review"));
       when(f.critic2Agent.review(anyString(), anyString()))
           .thenReturn(TestTokenStream.of("c2 review"));
-      String result = service.dispatch("review this code", "review", "sess7");
+      String result = service.routing().dispatch("review this code", "review", "sess7");
       assertAll(
           () -> assertTrue(result.contains("Critic 1")),
           () -> assertTrue(result.contains("Critic 2")));
@@ -158,7 +160,8 @@ class ClusterServiceTest {
       assertAll(
           () ->
               assertEquals(
-                  "fast response", service.dispatch("hello", "claude-sonnet-4-6", "sess8")),
+                  "fast response",
+                  service.routing().dispatch("hello", "claude-sonnet-4-6", "sess8")),
           () -> verifyNoInteractions(f.plannerAgent, f.coderAgent));
     }
 
@@ -169,7 +172,8 @@ class ClusterServiceTest {
       BackendEntry backend = ollamaBackend("coder-node", "qwen2.5-coder:7b", "code");
       when(f.backendRegistry.resolve("qwen2.5-coder:7b")).thenReturn(List.of(backend));
       when(f.coderAgent.code("b1", "build it")).thenReturn(TestTokenStream.of("agent code out"));
-      assertEquals("agent code out", service.dispatch("build it", "qwen2.5-coder:7b", "b1"));
+      assertEquals(
+          "agent code out", service.routing().dispatch("build it", "qwen2.5-coder:7b", "b1"));
     }
 
     @Test
@@ -178,7 +182,7 @@ class ClusterServiceTest {
       ClusterService service = f.groq().build();
       when(f.groqMock.isEnabled()).thenReturn(true);
       when(f.groqMock.generate("deep question", "g2")).thenReturn("Groq answer.");
-      assertEquals("Groq answer.", service.dispatch("deep question", "brainiac", "g2"));
+      assertEquals("Groq answer.", service.routing().dispatch("deep question", "brainiac", "g2"));
       verifyNoInteractions(f.strongAgent, f.critic1Agent);
     }
   }
@@ -204,7 +208,8 @@ class ClusterServiceTest {
       toolReturns("Sunny, 25C");
       when(f.fastAgent.chat(eq("sess-tool"), contains("Sunny, 25C"))).thenReturn("It is sunny.");
 
-      assertEquals("It is sunny.", service.dispatch("what is the weather", "auto", "sess-tool"));
+      assertEquals(
+          "It is sunny.", service.routing().dispatch("what is the weather", "auto", "sess-tool"));
       verify(f.classifier, never()).announce(any());
     }
 
@@ -214,7 +219,9 @@ class ClusterServiceTest {
       ClusterService service = f.decides("rate this 1-10", "fast").build();
       when(f.fastAgent.chat("sess-1:scorer", "rate this 1-10")).thenReturn("scored");
       assertAll(
-          () -> assertEquals("scored", service.dispatch("rate this 1-10", "auto", "sess-1:scorer")),
+          () ->
+              assertEquals(
+                  "scored", service.routing().dispatch("rate this 1-10", "auto", "sess-1:scorer")),
           () -> verify(f.mcpTools, never()).findMcpTool(anyString()));
     }
 
@@ -229,7 +236,7 @@ class ClusterServiceTest {
           .thenThrow(new RuntimeException("tool boom"));
       when(f.fastAgent.chat("sess-fail", "weather please")).thenReturn("recovered");
 
-      assertEquals("recovered", service.dispatch("weather please", "auto", "sess-fail"));
+      assertEquals("recovered", service.routing().dispatch("weather please", "auto", "sess-fail"));
       // The failed tool is not retried by the category route later in the same request.
       verify(f.mcpTools, times(1)).dispatchToolCall(any(), any(), any());
     }
@@ -254,10 +261,14 @@ class ClusterServiceTest {
           .thenReturn("second node");
 
       assertAll(
-          () -> assertEquals("recovered", service.dispatch("weather please", "fast", "f1")),
-          () -> assertEquals("recovered", service.dispatch("weather please", null, "f2")),
-          () -> assertEquals("planned", service.dispatch("weather please", "planner", "p")),
-          () -> assertEquals("second node", service.dispatch("weather please", "qwen-plan", "r")),
+          () ->
+              assertEquals("recovered", service.routing().dispatch("weather please", "fast", "f1")),
+          () -> assertEquals("recovered", service.routing().dispatch("weather please", null, "f2")),
+          () ->
+              assertEquals("planned", service.routing().dispatch("weather please", "planner", "p")),
+          () ->
+              assertEquals(
+                  "second node", service.routing().dispatch("weather please", "qwen-plan", "r")),
           () -> verify(f.mcpTools, times(4)).dispatchToolCall(any(), any(), any()));
     }
 
@@ -280,7 +291,7 @@ class ClusterServiceTest {
       for (int i = 0; i < hints.length; i++) {
         String sid = "ctx-" + i;
         f.memory.recordToMemory("weather in Boston?", "Boston: rain", sid);
-        assertEquals("Sunny in Tampa.", service.dispatch("and in Tampa?", hints[i], sid));
+        assertEquals("Sunny in Tampa.", service.routing().dispatch("and in Tampa?", hints[i], sid));
         assertEquals(4, store.getMessages(sid).size(), "recorded for hint " + hints[i]);
       }
       verify(f.classifier, never()).announce(any());
@@ -299,7 +310,7 @@ class ClusterServiceTest {
       when(f.proxyService.forward("yes, draw a cat", cloud, "gpt-5", "px"))
           .thenReturn("model says");
 
-      assertEquals("model says", service.dispatch("yes, draw a cat", "gpt-5", "px"));
+      assertEquals("model says", service.routing().dispatch("yes, draw a cat", "gpt-5", "px"));
       assertAll(
           () -> verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any()),
           () -> assertTrue(pending.hasPending("px")));
@@ -315,7 +326,7 @@ class ClusterServiceTest {
       when(f.backendRegistry.resolve("gpt-5")).thenReturn(List.of(cloud));
       when(f.proxyService.forward(any(), any(), any(), any())).thenThrow(new RuntimeException("x"));
 
-      assertTrue(service.dispatch("draw a cat", "gpt-5", "pf").contains("cat.png"));
+      assertTrue(service.routing().dispatch("draw a cat", "gpt-5", "pf").contains("cat.png"));
     }
 
     @Test
@@ -331,7 +342,7 @@ class ClusterServiceTest {
       when(f.toolCalls.extractTextFromToolResult(toolResult)).thenReturn("Comment posted.");
       when(f.fastAgent.chat(eq("sc2"), contains("Comment posted."))).thenReturn("Done!");
 
-      assertEquals("Done!", service.dispatch("yes", "auto", "sc2"));
+      assertEquals("Done!", service.routing().dispatch("yes", "auto", "sc2"));
       verify(f.classifier, never()).announce(any());
     }
 
@@ -344,7 +355,8 @@ class ClusterServiceTest {
       when(f.fastAgent.chat("sc3", "actually never mind")).thenReturn("OK.");
 
       assertAll(
-          () -> assertEquals("OK.", service.dispatch("actually never mind", "auto", "sc3")),
+          () ->
+              assertEquals("OK.", service.routing().dispatch("actually never mind", "auto", "sc3")),
           () -> verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any()),
           () -> assertTrue(store.consume("sc3").isEmpty()));
     }
@@ -363,7 +375,9 @@ class ClusterServiceTest {
           .thenReturn(
               dev.langchain4j.service.Result.<String>builder().content("rag reply").build());
       assertAll(
-          () -> assertEquals("rag reply", service.dispatch("What is IDIC?", "auto", "sess-p1")),
+          () ->
+              assertEquals(
+                  "rag reply", service.routing().dispatch("What is IDIC?", "auto", "sess-p1")),
           () -> verifyNoInteractions(f.fastAgent));
     }
 
@@ -375,7 +389,8 @@ class ClusterServiceTest {
       assertAll(
           () ->
               assertEquals(
-                  "fast reply", service.dispatch("How do I boil an egg?", "auto", "sess-p2")),
+                  "fast reply",
+                  service.routing().dispatch("How do I boil an egg?", "auto", "sess-p2")),
           () -> verifyNoInteractions(f.ragAgent));
     }
 
@@ -387,7 +402,7 @@ class ClusterServiceTest {
       when(f.ragAgent.answer(eq("sess-p3"), eq("Who was Surak?"), any()))
           .thenReturn(
               dev.langchain4j.service.Result.<String>builder().content("rag reply").build());
-      assertEquals("rag reply", service.dispatch("Who was Surak?", null, "sess-p3"));
+      assertEquals("rag reply", service.routing().dispatch("Who was Surak?", null, "sess-p3"));
     }
 
     @Test
@@ -395,7 +410,7 @@ class ClusterServiceTest {
     void noProbeBeanMeansFast() {
       ClusterService service = f.autoUpgrade().decides("What is IDIC?", "probe").build();
       when(f.fastAgent.chat("sess-p4", "What is IDIC?")).thenReturn("fast reply");
-      assertEquals("fast reply", service.dispatch("What is IDIC?", "auto", "sess-p4"));
+      assertEquals("fast reply", service.routing().dispatch("What is IDIC?", "auto", "sess-p4"));
     }
 
     @Test
@@ -406,7 +421,8 @@ class ClusterServiceTest {
       when(f.strongAgent.chat(eq("s1"), eq("what is entropy"), any()))
           .thenReturn(strongResult("Entropy is disorder."));
       when(f.critic1Agent.verify(startsWith("s1:verify:"), anyString())).thenReturn("VERIFIED");
-      assertEquals("Entropy is disorder.", service.dispatch("what is entropy", null, "s1"));
+      assertEquals(
+          "Entropy is disorder.", service.routing().dispatch("what is entropy", null, "s1"));
       verifyNoInteractions(f.fastAgent);
     }
 
@@ -415,7 +431,7 @@ class ClusterServiceTest {
     void registryMissUpgrades() {
       ClusterService service = f.autoUpgrade().decides("write a function", "code").build();
       when(f.coderAgent.code("au2", "write a function")).thenReturn(TestTokenStream.of("code out"));
-      assertEquals("code out", service.dispatch("write a function", "nope", "au2"));
+      assertEquals("code out", service.routing().dispatch("write a function", "nope", "au2"));
     }
 
     @Test
@@ -429,17 +445,20 @@ class ClusterServiceTest {
               .provider("local")
               .decides(prompt, "brainiac", true)
               .build();
-      service.useClientHistory(
-          "sess-c",
-          List.of(
-              new ChatTurn("user", previous), new ChatTurn("assistant", "Learn Spring Data JPA")));
+      service
+          .routing()
+          .useClientHistory(
+              "sess-c",
+              List.of(
+                  new ChatTurn("user", previous),
+                  new ChatTurn("assistant", "Learn Spring Data JPA")));
       when(f.ragAgent.answer(eq("sess-c"), eq(prompt), any()))
           .thenReturn(
               dev.langchain4j.service.Result.<String>builder().content("rag answer").build());
       when(f.strongAgent.chat(eq("sess-c"), eq(prompt), any())).thenReturn(strongResult("strong"));
 
-      service.routeByCategory("rag", "sess-c", prompt);
-      service.routeByCategory("brainiac", "sess-c", prompt);
+      service.routing().routeByCategory("rag", "sess-c", prompt);
+      service.routing().routeByCategory("brainiac", "sess-c", prompt);
 
       verify(f.ragAgent)
           .answer(
@@ -456,7 +475,7 @@ class ClusterServiceTest {
       String q = "How does Memory Alpha describe the Borg Queen?";
       when(f.ragAgent.answer(eq("sid"), eq(q), any()))
           .thenReturn(dev.langchain4j.service.Result.<String>builder().content("x").build());
-      service.routeByCategory("rag", "sid", q);
+      service.routing().routeByCategory("rag", "sid", q);
       verify(f.ragAgent)
           .answer(
               eq("sid"), eq(q), argThat(p -> "the Borg Queen".equals(p.get(FollowUp.SEARCH_TEXT))));
@@ -475,10 +494,13 @@ class ClusterServiceTest {
           () ->
               assertEquals(
                   "code",
-                  service.resolveStreamingCategory("auto", "write a function to sort", null)),
-          () -> assertEquals("plan", service.resolveStreamingCategory("planner", "x", "s")),
-          () -> assertNull(service.resolveSpecialistCategory("auto")),
-          () -> assertEquals("rag", service.resolveSpecialistCategory("documents")));
+                  service
+                      .routing()
+                      .resolveStreamingCategory("auto", "write a function to sort", null)),
+          () ->
+              assertEquals("plan", service.routing().resolveStreamingCategory("planner", "x", "s")),
+          () -> assertNull(service.routing().resolveSpecialistCategory("auto")),
+          () -> assertEquals("rag", service.routing().resolveSpecialistCategory("documents")));
     }
 
     @Test
@@ -487,7 +509,7 @@ class ClusterServiceTest {
       ClusterService service = f.build();
       when(f.ragAgent.answerStream(anyString(), eq("q"), any()))
           .thenReturn(TestTokenStream.of("a"));
-      service.streamByCategory("rag", null, "q", pieces::add);
+      service.routing().streamByCategory("rag", null, "q", pieces::add);
       assertEquals(List.of("a"), pieces);
       verify(f.ragAgent).answerStream(argThat(id -> id != null && !id.isEmpty()), eq("q"), any());
     }
@@ -503,7 +525,7 @@ class ClusterServiceTest {
       when(f.mcpTools.dispatchToolCall(any(), any(), any())).thenReturn(toolResult);
       when(f.toolCalls.extractTextFromToolResult(toolResult))
           .thenReturn("Image generated successfully\nURL: http://host/img.png");
-      assertTrue(service.routeByCategory("code", "s", "draw a cat").contains("img.png"));
+      assertTrue(service.routing().routeByCategory("code", "s", "draw a cat").contains("img.png"));
       verifyNoInteractions(f.coderAgent);
     }
   }
@@ -523,8 +545,8 @@ class ClusterServiceTest {
     void nullOrBlank() {
       ClusterService service = f.build();
       assertAll(
-          () -> assertTrue(service.fastStreamModel(null).isEmpty()),
-          () -> assertTrue(service.fastStreamModel("  ").isEmpty()));
+          () -> assertTrue(service.routing().fastStreamModel(null).isEmpty()),
+          () -> assertTrue(service.routing().fastStreamModel("  ").isEmpty()));
     }
 
     @Test
@@ -533,14 +555,14 @@ class ClusterServiceTest {
       ClusterService service = f.build();
       when(f.localConfig.getDefaultModelName()).thenReturn("qwen3.5:4b");
       assertAll(
-          () -> assertEquals(Optional.of("qwen3.5:4b"), service.fastStreamModel("fast")),
-          () -> assertEquals(Optional.of("qwen3.5:4b"), service.fastStreamModel("AUTO")));
+          () -> assertEquals(Optional.of("qwen3.5:4b"), service.routing().fastStreamModel("fast")),
+          () -> assertEquals(Optional.of("qwen3.5:4b"), service.routing().fastStreamModel("AUTO")));
     }
 
     @Test
     @DisplayName("other aliases are not streamed from the fast node")
     void otherAlias() {
-      assertTrue(f.build().fastStreamModel("coder").isEmpty());
+      assertTrue(f.build().routing().fastStreamModel("coder").isEmpty());
     }
 
     @Test
@@ -549,7 +571,7 @@ class ClusterServiceTest {
       ClusterService service = f.build();
       when(f.localConfig.getDefaultModelUrl()).thenReturn(FAST_URL);
       when(f.backendRegistry.resolve("qwen3.5:4b")).thenReturn(List.of(backendAt(FAST_URL)));
-      assertEquals(Optional.of("qwen3.5:4b"), service.fastStreamModel("qwen3.5:4b"));
+      assertEquals(Optional.of("qwen3.5:4b"), service.routing().fastStreamModel("qwen3.5:4b"));
     }
 
     @Test
@@ -561,8 +583,8 @@ class ClusterServiceTest {
           .thenReturn(List.of(backendAt("http://strong:11434")));
       when(f.backendRegistry.resolve("nope")).thenReturn(List.of());
       assertAll(
-          () -> assertTrue(service.fastStreamModel("gpt-oss:120b").isEmpty()),
-          () -> assertTrue(service.fastStreamModel("nope").isEmpty()));
+          () -> assertTrue(service.routing().fastStreamModel("gpt-oss:120b").isEmpty()),
+          () -> assertTrue(service.routing().fastStreamModel("nope").isEmpty()));
     }
   }
 
@@ -575,14 +597,14 @@ class ClusterServiceTest {
     void nullOrBlank() {
       ClusterService service = f.build();
       assertAll(
-          () -> assertFalse(service.isKnownModel(null)),
-          () -> assertFalse(service.isKnownModel("")));
+          () -> assertFalse(service.routing().isKnownModel(null)),
+          () -> assertFalse(service.routing().isKnownModel("")));
     }
 
     @Test
     @DisplayName("short aliases are known without a registry lookup")
     void alias() {
-      assertTrue(f.build().isKnownModel("Brainiac"));
+      assertTrue(f.build().routing().isKnownModel("Brainiac"));
       verify(f.backendRegistry, never()).resolve(anyString());
     }
 
@@ -594,8 +616,8 @@ class ClusterServiceTest {
           .thenReturn(List.of(ollamaBackend("strong", "gpt-oss:120b", "brainiac")));
       when(f.backendRegistry.resolve("reins-default")).thenReturn(List.of());
       assertAll(
-          () -> assertTrue(service.isKnownModel("gpt-oss:120b")),
-          () -> assertFalse(service.isKnownModel("reins-default")));
+          () -> assertTrue(service.routing().isKnownModel("gpt-oss:120b")),
+          () -> assertFalse(service.routing().isKnownModel("reins-default")));
     }
   }
 
@@ -606,7 +628,7 @@ class ClusterServiceTest {
     @Test
     @DisplayName("getShortAliases returns the static alias map")
     void getShortAliases() {
-      Map<String, Role> aliases = f.build().getShortAliases();
+      Map<String, Role> aliases = f.build().routing().getShortAliases();
       assertAll(
           () -> assertEquals(Role.PLAN, aliases.get("planner")),
           () -> assertEquals(Role.CODE, aliases.get("coder")),
@@ -623,13 +645,7 @@ class ClusterServiceTest {
     void mcpTools() {
       ClusterService service = f.build();
       when(f.mcpTools.findMcpTool("generate image of a cat")).thenReturn("generate_image");
-      assertEquals("generate_image", service.findMcpTool("generate image of a cat"));
-    }
-
-    @Test
-    @DisplayName("getBackendRegistry returns the registry")
-    void getBackendRegistry() {
-      assertSame(f.backendRegistry, f.build().getBackendRegistry());
+      assertEquals("generate_image", service.routing().findMcpTool("generate image of a cat"));
     }
 
     @Test
@@ -638,7 +654,7 @@ class ClusterServiceTest {
       ClusterService service = f.build();
       when(f.critic1Agent.review("sid:c1", "code")).thenReturn(TestTokenStream.of("c1"));
       when(f.critic2Agent.review("sid:c2", "code")).thenReturn(TestTokenStream.of("c2"));
-      String result = service.parallelCriticReview("sid", "code");
+      String result = service.routing().parallelCriticReview("sid", "code");
       assertAll(() -> assertTrue(result.contains("c1")), () -> assertTrue(result.contains("c2")));
     }
 
@@ -705,7 +721,7 @@ class ClusterServiceTest {
     void memory() {
       SessionMemoryStore store = new SessionMemoryStore(30);
       ClusterService service = f.store(store).build();
-      service.useClientHistory("m", List.of(new ChatTurn("user", "What is JPA?")));
+      service.routing().useClientHistory("m", List.of(new ChatTurn("user", "What is JPA?")));
       assertEquals(1, store.getMessages("m").size());
     }
   }

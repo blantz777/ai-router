@@ -1,14 +1,12 @@
 package com.lantz.airouter.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.lantz.airouter.classifier.FollowUp;
 import com.lantz.airouter.code.ProjectScope;
 import com.lantz.airouter.config.LocalConfig;
 import com.lantz.airouter.config.RequestTokens;
 import com.lantz.airouter.effort.ReasoningEffort;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.utils.ProgressContext;
-import com.lantz.mcpserver.config.McpToolProvider;
 import com.lantz.protocol.backend.ChatBackend;
 import com.lantz.protocol.backend.ChatEvent;
 import com.lantz.protocol.backend.ChatRequest;
@@ -18,11 +16,8 @@ import com.lantz.protocol.backend.ModelInfo;
 import com.lantz.protocol.backend.Protocol;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Consumer;
-import lombok.Getter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,10 +32,10 @@ import org.springframework.stereotype.Service;
  *
  * One flow for every protocol ({@link #chat}): adopt the client's history when it is authoritative;
  * answer a client tool result or request a client tool ({@link ClientToolResponder}); a
- * non-streaming request goes through {@link #dispatch}; a streaming one runs a specialist route
- * ({@link #streamByCategory}, or once per duplicate pair for Claude Code, {@link
- * SpecialistCoalescer}), a known model, the Ollama fallback category, a tool route, or the live
- * fast stream ({@link FastStreamService}). Tool progress is forwarded to the client.
+ * non-streaming request goes through {@link ChatRouting#dispatch}; a streaming one runs a
+ * specialist route ({@link ChatRouting#streamByCategory}, or once per duplicate pair for Claude
+ * Code, {@link SpecialistCoalescer}), a known model, the Ollama fallback category, a tool route, or
+ * the live fast stream ({@link FastStreamService}). Tool progress is forwarded to the client.
  *
  * <h2>Dispatch pipeline</h2>
  *
@@ -66,24 +61,17 @@ import org.springframework.stereotype.Service;
  *       when {@code cluster.routing.auto-upgrade} is on).
  * </ol>
  *
- * <p>The streaming paths call {@link #resolveStreamingCategory} and then {@link #streamByCategory}
- * or {@link #routeByCategory} for one request; how the decision is shared between the two calls is
- * described on {@link RouteResolver}.
+ * <p>The streaming paths call {@link ChatRouting#resolveStreamingCategory} and then {@link
+ * ChatRouting#streamByCategory} or {@link ChatRouting#routeByCategory} for one request; how the
+ * decision is shared between the two calls is described on {@link RouteResolver}.
  */
 @Service
 public class ClusterService implements ChatBackend {
 
   private static final Logger log = LoggerFactory.getLogger(ClusterService.class);
 
-  private final RouteResolver resolver;
-  private final CategoryRouter router;
-  private final RegistryDispatcher registry;
-  private final KeywordToolDispatcher tools;
-  private final ConversationMemoryService memory;
-  private final ReviewRouteHandler review;
+  private final ChatRouting routing;
   private final List<PassthroughRoute> passthroughs;
-  private final McpToolProvider mcpTools;
-  @Getter private final BackendRegistry backendRegistry;
   private final LocalConfig localConfig;
   private final FastStreamService fastStream;
   private final ClientToolResponder clientTools;
@@ -94,17 +82,10 @@ public class ClusterService implements ChatBackend {
   private ProjectScope projects;
 
   /**
-   * Creates the facade.
+   * Creates the chat backend.
    *
-   * @param resolver builds each request's route decision
-   * @param router runs routing categories and the default route
-   * @param registry routes registry models
-   * @param tools the keyword MCP tool step
-   * @param memory session memory
-   * @param review the parallel critic review
+   * @param routing the routing facade
    * @param passthroughs the routes that take a whole request body (vision, apple)
-   * @param mcpTools MCP tool provider
-   * @param backendRegistry backend health and model index
    * @param localConfig deployment-specific configuration (the fast model, the model list)
    * @param fastStream the live fast stream
    * @param clientTools client-executed tools (Claude Code)
@@ -115,15 +96,8 @@ public class ClusterService implements ChatBackend {
    *     ollama.fallback-category}; blank streams it from the fast model)
    */
   public ClusterService(
-      final RouteResolver resolver,
-      final CategoryRouter router,
-      final RegistryDispatcher registry,
-      final KeywordToolDispatcher tools,
-      final ConversationMemoryService memory,
-      final ReviewRouteHandler review,
+      final ChatRouting routing,
       final List<PassthroughRoute> passthroughs,
-      final McpToolProvider mcpTools,
-      final BackendRegistry backendRegistry,
       final LocalConfig localConfig,
       final FastStreamService fastStream,
       final ClientToolResponder clientTools,
@@ -131,15 +105,8 @@ public class ClusterService implements ChatBackend {
       final SpecialistCoalescer coalescer,
       final NativeToolService nativeTools,
       @Value("${ollama.fallback-category:}") final String ollamaFallbackCategory) {
-    this.resolver = resolver;
-    this.router = router;
-    this.registry = registry;
-    this.tools = tools;
-    this.memory = memory;
-    this.review = review;
+    this.routing = routing;
     this.passthroughs = List.copyOf(passthroughs);
-    this.mcpTools = mcpTools;
-    this.backendRegistry = backendRegistry;
     this.localConfig = localConfig;
     this.fastStream = fastStream;
     this.clientTools = clientTools;
@@ -147,6 +114,15 @@ public class ClusterService implements ChatBackend {
     this.coalescer = coalescer;
     this.nativeTools = nativeTools;
     this.ollamaFallbackCategory = ollamaFallbackCategory == null ? "" : ollamaFallbackCategory;
+  }
+
+  /**
+   * The routing facade (dispatch, categories, model lookups).
+   *
+   * @return the routing
+   */
+  public ChatRouting routing() {
+    return routing;
   }
 
   // ── ChatBackend ───────────────────────────────────────────────────────────
@@ -169,7 +145,8 @@ public class ClusterService implements ChatBackend {
   @Override
   public void chat(final ChatRequest request, final ChatSink sink) {
     final String sid = sessionFor(request);
-    if (request.historyAuthoritative()) useClientHistory(sid, memoryTurns(request.history()));
+    if (request.historyAuthoritative())
+      routing.useClientHistory(sid, memoryTurns(request.history()));
     if (request.stream()) ProgressContext.set(sink::progress);
     // Spock's project (OpenAI metadata.project) limits code context to that repo.
     final boolean scoped = projects != null && projects.set(sid, projectOf(request));
@@ -274,7 +251,7 @@ public class ClusterService implements ChatBackend {
     }
     if (request.toolResult() != null) {
       clientTools.answerToolResult(
-          request, narration -> dispatch(narration, request.model(), sid), sink);
+          request, narration -> routing.dispatch(narration, request.model(), sid), sink);
       return;
     }
     if (structuredOutput != null && structuredOutput.handles(request)) {
@@ -288,7 +265,7 @@ public class ClusterService implements ChatBackend {
       final Optional<String> memoryAnswer = durable.command(request.prompt());
       if (memoryAnswer.isPresent()) {
         com.lantz.airouter.feedback.RequestTrace.route("memory");
-        memory.recordToMemory(request.prompt(), memoryAnswer.get(), sid);
+        routing.record(request.prompt(), memoryAnswer.get(), sid);
         sink.text(memoryAnswer.get());
         sink.accept(new ChatEvent.Done(0));
         return;
@@ -296,7 +273,8 @@ public class ClusterService implements ChatBackend {
     }
     final String prompt = toolCalls.withImageEdit(request.prompt(), request.history());
     if (request.has(ChatRequest.Flag.CLIENT_TOOLS)) {
-      final String tool = request.slashTool() != null ? request.slashTool() : findMcpTool(prompt);
+      final String tool =
+          request.slashTool() != null ? request.slashTool() : routing.findMcpTool(prompt);
       if (tool != null) {
         clientTools.requestToolUse(tool, prompt, sink);
         return;
@@ -305,7 +283,7 @@ public class ClusterService implements ChatBackend {
     if (!request.stream()) {
       // The usage of a non-streamed answer: what its model calls reported (Ai-router#21).
       final RequestTokens.Counted<String> answer =
-          RequestTokens.count(() -> dispatch(prompt, request.model(), sid));
+          RequestTokens.count(() -> routing.dispatch(prompt, request.model(), sid));
       sink.text(answer.value());
       sink.accept(new ChatEvent.Done(answer.outputTokens(), answer.inputTokens()));
       return;
@@ -318,46 +296,45 @@ public class ClusterService implements ChatBackend {
     final String model = request.model();
     final String category =
         request.has(ChatRequest.Flag.STRUCTURED_OUTPUT)
-            ? resolveSpecialistCategory(model)
-            : resolveStreamingCategory(model, prompt, sid);
+            ? routing.resolveSpecialistCategory(model)
+            : routing.resolveStreamingCategory(model, prompt, sid);
     if (category != null) {
       if (request.protocol() == Protocol.ANTHROPIC) {
         // Claude Code sends duplicate requests: the first streams, a duplicate gets the whole
         // answer.
         coalescer.stream(
             sid + ":" + category,
-            onText -> streamByCategory(category, sid, prompt, onText),
+            onText -> routing.streamByCategory(category, sid, prompt, onText),
             sink::text);
       } else {
-        streamByCategory(category, sid, prompt, sink::text);
+        routing.streamByCategory(category, sid, prompt, sink::text);
       }
       return;
     }
-    final Optional<String> fastModel = fastStreamModel(model);
-    if (fastModel.isEmpty() && isKnownModel(model)) {
-      final RouteDecision decision = resolver.resolve(prompt, model, sid);
+    final Optional<String> fastModel = routing.fastStreamModel(model);
+    if (fastModel.isEmpty() && routing.isKnownModel(model)) {
+      final RouteDecision decision = routing.decide(prompt, model, sid);
       if (decision.role() == null) {
         // Ai-router#20: a registry model streams (it arrived in one piece).
-        com.lantz.airouter.feedback.RequestTrace.route("registry");
-        registry.stream(decision, sid, request.history(), request.images(), sink::text);
+        routing.streamRegistry(decision, sid, request.history(), request.images(), sink::text);
       } else {
-        sink.text(dispatch(prompt, model, sid));
+        sink.text(routing.dispatch(prompt, model, sid));
       }
       return;
     }
     if (fastModel.isEmpty()
         && request.protocol() == Protocol.OLLAMA
         && !ollamaFallbackCategory.isBlank()) {
-      streamByCategory(ollamaFallbackCategory, sid, prompt, sink::text);
+      routing.streamByCategory(ollamaFallbackCategory, sid, prompt, sink::text);
       return;
     }
     // The live stream skips keyword tools and confirmations; a prompt that needs either goes
     // through the fast route, whose tool step answers it.
-    final RouteDecision decision = resolver.resolve(prompt, null, sid);
+    final RouteDecision decision = routing.decide(prompt, null, sid);
     if (decision.directTool() != null
         || decision.contextTool() != null
         || decision.confirmationReply()) {
-      streamByCategory(Role.FAST.key(), sid, prompt, sink::text);
+      routing.streamByCategory(Role.FAST.key(), sid, prompt, sink::text);
       return;
     }
     com.lantz.airouter.feedback.RequestTrace.route("fast-stream");
@@ -367,7 +344,7 @@ public class ClusterService implements ChatBackend {
         fastStream.stream(
             sid,
             request.history(),
-            router.withSkills(prompt),
+            routing.withSkills(prompt),
             request.images(),
             fastModel.orElse(null),
             sink::text);
@@ -412,7 +389,7 @@ public class ClusterService implements ChatBackend {
 
   /**
    * Handles a model whose route takes the whole request body ({@code vision}, {@code apple}) as a
-   * raw passthrough, bypassing the text-only {@link #dispatch} pipeline. See {@link
+   * raw passthrough, bypassing the text-only {@link ChatRouting#dispatch} pipeline. See {@link
    * PassthroughRoute}.
    *
    * @param request the request; {@link ChatRequest#rawBody()} is the OpenAI-format body
@@ -427,207 +404,5 @@ public class ClusterService implements ChatBackend {
       if (raw.isPresent()) return raw;
     }
     return Optional.empty();
-  }
-
-  // ── Routing ───────────────────────────────────────────────────────────────
-
-  /**
-   * Routes a prompt to the appropriate agent or backend.
-   *
-   * @param prompt the user prompt (already stripped of system-reminder noise)
-   * @param modelHint optional model name from the request (may be {@code null})
-   * @param sessionId optional session ID for memory continuity; a random UUID is used when {@code
-   *     null}
-   * @return the agent's or backend's text response
-   */
-  public String dispatch(final String prompt, final String modelHint, final String sessionId) {
-    final String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
-    final RouteDecision decision = resolver.resolve(prompt, modelHint, sid);
-
-    // ── Default (no model hint): tool step, then FastAgent or the classifier's pick ──
-    if (modelHint == null) return router.fastOrStrong(decision, sid, prompt);
-
-    // ── Dynamic backend registry (includes FastAgent fallback) ──────────
-    // A proxied registry model skips keyword tools; an agent-backed one runs them in its route.
-    final Role role = decision.role();
-    if (role == null) {
-      com.lantz.airouter.feedback.RequestTrace.route("registry");
-      return registry.dispatch(decision, sid);
-    }
-
-    // ── Short role aliases: the keyword-tool step first (scorer sessions excluded) ──
-    final Optional<String> toolAnswer = tools.toolStep(decision, sid, prompt);
-    if (toolAnswer.isPresent()) return toolAnswer.get();
-    final RouteDecision routed = decision.afterToolStep();
-    if (role == Role.AUTO) {
-      final RouteDecision classified = resolver.classified(routed);
-      log.info("Dispatch: auto → classifier='{}' session={}", classified.category(), sid);
-      return router.route(classified, classified.category(), sid, prompt);
-    }
-    if (role == Role.FAST) {
-      com.lantz.airouter.feedback.RequestTrace.route(Role.FAST.key());
-      log.info("Dispatch: alias 'fast' → FastAgent session={}", sid);
-      return router.fast(routed, sid, prompt);
-    }
-    log.info("Dispatch: alias '{}' → category='{}' session={}", modelHint, role.key(), sid);
-    return router.route(routed, role.key(), sid, prompt);
-  }
-
-  /**
-   * Dispatches a prompt to the agent corresponding to a routing category.
-   *
-   * <p>Valid categories: {@code "plan"} → PlannerAgent, {@code "code"} → CoderAgent, {@code
-   * "review"} → parallel Critic 1 + Critic 2, {@code "rag"} → RagAgent, {@code "brainiac"} → the
-   * brainiac provider, {@code "groq"}/{@code "gemini"}/{@code "anthropic"} → that cloud provider,
-   * {@code "vision"} → refused (text only), any other value → FastAgent. A pending confirmation or
-   * an MCP tool match answers first.
-   *
-   * @param category routing category string
-   * @param sid session ID for agent memory
-   * @param prompt the user prompt
-   * @return the agent's response text
-   */
-  public String routeByCategory(final String category, final String sid, final String prompt) {
-    return router.route(resolver.decisionFor(sid, prompt), category, sid, prompt);
-  }
-
-  /**
-   * Streams a category's answer, each piece handed to {@code onText} as it is written: {@code rag},
-   * {@code plan}, {@code code}, {@code review} (Critic 1 live, then Critic 2 whole) and {@code
-   * brainiac} on the local StrongAgent. Other categories (fast, vision, cloud, and a prompt
-   * answered by a pending confirmation or an MCP tool) go through {@link #routeByCategory} and
-   * arrive as one piece.
-   *
-   * @param category routing category string
-   * @param sessionId session ID for agent memory (a random one when {@code null})
-   * @param prompt the user prompt
-   * @param onText receives each piece of the answer, in order
-   */
-  public void streamByCategory(
-      final String category,
-      final String sessionId,
-      final String prompt,
-      final Consumer<String> onText) {
-    final String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
-    com.lantz.airouter.feedback.RequestTrace.route(category);
-    router.stream(resolver.decisionFor(sid, prompt), category, sid, prompt, onText);
-  }
-
-  /**
-   * Runs {@code Critic1Agent} (correctness) and {@code Critic2Agent} (design/security) concurrently
-   * and merges their reports into a single Markdown string.
-   *
-   * @param sessionId the session ID used for agent memory
-   * @param code the code to review
-   * @return a Markdown string with both critics' reports separated by a horizontal rule
-   * @see ReviewRouteHandler#parallelCriticReview
-   */
-  public String parallelCriticReview(final String sessionId, final String code) {
-    return review.parallelCriticReview(sessionId, code);
-  }
-
-  // ── Accessors ─────────────────────────────────────────────────────────────
-
-  /**
-   * Returns the specialist routing category for a model hint, or {@code null} if the hint should
-   * fall through to FastAgent.
-   *
-   * <p>Used by {@link #chat} for structured-output requests, which skip classification.
-   *
-   * @param modelHint the model name from the request (may be {@code null})
-   * @return a specialist category, or {@code null} for the fast path
-   * @see RouteResolver#specialistCategory
-   */
-  public String resolveSpecialistCategory(final String modelHint) {
-    return resolver.specialistCategory(modelHint);
-  }
-
-  /**
-   * Resolves the route for a streaming request. {@code auto} runs the classifier (and the RAG
-   * probe), like non-streaming {@code auto}: a {@code fast} result returns {@code null} so the
-   * caller streams live from the fast model, anything else names the specialist to run. Every other
-   * hint resolves as {@link #resolveSpecialistCategory}.
-   *
-   * <p>With a session, a follow-up is classified and probed together with the question it refers
-   * back to (see {@link FollowUp}), and the decision is kept for the {@link #streamByCategory} or
-   * {@link #routeByCategory} call that follows.
-   *
-   * @param modelHint the model name from the request (may be {@code null})
-   * @param prompt the user prompt
-   * @param sessionId the session id (may be {@code null})
-   * @return the specialist category, or {@code null} for the live fast stream
-   */
-  public String resolveStreamingCategory(
-      final String modelHint, final String prompt, final String sessionId) {
-    return resolver.streamingCategory(modelHint, prompt, sessionId);
-  }
-
-  /**
-   * Replaces the session's chat memory with the turns the client sent.
-   *
-   * @see ConversationMemoryService#useClientHistory
-   */
-  public void useClientHistory(final String sessionId, final List<ChatTurn> turns) {
-    resolver.forget(sessionId);
-    memory.useClientHistory(sessionId, turns);
-  }
-
-  /**
-   * Returns the model to stream live from the fast node for a model hint.
-   *
-   * <p>{@code "fast"} and {@code "auto"} resolve to the fast backend's default model (callers send
-   * {@code auto} here only after {@link #resolveStreamingCategory} classified it as fast). A model
-   * the registry finds on the fast node itself streams as-is. Anything else is empty, so the Ollama
-   * streaming path dispatches it or applies {@code ollama.fallback-category}.
-   *
-   * @param modelHint the model name from the request (may be {@code null})
-   * @return the model to stream from the fast node, or empty if it isn't served there
-   */
-  public Optional<String> fastStreamModel(final String modelHint) {
-    if (modelHint == null || modelHint.isBlank()) return Optional.empty();
-    final Role role = RouteResolver.aliasRole(modelHint);
-    if (role == Role.FAST || role == Role.AUTO) {
-      return Optional.of(localConfig.getDefaultModelName());
-    }
-    if (role != null) return Optional.empty();
-    final String fastUrl = localConfig.getDefaultModelUrl();
-    return backendRegistry.resolve(modelHint).stream().anyMatch(b -> fastUrl.equals(b.url()))
-        ? Optional.of(modelHint)
-        : Optional.empty();
-  }
-
-  /**
-   * Returns whether {@link #dispatch} can route this hint: a short role alias, or a model some
-   * healthy backend in the registry serves.
-   *
-   * @param modelHint the model name from the request (may be {@code null})
-   * @return {@code true} for a known alias or registry model
-   */
-  public boolean isKnownModel(final String modelHint) {
-    if (modelHint == null || modelHint.isBlank()) return false;
-    return RouteResolver.aliasRole(modelHint) != null
-        || !backendRegistry.resolve(modelHint).isEmpty();
-  }
-
-  /**
-   * Returns the short role-alias map (static constant, read-only).
-   *
-   * @return map of model-name alias → routing role
-   */
-  public Map<String, Role> getShortAliases() {
-    return RouteResolver.SHORT_ALIASES;
-  }
-
-  /**
-   * Delegates to {@link McpToolProvider#findMcpTool(String)}, matching only the typed words (fenced
-   * code blocks left out, {@link ToolMatchText}).
-   *
-   * @param prompt the user prompt to match against tool predicates
-   * @return the matching tool name, or {@code null} if no tool matches
-   * @see McpToolProvider#findMcpTool(String)
-   */
-  public String findMcpTool(final String prompt) {
-    final String text = ToolMatchText.of(prompt);
-    return text.isEmpty() ? null : mcpTools.findMcpTool(text);
   }
 }

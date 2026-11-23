@@ -27,7 +27,7 @@ class BriefingLiveTest {
   @Test
   void liveBriefing() throws Exception {
     final Properties p = new Properties();
-    for (final String f : new String[] {"jobs.properties", "qdrant.properties"}) {
+    for (final String f : new String[] {"jobs.properties", "rag.properties"}) {
       try (InputStream in = getClass().getClassLoader().getResourceAsStream(f)) {
         p.load(in);
       }

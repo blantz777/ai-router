@@ -129,7 +129,7 @@ class SkillRegistryTest {
     }
 
     @Test
-    @DisplayName("a plugin skill with a matching plugins.properties entry is merged in")
+    @DisplayName("a plugin skill with a matching tools.properties entry is merged in")
     void pluginSkillWithMatchingEntryIsMerged() {
       SkillRegistry registry =
           new SkillRegistry(
@@ -142,7 +142,7 @@ class SkillRegistryTest {
     }
 
     @Test
-    @DisplayName("a plugin skill with NO matching plugins.properties entry is never loaded")
+    @DisplayName("a plugin skill with NO matching tools.properties entry is never loaded")
     void pluginSkillWithoutMatchingEntryIsExcluded() {
       // "unlisted-plugin" exists on disk under plugins-fixtures/ but has no entry here.
       SkillRegistry registry =

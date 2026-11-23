@@ -71,9 +71,9 @@ Override properties at runtime without rebuilding:
 ## Configuration files
 
 `application.properties` imports the other files (`spring.config.import`), in this order:
-`cluster.properties`, `mcp.properties`, `plugins.properties`, `skills.properties`,
-`tools.properties`, `backends.properties`, `qdrant.properties`, `reranker.properties`,
-`retriever.properties`, `memory.properties`, `image.properties`, `dashboard.properties`, and last
+`cluster.properties`, `mcp.properties`, `tools.properties` (plugins, skills, tools),
+`backends.properties`, `rag.properties` (Qdrant, reranker, retrievers), `memory.properties`,
+`image.properties`, `dashboard.properties`, `jobs.properties`, and last
 `optional:file:${cluster.config:~/ai-env/cluster/cluster.properties}`. The classpath `cluster.properties`
 holds topology defaults; the external file (canonical copy:
 `~/git/ai/cluster-build/config/cluster.properties`) overrides them, so moving a host or swapping a
@@ -594,7 +594,8 @@ from memory.
 
 | Class | Responsibility |
 |---|---|
-| `ClusterService` | `ChatBackend` implementation: the one `chat()` flow for every protocol; facade that resolves, then delegates |
+| `ClusterService` | `ChatBackend` implementation: the one `chat()` flow for every protocol (history, client tools, memory commands, structured output, the streaming choices) |
+| `ChatRouting` | the routing facade split out of `ClusterService` (Ai-router#25): `dispatch` by model hint, `routeByCategory` / `streamByCategory`, the model lookups (`fastStreamModel`, `isKnownModel`, specialist and streaming category, `findMcpTool`) |
 | `FastStreamService` | the live fast stream: direct streaming `/api/chat` to the fast node (system message, trimmed history, `think:false`, `num_ctx`, `num_predict`); a gone client closes the body so Ollama stops |
 | `ClientToolResponder` | Claude Code's client-executed tools: synthetic `tool_use` (`mcp__<server>__<tool>` + arguments), `tool_result` narration or verbatim pass-through |
 | `SpecialistCoalescer` | duplicate parallel Claude Code specialist requests answered once (session + category, 3 s window): `stream` — the first request streams, a duplicate gets the whole answer as one piece |
@@ -881,7 +882,7 @@ excluded); `src/main/resources/skills/README.md` documents the format and is its
   it to every handler (`answer` and `stream`, after the keyword-tool step, which sees the bare
   prompt) and `ClusterService` to the direct fast stream. Not applied to native tool calling
   (agent clients bring their own context). The augmented prompt is what `@AiService` chat memory
-  stores. Settings in `skills.properties`; `skills.inject.enabled=false` turns it off. Logs
+  stores. Settings in `tools.properties`; `skills.inject.enabled=false` turns it off. Logs
   `Skills: injecting [name (score)]`.
 - `ClusterMcpTools` registers an `activate_skill` tool (only when at least one skill is present)
   that returns a named skill's full instructions on demand — for MCP clients such as Claude Code.
@@ -936,19 +937,19 @@ or the built-in `skills/` directory (unchanged).
 
 **Configuration — three files, three independent concerns:**
 
-- **`plugins.properties`** (`com.lantz.airouter.plugins.PluginProperties`) — defines what plugins
+- **`tools.properties`** (`com.lantz.airouter.plugins.PluginProperties`) — defines what plugins
   exist. `plugins.entries[N].name` + an optional `mcp-url` (HTTP) and/or `stdio-jar` (bundled jar,
   classpath-relative, e.g. `plugins/weather-plugin.jar`) + `enabled` (default `true` — gates the
   tool connection only; connecting has real cost, spawning a process or opening an HTTP client).
   A plugin's skill is only ever loaded if a matching `entries[*].name` exists here — directory
-  presence under `plugins/` alone is not enough. See `plugins.properties`'s own comments for the
+  presence under `plugins/` alone is not enough. See `tools.properties`'s own comments for the
   full schema and `src/main/resources/plugins/README.md` for the on-disk layout convention (the
   stdio jar must be a **sibling** of the skill directory, not nested inside it, or
   `ClassPathSkillLoader` will misread it as a skill resource).
-- **`skills.properties`** (`com.lantz.airouter.config.SkillsConfig`) — `disabled-names[*]` and
+- **`tools.properties`** (`com.lantz.airouter.config.SkillsConfig`) — `disabled-names[*]` and
   `disabled-plugins[*]`, unioned into one exclusion set `SkillRegistry` applies to every skill it
   finds, built-in or plugin-sourced. Skills are opt-out: present (and, for plugin skills, listed in
-  `plugins.properties`) means active unless named here. By convention a plugin's skill name equals
+  `tools.properties`) means active unless named here. By convention a plugin's skill name equals
   its plugin name (don't override `name:` in a plugin `SKILL.md`'s front matter), so
   `disabled-plugins` and `disabled-names` are the same exclusion set, just organized two ways.
 - **`tools.properties`** (`com.lantz.airouter.config.ToolConfig`) — `disabled-names[*]`, checked
@@ -999,7 +1000,10 @@ are built in `config/RagBeans`, which builds the reranker client once for all of
 `POST /rerank` on the `reranker` service (`../reranker`, `bge-reranker-v2-m3`, TEI-compatible API)
 at `cluster.reranker.url`. The cross-encoder sees the full query + each chunk together, producing
 true relevance probabilities in [0, 1]. Any chunk scoring below `cluster.reranker.min-score` (0.7
-in `reranker.properties`) is dropped before the agent sees it. When all chunks are dropped, the
+in `rag.properties`) is dropped before the agent sees it. The reranker reads a chunk's document
+summary (ingest-watcher's `summary`, one sentence) on a line before the chunk, where it has one
+(ingest-watcher#5, `QdrantDirectRetriever.withSummary`; on the golden set's documentation questions
+R@1 0.67 → 0.74, MRR 0.79 → 0.83). When all chunks are dropped, the
 agent receives no RAG context (RagAgent gets the `NO_MATCHING_DOCUMENTS` line instead).
 When the reranker itself fails (an error, or no answer within `cluster.reranker.timeout`, 10 s),
 the chunks keep Qdrant's order and the top `max-survivors` go through, counted as
@@ -1009,8 +1013,8 @@ This two-stage approach fixes bi-encoder false positives (e.g. "Flash TV series"
 Wars chunks from a Star Trek/Star Wars-dominated collection) by adding a second filter that scores
 query-chunk pairs jointly.
 
-Tuned via `retriever.*` (`retriever.properties`) and `cluster.reranker.*`
-(`reranker.properties`):
+Tuned via `retriever.*` (`rag.properties`) and `cluster.reranker.*`
+(`rag.properties`):
 
 | Agent | Retriever | Qdrant minScore | maxResults | Reranker minScore |
 |-------|-----------|-----------------|------------|-------------------|
@@ -1046,12 +1050,12 @@ Tuned via `retriever.*` (`retriever.properties`) and `cluster.reranker.*`
 - Runs as the launchd login agent `com.lantz.reranker` on defiant, on its GPU (`--device mps`) —
   see `../reranker/README.md`; restart with `../reranker/restart.sh`.
 - Health: `/usr/bin/curl http://defiant.blantz.net:8090/health`
-- Config: `cluster.reranker.*` in `reranker.properties`; `cluster.reranker.enabled=false` bypasses
+- Config: `cluster.reranker.*` in `rag.properties`; `cluster.reranker.enabled=false` bypasses
   reranking without a code change
 - Original design doc: `documentation/historical/Reranker_TEI_Design.md`
 
 Qdrant runs on the NAS (`cluster.qdrant.host`, gRPC port `cluster.qdrant.grpc-port` = 6334 —
-**not** 6333 which is REST). Connection settings and the API key are in `qdrant.properties`.
+**not** 6333 which is REST). Connection settings and the API key are in `rag.properties`.
 The router searches the alias `documents` (`qdrant.collection`; rag-common#1, since 2026-11-22),
 which names the live collection, `documents_v2` (created and filled by ingest-watcher; 384-dim
 cosine vectors for AllMiniLmL6V2). A collection filled with another embedding model takes over by
@@ -1333,8 +1337,8 @@ src/main/resources/
 ├── cluster.properties             topology defaults (overridden by ~/ai-env/cluster/cluster.properties)
 ├── backends.properties            backends[*] registry
 ├── mcp.properties                 MCP server identity/transport + external HTTP MCP servers
-├── plugins.properties / skills.properties / tools.properties
-├── qdrant.properties / reranker.properties / retriever.properties / memory.properties
+├── tools.properties             plugins.*, skills.*, tools.* (one file since Ai-router#25)
+├── rag.properties / memory.properties   rag: qdrant.*, cluster.reranker.*, retriever.*
 ├── image.properties / dashboard.properties
 ├── mcp/mcpsample-1.0.0.jar        bundled weather MCP subprocess (get_weather_forecast)
 ├── plugins/README.md              plugin layout convention (flat-jar-sibling rule)

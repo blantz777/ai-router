@@ -265,7 +265,7 @@ class RouteResolverTest {
           .thenReturn(
               dev.langchain4j.service.Result.<String>builder().content("rag reply").build());
 
-      assertEquals("rag reply", f.service.dispatch("What is IDIC?", "auto", "s"));
+      assertEquals("rag reply", f.service.routing().dispatch("What is IDIC?", "auto", "s"));
 
       verify(f.classifier, times(1)).decide("What is IDIC?");
       verify(f.classifier, times(1)).announce(any());
@@ -288,7 +288,7 @@ class RouteResolverTest {
           .thenReturn(dev.langchain4j.service.Result.<String>builder().content("outline").build());
       clearInvocations(store);
 
-      assertEquals("outline", f.service.dispatch(PROMPT, "auto", "sess-c"));
+      assertEquals("outline", f.service.routing().dispatch(PROMPT, "auto", "sess-c"));
 
       verify(f.classifier, times(1)).decide(PROMPT);
       verify(f.classifier, times(1)).decide(JOINED);
@@ -310,10 +310,10 @@ class RouteResolverTest {
       when(f.ragAgent.answerStream(eq("s"), eq("What is IDIC?"), any()))
           .thenReturn(TestTokenStream.of("Infinite ", "Diversity"));
 
-      String category = f.service.resolveStreamingCategory("auto", "What is IDIC?", "s");
+      String category = f.service.routing().resolveStreamingCategory("auto", "What is IDIC?", "s");
       assertEquals(1, f.resolver.rememberedCount());
       clearInvocations(store);
-      f.service.streamByCategory(category, "s", "What is IDIC?", pieces::add);
+      f.service.routing().streamByCategory(category, "s", "What is IDIC?", pieces::add);
 
       assertAll(
           () -> assertEquals("rag", category),
@@ -334,9 +334,12 @@ class RouteResolverTest {
           .thenReturn(TestTokenStream.of("code"));
 
       String category =
-          f.service.resolveStreamingCategory("auto", "write a sorting function in java", "s");
+          f.service
+              .routing()
+              .resolveStreamingCategory("auto", "write a sorting function in java", "s");
       assertEquals(
-          "code", f.service.routeByCategory(category, "s", "write a sorting function in java"));
+          "code",
+          f.service.routing().routeByCategory(category, "s", "write a sorting function in java"));
       verify(f.classifier, times(1)).decide(anyString());
       verify(f.classifier, times(1)).announce(any());
     }
@@ -349,9 +352,9 @@ class RouteResolverTest {
       when(f.ragAgent.answerStream(eq("s"), eq("What is IDIC?"), any()))
           .thenReturn(TestTokenStream.of("a"));
 
-      String category = f.service.resolveStreamingCategory("auto", "What is IDIC?", null);
+      String category = f.service.routing().resolveStreamingCategory("auto", "What is IDIC?", null);
       assertEquals(0, f.resolver.rememberedCount());
-      f.service.streamByCategory(category, "s", "What is IDIC?", pieces::add);
+      f.service.routing().streamByCategory(category, "s", "What is IDIC?", pieces::add);
 
       verify(f.classifier, times(1)).announce(any());
       verify(f.ragProbe, times(1)).hasRelevantDocuments(anyString());
@@ -406,7 +409,7 @@ class RouteResolverTest {
       f.decides("q", "fast").build();
       f.resolver.streamingCategory("auto", "q", "s");
       f.resolver.streamingCategory("auto", "q", "t");
-      f.service.useClientHistory("s", List.of());
+      f.service.routing().useClientHistory("s", List.of());
       assertEquals(1, f.resolver.rememberedCount());
       f.resolver.forget("t");
       f.resolver.forget(null);

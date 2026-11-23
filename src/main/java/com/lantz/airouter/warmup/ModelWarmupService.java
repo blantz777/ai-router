@@ -74,6 +74,21 @@ public class ModelWarmupService {
   @Value("${warmup.retry.delay-ms:3000}")
   private long retryDelayMs;
 
+  // Package-private setters for the @Value settings, so tests set them without reflection
+  // (Ai-router#25).
+
+  void setImageUrl(final String imageUrl) {
+    this.imageUrl = imageUrl;
+  }
+
+  void setImageModel(final String imageModel) {
+    this.imageModel = imageModel;
+  }
+
+  void setRetryDelayMs(final long retryDelayMs) {
+    this.retryDelayMs = retryDelayMs;
+  }
+
   /**
    * Creates a {@code ModelWarmupService}.
    *

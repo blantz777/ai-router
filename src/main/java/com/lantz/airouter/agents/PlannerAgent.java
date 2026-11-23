@@ -16,8 +16,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  * response.
  *
  * <p>The {@code plannerRetriever} injects RAG context with the {@code retriever.planner.*} settings
- * in {@code retriever.properties} — broad enough to surface relevant project context while the
- * reranker filters for true relevance before the plan is written.
+ * in {@code rag.properties} — broad enough to surface relevant project context while the reranker
+ * filters for true relevance before the plan is written.
  *
  * <p>Session memory is bounded by a {@code TokenWindowChatMemory} ({@code
  * memory.token-limit.planner}) defined in {@link

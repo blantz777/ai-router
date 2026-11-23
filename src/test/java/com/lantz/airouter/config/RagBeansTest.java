@@ -659,4 +659,25 @@ class RagBeansTest {
       assertEquals(2, result.size(), "maxSurvivors=2 must cap the result to 2 chunks");
     }
   }
+
+  @Test
+  @DisplayName("the reranker reads a chunk's document summary first (ingest-watcher#5)")
+  void rerankerSeesSummary() {
+    dev.langchain4j.data.segment.TextSegment plain =
+        dev.langchain4j.data.segment.TextSegment.from("chunk");
+    dev.langchain4j.data.segment.TextSegment noted =
+        dev.langchain4j.data.segment.TextSegment.from(
+            "chunk",
+            dev.langchain4j.data.document.Metadata.from(
+                java.util.Map.of(com.lantz.rag.RagContract.SUMMARY, " About Qdrant aliases. ")));
+    dev.langchain4j.data.segment.TextSegment blank =
+        dev.langchain4j.data.segment.TextSegment.from(
+            "chunk",
+            dev.langchain4j.data.document.Metadata.from(
+                java.util.Map.of(com.lantz.rag.RagContract.SUMMARY, " ")));
+    org.junit.jupiter.api.Assertions.assertSame(plain, QdrantDirectRetriever.withSummary(plain));
+    org.junit.jupiter.api.Assertions.assertSame(blank, QdrantDirectRetriever.withSummary(blank));
+    org.junit.jupiter.api.Assertions.assertEquals(
+        "About Qdrant aliases.\nchunk", QdrantDirectRetriever.withSummary(noted).text());
+  }
 }

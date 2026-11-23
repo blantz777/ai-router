@@ -15,7 +15,7 @@ import org.springframework.context.annotation.Configuration;
  * before loading a {@code plugins/<name>/SKILL.md} — a plugin's skill is only ever considered if an
  * entry with that exact name exists here, whether or not {@code enabled} is {@code true}.
  *
- * <p>Example ({@code plugins.properties}):
+ * <p>Example ({@code tools.properties}):
  *
  * <pre>
  * plugins.entries[0].name=weather-plugin

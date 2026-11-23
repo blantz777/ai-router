@@ -17,8 +17,8 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  * content retriever.
  *
  * <p>The {@code ragRetriever} uses the broadest settings ({@code retriever.rag.*} in {@code
- * retriever.properties}) so the model can synthesize answers from multiple document chunks. Qdrant
- * is queried via gRPC at {@code cluster.qdrant.host} / {@code cluster.qdrant.grpc-port}.
+ * rag.properties}) so the model can synthesize answers from multiple document chunks. Qdrant is
+ * queried via gRPC at {@code cluster.qdrant.host} / {@code cluster.qdrant.grpc-port}.
  *
  * <p>The system message restricts the model to the injected documents — it must not answer from
  * training knowledge — and asks for the answer stated plainly as fact, without a "Based on the

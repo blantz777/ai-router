@@ -17,7 +17,7 @@ import org.springframework.context.annotation.Configuration;
  * {@code name:} in front matter), so disabling by plugin name and disabling by skill name are the
  * same operation, just organized two ways for readability. Both lists feed one exclusion set.
  *
- * <p>Example ({@code skills.properties}):
+ * <p>Example ({@code tools.properties}):
  *
  * <pre>
  * skills.disabled-names[0]=old-builtin-skill

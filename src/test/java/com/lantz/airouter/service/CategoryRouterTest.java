@@ -152,7 +152,7 @@ class CategoryRouterTest {
 
       assertEquals(
           "It is sunny in Tampa.",
-          f.service.routeByCategory("brainiac", "sess-ctx", "what about in Tampa?"));
+          f.service.routing().routeByCategory("brainiac", "sess-ctx", "what about in Tampa?"));
       verifyNoInteractions(f.strongAgent);
     }
   }

@@ -27,8 +27,8 @@ class PluginRegistryTest {
   @BeforeEach
   void setUp() {
     registry = new PluginRegistry();
-    ReflectionTestUtils.setField(registry, "toolTimeoutSeconds", 90);
-    ReflectionTestUtils.setField(registry, "clientVersion", "1.0.0");
+    registry.setToolTimeoutSeconds(90);
+    registry.setClientVersion("1.0.0");
   }
 
   // ── allToolDefinitions() / clients() ──────────────────────────────────────
@@ -78,7 +78,7 @@ class PluginRegistryTest {
     PluginProperties.Entry entry = entry("both-off", false);
     entry.setStdioJar("plugins/weather-plugin.jar");
     entry.setMcpUrl("http://localhost:9999");
-    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+    reg.setPluginProperties(props(entry));
 
     assertAll(
         () -> assertDoesNotThrow(reg::init),
@@ -97,7 +97,7 @@ class PluginRegistryTest {
             (name, url, timeout, headers) -> {
               throw new AssertionError("createHttpClient must not be called");
             });
-    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry("skill-only", true)));
+    reg.setPluginProperties(props(entry("skill-only", true)));
 
     reg.init();
 
@@ -113,7 +113,7 @@ class PluginRegistryTest {
     PluginRegistry reg = newRegistry((name, cmd, timeout, ver) -> fakeAvailable, null);
     PluginProperties.Entry entry = entry("weather-plugin", true);
     entry.setStdioJar("plugins/weather-plugin.jar");
-    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+    reg.setPluginProperties(props(entry));
 
     reg.init();
 
@@ -137,7 +137,7 @@ class PluginRegistryTest {
             null);
     PluginProperties.Entry entry = entry("weather-plugin", true);
     entry.setStdioJar("plugins/weather-plugin.jar");
-    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+    reg.setPluginProperties(props(entry));
 
     reg.init();
 
@@ -156,7 +156,7 @@ class PluginRegistryTest {
             null);
     PluginProperties.Entry entry = entry("ghost-plugin", true);
     entry.setStdioJar("plugins/does-not-exist.jar");
-    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+    reg.setPluginProperties(props(entry));
 
     assertAll(() -> assertDoesNotThrow(reg::init), () -> assertTrue(reg.clients().isEmpty()));
   }
@@ -168,7 +168,7 @@ class PluginRegistryTest {
     PluginRegistry reg = newRegistry((name, cmd, timeout, ver) -> unavailable, null);
     PluginProperties.Entry entry = entry("weather-plugin", true);
     entry.setStdioJar("plugins/weather-plugin.jar");
-    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+    reg.setPluginProperties(props(entry));
 
     reg.init();
 
@@ -184,8 +184,7 @@ class PluginRegistryTest {
   void httpEntryRegistersTools() throws Exception {
     McpClientSupport fakeHttp = makeAvailableWithTool("search_repos");
     PluginRegistry reg = newRegistry(null, (name, url, timeout, headers) -> fakeHttp);
-    ReflectionTestUtils.setField(
-        reg, "pluginProperties", props(entryWithUrl("github-tools", "https://example.com")));
+    reg.setPluginProperties(props(entryWithUrl("github-tools", "https://example.com")));
 
     reg.init();
 
@@ -200,8 +199,7 @@ class PluginRegistryTest {
   void httpUnavailableClientNotAddedToTools() throws Exception {
     McpClientSupport unavailable = makeUnavailable("github-tools");
     PluginRegistry reg = newRegistry(null, (name, url, timeout, headers) -> unavailable);
-    ReflectionTestUtils.setField(
-        reg, "pluginProperties", props(entryWithUrl("github-tools", "https://example.com")));
+    reg.setPluginProperties(props(entryWithUrl("github-tools", "https://example.com")));
 
     reg.init();
 
@@ -226,7 +224,7 @@ class PluginRegistryTest {
             });
     PluginProperties.Entry entry = entryWithUrl("github-tools", "https://example.com");
     entry.setHeaders(List.of("Authorization: Bearer t"));
-    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+    reg.setPluginProperties(props(entry));
 
     reg.init();
 
@@ -249,7 +247,7 @@ class PluginRegistryTest {
             });
     PluginProperties.Entry entry = entryWithUrl("github-tools", "https://example.com");
     entry.setTimeoutSeconds(30);
-    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+    reg.setPluginProperties(props(entry));
 
     reg.init();
 
@@ -269,7 +267,7 @@ class PluginRegistryTest {
     PluginProperties.Entry entry = entry("dual-plugin", true);
     entry.setStdioJar("plugins/weather-plugin.jar");
     entry.setMcpUrl("https://example.com");
-    ReflectionTestUtils.setField(reg, "pluginProperties", props(entry));
+    reg.setPluginProperties(props(entry));
 
     reg.init();
 
@@ -338,8 +336,8 @@ class PluginRegistryTest {
             return httpFactory.create(name, baseUrl, timeout, headers);
           }
         };
-    ReflectionTestUtils.setField(reg, "toolTimeoutSeconds", 90);
-    ReflectionTestUtils.setField(reg, "clientVersion", "1.0.0");
+    reg.setToolTimeoutSeconds(90);
+    reg.setClientVersion("1.0.0");
     return reg;
   }
 

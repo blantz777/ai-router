@@ -18,7 +18,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("ModelWarmupService")
@@ -72,10 +71,10 @@ class ModelWarmupServiceTest {
     when(backendRegistry.ollamaBackends()).thenReturn(backends);
 
     ModelWarmupService svc = new ModelWarmupService(backendRegistry);
-    ReflectionTestUtils.setField(svc, "imageUrl", baseUrl);
-    ReflectionTestUtils.setField(svc, "imageModel", "image-model");
+    svc.setImageUrl(baseUrl);
+    svc.setImageModel("image-model");
     // Keep retries fast in tests; production default is 3s (see application.properties).
-    ReflectionTestUtils.setField(svc, "retryDelayMs", 10L);
+    svc.setRetryDelayMs(10L);
 
     if (chatOk) {
       wireMock.stubFor(
@@ -140,7 +139,7 @@ class ModelWarmupServiceTest {
     wireMock.stubFor(
         post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(200).withBody("{}")));
     ModelWarmupService svc = new ModelWarmupService(backendRegistry);
-    ReflectionTestUtils.setField(svc, "retryDelayMs", 10L);
+    svc.setRetryDelayMs(10L);
     svc.rewarm(
         new BackendEntry("none", baseUrl, BackendType.OLLAMA, "fast", "", "None", "", "60s"));
     svc.rewarm(
@@ -172,9 +171,9 @@ class ModelWarmupServiceTest {
         post(urlEqualTo("/api/generate")).willReturn(aResponse().withStatus(200).withBody("{}")));
 
     ModelWarmupService svc = new ModelWarmupService(backendRegistry);
-    ReflectionTestUtils.setField(svc, "imageUrl", baseUrl);
-    ReflectionTestUtils.setField(svc, "imageModel", "image-model");
-    ReflectionTestUtils.setField(svc, "retryDelayMs", 10L);
+    svc.setImageUrl(baseUrl);
+    svc.setImageModel("image-model");
+    svc.setRetryDelayMs(10L);
 
     assertDoesNotThrow(
         () -> {
@@ -218,9 +217,9 @@ class ModelWarmupServiceTest {
             .willReturn(aResponse().withStatus(200).withBody("{\"response\":\"ok\"}")));
 
     ModelWarmupService svc = new ModelWarmupService(backendRegistry);
-    ReflectionTestUtils.setField(svc, "imageUrl", baseUrl);
-    ReflectionTestUtils.setField(svc, "imageModel", "image-model");
-    ReflectionTestUtils.setField(svc, "retryDelayMs", 10L);
+    svc.setImageUrl(baseUrl);
+    svc.setImageModel("image-model");
+    svc.setRetryDelayMs(10L);
 
     assertDoesNotThrow(
         () -> {
@@ -241,9 +240,9 @@ class ModelWarmupServiceTest {
                     "dead", deadUrl, BackendType.OLLAMA, "fast", "", "Dead", "dead-model", "5s")));
 
     ModelWarmupService svc = new ModelWarmupService(backendRegistry);
-    ReflectionTestUtils.setField(svc, "imageUrl", deadUrl);
-    ReflectionTestUtils.setField(svc, "imageModel", "image-model");
-    ReflectionTestUtils.setField(svc, "retryDelayMs", 10L);
+    svc.setImageUrl(deadUrl);
+    svc.setImageModel("image-model");
+    svc.setRetryDelayMs(10L);
 
     assertDoesNotThrow(
         () -> {
@@ -286,9 +285,9 @@ class ModelWarmupServiceTest {
             .willReturn(aResponse().withStatus(200).withBody("{\"response\":\"ok\"}")));
 
     ModelWarmupService svc = new ModelWarmupService(backendRegistry);
-    ReflectionTestUtils.setField(svc, "imageUrl", baseUrl);
-    ReflectionTestUtils.setField(svc, "imageModel", "image-model");
-    ReflectionTestUtils.setField(svc, "retryDelayMs", 10L);
+    svc.setImageUrl(baseUrl);
+    svc.setImageModel("image-model");
+    svc.setRetryDelayMs(10L);
 
     assertDoesNotThrow(
         () -> {

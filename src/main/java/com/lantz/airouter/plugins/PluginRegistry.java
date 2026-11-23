@@ -51,6 +51,22 @@ public class PluginRegistry {
   private PluginProperties pluginProperties = new PluginProperties();
 
   private final List<McpClientSupport> clients = new ArrayList<>();
+
+  // Package-private setters for the @Value settings, so tests set them without reflection
+  // (Ai-router#25).
+
+  void setToolTimeoutSeconds(final int toolTimeoutSeconds) {
+    this.toolTimeoutSeconds = toolTimeoutSeconds;
+  }
+
+  void setClientVersion(final String clientVersion) {
+    this.clientVersion = clientVersion;
+  }
+
+  void setPluginProperties(final PluginProperties pluginProperties) {
+    this.pluginProperties = pluginProperties;
+  }
+
   private final List<ToolDefinition> allTools = new ArrayList<>();
 
   /**
