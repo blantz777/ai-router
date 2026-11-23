@@ -252,7 +252,7 @@ public class GenerateImageTool implements RouterTool {
   @Value("${cluster.image.timeout}")
   private String imageTimeout;
 
-  @Value("${router.base-url:http://defiant.blantz.net:8080}")
+  @Value("${router.base-url}")
   private String routerBaseUrl;
 
   /** LAN URL prefixes a source image may come from, shared with fetch_page (Ai-router#10). */
@@ -281,6 +281,49 @@ public class GenerateImageTool implements RouterTool {
 
   @Value("${cluster.image.enhance-prompt:true}")
   private boolean enhancePrompt;
+
+  // Package-private setters for the @Value settings, so tests set them without reflection
+  // (Ai-router#25).
+
+  void setImageUrl(final String imageUrl) {
+    this.imageUrl = imageUrl;
+  }
+
+  void setImageModel(final String imageModel) {
+    this.imageModel = imageModel;
+  }
+
+  void setImageWidth(final int imageWidth) {
+    this.imageWidth = imageWidth;
+  }
+
+  void setImageHeight(final int imageHeight) {
+    this.imageHeight = imageHeight;
+  }
+
+  void setImageTimeout(final String imageTimeout) {
+    this.imageTimeout = imageTimeout;
+  }
+
+  void setRouterBaseUrl(final String routerBaseUrl) {
+    this.routerBaseUrl = routerBaseUrl;
+  }
+
+  void setFastModelUrl(final String fastModelUrl) {
+    this.fastModelUrl = fastModelUrl;
+  }
+
+  void setFastModelName(final String fastModelName) {
+    this.fastModelName = fastModelName;
+  }
+
+  void setFastNumCtx(final int fastNumCtx) {
+    this.fastNumCtx = fastNumCtx;
+  }
+
+  void setEnhancePrompt(final boolean enhancePrompt) {
+    this.enhancePrompt = enhancePrompt;
+  }
 
   /**
    * Generates a PNG image from the given prompt, with no reference or edit source image.

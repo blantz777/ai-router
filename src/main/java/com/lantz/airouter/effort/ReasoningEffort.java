@@ -153,12 +153,17 @@ public final class ReasoningEffort {
 
   /**
    * Whether a model takes an effort level as {@code think} (gpt-oss); other models take only a
-   * Boolean.
+   * Boolean. Known by the family its node reports ({@link ModelFamilies}, Ai-router#25), so a
+   * gpt-oss model under another name counts and a name that merely contains "gpt-oss" doesn't; a
+   * model whose family hasn't been read (before discovery, a cloud model) falls back to its name.
    *
    * @param model the model's name, or {@code null}
    * @return whether it does
    */
   public static boolean takesLevels(final String model) {
-    return model != null && model.toLowerCase(Locale.ROOT).contains("gpt-oss");
+    return model != null
+        && ModelFamilies.of(model)
+            .map(ModelFamilies.GPT_OSS::equals)
+            .orElseGet(() -> model.toLowerCase(Locale.ROOT).contains("gpt-oss"));
   }
 }

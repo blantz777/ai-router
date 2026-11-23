@@ -446,8 +446,42 @@ public class BackendRegistry {
             m -> {
               String name = m.path("name").asText();
               if (!name.isBlank()) names.add(name);
+              String family = m.path("details").path("family").asText("");
+              // /api/tags carries each model's details; /api/show only when it doesn't.
+              if (!family.isBlank()) {
+                com.lantz.airouter.effort.ModelFamilies.record(name, family);
+              } else if (!name.isBlank() && !com.lantz.airouter.effort.ModelFamilies.known(name)) {
+                com.lantz.airouter.effort.ModelFamilies.record(name, showFamily(backend, name));
+              }
             });
     return names;
+  }
+
+  /**
+   * A model's family from Ollama's {@code /api/show} ({@code details.family}), or {@code ""} when
+   * the node doesn't say (Ai-router#25: gpt-oss is known by its family, not its name).
+   */
+  private String showFamily(BackendEntry backend, String model) {
+    try {
+      HttpRequest req =
+          HttpRequest.newBuilder()
+              .uri(URI.create(backend.url() + "/api/show"))
+              .timeout(Duration.ofSeconds(10))
+              .header("Content-Type", "application/json")
+              .POST(
+                  HttpRequest.BodyPublishers.ofString(
+                      mapper.createObjectNode().put("model", model).toString()))
+              .build();
+      HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+      return resp.statusCode() == 200
+          ? mapper.readTree(resp.body()).path("details").path("family").asText("")
+          : "";
+    } catch (java.io.IOException e) {
+      return "";
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return "";
+    }
   }
 
   /**

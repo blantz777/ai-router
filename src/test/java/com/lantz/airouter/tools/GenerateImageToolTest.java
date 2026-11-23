@@ -41,17 +41,17 @@ class GenerateImageToolTest {
     baseUrl = "http://" + LOOPBACK + ":" + wireMock.port();
     tool = new GenerateImageTool();
     // Image-generation config
-    ReflectionTestUtils.setField(tool, "imageUrl", baseUrl);
-    ReflectionTestUtils.setField(tool, "imageModel", "flux-test");
-    ReflectionTestUtils.setField(tool, "imageWidth", 0);
-    ReflectionTestUtils.setField(tool, "imageHeight", 0);
-    ReflectionTestUtils.setField(tool, "imageTimeout", "30s");
-    ReflectionTestUtils.setField(tool, "routerBaseUrl", "http://router.test:8080");
+    tool.setImageUrl(baseUrl);
+    tool.setImageModel("flux-test");
+    tool.setImageWidth(0);
+    tool.setImageHeight(0);
+    tool.setImageTimeout("30s");
+    tool.setRouterBaseUrl("http://router.test:8080");
     tool.setAllowedUrls(List.of(baseUrl));
     // Fast (enhancement) model config
-    ReflectionTestUtils.setField(tool, "fastModelUrl", baseUrl);
-    ReflectionTestUtils.setField(tool, "fastModelName", "qwen-test");
-    ReflectionTestUtils.setField(tool, "fastNumCtx", 16384);
+    tool.setFastModelUrl(baseUrl);
+    tool.setFastModelName("qwen-test");
+    tool.setFastNumCtx(16384);
   }
 
   @AfterEach
@@ -94,7 +94,7 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("enhancement ON: enhances prompt, writes PNG, returns URL + Original prompt line")
   void enhanceOnSuccess() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", true);
+    tool.setEnhancePrompt(true);
     wireMock.stubFor(
         post(urlEqualTo("/api/chat"))
             .willReturn(
@@ -135,7 +135,7 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("enhancement OFF: uses raw prompt, no /api/chat call, no Original prompt line")
   void enhanceOffSuccess() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    tool.setEnhancePrompt(false);
     stubGenerateOk();
 
     String result = tool.generateImage("a dog on a beach");
@@ -154,7 +154,7 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("enhancement falls back to original when chat returns non-200")
   void enhanceNon200FallsBack() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", true);
+    tool.setEnhancePrompt(true);
     wireMock.stubFor(
         post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(500).withBody("boom")));
     stubGenerateOk();
@@ -174,7 +174,7 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("enhancement falls back to original when chat returns empty content")
   void enhanceEmptyContentFallsBack() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", true);
+    tool.setEnhancePrompt(true);
     wireMock.stubFor(
         post(urlEqualTo("/api/chat"))
             .willReturn(
@@ -193,8 +193,8 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("enhancement falls back to original when chat endpoint is unreachable (exception)")
   void enhanceUnreachableFallsBack() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", true);
-    ReflectionTestUtils.setField(tool, "fastModelUrl", "http://localhost:1");
+    tool.setEnhancePrompt(true);
+    tool.setFastModelUrl("http://localhost:1");
     stubGenerateOk();
 
     String result = tool.generateImage("a mountain");
@@ -209,7 +209,7 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("uses the 'response' field when 'image' is absent, and strips a data-URI prefix")
   void usesResponseFieldWithDataUriPrefix() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    tool.setEnhancePrompt(false);
     wireMock.stubFor(
         post(urlEqualTo("/api/generate"))
             .willReturn(
@@ -234,9 +234,9 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("includes width/height options when configured (>0)")
   void includesDimensionOptions() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
-    ReflectionTestUtils.setField(tool, "imageWidth", 512);
-    ReflectionTestUtils.setField(tool, "imageHeight", 768);
+    tool.setEnhancePrompt(false);
+    tool.setImageWidth(512);
+    tool.setImageHeight(768);
     stubGenerateOk();
 
     String result = tool.generateImage("a castle");
@@ -254,8 +254,8 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("non-numeric timeout string is ignored, generation still succeeds")
   void invalidTimeoutIgnored() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
-    ReflectionTestUtils.setField(tool, "imageTimeout", "notanumbers");
+    tool.setEnhancePrompt(false);
+    tool.setImageTimeout("notanumbers");
     stubGenerateOk();
 
     String result = tool.generateImage("a ship");
@@ -269,8 +269,8 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("null timeout property is tolerated")
   void nullTimeoutTolerated() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
-    ReflectionTestUtils.setField(tool, "imageTimeout", null);
+    tool.setEnhancePrompt(false);
+    tool.setImageTimeout(null);
     stubGenerateOk();
 
     String result = tool.generateImage("a tree");
@@ -284,7 +284,7 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("throws when Ollama returns a non-200 status")
   void throwsOnNon200() {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    tool.setEnhancePrompt(false);
     wireMock.stubFor(
         post(urlEqualTo("/api/generate"))
             .willReturn(aResponse().withStatus(500).withBody("model crashed")));
@@ -299,7 +299,7 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("throws when Ollama returns no image/response data")
   void throwsOnEmptyData() {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    tool.setEnhancePrompt(false);
     wireMock.stubFor(
         post(urlEqualTo("/api/generate"))
             .willReturn(aResponse().withStatus(200).withBody("{\"done\":true}")));
@@ -312,8 +312,8 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("throws RuntimeException wrapping IOException when endpoint is unreachable")
   void throwsOnUnreachable() {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
-    ReflectionTestUtils.setField(tool, "imageUrl", "http://localhost:1");
+    tool.setEnhancePrompt(false);
+    tool.setImageUrl("http://localhost:1");
 
     RuntimeException ex = assertThrows(RuntimeException.class, () -> tool.generateImage("a void"));
     assertTrue(ex.getMessage().contains("Image generation failed"));
@@ -334,9 +334,9 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("includes only width when height is 0 (covers single-dimension branch)")
   void includesWidthOnly() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
-    ReflectionTestUtils.setField(tool, "imageWidth", 256);
-    ReflectionTestUtils.setField(tool, "imageHeight", 0);
+    tool.setEnhancePrompt(false);
+    tool.setImageWidth(256);
+    tool.setImageHeight(0);
     stubGenerateOk();
 
     String result = tool.generateImage("a key");
@@ -354,9 +354,9 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("includes only height when width is 0 (covers single-dimension branch)")
   void includesHeightOnly() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
-    ReflectionTestUtils.setField(tool, "imageWidth", 0);
-    ReflectionTestUtils.setField(tool, "imageHeight", 384);
+    tool.setEnhancePrompt(false);
+    tool.setImageWidth(0);
+    tool.setImageHeight(384);
     stubGenerateOk();
 
     String result = tool.generateImage("a lock");
@@ -374,8 +374,8 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("timeout ending in 's' but non-numeric is swallowed (NumberFormatException branch)")
   void timeoutEndsWithSButNonNumeric() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
-    ReflectionTestUtils.setField(tool, "imageTimeout", "xs");
+    tool.setEnhancePrompt(false);
+    tool.setImageTimeout("xs");
     stubGenerateOk();
 
     String result = tool.generateImage("an owl");
@@ -389,7 +389,7 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("duplicate concurrent request returns the in-progress future's result")
   void duplicateInProgressRequest() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    tool.setEnhancePrompt(false);
 
     // Pre-seed the in-progress map with a completed future keyed by the normalized prompt.
     @SuppressWarnings("unchecked")
@@ -411,7 +411,7 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("duplicate request whose in-progress future failed wraps the error")
   void duplicateInProgressFailedFuture() {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    tool.setEnhancePrompt(false);
 
     @SuppressWarnings("unchecked")
     java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<String>>
@@ -472,7 +472,7 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("generateImageContent returns text block + inline base64 image block")
   void generateImageContentIncludesImageBlock() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    tool.setEnhancePrompt(false);
     stubGenerateOk();
 
     ArrayNode content = tool.generateImageContent("a teapot", null, null);
@@ -500,7 +500,7 @@ class GenerateImageToolTest {
   @DisplayName(
       "reference_image_url: enhancement still runs, image bytes attached, result notes Reference")
   void referenceImageEnhancesAndAttachesImage() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", true);
+    tool.setEnhancePrompt(true);
     wireMock.stubFor(
         post(urlEqualTo("/api/chat"))
             .willReturn(
@@ -529,7 +529,7 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("edit_image_url: enhancement is skipped even when enabled, image bytes attached")
   void editImageSkipsEnhancementAndAttachesImage() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", true);
+    tool.setEnhancePrompt(true);
     stubSourceImage("/prev.png", "image/png");
     stubGenerateOk();
 
@@ -645,7 +645,7 @@ class GenerateImageToolTest {
             IllegalArgumentException.class,
             () -> tool.generateImage("x", "http://10.0.0.247:11434/api/tags", null));
     assertTrue(ex.getMessage().contains("addresses on this network"));
-    ReflectionTestUtils.setField(tool, "routerBaseUrl", baseUrl + "/");
+    tool.setRouterBaseUrl(baseUrl + "/");
     wireMock.stubFor(
         get(urlEqualTo("/images/missing.png")).willReturn(aResponse().withStatus(404)));
     IllegalArgumentException notFound =
@@ -659,7 +659,7 @@ class GenerateImageToolTest {
   @DisplayName(
       "dedup key includes the source image — a pre-seeded edit key short-circuits a matching call")
   void dedupKeyIncludesSourceImage() {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    tool.setEnhancePrompt(false);
 
     @SuppressWarnings("unchecked")
     java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<String>>
@@ -680,7 +680,7 @@ class GenerateImageToolTest {
   @DisplayName(
       "dedup key with a different source image does not match a pre-seeded entry for another source")
   void dedupKeyDiffersForDifferentSource() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    tool.setEnhancePrompt(false);
     stubSourceImage("/other.png", "image/png");
     stubGenerateOk();
 
@@ -715,7 +715,7 @@ class GenerateImageToolTest {
   @DisplayName(
       "executor() threads prompt/reference/edit args from JSON, treating a blank optional as absent")
   void executorThreadsOptionalArgs() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    tool.setEnhancePrompt(false);
     stubSourceImage("/e.png", "image/png");
     stubGenerateOk();
 
@@ -752,7 +752,7 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("a caption from the captioner goes on its own line after the URL")
   void captionLine() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    tool.setEnhancePrompt(false);
     stubGenerateOk();
     com.lantz.airouter.service.ImageCaptioner captioner =
         org.mockito.Mockito.mock(com.lantz.airouter.service.ImageCaptioner.class);
@@ -775,7 +775,7 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("no caption, or no captioner: no caption line")
   void noCaptionLine() throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    tool.setEnhancePrompt(false);
     stubGenerateOk();
     String bare = tool.generateImage("a dog");
     com.lantz.airouter.service.ImageCaptioner captioner =
@@ -796,7 +796,7 @@ class GenerateImageToolTest {
   @Test
   @DisplayName("images go to image.dir when it is set (Ai-router#22)")
   void imagesGoToTheConfiguredFolder(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
-    ReflectionTestUtils.setField(tool, "enhancePrompt", false);
+    tool.setEnhancePrompt(false);
     stubGenerateOk();
     tool.setImageDir(dir.resolve("images").toString());
 

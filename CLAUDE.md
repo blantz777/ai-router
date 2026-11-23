@@ -468,7 +468,10 @@ web on the router's behalf).
 gpt-oss can't turn reasoning off, but takes `think: "low" | "medium" | "high"` (Ai-router#5,
 package `effort`). LangChain4j sends `think` only as a Boolean, so the agents' HTTP client
 (`OllamaModelFactory.httpClientBuilder`) wraps the gated client in `ThinkEffortHttpClient`, which
-sets a gpt-oss request's `think` to a level. The level is the request's own when the client names
+sets a gpt-oss request's `think` to a level. A model is gpt-oss by the family its node reports
+(`details.family` `gptoss`, read from `/api/tags` or once from `/api/show` at discovery,
+`effort/ModelFamilies`; Ai-router#25), not by its name; a model not discovered yet falls back to
+its name. The level is the request's own when the client names
 one, else the backend's `backends[N].effort` (brainiac: `cluster.effort.brainiac`, `medium`).
 `ClusterService.chat` reads the client's effort from the raw body (`ReasoningEffort.fromRequest`)
 and holds it for the request's thread (`ReasoningEffort.during`):
@@ -583,7 +586,7 @@ explain / recommend / cover`) are a `rag` signal, alongside "according to" and "
 document". The knowledge base is searched with just the topic (`PromptClassifier.sourceTopic`,
 passed as `searchText`), since the full question can sit far from the stored wording. When nothing
 survives the reranker, `ragRetriever` hands RagAgent the line "No document in the knowledge base
-matched this question." (`ClusterConfig.NO_MATCHING_DOCUMENTS`) so it says so instead of answering
+matched this question." (`RagBeans.NO_MATCHING_DOCUMENTS`) so it says so instead of answering
 from memory.
 
 ### Routing classes (`com.lantz.airouter.service`)
@@ -807,7 +810,7 @@ via `image.dir`) on the router machine and served at:
 ```
 GET http://<router-host>:8080/images/{uuid}.png
 ```
-`GenerateImageTool` returns the HTTP URL (built from `router.base-url`) in its result string.
+`GenerateImageTool` returns the HTTP URL (built from `router.base-url`, which `image.properties` sets to `cluster.router.url`; no host is built in since Ai-router#25) in its result string.
 `ImageController` serves the files and evicts those older than `image.eviction-days` (default 14)
 on a once-daily background scan — kept long (days, not minutes) since an image referenced by a
 conversation's `edit_image_url` needs to still be fetchable well after the session that generated
@@ -982,9 +985,10 @@ The retrieval pipeline has two stages:
 
 **Stage 1 — Bi-encoder (Qdrant):** `QdrantDirectRetriever` embeds the current user message with
 `AllMiniLmL6V2EmbeddingModel` (384-dim cosine) and fetches the top-`maxResults` candidates from
-Qdrant that exceed `minScore`. `QdrantDirectRetriever` is an inner class in `ClusterConfig` that
-adds `withVectors=true` to every search — a flag LangChain4j's built-in store omits, causing
-cosine scoring to fail.
+Qdrant that exceed `minScore`. `QdrantDirectRetriever` (`rag/`) reads Qdrant's own scores and
+the payload over the gRPC client (rag-common's `QdrantSearcher`) instead of LangChain4j's
+`QdrantEmbeddingStore`, whose search needed the vectors back for its own scoring. The retrievers
+are built in `config/RagBeans`, which builds the reranker client once for all of them.
 
 **Stage 2 — Cross-encoder reranker:** `TeiScoringModel` (`com.lantz.airouter.rag`) calls
 `POST /rerank` on the `reranker` service (`../reranker`, `bge-reranker-v2-m3`, TEI-compatible API)
@@ -1215,9 +1219,13 @@ src/main/java/com/lantz/airouter/
 ├── config/
 │   ├── OllamaModelFactory.java    per-role option table (Role); builds each chat bean and its
 │   │                              streaming twin from one OllamaChatRequestParameters
-│   ├── ClusterConfig.java         OllamaChatModel beans, retriever beans, StrongAgent;
-│   │                              inner QdrantDirectRetriever (Qdrant stage 1 + reranker stage 2);
+│   ├── ClusterConfig.java         StrongAgent (tools, fenced RAG template), request logging;
 │   │                              implements LocalConfig
+│   ├── ModelBeans.java            the agents' chat models and streaming twins, per role
+│   │                              (FailoverChatModel over a role's backends, Ai-router#17)
+│   ├── RagBeans.java              embedding model, Qdrant client, retrievers, one reranker client
+│   ├── FailoverChatModel.java / FailoverStreamingChatModel.java  a role over several hosts
+│   ├── SessionScope.java          per-session value held while a request runs (ProjectScope, RagScope)
 │   ├── LocalConfig.java           router-side config interface (moved out of frontend-protocols)
 │   ├── BackendConfig.java         @ConfigurationProperties binding of backends[*]
 │   ├── QdrantConfig / RerankerConfig / RetrieverConfig / DashboardProperties
@@ -1260,6 +1268,7 @@ src/main/java/com/lantz/airouter/
 │    CloudChatRequest/Response/Exception, CloudHttp → com.lantz:cloud-chat, ../cloud-chat)
 ├── rag/
 │   ├── RagProbe.java              top-1 Qdrant check: does an auto factual question go to RAG?
+│   ├── QdrantDirectRetriever.java Qdrant stage 1, probe gate, source scope, reranker stage 2
 │   ├── RagScope.java              per-session sources from metadata.rag_sources (Ai-router#23)
 │   ├── RagSources.java            the "Sources:" line under a RAG answer
 │   ├── QdrantCollectionCheck.java startup collection check (rag-common)

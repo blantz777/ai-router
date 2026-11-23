@@ -79,6 +79,46 @@ class BackendRegistryTest {
     assertTrue(reg.resolve("qwen2.5").size() == 1);
   }
 
+  @Test
+  @DisplayName("each model's family comes from /api/tags, else once from /api/show (Ai-router#25)")
+  void ollamaFamilies() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(
+                okJson(
+                    "{\"models\":[{\"name\":\"fam-oss:1b\",\"details\":{\"family\":\"gptoss\"}},"
+                        + "{\"name\":\"fam-mlx:1b\",\"details\":{\"family\":\"\"}},"
+                        + "{\"name\":\"fam-down:1b\"},{\"name\":\"fam-bad:1b\"}]}")));
+    wireMock.stubFor(
+        post(urlEqualTo("/api/show"))
+            .withRequestBody(containing("fam-mlx"))
+            .willReturn(okJson("{\"details\":{\"family\":\"qwen3_5\"}}")));
+    wireMock.stubFor(
+        post(urlEqualTo("/api/show"))
+            .withRequestBody(containing("fam-down"))
+            .willReturn(aResponse().withStatus(404)));
+    wireMock.stubFor(
+        post(urlEqualTo("/api/show"))
+            .withRequestBody(containing("fam-bad"))
+            .willReturn(
+                aResponse()
+                    .withFault(
+                        com.github.tomakehurst.wiremock.http.Fault.CONNECTION_RESET_BY_PEER)));
+
+    BackendRegistry reg = registry(prop("mini", baseUrl, "ollama", "", "fam-oss:1b"));
+    reg.refresh();
+    reg.refresh();
+
+    assertEquals(
+        java.util.Optional.of("gptoss"), com.lantz.airouter.effort.ModelFamilies.of("fam-oss:1b"));
+    assertEquals(
+        java.util.Optional.of("qwen3_5"), com.lantz.airouter.effort.ModelFamilies.of("fam-mlx:1b"));
+    assertTrue(com.lantz.airouter.effort.ModelFamilies.known("fam-down:1b"));
+    assertTrue(com.lantz.airouter.effort.ModelFamilies.known("fam-bad:1b"));
+    // Asked once each, not again on the second refresh.
+    wireMock.verify(3, postRequestedFor(urlEqualTo("/api/show")));
+  }
+
   // ── Discovery: OpenAI / Anthropic ─────────────────────────────────────────
 
   @Test
