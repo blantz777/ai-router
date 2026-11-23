@@ -55,7 +55,12 @@ public class QdrantCollectionCheck {
           qdrantClient.getCollectionInfoAsync(name).get(10, TimeUnit.SECONDS);
       final String problem = CollectionCheck.mismatch(info, embeddingModel.dimension());
       if (problem == null) {
-        log.info("Qdrant: collection '{}' matches the embedding model", name);
+        log.info(
+            "Qdrant: collection '{}'{} matches the embedding model",
+            name,
+            com.lantz.rag.CollectionAlias.target(qdrantClient, name)
+                .map(c -> " (alias of '" + c + "')")
+                .orElse(""));
       } else {
         log.error("Qdrant: collection '{}' does not match the embedding model — {}", name, problem);
       }

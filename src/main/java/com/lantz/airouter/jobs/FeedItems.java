@@ -55,7 +55,7 @@ public class FeedItems {
    */
   public FeedItems(
       final QdrantClient client,
-      @org.springframework.beans.factory.annotation.Value("${qdrant.collection:documents_v2}")
+      @org.springframework.beans.factory.annotation.Value("${qdrant.collection:documents}")
           final String collection) {
     this.client = client;
     this.collection = collection;

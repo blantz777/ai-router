@@ -1051,8 +1051,11 @@ Tuned via `retriever.*` (`retriever.properties`) and `cluster.reranker.*`
 
 Qdrant runs on the NAS (`cluster.qdrant.host`, gRPC port `cluster.qdrant.grpc-port` = 6334 —
 **not** 6333 which is REST). Connection settings and the API key are in `qdrant.properties`.
-The `documents_v2` collection (created and filled by ingest-watcher) must exist before the router
-starts (384-dim cosine vectors for AllMiniLmL6V2).
+The router searches the alias `documents` (`qdrant.collection`; rag-common#1, since 2026-11-22),
+which names the live collection, `documents_v2` (created and filled by ingest-watcher; 384-dim
+cosine vectors for AllMiniLmL6V2). A collection filled with another embedding model takes over by
+moving the alias (`cluster-build/ops/qdrant/alias.py`); the startup check logs which collection the
+alias names.
 
 ## Chat memory
 

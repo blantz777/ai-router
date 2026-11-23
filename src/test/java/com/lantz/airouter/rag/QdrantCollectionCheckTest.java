@@ -18,6 +18,7 @@ import io.qdrant.client.grpc.Collections.CollectionParams;
 import io.qdrant.client.grpc.Collections.Distance;
 import io.qdrant.client.grpc.Collections.VectorParams;
 import io.qdrant.client.grpc.Collections.VectorsConfig;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -67,8 +68,27 @@ class QdrantCollectionCheckTest {
     when(embeddingModel.dimension()).thenReturn(384);
     when(qdrantClient.getCollectionInfoAsync("documents_v2"))
         .thenReturn(Futures.immediateFuture(unnamed(384, Distance.Cosine)));
+    when(qdrantClient.listAliasesAsync()).thenReturn(Futures.immediateFuture(List.of()));
     assertDoesNotThrow(check::verify);
     verify(qdrantClient).getCollectionInfoAsync("documents_v2");
+  }
+
+  @Test
+  @DisplayName("verify names the collection an alias points at (rag-common#1)")
+  void verifyAlias() {
+    when(embeddingModel.dimension()).thenReturn(384);
+    when(qdrantClient.getCollectionInfoAsync("documents_v2"))
+        .thenReturn(Futures.immediateFuture(unnamed(384, Distance.Cosine)));
+    when(qdrantClient.listAliasesAsync())
+        .thenReturn(
+            Futures.immediateFuture(
+                List.of(
+                    io.qdrant.client.grpc.Collections.AliasDescription.newBuilder()
+                        .setAliasName("documents_v2")
+                        .setCollectionName("documents_minilm_v1")
+                        .build())));
+    assertDoesNotThrow(check::verify);
+    verify(qdrantClient).listAliasesAsync();
   }
 
   @Test
