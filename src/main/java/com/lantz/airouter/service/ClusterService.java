@@ -149,18 +149,24 @@ public class ClusterService implements ChatBackend {
     final boolean ragScoped =
         ragScope != null && ragScope.set(sid, metadata(request, "rag_sources"));
     try {
-      // spock#12: what the request did, for feedback on its answer (a client's request id only).
+      // spock#12: what the request did, kept for feedback when it has a client request id.
       com.lantz.airouter.feedback.RequestTrace.during(
           requestIdOf(request),
           sid,
           request.protocol().name(),
           request.model(),
-          // Ai-router#5: the client's reasoning effort reaches the gpt-oss calls this request
-          // makes.
+          // Ai-router#1: router.chat.* for every request, read inside the trace (route, model,
+          // node).
           () ->
-              ReasoningEffort.during(
-                  ReasoningEffort.fromRequest(request.rawBody()),
-                  () -> answer(request, sid, sink)));
+              com.lantz.airouter.metrics.ChatMetrics.run(
+                  request,
+                  sink,
+                  // Ai-router#5: the client's reasoning effort reaches the gpt-oss calls this
+                  // request makes.
+                  metered ->
+                      ReasoningEffort.during(
+                          ReasoningEffort.fromRequest(request.rawBody()),
+                          () -> answer(request, sid, metered))));
     } finally {
       if (request.stream()) ProgressContext.clear();
       if (scoped) projects.clear(sid);

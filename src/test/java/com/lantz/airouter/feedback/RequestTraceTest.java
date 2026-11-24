@@ -71,4 +71,29 @@ class RequestTraceTest {
     assertTrue(RequestTrace.find("id0").isEmpty());
     assertTrue(RequestTrace.find("id" + RequestTrace.KEEP).isPresent());
   }
+
+  @Test
+  @DisplayName("seen: route, first model and first node while a request runs, with or without id")
+  void seen() {
+    assertEquals(new RequestTrace.Seen(null, null, null), RequestTrace.seen());
+    RequestTrace.node("ignored outside a request");
+    final RequestTrace.Seen[] inside = new RequestTrace.Seen[2];
+    RequestTrace.during(
+        null,
+        "s",
+        "OLLAMA",
+        "fast",
+        () -> {
+          inside[0] = RequestTrace.seen();
+          RequestTrace.route("fast-stream");
+          RequestTrace.model("qwen3.5:4b");
+          RequestTrace.model("gpt-oss:120b");
+          RequestTrace.node("ultra128");
+          RequestTrace.node("ultra64");
+          inside[1] = RequestTrace.seen();
+        });
+    assertEquals(new RequestTrace.Seen(null, null, null), inside[0]);
+    assertEquals(new RequestTrace.Seen("fast-stream", "qwen3.5:4b", "ultra128"), inside[1]);
+    assertEquals(new RequestTrace.Seen(null, null, null), RequestTrace.seen());
+  }
 }

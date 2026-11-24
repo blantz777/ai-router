@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.metrics.RouterMeters;
 import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.mcp.api.ToolParameter;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -119,7 +120,15 @@ public final class LlmToolAdapter {
         if (tool.requiresConfirmation()) {
           return held(tool.name(), args, memoryKey, hold);
         }
-        final ArrayNode content = tool.executor().execute(args, memoryKey);
+        final long start = System.nanoTime();
+        final ArrayNode content;
+        try {
+          content = tool.executor().execute(args, memoryKey);
+        } catch (final Exception e) {
+          RouterMeters.tool(tool.name(), tool.source(), false, System.nanoTime() - start);
+          throw e;
+        }
+        RouterMeters.tool(tool.name(), tool.source(), true, System.nanoTime() - start);
         return UNTRUSTED.contains(tool.name()) ? untrusted(asText(content)) : asText(content);
       } catch (final Exception e) {
         log.warn("LlmToolAdapter: tool '{}' failed -- {}", tool.name(), e.getMessage());

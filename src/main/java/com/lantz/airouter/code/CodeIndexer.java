@@ -2,6 +2,7 @@ package com.lantz.airouter.code;
 
 import static io.qdrant.client.ValueFactory.value;
 
+import com.lantz.airouter.metrics.RouterMeters;
 import com.lantz.rag.RagContract;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
@@ -265,7 +266,21 @@ public class CodeIndexer {
     }
   }
 
+  // Ai-router#1: router.codesearch.reindex{repo, outcome} per repo indexed.
   private RepoStatus indexRepo(final String repo, final Path dir, final Map<String, String> stored)
+      throws ExecutionException, InterruptedException {
+    boolean ok = false;
+    try {
+      final RepoStatus status = indexFiles(repo, dir, stored);
+      ok = status != null;
+      return status == null ? new RepoStatus(stored.size(), 0, 0, 0) : status;
+    } finally {
+      RouterMeters.reindex(repo, ok);
+    }
+  }
+
+  // The repo's files indexed; null when they can't be listed.
+  private RepoStatus indexFiles(final String repo, final Path dir, final Map<String, String> stored)
       throws ExecutionException, InterruptedException {
     final CodeGraph graph = repos.graph(dir);
     List<String> files;
@@ -273,7 +288,7 @@ public class CodeIndexer {
       files = lister.list(dir);
     } catch (IOException e) {
       log.warn("Code search: cannot list files of '{}' — {}", repo, e.getMessage());
-      return new RepoStatus(stored.size(), 0, 0, 0);
+      return null;
     }
     final Set<String> seen = new HashSet<>();
     int changed = 0;

@@ -1,6 +1,7 @@
 package com.lantz.airouter.rag;
 
 import com.lantz.airouter.classifier.FollowUp;
+import com.lantz.airouter.metrics.RouterMeters;
 import com.lantz.rag.QdrantSearcher;
 import com.lantz.rag.RagContract;
 import com.lantz.rag.ScoredSegment;
@@ -108,6 +109,7 @@ public class QdrantDirectRetriever implements ContentRetriever {
 
   @Override
   public List<Content> retrieve(final Query query) {
+    final long start = System.nanoTime();
     try {
       final String searchText = searchText(query);
       final Set<String> sources =
@@ -138,6 +140,8 @@ public class QdrantDirectRetriever implements ContentRetriever {
       final List<Content> contents = hits.stream().map(h -> Content.from(h.segment())).toList();
       final List<Content> kept = applyReranking(contents, searchText);
       com.lantz.airouter.feedback.RequestTrace.retrieved(kept.size());
+      // Ai-router#1: a retrieval past the gate (one the gate stops isn't about the documents).
+      RouterMeters.retrieval(collectionName, kept.size(), System.nanoTime() - start);
       return kept;
     } catch (Exception e) {
       log.warn(
@@ -160,9 +164,12 @@ public class QdrantDirectRetriever implements ContentRetriever {
             .map(QdrantDirectRetriever::withSummary)
             .toList();
     List<Double> scores;
+    final long start = System.nanoTime();
     try {
       scores = scoringModel.scoreAll(segments, queryText);
+      RouterMeters.rerank(collectionName, System.nanoTime() - start);
     } catch (TeiScoringModel.Unavailable e) {
+      RouterMeters.rerank(collectionName, System.nanoTime() - start);
       // Ai-router#12: Qdrant's best few, not "nothing matched".
       final int keep = maxSurvivors > 0 ? maxSurvivors : contents.size();
       log.info("Reranker: unavailable, keeping Qdrant's top {} of {}", keep, contents.size());

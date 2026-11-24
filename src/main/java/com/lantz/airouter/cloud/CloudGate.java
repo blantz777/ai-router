@@ -3,6 +3,8 @@ package com.lantz.airouter.cloud;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.feedback.RequestTrace;
+import com.lantz.airouter.metrics.RouterMeters;
 import com.lantz.cloudchat.ChatTurn;
 import com.lantz.cloudchat.CloudChatProvider;
 import com.lantz.cloudchat.CloudChatRequest;
@@ -215,6 +217,7 @@ public class CloudGate {
     final String why = blockReason();
     if (why == null) return;
     log.info("CloudGate: refused {} reason={} — {}", provider, reason(), why);
+    RouterMeters.cloudCall(provider, null, "refused", 0);
     throw new CloudBlockedException(provider + " was not called: " + why);
   }
 
@@ -314,6 +317,10 @@ public class CloudGate {
       while (recent.size() > RECENT) recent.removeLast();
       append(call);
     }
+    RouterMeters.cloudCall(provider, model, error == null ? "ok" : "error", cost);
+    // The chat metrics' node and model for a request answered in the cloud.
+    RequestTrace.node("cloud");
+    RequestTrace.model(model);
     log.info(
         "CloudGate: {} model={} reason={} tokens={}/{}{} cost=${} {}ms today=${}/{}{}",
         provider,
@@ -327,6 +334,20 @@ public class CloudGate {
         String.format("%.4f", total),
         props.getDailyBudgetUsd() > 0 ? "$" + props.getDailyBudgetUsd() : "no cap",
         error == null ? "" : " error=" + error);
+  }
+
+  /**
+   * What today's budget has left ({@code router.cloud.budget.remaining.usd}).
+   *
+   * @return the budget less today's spend (never below 0), or NaN when there is no cap
+   */
+  public double remainingUsd() {
+    final double budget = props.getDailyBudgetUsd();
+    if (budget <= 0) return Double.NaN;
+    synchronized (lock) {
+      rollOver();
+      return Math.max(0, budget - spent);
+    }
   }
 
   /**

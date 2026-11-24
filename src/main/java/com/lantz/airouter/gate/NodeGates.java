@@ -1,5 +1,6 @@
 package com.lantz.airouter.gate;
 
+import com.lantz.airouter.feedback.RequestTrace;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -144,8 +145,7 @@ public class NodeGates {
       throws InterruptedException {
     final Optional<NodeGate> gate = forUrl(url);
     if (gate.isEmpty()) return NodeGate.NONE;
-    meter(gate.get(), model);
-    return gate.get().acquire(model, priority);
+    return acquire(gate.get(), model, priority);
   }
 
   /**
@@ -161,6 +161,8 @@ public class NodeGates {
   public NodeGate.Permit acquire(final NodeGate gate, final String model, final Priority priority)
       throws InterruptedException {
     meter(gate, model);
+    // The chat metrics' node tag (router.chat.*): the request this thread answers ran here.
+    RequestTrace.node(gate.node());
     return gate.acquire(model, priority);
   }
 

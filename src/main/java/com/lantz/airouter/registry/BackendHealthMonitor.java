@@ -2,6 +2,7 @@ package com.lantz.airouter.registry;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lantz.airouter.metrics.OllamaPsMetrics;
 import com.lantz.airouter.warmup.ModelWarmupService;
 import java.io.IOException;
 import java.net.URI;
@@ -61,6 +62,9 @@ public class BackendHealthMonitor {
 
   private final Clock clock;
 
+  /** Ollama's loaded-model metrics, fed from each probe's {@code /api/ps} (Ai-router#1). */
+  private OllamaPsMetrics psMetrics;
+
   @Value("${backends.health.enabled:true}")
   private boolean enabled = true;
 
@@ -102,6 +106,16 @@ public class BackendHealthMonitor {
     this.warmup = warmup;
     this.http = http;
     this.clock = clock;
+  }
+
+  /**
+   * Feeds each probe's {@code /api/ps} answer to the Ollama metrics.
+   *
+   * @param psMetrics the metrics
+   */
+  @Autowired(required = false)
+  public void setPsMetrics(final OllamaPsMetrics psMetrics) {
+    this.psMetrics = psMetrics;
   }
 
   /** One round of probes. */
@@ -170,17 +184,23 @@ public class BackendHealthMonitor {
                   .GET()
                   .build(),
               HttpResponse.BodyHandlers.ofString());
-      if (resp.statusCode() != 200) return Optional.empty();
+      if (resp.statusCode() != 200) return missed(url);
       final JsonNode root = mapper.readTree(resp.body());
       final List<String> names = new ArrayList<>();
       root.path("models").forEach(m -> names.add(m.path("name").asText()));
+      if (psMetrics != null) psMetrics.seen(url, root);
       return Optional.of(names);
     } catch (IOException | IllegalArgumentException e) {
       log.debug("Health: {}/api/ps failed — {}", url, e.toString());
-      return Optional.empty();
+      return missed(url);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      return Optional.empty();
+      return missed(url);
     }
+  }
+
+  private Optional<List<String>> missed(final String url) {
+    if (psMetrics != null) psMetrics.missed(url);
+    return Optional.empty();
   }
 }

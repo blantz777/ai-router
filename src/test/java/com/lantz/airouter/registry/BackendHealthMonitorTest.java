@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.lantz.airouter.config.BackendConfig;
+import com.lantz.airouter.metrics.OllamaPsMetrics;
 import com.lantz.airouter.warmup.ModelWarmupService;
 import java.net.http.HttpClient;
 import java.time.Clock;
@@ -193,5 +194,27 @@ class BackendHealthMonitorTest {
       Thread.interrupted();
     }
     assertNotNull(new BackendHealthMonitor(registry(), warmup));
+  }
+
+  @Test
+  @DisplayName("each /api/ps answer, or its absence, reaches the Ollama metrics")
+  void feedsMetrics() {
+    final OllamaPsMetrics metrics = mock(OllamaPsMetrics.class);
+    final BackendHealthMonitor monitor = monitor(registry());
+    monitor.setPsMetrics(metrics);
+    ps("m1");
+    assertTrue(monitor.loadedModels(url).isPresent());
+    verify(metrics).seen(eq(url), any());
+    wireMock.stubFor(get(urlEqualTo("/api/ps")).willReturn(serverError()));
+    assertTrue(monitor.loadedModels(url).isEmpty());
+    wireMock.stubFor(get(urlEqualTo("/api/ps")).willReturn(ok("not json")));
+    assertTrue(monitor.loadedModels(url).isEmpty());
+    Thread.currentThread().interrupt();
+    try {
+      assertTrue(monitor.loadedModels(url).isEmpty());
+    } finally {
+      Thread.interrupted();
+    }
+    verify(metrics, times(3)).missed(url);
   }
 }

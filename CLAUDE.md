@@ -285,8 +285,9 @@ The MLX runner does not enforce `num_ctx` (it reports a 262144 context), so this
 
 ## Feedback on answers (spock#12)
 
-A client that puts `metadata.request_id` in a chat body (Spock does, for the router's presets) has
-the request traced while it runs (`feedback/RequestTrace`, on the request's thread): the route
+Every chat request is traced while it runs (`feedback/RequestTrace`, on the request's thread);
+one whose body has `metadata.request_id` (Spock sends one, for the router's presets) is kept
+afterwards. The trace holds the route
 (`CategoryRouter`, the fast stream, native tools, structured output), the models that answered
 (`TokenUsageMetrics`; the fast stream's own), the chunks retrieval gave the model
 (`QdrantDirectRetriever`) and the keyword or MCP tool that ran (`KeywordToolDispatcher`). The
@@ -296,6 +297,41 @@ newest 2,000 traces stay in memory. `POST /v1/feedback` `{"request_id", "rating"
 (each model with its node), and counts `airouter_feedback_total{rating, route}`. A changed vote
 is another line; the newest wins. Work handed to another thread (the review route's second
 critic, a streaming agent's model call) isn't seen by the trace; its route still is.
+
+## Metrics (Ai-router#1 phase D)
+
+`/actuator/prometheus`, scraped by Prometheus on mini3 (cluster-build `ops/monitoring`, which adds
+the `application` and `host` labels; plan: cluster-build `docs/Observability_Plan.md`). Package
+`metrics`; meters on Micrometer's global registry (`RouterMeters`), like the older `airouter_*`
+counters. Prometheus names: dots become underscores, counters end in `_total`, timers in
+`_seconds_*`.
+
+- **Chat** (`ChatMetrics`, around `ClusterService.chat`'s sink): `router_chat_requests_total` and
+  `router_chat_duration_seconds` (histogram) by `route, model, node, protocol, client, stream,
+  outcome` (ok / error / cancelled / refused); `router_chat_ttft_seconds` (first text or tool
+  call); `router_chat_tokens_in_total` / `_out_total` and `router_chat_tokens_per_second`, from the
+  answer's `Done` (Ollama's counts). Route, model and node are what `RequestTrace` saw on the
+  request's thread (`NodeGates.acquire` records the node, `CloudGate` the cloud model and node
+  `cloud`); work on other threads (an agent's streaming model call) leaves them `unknown`.
+  `client` comes from the User-Agent (`ClientTag`: claude-code, gemini-cli, java, ollama, python,
+  curl, browser, other, none), held by a filter in an inheritable thread-local and carried into
+  Spring's task executor by a `TaskDecorator`; a request with `metadata.request_id` is `spock`.
+- **Tools and skills:** `router_tool_calls_total{tool, server, outcome}` and
+  `router_tool_duration_seconds{tool, server}` (`ClusterMcpTools.dispatchToolCall`: keyword
+  dispatch and `/mcp`; `LlmToolAdapter`: StrongAgent's tools); `router_skills_injected_total{skill}`.
+- **Ollama** (`OllamaPsMetrics`, fed by `BackendHealthMonitor`'s `/api/ps` every 30 s):
+  `ollama_model_loaded_bytes{node, model, num_ctx}`, `ollama_model_loads_total{node, model}` (a
+  model appearing or its context length changing between probes, not counted on the first probe),
+  `ollama_up{node}`. Nodes are named by their gate id, as in `router_chat_in_flight`.
+- **RAG:** `router_rag_retrieval_duration_seconds{collection}`, `router_rag_chunks{collection}`,
+  `router_rag_empty_total{collection}` (retrievals past the relevance gate that kept nothing; one
+  the gate stops isn't counted), `router_rag_rerank_duration_seconds{collection}`,
+  `router_codesearch_reindex_total{repo, outcome}`.
+- **Cloud:** `router_cloud_calls_total{provider, model, outcome}` (ok / error / refused),
+  `router_cloud_cost_usd_total{provider}`, `router_cloud_budget_remaining_usd` (NaN with no cap).
+
+Histogram buckets are set for the timers in `application.properties` (`management.metrics.
+distribution.*`).
 
 ## Text to speech (cluster-build#19)
 

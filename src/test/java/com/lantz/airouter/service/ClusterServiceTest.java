@@ -50,9 +50,17 @@ class ClusterServiceTest {
             .stream(true)
             .build();
     when(f.nativeTools.handles(request)).thenReturn(true);
-    final com.lantz.protocol.backend.ChatSink sink = e -> {};
+    final java.util.List<com.lantz.protocol.backend.ChatEvent> got = new java.util.ArrayList<>();
+    final com.lantz.protocol.backend.ChatSink sink = got::add;
     f.build().chat(request, sink);
-    org.mockito.Mockito.verify(f.nativeTools).answer(request, sink);
+    // The sink is wrapped for the chat metrics (Ai-router#1); what it is given reaches the client.
+    final org.mockito.ArgumentCaptor<com.lantz.protocol.backend.ChatSink> passed =
+        org.mockito.ArgumentCaptor.forClass(com.lantz.protocol.backend.ChatSink.class);
+    org.mockito.Mockito.verify(f.nativeTools)
+        .answer(org.mockito.ArgumentMatchers.eq(request), passed.capture());
+    passed.getValue().text("hi");
+    org.junit.jupiter.api.Assertions.assertEquals(
+        java.util.List.of(new com.lantz.protocol.backend.ChatEvent.Text("hi")), got);
     org.mockito.Mockito.verifyNoInteractions(f.fastAgent, f.coderAgent, f.plannerAgent);
   }
 

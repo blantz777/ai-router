@@ -1,0 +1,225 @@
+package com.lantz.airouter.metrics;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lantz.airouter.cloud.CloudBlockedException;
+import com.lantz.airouter.feedback.RequestTrace;
+import com.lantz.protocol.backend.ChatEvent;
+import com.lantz.protocol.backend.ChatRequest;
+import com.lantz.protocol.backend.ClientDisconnectedException;
+import com.lantz.protocol.backend.Protocol;
+import com.lantz.protocol.backend.ToolCall;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class ChatMetricsTest {
+
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+  private final ObjectMapper mapper = new ObjectMapper();
+  private final AtomicLong now = new AtomicLong();
+  private final LongSupplier clock = now::get;
+
+  @BeforeEach
+  void add() {
+    // Meters other tests left on the global registry would be copied in, tagged otherwise.
+    Metrics.globalRegistry.clear();
+    Metrics.addRegistry(registry);
+  }
+
+  @AfterEach
+  void remove() {
+    Metrics.removeRegistry(registry);
+  }
+
+  private static ChatRequest request(final Protocol protocol, final boolean stream) {
+    return ChatRequest.builder(protocol, "hi").stream(stream).build();
+  }
+
+  private double requests(final String outcome) {
+    return registry.find("router.chat.requests").tag("outcome", outcome).counters().stream()
+        .mapToDouble(io.micrometer.core.instrument.Counter::count)
+        .sum();
+  }
+
+  @Test
+  @DisplayName("a streamed answer: route, model and node from the trace; TTFT, tokens and rate")
+  void streamed() {
+    final List<ChatEvent> out = new ArrayList<>();
+    RequestTrace.during(
+        null,
+        "s",
+        "OLLAMA",
+        "fast",
+        () ->
+            ClientTag.runAs(
+                "claude-code",
+                () ->
+                    ChatMetrics.run(
+                        request(Protocol.ANTHROPIC, true),
+                        out::add,
+                        sink -> {
+                          RequestTrace.route("fast-stream");
+                          RequestTrace.model("qwen3.5:4b");
+                          RequestTrace.node("ultra128");
+                          now.set(TimeUnit.MILLISECONDS.toNanos(10));
+                          sink.text("");
+                          sink.progress("working");
+                          now.set(TimeUnit.MILLISECONDS.toNanos(200));
+                          sink.text("Hello");
+                          sink.text(" there");
+                          now.set(TimeUnit.MILLISECONDS.toNanos(1200));
+                          sink.accept(new ChatEvent.Done(50, 300));
+                        },
+                        clock)));
+
+    assertThat(out).hasSize(5);
+    final Timer duration =
+        registry
+            .find("router.chat.duration")
+            .tags(
+                "route", "fast-stream",
+                "model", "qwen3.5:4b",
+                "node", "ultra128",
+                "protocol", "anthropic",
+                "client", "claude-code",
+                "stream", "true",
+                "outcome", "ok")
+            .timer();
+    assertThat(duration).isNotNull();
+    assertThat(duration.totalTime(TimeUnit.MILLISECONDS)).isEqualTo(1200);
+    assertThat(registry.find("router.chat.ttft").timer().totalTime(TimeUnit.MILLISECONDS))
+        .isEqualTo(200);
+    assertThat(registry.find("router.chat.tokens.in").counter().count()).isEqualTo(300);
+    assertThat(registry.find("router.chat.tokens.out").counter().count()).isEqualTo(50);
+    // 50 tokens in the 1 s after the first text.
+    assertThat(registry.find("router.chat.tokens.per.second").summary().mean()).isEqualTo(50);
+  }
+
+  @Test
+  @DisplayName("outside a trace everything is unknown; no text, no TTFT; Spock by its request id")
+  void unknownAndSpock() throws Exception {
+    final ChatRequest spock =
+        ChatRequest.builder(Protocol.OPENAI, "hi")
+            .rawBody(mapper.readTree("{\"metadata\":{\"request_id\":\"r1\"}}"))
+            .build();
+    ChatMetrics.run(spock, e -> {}, sink -> sink.accept(new ChatEvent.Done(0, null)), clock);
+    assertThat(
+            registry
+                .find("router.chat.requests")
+                .tags("route", "unknown", "model", "unknown", "node", "unknown")
+                .tags("client", "spock", "stream", "false", "protocol", "openai")
+                .counter())
+        .isNotNull();
+    assertThat(registry.find("router.chat.ttft").timer()).isNull();
+    assertThat(registry.find("router.chat.tokens.in").counter()).isNull();
+    assertThat(registry.find("router.chat.tokens.out").counter()).isNull();
+
+    final ChatRequest blankId =
+        ChatRequest.builder(Protocol.OPENAI, "hi")
+            .rawBody(mapper.readTree("{\"metadata\":{\"request_id\":\" \"}}"))
+            .build();
+    assertThat(ChatMetrics.clientOf(blankId)).isEqualTo(ClientTag.NONE);
+    final ChatRequest numberId =
+        ChatRequest.builder(Protocol.OPENAI, "hi")
+            .rawBody(mapper.readTree("{\"metadata\":{\"request_id\":7}}"))
+            .build();
+    assertThat(ChatMetrics.clientOf(numberId)).isEqualTo(ClientTag.NONE);
+  }
+
+  @Test
+  @DisplayName("native tool calls count as the first output and carry the token counts")
+  void toolCalls() {
+    ChatMetrics.run(
+        request(Protocol.OPENAI, true),
+        e -> {},
+        sink -> {
+          now.set(TimeUnit.MILLISECONDS.toNanos(100));
+          sink.accept(new ChatEvent.ToolCalls(List.<ToolCall>of(), 10, 20));
+          sink.accept(new ChatEvent.ToolCalls(List.<ToolCall>of(), 12, 20));
+        },
+        clock);
+    assertThat(registry.find("router.chat.ttft").timer().totalTime(TimeUnit.MILLISECONDS))
+        .isEqualTo(100);
+    assertThat(registry.find("router.chat.tokens.out").counter().count()).isEqualTo(12);
+    // The answer ended at its first output: no rate.
+    assertThat(registry.find("router.chat.tokens.per.second").summary()).isNull();
+  }
+
+  @Test
+  @DisplayName("tokens out without any text: no rate")
+  void tokensWithoutText() {
+    ChatMetrics.run(
+        request(Protocol.OLLAMA, false),
+        e -> {},
+        sink -> sink.accept(new ChatEvent.Done(5, null)),
+        clock);
+    assertThat(registry.find("router.chat.tokens.out").counter().count()).isEqualTo(5);
+    assertThat(registry.find("router.chat.tokens.per.second").summary()).isNull();
+  }
+
+  @Test
+  @DisplayName("outcomes: an error event, a gone client, a refused cloud call, a failure")
+  void outcomes() {
+    ChatMetrics.run(
+        request(Protocol.GEMINI, false), e -> {}, sink -> sink.accept(new ChatEvent.Error("x")));
+    assertThat(requests("error")).isEqualTo(1);
+
+    assertThatThrownBy(
+            () ->
+                ChatMetrics.run(
+                    request(Protocol.OPENAI, true),
+                    e -> {},
+                    sink -> {
+                      throw new IllegalStateException(new ClientDisconnectedException(null));
+                    }))
+        .isInstanceOf(IllegalStateException.class);
+    assertThat(requests("cancelled")).isEqualTo(1);
+
+    assertThatThrownBy(
+            () ->
+                ChatMetrics.run(
+                    request(Protocol.OPENAI, false),
+                    e -> {},
+                    sink -> {
+                      throw new CloudBlockedException("anthropic was not called: budget spent");
+                    }))
+        .isInstanceOf(CloudBlockedException.class);
+    assertThat(requests("refused")).isEqualTo(1);
+
+    assertThatThrownBy(
+            () ->
+                ChatMetrics.run(
+                    request(Protocol.OPENAI, false),
+                    e -> {},
+                    sink -> {
+                      throw new AssertionError("boom");
+                    }))
+        .isInstanceOf(AssertionError.class);
+    assertThat(requests("error")).isEqualTo(2);
+  }
+
+  @Test
+  @DisplayName("an exception that is its own cause doesn't loop")
+  void selfCause() {
+    final RuntimeException loop =
+        new RuntimeException("loop") {
+          @Override
+          public synchronized Throwable getCause() {
+            return this;
+          }
+        };
+    assertThat(ChatMetrics.outcomeOf(loop)).isEqualTo("error");
+  }
+}
