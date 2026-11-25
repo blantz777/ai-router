@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.metrics.RouterMeters;
+import com.lantz.airouter.metrics.Spans;
 import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.mcp.api.ToolParameter;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -122,11 +123,15 @@ public final class LlmToolAdapter {
         }
         final long start = System.nanoTime();
         final ArrayNode content;
-        try {
-          content = tool.executor().execute(args, memoryKey);
-        } catch (final Exception e) {
-          RouterMeters.tool(tool.name(), tool.source(), false, System.nanoTime() - start);
-          throw e;
+        try (Spans.OpenSpan span =
+            Spans.open("tool.call", "tool", tool.name(), "server", tool.source())) {
+          try {
+            content = tool.executor().execute(args, memoryKey);
+          } catch (final Exception e) {
+            span.error(e);
+            RouterMeters.tool(tool.name(), tool.source(), false, System.nanoTime() - start);
+            throw e;
+          }
         }
         RouterMeters.tool(tool.name(), tool.source(), true, System.nanoTime() - start);
         return UNTRUSTED.contains(tool.name()) ? untrusted(asText(content)) : asText(content);

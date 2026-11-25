@@ -54,17 +54,48 @@ public final class ChatMetrics {
       final ChatSink sink,
       final Consumer<ChatSink> call,
       final LongSupplier clock) {
-    final Metered metered = new Metered(sink, clock);
-    String outcome = "ok";
-    try {
-      call.accept(metered);
-      if (metered.failed) outcome = "error";
-    } catch (RuntimeException | Error e) {
-      outcome = outcomeOf(e);
-      throw e;
-    } finally {
-      record(request, metered, outcome, clock.getAsLong());
+    // Ai-router#1 phase G: the request's span; the gate, model, RAG and tool spans go under it.
+    try (Spans.OpenSpan span =
+        Spans.open(
+            "chat",
+            "protocol",
+            request.protocol().name().toLowerCase(Locale.ROOT),
+            "stream",
+            Boolean.toString(request.stream()),
+            "client",
+            clientOf(request),
+            "request_id",
+            requestId(request))) {
+      final Metered metered = new Metered(sink, clock, span);
+      String outcome = "ok";
+      try {
+        call.accept(metered);
+        if (metered.failed) outcome = "error";
+      } catch (RuntimeException | Error e) {
+        outcome = outcomeOf(e);
+        span.error(e);
+        throw e;
+      } finally {
+        record(request, metered, outcome, clock.getAsLong());
+        tagSpan(span, metered, outcome);
+      }
     }
+  }
+
+  /** What the request turned out to be, on its span (from {@link RequestTrace}, like the tags). */
+  private static void tagSpan(final Spans.OpenSpan span, final Metered m, final String outcome) {
+    final RequestTrace.Seen seen = RequestTrace.seen();
+    span.tag("route", seen.route()).tag("model", seen.model()).tag("node", seen.node());
+    span.tag("outcome", outcome);
+    if (m.tokensIn != null) span.tag("tokens.in", m.tokensIn);
+    if (m.tokensOut != null) span.tag("tokens.out", m.tokensOut);
+  }
+
+  /** Spock's {@code metadata.request_id}, or {@code null}. */
+  static String requestId(final ChatRequest request) {
+    if (request.rawBody() == null) return null;
+    final var id = request.rawBody().path("metadata").path("request_id");
+    return id.isTextual() && !id.asText().isBlank() ? id.asText() : null;
   }
 
   /** The outcome of a request that threw. */
@@ -85,11 +116,7 @@ public final class ChatMetrics {
    *     ClientTag#current()}
    */
   static String clientOf(final ChatRequest request) {
-    if (request.rawBody() != null) {
-      final var id = request.rawBody().path("metadata").path("request_id");
-      if (id.isTextual() && !id.asText().isBlank()) return "spock";
-    }
-    return ClientTag.current();
+    return requestId(request) != null ? "spock" : ClientTag.current();
   }
 
   private static void record(
@@ -135,15 +162,17 @@ public final class ChatMetrics {
   private static final class Metered implements ChatSink {
     private final ChatSink sink;
     private final LongSupplier clock;
+    private final Spans.OpenSpan span;
     private final long start;
     private long firstText = -1;
     private Integer tokensIn;
     private Integer tokensOut;
     private boolean failed;
 
-    Metered(final ChatSink sink, final LongSupplier clock) {
+    Metered(final ChatSink sink, final LongSupplier clock, final Spans.OpenSpan span) {
       this.sink = sink;
       this.clock = clock;
+      this.span = span;
       this.start = clock.getAsLong();
     }
 
@@ -151,14 +180,20 @@ public final class ChatMetrics {
     public void accept(final ChatEvent event) {
       switch (event) {
         case ChatEvent.Text t -> {
-          if (firstText < 0 && !t.text().isEmpty()) firstText = clock.getAsLong();
+          if (firstText < 0 && !t.text().isEmpty()) {
+            firstText = clock.getAsLong();
+            span.event("first text");
+          }
         }
         case ChatEvent.Done d -> {
           tokensIn = d.inputTokens();
           tokensOut = d.outputTokens();
         }
         case ChatEvent.ToolCalls c -> {
-          if (firstText < 0) firstText = clock.getAsLong();
+          if (firstText < 0) {
+            firstText = clock.getAsLong();
+            span.event("first tool call");
+          }
           tokensIn = c.inputTokens();
           tokensOut = c.outputTokens();
         }

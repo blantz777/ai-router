@@ -1,0 +1,79 @@
+package com.lantz.airouter.metrics;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.micrometer.tracing.test.simple.SimpleSpan;
+import io.micrometer.tracing.test.simple.SimpleTracer;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class SpansTest {
+
+  private final SimpleTracer tracer = new SimpleTracer();
+
+  @BeforeEach
+  void use() {
+    Spans.use(tracer);
+  }
+
+  @AfterEach
+  void reset() {
+    Spans.use(null);
+  }
+
+  @Test
+  @DisplayName("open: a current span with its tags, events and error, ended once")
+  void open() {
+    final RuntimeException boom = new IllegalStateException("boom");
+    final Spans.OpenSpan span = Spans.open("chat", "route", "rag", "model", null);
+    assertThat(tracer.currentSpan()).isNotNull();
+    span.tag("node", "ultra64").tag("absent", null).tag("tokens", 42).event("first text");
+    Spans.tag("skill", "coverage");
+    Spans.tag("none", null);
+    Spans.event("cloud refused: groq");
+    span.error(boom);
+    span.close();
+    span.close();
+
+    final SimpleSpan done = tracer.onlySpan();
+    assertThat(done.getName()).isEqualTo("chat");
+    assertThat(done.getTags())
+        .containsEntry("route", "rag")
+        .containsEntry("node", "ultra64")
+        .containsEntry("tokens", "42")
+        .containsEntry("skill", "coverage")
+        .doesNotContainKeys("model", "absent", "none");
+    assertThat(done.getEvents())
+        .extracting(Map.Entry::getValue)
+        .containsExactly("first text", "cloud refused: groq");
+    assertThat(done.getError()).isSameAs(boom);
+    assertThat(done.getEndTimestamp()).isAfter(java.time.Instant.EPOCH);
+    assertThat(tracer.currentSpan()).isNull();
+  }
+
+  @Test
+  @DisplayName("start: a span that isn't made current, ended by its close")
+  void start() {
+    final Spans.OpenSpan call = Spans.start("model.call", "node", "m2max", "odd");
+    assertThat(tracer.currentSpan()).isNull();
+    call.close();
+    final SimpleSpan done = tracer.onlySpan();
+    assertThat(done.getName()).isEqualTo("model.call");
+    assertThat(done.getTags()).containsOnly(Map.entry("node", "m2max"));
+  }
+
+  @Test
+  @DisplayName("without a tracer (or a current span) nothing is recorded")
+  void noop() {
+    Spans.tag("skill", "x");
+    Spans.event("x");
+    Spans.use(null);
+    try (Spans.OpenSpan span = Spans.open("chat")) {
+      span.tag("a", "b").event("e");
+    }
+    assertThat(tracer.getSpans()).isEmpty();
+  }
+}

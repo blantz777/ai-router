@@ -2,6 +2,7 @@ package com.lantz.airouter.rag;
 
 import com.lantz.airouter.classifier.FollowUp;
 import com.lantz.airouter.metrics.RouterMeters;
+import com.lantz.airouter.metrics.Spans;
 import com.lantz.rag.QdrantSearcher;
 import com.lantz.rag.RagContract;
 import com.lantz.rag.ScoredSegment;
@@ -110,6 +111,13 @@ public class QdrantDirectRetriever implements ContentRetriever {
   @Override
   public List<Content> retrieve(final Query query) {
     final long start = System.nanoTime();
+    // Ai-router#1 phase G: the search, the gate and the rerank, as one span (rerank its own).
+    try (Spans.OpenSpan span = Spans.open("rag.retrieval", "collection", collectionName)) {
+      return retrieve(query, start, span);
+    }
+  }
+
+  private List<Content> retrieve(final Query query, final long start, final Spans.OpenSpan span) {
     try {
       final String searchText = searchText(query);
       final Set<String> sources =
@@ -121,6 +129,7 @@ public class QdrantDirectRetriever implements ContentRetriever {
           maxResults,
           sources.isEmpty() ? "" : " sources=" + sources);
       final List<ScoredSegment> hits = searcher.search(searchText, maxResults, minScore, sources);
+      span.tag("hits", hits.size());
       log.info(
           "Qdrant retrieval: got {} results — scores: {}",
           hits.size(),
@@ -140,10 +149,12 @@ public class QdrantDirectRetriever implements ContentRetriever {
       final List<Content> contents = hits.stream().map(h -> Content.from(h.segment())).toList();
       final List<Content> kept = applyReranking(contents, searchText);
       com.lantz.airouter.feedback.RequestTrace.retrieved(kept.size());
+      span.tag("kept", kept.size());
       // Ai-router#1: a retrieval past the gate (one the gate stops isn't about the documents).
       RouterMeters.retrieval(collectionName, kept.size(), System.nanoTime() - start);
       return kept;
     } catch (Exception e) {
+      span.error(e);
       log.warn(
           "Qdrant retrieval failed for collection '{}' — proceeding without context",
           collectionName,
@@ -165,8 +176,14 @@ public class QdrantDirectRetriever implements ContentRetriever {
             .toList();
     List<Double> scores;
     final long start = System.nanoTime();
-    try {
-      scores = scoringModel.scoreAll(segments, queryText);
+    try (Spans.OpenSpan span =
+        Spans.open("rag.rerank", "collection", collectionName).tag("candidates", segments.size())) {
+      try {
+        scores = scoringModel.scoreAll(segments, queryText);
+      } catch (TeiScoringModel.Unavailable e) {
+        span.error(e);
+        throw e;
+      }
       RouterMeters.rerank(collectionName, System.nanoTime() - start);
     } catch (TeiScoringModel.Unavailable e) {
       RouterMeters.rerank(collectionName, System.nanoTime() - start);

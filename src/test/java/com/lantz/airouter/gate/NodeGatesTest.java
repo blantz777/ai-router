@@ -169,4 +169,43 @@ class NodeGatesTest {
         NodeGates.MAX_METERED_MODELS,
         meters.find("router.gate.active").tag("node", "m2max").gauges().size());
   }
+
+  @Test
+  @DisplayName(
+      "spans: the wait (failed when the line is full) and the call until its permit closes")
+  void spans() throws Exception {
+    final io.micrometer.tracing.test.simple.SimpleTracer tracer =
+        new io.micrometer.tracing.test.simple.SimpleTracer();
+    com.lantz.airouter.metrics.Spans.use(tracer);
+    try {
+      final NodeGates gates = new NodeGates(properties(), null, System::nanoTime);
+      final NodeGate.Permit p = gates.acquire("http://10.0.1.246:11434", "m", Priority.BACKGROUND);
+      assertEquals(List.of("gate.wait", "model.call"), names(tracer));
+      // SimpleSpan's end time is the epoch until it ends.
+      assertEquals(java.time.Instant.EPOCH, tracer.getSpans().getLast().getEndTimestamp());
+      p.close();
+      p.close();
+      assertTrue(tracer.getSpans().getLast().getEndTimestamp().isAfter(java.time.Instant.EPOCH));
+      assertEquals("ultra64", tracer.getSpans().getLast().getTags().get("node"));
+
+      tracer.getSpans().clear();
+      try (NodeGate.Permit a = gates.acquire("http://10.0.1.246:11434", "m", Priority.BACKGROUND);
+          NodeGate.Permit b = gates.acquire("http://10.0.1.246:11434", "m", Priority.BACKGROUND)) {
+        assertThrows(
+            NodeBusyException.class,
+            () -> gates.acquire("http://10.0.1.246:11434", "m", Priority.BACKGROUND));
+      }
+      assertTrue(
+          tracer.getSpans().stream().anyMatch(s -> s.getError() instanceof NodeBusyException),
+          "the refused wait's span carries the error");
+    } finally {
+      com.lantz.airouter.metrics.Spans.use(null);
+    }
+  }
+
+  private static List<String> names(final io.micrometer.tracing.test.simple.SimpleTracer tracer) {
+    return tracer.getSpans().stream()
+        .map(io.micrometer.tracing.test.simple.SimpleSpan::getName)
+        .toList();
+  }
 }

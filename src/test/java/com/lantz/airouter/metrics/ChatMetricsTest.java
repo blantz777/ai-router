@@ -222,4 +222,70 @@ class ChatMetricsTest {
         };
     assertThat(ChatMetrics.outcomeOf(loop)).isEqualTo("error");
   }
+
+  @Test
+  @DisplayName("the request's span: tags, first-text and tool-call events, the error")
+  void span() throws Exception {
+    final io.micrometer.tracing.test.simple.SimpleTracer tracer =
+        new io.micrometer.tracing.test.simple.SimpleTracer();
+    Spans.use(tracer);
+    try {
+      final ChatRequest spock =
+          ChatRequest.builder(Protocol.OPENAI, "hi")
+              .rawBody(mapper.readTree("{\"metadata\":{\"request_id\":\"r9\"}}"))
+              .build();
+      RequestTrace.during(
+          null,
+          "s",
+          "OPENAI",
+          "auto",
+          () ->
+              ChatMetrics.run(
+                  spock,
+                  e -> {},
+                  sink -> {
+                    RequestTrace.route("rag");
+                    RequestTrace.model("qwen3.5:4b");
+                    RequestTrace.node("ultra128");
+                    sink.text("Hi");
+                    sink.accept(new ChatEvent.Done(7, 11));
+                  },
+                  clock));
+      final io.micrometer.tracing.test.simple.SimpleSpan chat = tracer.onlySpan();
+      assertThat(chat.getName()).isEqualTo("chat");
+      assertThat(chat.getTags())
+          .containsEntry("request_id", "r9")
+          .containsEntry("client", "spock")
+          .containsEntry("route", "rag")
+          .containsEntry("node", "ultra128")
+          .containsEntry("outcome", "ok")
+          .containsEntry("tokens.in", "11")
+          .containsEntry("tokens.out", "7");
+      assertThat(chat.getEvents())
+          .extracting(java.util.Map.Entry::getValue)
+          .containsExactly("first text");
+
+      tracer.getSpans().clear();
+      final List<ToolCall> calls = List.of();
+      assertThatThrownBy(
+              () ->
+                  ChatMetrics.run(
+                      request(Protocol.OLLAMA, true),
+                      e -> {},
+                      sink -> {
+                        sink.accept(new ChatEvent.ToolCalls(calls, null, null));
+                        throw new IllegalStateException("down");
+                      },
+                      clock))
+          .hasMessage("down");
+      final io.micrometer.tracing.test.simple.SimpleSpan failed = tracer.onlySpan();
+      assertThat(failed.getTags()).containsEntry("outcome", "error").doesNotContainKey("tokens.in");
+      assertThat(failed.getError()).hasMessage("down");
+      assertThat(failed.getEvents())
+          .extracting(java.util.Map.Entry::getValue)
+          .containsExactly("first tool call");
+    } finally {
+      Spans.use(null);
+    }
+  }
 }

@@ -333,6 +333,29 @@ counters. Prometheus names: dots become underscores, counters end in `_total`, t
 Histogram buckets are set for the timers in `application.properties` (`management.metrics.
 distribution.*`).
 
+### Traces (Ai-router#1 phase G)
+
+Spans go to Tempo on the NAS (cluster-build `ops/monitoring/README.md`, "Logs and traces"):
+build-logic adds Micrometer Tracing on OpenTelemetry to every app, and `cluster.properties` sets
+the OTLP endpoint and samples every request. Spring's HTTP server span is each request's root
+(`/actuator` requests aren't exported). The router's own spans (`metrics/Spans`, static like
+`RouterMeters`; `MetricsConfig` hands it Spring's `Tracer`, `Tracer.NOOP` until then and in tests):
+
+- `chat` (`ChatMetrics.run`): tags `protocol, stream, client, request_id` (Spock's
+  `metadata.request_id`, so a Spock answer's trace can be searched), and at the end `route, model,
+  node, outcome, tokens.in, tokens.out`; events `first text` / `first tool call`; the error.
+- `gate.wait` (`NodeGates.acquire`: `node, model, priority`; failed on `NodeBusyException`) and
+  `model.call` (from the slot until its permit closes, so a stream's whole length).
+- `rag.retrieval` (`collection, hits, kept`) and `rag.rerank` (`collection, candidates`) in
+  `QdrantDirectRetriever`; `tool.call` (`tool, server`) in `ClusterMcpTools.dispatchToolCall` and
+  `LlmToolAdapter`.
+- On the current span: `skill` (`SkillMatcher`), `cloud.provider`, `cloud.model`,
+  `cloud.cost_usd` (`CloudGate.record`) and a `cloud refused: <provider>` event.
+
+The task decorator carries the OpenTelemetry context into Spring's task executor with the client
+tag, so a stream's spans stay under their request. Log lines carry `[traceId-spanId]` (Boot's
+correlation pattern), which Alloy turns into Loki's `trace_id`.
+
 ## Text to speech (cluster-build#19)
 
 `POST /v1/audio/speech` `{"input", "voice"?}` (`speech/SpeechController`, settings in

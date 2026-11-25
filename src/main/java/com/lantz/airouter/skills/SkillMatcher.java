@@ -1,6 +1,7 @@
 package com.lantz.airouter.skills;
 
 import com.lantz.airouter.metrics.RouterMeters;
+import com.lantz.airouter.metrics.Spans;
 import com.lantz.airouter.skills.override.Skill;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.model.embedding.EmbeddingModel;
@@ -136,6 +137,7 @@ public class SkillMatcher {
                     + " mention them unless asked.\n\n");
     for (final Match m : matches) {
       RouterMeters.skill(m.skill().name());
+      Spans.tag("skill", m.skill().name());
       String text = SkillRegistry.render(m.skill());
       if (text.length() > maxChars) text = text.substring(0, maxChars) + "\n[…truncated]";
       sb.append("<skill name=\"").append(m.skill().name()).append("\">\n");

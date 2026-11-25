@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.lantz.airouter.config.LocalConfig;
 import com.lantz.airouter.config.ToolConfig;
 import com.lantz.airouter.metrics.RouterMeters;
+import com.lantz.airouter.metrics.Spans;
 import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.airouter.tools.RouterTool;
 import com.lantz.mcp.api.ToolDefinition;
@@ -252,13 +253,19 @@ public class ClusterMcpTools implements McpToolProvider {
     }
     final long start = System.nanoTime();
     boolean ok = false;
-    try {
-      final ArrayNode out = McpToolProvider.super.dispatchToolCall(toolName, args, memoryKey);
-      ok = true;
-      return out;
-    } finally {
-      if (installedLogSink) ProgressContext.clear();
-      RouterMeters.tool(toolName, serverOf(toolName), ok, System.nanoTime() - start);
+    final String server = serverOf(toolName);
+    try (Spans.OpenSpan span = Spans.open("tool.call", "tool", toolName, "server", server)) {
+      try {
+        final ArrayNode out = McpToolProvider.super.dispatchToolCall(toolName, args, memoryKey);
+        ok = true;
+        return out;
+      } catch (Exception e) {
+        span.error(e);
+        throw e;
+      } finally {
+        if (installedLogSink) ProgressContext.clear();
+        RouterMeters.tool(toolName, server, ok, System.nanoTime() - start);
+      }
     }
   }
 

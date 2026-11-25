@@ -79,6 +79,7 @@ dependencies {
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'com.github.tomakehurst:wiremock-standalone:3.0.1'
+    testImplementation 'io.micrometer:micrometer-tracing-test'   // SimpleTracer (Spans, Ai-router#1 phase G)
 }
 
 // JVM flags required by embedded native libraries on Java 21+.

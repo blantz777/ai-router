@@ -1,6 +1,7 @@
 package com.lantz.airouter.gate;
 
 import com.lantz.airouter.feedback.RequestTrace;
+import com.lantz.airouter.metrics.Spans;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -163,7 +164,23 @@ public class NodeGates {
     meter(gate, model);
     // The chat metrics' node tag (router.chat.*): the request this thread answers ran here.
     RequestTrace.node(gate.node());
-    return gate.acquire(model, priority);
+    // Ai-router#1 phase G: the wait for a slot, then the call that holds it, as two spans.
+    final NodeGate.Permit held;
+    try (Spans.OpenSpan wait =
+        Spans.open("gate.wait", NODE, gate.node(), MODEL, model, "priority", priority.tag())) {
+      try {
+        held = gate.acquire(model, priority);
+      } catch (InterruptedException | RuntimeException e) {
+        wait.error(e);
+        throw e;
+      }
+    }
+    final Spans.OpenSpan call = Spans.start("model.call", NODE, gate.node(), MODEL, model);
+    return () -> {
+      try (call) {
+        held.close();
+      }
+    };
   }
 
   /**

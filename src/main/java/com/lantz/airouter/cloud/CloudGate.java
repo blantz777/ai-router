@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.feedback.RequestTrace;
 import com.lantz.airouter.metrics.RouterMeters;
+import com.lantz.airouter.metrics.Spans;
 import com.lantz.cloudchat.ChatTurn;
 import com.lantz.cloudchat.CloudChatProvider;
 import com.lantz.cloudchat.CloudChatRequest;
@@ -218,6 +219,7 @@ public class CloudGate {
     if (why == null) return;
     log.info("CloudGate: refused {} reason={} — {}", provider, reason(), why);
     RouterMeters.cloudCall(provider, null, "refused", 0);
+    Spans.event("cloud refused: " + provider);
     throw new CloudBlockedException(provider + " was not called: " + why);
   }
 
@@ -318,6 +320,9 @@ public class CloudGate {
       append(call);
     }
     RouterMeters.cloudCall(provider, model, error == null ? "ok" : "error", cost);
+    Spans.tag("cloud.provider", provider);
+    Spans.tag("cloud.model", model);
+    Spans.tag("cloud.cost_usd", String.format(java.util.Locale.ROOT, "%.4f", cost));
     // The chat metrics' node and model for a request answered in the cloud.
     RequestTrace.node("cloud");
     RequestTrace.model(model);
