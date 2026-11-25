@@ -18,6 +18,29 @@ public class TestTokenStream implements TokenStream {
   private final Throwable failure;
   private final boolean finishes;
   private Consumer<String> partialHandler;
+  private java.util.function.BiConsumer<
+          dev.langchain4j.model.chat.response.PartialResponse,
+          dev.langchain4j.model.chat.response.PartialResponseContext>
+      contextHandler;
+
+  /** The stream's handle as its partial-response handler sees it; records a cancel. */
+  public final Handle handle = new Handle();
+
+  /** A {@link dev.langchain4j.model.chat.response.StreamingHandle} that remembers a cancel. */
+  public static final class Handle implements dev.langchain4j.model.chat.response.StreamingHandle {
+    private volatile boolean cancelled;
+
+    @Override
+    public void cancel() {
+      cancelled = true;
+    }
+
+    @Override
+    public boolean isCancelled() {
+      return cancelled;
+    }
+  }
+
   private Consumer<ChatResponse> completeHandler;
   private Consumer<Throwable> errorHandler;
   private Consumer<List<Content>> retrievedHandler;
@@ -62,6 +85,16 @@ public class TestTokenStream implements TokenStream {
   }
 
   @Override
+  public TokenStream onPartialResponseWithContext(
+      java.util.function.BiConsumer<
+              dev.langchain4j.model.chat.response.PartialResponse,
+              dev.langchain4j.model.chat.response.PartialResponseContext>
+          handler) {
+    this.contextHandler = handler;
+    return this;
+  }
+
+  @Override
   public TokenStream onCompleteResponse(Consumer<ChatResponse> handler) {
     this.completeHandler = handler;
     return this;
@@ -99,8 +132,14 @@ public class TestTokenStream implements TokenStream {
     }
     if (retrievedHandler != null && !sources.isEmpty()) retrievedHandler.accept(sources);
     if (toolHandler != null) tools.forEach(toolHandler);
+    final var context = new dev.langchain4j.model.chat.response.PartialResponseContext(handle);
     for (String piece : pieces) {
+      if (handle.isCancelled()) return; // like a cancelled stream: no more pieces, no completion
       if (partialHandler != null) partialHandler.accept(piece);
+      if (contextHandler != null) {
+        contextHandler.accept(
+            new dev.langchain4j.model.chat.response.PartialResponse(piece), context);
+      }
     }
     if (completeHandler != null) completeHandler.accept(null);
   }

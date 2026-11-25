@@ -187,6 +187,13 @@ takes one request per model whatever that variable says, so those are 1, as is `
   `router_gate_waiting{node,model,priority}`, `router_gate_oldest_wait_seconds{node,model}` and
   `router_gate_wait_seconds_*{node,model,priority,outcome}` (outcome: ran / timeout / cancelled).
 - Not gated: the startup warmup and `BackendRegistry`'s `/api/tags` discovery.
+- **A request that gives up frees its slot** (Ai-router#19): the agents' streamed answers
+  (`StreamAwait.forward`, the streaming brainiac) keep LangChain4j's `StreamingHandle` and cancel
+  the stream when the request times out (`StreamAwait.MAX_WAIT`, 30 min), is interrupted (an SSE or
+  NDJSON keepalive found the client gone) or its client is gone at the next piece; Ollama then stops
+  generating and `GatedHttpClient` frees the slot at once, instead of after an answer nobody reads
+  (`StreamCancelLiveTest`, run with `STREAM_CANCEL_URL`, showed the Ollama request ending within
+  300 ms of the cancel). A request still waiting in the line leaves it when interrupted.
 
 ### Apple on-device model (`apple`, `apple-advanced`)
 

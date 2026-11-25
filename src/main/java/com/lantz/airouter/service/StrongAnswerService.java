@@ -195,19 +195,22 @@ public class StrongAnswerService {
     final List<Content> sources = new CopyOnWriteArrayList<>();
     final List<ToolExecution> tools = new CopyOnWriteArrayList<>();
     final CompletableFuture<Void> done = new CompletableFuture<>();
+    final StreamAwait.Cancel cancel = new StreamAwait.Cancel();
     strongAgent
         .chatStream(sid, prompt, decision.searchParams())
         .onRetrieved(sources::addAll)
         .onToolExecuted(tools::add)
-        .onPartialResponse(
-            text -> {
-              answer.append(text);
-              onText.accept(text);
-            })
+        .onPartialResponseWithContext(
+            cancel.pieces(
+                text -> {
+                  answer.append(text);
+                  onText.accept(text);
+                },
+                done))
         .onCompleteResponse(r -> done.complete(null))
         .onError(done::completeExceptionally)
         .start();
-    StreamAwait.await(done, "brainiac");
+    cancel.await(done, "brainiac");
     if (isGrounded(sid, sources, tools)) return;
     final String flagged = verifier.flags(sid, prompt, answer.toString());
     if (flagged == null) return;

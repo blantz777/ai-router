@@ -36,4 +36,73 @@ class StreamAwaitTest {
                     CompletableFuture.failedFuture(new RuntimeException("boom")), "coder"));
     assertTrue(e.getMessage().contains("coder answer failed: boom"));
   }
+
+  @Test
+  @DisplayName("forward passes every piece on and returns when the stream completes")
+  void forwards() {
+    final StringBuilder seen = new StringBuilder();
+    final com.lantz.airouter.TestTokenStream stream =
+        (com.lantz.airouter.TestTokenStream) com.lantz.airouter.TestTokenStream.of("a", "b", "c");
+    StreamAwait.forward(stream, seen::append, "coder");
+    assertTrue("abc".contentEquals(seen));
+    assertTrue(!stream.handle.isCancelled());
+  }
+
+  @Test
+  @DisplayName("a client gone at a piece cancels the model's stream and fails (Ai-router#19)")
+  void clientGoneCancelsTheStream() {
+    final StringBuilder seen = new StringBuilder();
+    final com.lantz.airouter.TestTokenStream stream =
+        (com.lantz.airouter.TestTokenStream) com.lantz.airouter.TestTokenStream.of("a", "b", "c");
+    final IllegalStateException e =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                StreamAwait.forward(
+                    stream,
+                    text -> {
+                      if ("b".equals(text)) throw new IllegalStateException("client gone");
+                      seen.append(text);
+                    },
+                    "planner"));
+    assertTrue(e.getMessage().contains("planner answer failed: client gone"));
+    assertTrue(stream.handle.isCancelled(), "the stream was cancelled");
+    assertTrue("a".contentEquals(seen), "no piece after the failure: " + seen);
+  }
+
+  @Test
+  @DisplayName("giving up cancels the stream: at once with a handle, else at its first piece")
+  void givingUpCancels() {
+    final StreamAwait.Cancel early = new StreamAwait.Cancel();
+    final CompletableFuture<Void> done = new CompletableFuture<>();
+    final com.lantz.airouter.TestTokenStream.Handle handle =
+        new com.lantz.airouter.TestTokenStream.Handle();
+    final StringBuilder seen = new StringBuilder();
+    // Gave up (timeout, interrupt) before any piece came: the first piece cancels instead.
+    assertThrows(
+        IllegalStateException.class,
+        () -> early.await(CompletableFuture.failedFuture(new RuntimeException("timeout")), "x"));
+    early
+        .pieces(seen::append, done)
+        .accept(
+            new dev.langchain4j.model.chat.response.PartialResponse("late"),
+            new dev.langchain4j.model.chat.response.PartialResponseContext(handle));
+    assertTrue(handle.isCancelled());
+    assertTrue(seen.isEmpty());
+
+    // A piece came first, then the wait failed: cancelled at once, and only once.
+    final StreamAwait.Cancel late = new StreamAwait.Cancel();
+    final com.lantz.airouter.TestTokenStream.Handle second =
+        new com.lantz.airouter.TestTokenStream.Handle();
+    late.pieces(seen::append, done)
+        .accept(
+            new dev.langchain4j.model.chat.response.PartialResponse("x"),
+            new dev.langchain4j.model.chat.response.PartialResponseContext(second));
+    assertThrows(
+        IllegalStateException.class,
+        () -> late.await(CompletableFuture.failedFuture(new RuntimeException("gone")), "y"));
+    assertTrue(second.isCancelled());
+    late.cancel();
+    assertTrue("x".contentEquals(seen));
+  }
 }
