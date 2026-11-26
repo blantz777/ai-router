@@ -2,6 +2,7 @@ package com.lantz.airouter.config;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -43,6 +44,15 @@ class SpockWebConfigTest {
         .andExpect(header().string("Access-Control-Allow-Origin", "http://spock:8083"));
     full.perform(
             options("/v1/chat/completions")
+                .header("Origin", "https://nas:8443")
+                .header("Access-Control-Request-Method", "POST"))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Access-Control-Allow-Origin", "https://nas:8443"));
+    full.perform(post("/v1/chat/completions").header("Origin", "https://nas:8443"))
+        .andExpect(status().isOk())
+        .andExpect(header().string("X-Accel-Buffering", "no"));
+    full.perform(
+            options("/v1/chat/completions")
                 .header("Origin", "http://evil.example")
                 .header("Access-Control-Request-Method", "POST"))
         .andExpect(status().isForbidden());
@@ -55,7 +65,7 @@ class SpockWebConfigTest {
   static class Wiring {
     @org.springframework.context.annotation.Bean
     SpockWebConfig spockWebConfig() {
-      return new SpockWebConfig("http://spock:8083");
+      return new SpockWebConfig("http://spock:8083", "https://nas:8443/");
     }
 
     @org.springframework.context.annotation.Bean
