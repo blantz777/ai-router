@@ -89,6 +89,14 @@ public class SemanticRouter {
   /** Routes the RAG probe arbitrates between. */
   private static final Set<String> KNOWLEDGE = Set.of("fast", PROBE, "rag");
 
+  /**
+   * Routes that act on code or a plan rather than answer a question: only a confident match picks
+   * one over the keyword default. "Describe for me the changes in Java version 28" led "review" by
+   * 0.014 (score 0.270) and went to the code-review agent, which said Java 28 doesn't exist; the
+   * default (StrongAgent, with web search) answers such a question.
+   */
+  private static final Set<String> ACTIONS = Set.of("review", "code", "plan");
+
   private record Example(String route, float[] vector) {}
 
   /**
@@ -306,7 +314,7 @@ public class SemanticRouter {
       decision =
           new PromptClassifier.Decision(
               PROBE, "semantic knowledge tie " + m.describe() + " → probe");
-    } else if (keyword.fallback() && m.score() >= minScore) {
+    } else if (keyword.fallback() && m.score() >= minScore && !ACTIONS.contains(m.route())) {
       decision =
           new PromptClassifier.Decision(
               m.route(), "semantic leader over keyword default " + m.describe());

@@ -88,8 +88,39 @@ class SemanticRouterTest {
     assertAll(
         () -> assertEquals("review", kept.category()),
         () -> assertTrue(kept.reason().contains("→ keyword: review signal")),
-        () -> assertTrue(List.of("fast", "code").contains(leader.category())),
-        () -> assertFalse(leader.fallback()));
+        // An exact tie of fast and code: fast leads over the default, code doesn't.
+        () -> assertTrue(List.of("fast", "brainiac").contains(leader.category())),
+        () -> assertEquals("brainiac".equals(leader.category()), leader.fallback()));
+  }
+
+  @Test
+  @DisplayName("over the keyword default, a weak review/code/plan leader keeps the default")
+  void weakActionLeaderKeepsDefault() {
+    final SemanticRouter.Bar strict = new SemanticRouter.Bar(0.2, 0.5);
+    final SemanticRouter actionLeads =
+        new SemanticRouter(
+            model,
+            List.of(new String[] {"code", "gamma alpha"}, new String[] {"fast", "alpha"}),
+            strict,
+            TOOL_BAR,
+            1);
+    final SemanticRouter knowledgeLeads =
+        new SemanticRouter(
+            model,
+            List.of(new String[] {"fast", "alpha gamma"}, new String[] {"code", "gamma"}),
+            strict,
+            TOOL_BAR,
+            1);
+    final PromptClassifier.Decision kept = actionLeads.decide("alpha gamma beta", DEFAULT);
+    final PromptClassifier.Decision fast = knowledgeLeads.decide("alpha gamma beta", DEFAULT);
+    assertAll(
+        () -> assertEquals("brainiac", kept.category()),
+        () -> assertTrue(kept.fallback()),
+        () -> assertTrue(kept.reason().contains("semantic fallback")),
+        () -> assertEquals("fast", fast.category()),
+        () -> assertFalse(fast.fallback()),
+        // A confident action route still wins.
+        () -> assertEquals("code", actionLeads.decide("gamma", DEFAULT).category()));
   }
 
   @Test
