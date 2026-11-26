@@ -175,4 +175,40 @@ class FollowUpTest {
         () -> assertEquals("more", FollowUp.withPreviousExchange("more", null)),
         () -> assertNull(FollowUp.withPreviousExchange(null, List.of())));
   }
+
+  @Test
+  @DisplayName("namesNewSubject: a name or number the previous question lacks, in a longer prompt")
+  void namesNewSubject() {
+    final List<ChatMessage> idic =
+        List.of(
+            UserMessage.from("What does IDIC stand for?"), AiMessage.from("Infinite Diversity."));
+    final List<ChatMessage> jpa =
+        List.of(UserMessage.from("Summarize his main JPA course"), AiMessage.from("Learn JPA."));
+    assertAll(
+        () ->
+            assertTrue(
+                FollowUp.namesNewSubject("Describe for me the changes in Java version 28", idic)),
+        () ->
+            assertTrue(
+                FollowUp.namesNewSubject("what were the changes made in release 27 then", idic)),
+        // Nothing new named: a continuation.
+        () ->
+            assertFalse(
+                FollowUp.namesNewSubject("Provide me a more detailed contents of the course", jpa)),
+        () ->
+            assertFalse(
+                FollowUp.namesNewSubject("Give me more detail about the JPA part please", jpa)),
+        // A sentence's first word and "I" aren't names.
+        () ->
+            assertFalse(
+                FollowUp.namesNewSubject("Tell me more. Explain what I should know here", idic)),
+        // Short prompts follow on even when they name something new.
+        () -> assertFalse(FollowUp.namesNewSubject("How about Vulcan?", idic)),
+        () ->
+            assertFalse(
+                FollowUp.namesNewSubject("Describe the changes in Java version 28", List.of())),
+        () -> assertFalse(FollowUp.namesNewSubject(null, idic)),
+        () ->
+            assertFalse(FollowUp.namesNewSubject("Describe the changes in Java version 28", null)));
+  }
 }

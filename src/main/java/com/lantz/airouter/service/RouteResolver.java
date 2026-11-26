@@ -235,10 +235,15 @@ public class RouteResolver {
     return decision.classifiedAs(category, verdict);
   }
 
-  /** The prompt without fenced code blocks, or the whole prompt when it is only code. */
+  /**
+   * The prompt without fenced code blocks (the whole prompt when it is only code), and without a
+   * request to speak the answer ({@link com.lantz.airouter.classifier.SpokenAsk}).
+   */
   static String typedText(final String prompt) {
     final String typed = ToolMatchText.of(prompt);
-    return typed.isEmpty() ? prompt : typed;
+    // "… And speak the response" asks Spock to read the answer aloud; it isn't part of the
+    // question.
+    return com.lantz.airouter.classifier.SpokenAsk.strip(typed.isEmpty() ? prompt : typed);
   }
 
   private boolean probe(final String text) {

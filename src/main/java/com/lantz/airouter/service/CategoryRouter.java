@@ -131,7 +131,13 @@ public class CategoryRouter {
     com.lantz.airouter.feedback.RequestTrace.route(category);
     log.info("Dispatch: category='{}' → {} session={}", category, handler.label(), sid);
     final long t = System.currentTimeMillis();
-    final String result = handler.answer(decision.afterToolStep(), sid, withSkills(prompt));
+    final String result;
+    try {
+      result = handler.answer(decision.afterToolStep(), sid, withSkills(prompt));
+    } catch (RagRouteHandler.NoDocuments e) {
+      logNoDocuments(sid);
+      return route(decision.afterToolStep(), Role.STRONG.key(), sid, prompt);
+    }
     log.info(
         "Dispatch: category='{}' completed in {}ms session={}",
         category,
@@ -168,12 +174,26 @@ public class CategoryRouter {
       return;
     }
     final long t = System.currentTimeMillis();
-    handler.stream(decision.afterToolStep(), sid, withSkills(prompt), onText);
+    try {
+      handler.stream(decision.afterToolStep(), sid, withSkills(prompt), onText);
+    } catch (RagRouteHandler.NoDocuments e) {
+      logNoDocuments(sid);
+      stream(decision.afterToolStep(), Role.STRONG.key(), sid, prompt, onText);
+      return;
+    }
     log.info(
         "Dispatch: category='{}' completed in {}ms (streamed) session={}",
         category,
         System.currentTimeMillis() - t,
         sid);
+  }
+
+  // The knowledge base looked close (the RAG probe) but nothing survived reranking: StrongAgent
+  // answers from what it knows, searching the web where it would, rather than "no document
+  // matched".
+  private static void logNoDocuments(final String sid) {
+    log.info("Dispatch: RAG found nothing after reranking → StrongAgent session={}", sid);
+    com.lantz.airouter.feedback.RequestTrace.route(Role.STRONG.key());
   }
 
   /**

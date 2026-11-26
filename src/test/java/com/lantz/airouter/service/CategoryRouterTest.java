@@ -229,6 +229,87 @@ class CategoryRouterTest {
   }
 
   @Nested
+  @DisplayName("RAG with nothing left after reranking")
+  class RagNothingFound {
+
+    private final List<String> pieces = new ArrayList<>();
+
+    private List<dev.langchain4j.rag.content.Content> noMatch() {
+      return List.of(
+          dev.langchain4j.rag.content.Content.from(
+              com.lantz.airouter.config.RagBeans.NO_MATCHING_DOCUMENTS));
+    }
+
+    @Test
+    @DisplayName("a streamed RAG answer goes on to StrongAgent, none of the RAG text shown")
+    void streamGoesToStrong() {
+      f.provider("local").build();
+      when(f.ragAgent.answerStream(eq("s"), eq("What is JPA"), any()))
+          .thenReturn(TestTokenStream.grounded(noMatch(), List.of(), "No document matched."));
+      when(f.strongAgent.chatStream(eq("s"), eq("What is JPA"), any()))
+          .thenReturn(TestTokenStream.of("JPA is ", "the Java Persistence API."));
+      f.router.stream(plain("What is JPA", "s"), "rag", "s", "What is JPA", pieces::add);
+      assertEquals(List.of("JPA is ", "the Java Persistence API."), pieces);
+    }
+
+    @Test
+    @DisplayName("a whole RAG answer goes on to StrongAgent")
+    void answerGoesToStrong() {
+      f.build();
+      when(f.ragAgent.answer(eq("s"), eq("What is JPA"), any()))
+          .thenReturn(
+              dev.langchain4j.service.Result.<String>builder()
+                  .content("No document matched.")
+                  .sources(noMatch())
+                  .build());
+      when(f.strongAgent.chat(eq("s"), eq("What is JPA"), any()))
+          .thenReturn(strongResult("JPA is the Java Persistence API."));
+      assertEquals(
+          "JPA is the Java Persistence API.",
+          f.router.route(plain("What is JPA", "s"), "rag", "s", "What is JPA"));
+    }
+
+    @Test
+    @DisplayName("found chunks still answer from the knowledge base")
+    void foundChunksAnswer() {
+      f.provider("local").build();
+      when(f.ragAgent.answerStream(eq("s"), eq("What is IDIC?"), any()))
+          .thenReturn(
+              TestTokenStream.grounded(
+                  List.of(dev.langchain4j.rag.content.Content.from("IDIC is a Vulcan idea.")),
+                  List.of(),
+                  "Infinite Diversity."));
+      f.router.stream(plain("What is IDIC?", "s"), "rag", "s", "What is IDIC?", pieces::add);
+      assertEquals("Infinite Diversity.", pieces.get(0));
+      verifyNoInteractions(f.strongAgent);
+    }
+
+    @Test
+    @DisplayName("a stream that fails for another reason still fails")
+    void otherFailureRethrown() {
+      f.provider("local").build();
+      when(f.ragAgent.answerStream(eq("s"), eq("q"), any()))
+          .thenReturn(TestTokenStream.failing(new RuntimeException("boom")));
+      assertThrows(
+          IllegalStateException.class,
+          () -> f.router.stream(plain("q", "s"), "rag", "s", "q", pieces::add));
+    }
+
+    @Test
+    @DisplayName("nothingFound: only the no-match note; an empty or missing list isn't")
+    void nothingFound() {
+      assertAll(
+          () -> assertTrue(RagRouteHandler.nothingFound(noMatch())),
+          () -> assertFalse(RagRouteHandler.nothingFound(List.of())),
+          () -> assertFalse(RagRouteHandler.nothingFound(null)),
+          () ->
+              assertFalse(
+                  RagRouteHandler.nothingFound(
+                      List.of(dev.langchain4j.rag.content.Content.from("a chunk")))));
+    }
+  }
+
+  @Nested
   @DisplayName("fastOrStrong (the default route)")
   class FastOrStrong {
 

@@ -127,7 +127,8 @@ public class ConversationMemoryService {
   /**
    * Returns the text to route a prompt by: a follow-up joined to the session's previous question
    * (see {@link FollowUp}), anything else unchanged. In a conversation, a prompt that matches no
-   * routing signal is usually a continuation too, so it is joined as well.
+   * routing signal is usually a continuation too, so it is joined as well, unless it names a
+   * subject of its own ({@link FollowUp#namesNewSubject}).
    *
    * @param prompt the user prompt
    * @param sessionId the session (the prompt is returned as is when {@code null})
@@ -140,7 +141,9 @@ public class ConversationMemoryService {
     if (sessionMemoryStore == null || sessionId == null) return prompt;
     final List<ChatMessage> history = sessionMemoryStore.getMessages(sessionId);
     if (FollowUp.isFollowUp(prompt)) return FollowUp.contextual(prompt, history);
-    return promptUnmatched ? FollowUp.withPrevious(prompt, history) : prompt;
+    return promptUnmatched && !FollowUp.namesNewSubject(prompt, history)
+        ? FollowUp.withPrevious(prompt, history)
+        : prompt;
   }
 
   /**

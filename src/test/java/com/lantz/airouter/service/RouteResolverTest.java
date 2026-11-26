@@ -104,6 +104,17 @@ class RouteResolverTest {
     }
 
     @Test
+    @DisplayName("a request to speak the answer is left out of routing and search, not joined")
+    void spokenAskStripped() {
+      f.build();
+      RouteDecision d = f.resolver.resolve("What is Java JPA? Speak the response", null, "s");
+      assertAll(
+          () -> assertFalse(d.isJoined()),
+          () -> assertEquals("What is Java JPA", d.routingText()),
+          () -> assertEquals("What is Java JPA", d.searchParams().get(FollowUp.SEARCH_TEXT)));
+    }
+
+    @Test
     @DisplayName("a prompt that is not a continuation carries no search text")
     void noSearchTextForFreshPrompt() {
       f.build();

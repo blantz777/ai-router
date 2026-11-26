@@ -71,12 +71,14 @@ public record RouteDecision(
   }
 
   /**
-   * Whether the routing text joins the prompt to its previous question.
+   * Whether the routing text joins the prompt to its previous question. Compared with what the user
+   * typed ({@link RouteResolver#typedText}: no attached code, no request to speak the answer),
+   * since the routing text starts from that, not from the raw prompt.
    *
    * @return {@code true} for a follow-up or continuation
    */
   public boolean isJoined() {
-    return !routingText.equals(prompt);
+    return !routingText.equals(RouteResolver.typedText(prompt));
   }
 
   /**

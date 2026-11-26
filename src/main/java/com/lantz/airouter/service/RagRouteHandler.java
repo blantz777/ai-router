@@ -1,6 +1,7 @@
 package com.lantz.airouter.service;
 
 import com.lantz.airouter.agents.RagAgent;
+import com.lantz.airouter.config.RagBeans;
 import com.lantz.airouter.rag.RagSources;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.Result;
@@ -14,7 +15,10 @@ import org.springframework.stereotype.Component;
 /**
  * {@code rag} → {@link RagAgent}, searching the knowledge base with the decision's search text.
  * Streams from {@link RagAgent#answerStream}, handing each piece over as the fast model writes it.
- * Both forms end with the documents the answer drew on ({@link RagSources}, Ai-router#23).
+ * Both forms end with the documents the answer drew on ({@link RagSources}, Ai-router#23). When no
+ * chunk survives retrieval and reranking, neither answers: they throw {@link NoDocuments} and the
+ * question goes on to StrongAgent ({@link CategoryRouter}), instead of the RAG model replying "No
+ * document in the knowledge base matched" to "What is Java JPA".
  */
 @Component
 public class RagRouteHandler implements RouteHandler {
@@ -22,6 +26,38 @@ public class RagRouteHandler implements RouteHandler {
   private static final Logger log = LoggerFactory.getLogger(RagRouteHandler.class);
 
   private final RagAgent ragAgent;
+
+  /** Nothing in the knowledge base answers the question: the caller routes it elsewhere. */
+  public static final class NoDocuments extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    /** Creates the signal. */
+    public NoDocuments() {
+      this(null);
+    }
+
+    /**
+     * Creates the signal for a stream that stopped at it.
+     *
+     * @param cause the stream's failure (may be {@code null})
+     */
+    public NoDocuments(final Throwable cause) {
+      super("No document in the knowledge base matched", cause, false, false);
+    }
+  }
+
+  /**
+   * Whether retrieval found nothing: the RAG retriever's "no matching documents" note is all it
+   * gave ({@link RagBeans#NO_MATCHING_DOCUMENTS}; it never gives an empty list).
+   */
+  static boolean nothingFound(final List<Content> contents) {
+    if (contents == null || contents.isEmpty()) return false;
+    return contents.stream()
+        .allMatch(
+            c ->
+                c.textSegment() == null
+                    || RagBeans.NO_MATCHING_DOCUMENTS.equals(c.textSegment().text()));
+  }
 
   /**
    * Creates the handler.
@@ -45,6 +81,7 @@ public class RagRouteHandler implements RouteHandler {
   @Override
   public String answer(final RouteDecision decision, final String sid, final String prompt) {
     final Result<String> result = ragAgent.answer(sid, prompt, decision.searchParams());
+    if (nothingFound(result.sources())) throw new NoDocuments();
     return result.content() + RagSources.line(result.sources());
   }
 
@@ -61,10 +98,21 @@ public class RagRouteHandler implements RouteHandler {
       final Consumer<String> onText) {
     log.info("Dispatch: category='rag' → RagAgent (streaming) session={}", sid);
     final AtomicReference<List<Content>> retrieved = new AtomicReference<>();
-    StreamAwait.forward(
-        ragAgent.answerStream(sid, prompt, decision.searchParams()).onRetrieved(retrieved::set),
-        onText,
-        "RAG");
+    // Retrieval runs before the first piece: with nothing found, the first piece stops the stream
+    // (the client sees none of it) and the question goes on.
+    try {
+      StreamAwait.forward(
+          ragAgent.answerStream(sid, prompt, decision.searchParams()).onRetrieved(retrieved::set),
+          text -> {
+            if (nothingFound(retrieved.get())) throw new NoDocuments();
+            onText.accept(text);
+          },
+          "RAG");
+    } catch (IllegalStateException e) {
+      if (nothingFound(retrieved.get())) throw new NoDocuments(e);
+      throw e;
+    }
+    if (nothingFound(retrieved.get())) throw new NoDocuments();
     final String sources = RagSources.line(retrieved.get());
     if (!sources.isEmpty()) onText.accept(sources);
   }

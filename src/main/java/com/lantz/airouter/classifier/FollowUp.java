@@ -4,6 +4,7 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -46,7 +47,47 @@ public final class FollowUp {
   /** The text LangChain4j's content injector appends to a RAG question kept in chat memory. */
   private static final String INJECTED = "\n\nAnswer using the following information:";
 
+  /** A prompt this short ("how about Python?") follows on even when it names something new. */
+  static final int NEW_SUBJECT_MIN_WORDS = 6;
+
+  // A name (capitalised, not the first word of a sentence) or a number: "Java", "JPA", "28".
+  private static final Pattern NAME =
+      Pattern.compile("(?<![.?!:]\\s)\\b([A-Z][\\w+#.-]*|\\d[\\w.]*)");
+
   private FollowUp() {}
+
+  /**
+   * Returns whether a prompt that matched no routing signal starts a subject of its own rather than
+   * continuing the previous question: it is at least {@value #NEW_SUBJECT_MIN_WORDS} words long and
+   * names something (a capitalised word other than a sentence's first, or a number) the previous
+   * question doesn't. "Describe for me the changes in Java version 28" after "What does IDIC stand
+   * for?" was joined to it and searched as IDIC; "provide me a more detailed contents of the
+   * course" names nothing new and still continues.
+   *
+   * @param prompt the user prompt
+   * @param history the session's messages, oldest first (may be {@code null})
+   * @return {@code true} when the prompt names a subject of its own
+   */
+  public static boolean namesNewSubject(final String prompt, final List<ChatMessage> history) {
+    if (prompt == null || history == null) return false;
+    if (prompt.strip().split("\\s+").length < NEW_SUBJECT_MIN_WORDS) return false;
+    final String previous = previousQuestion(prompt, history);
+    if (previous == null) return false;
+    final String before = previous.toLowerCase(Locale.ROOT);
+    final Matcher name = NAME.matcher(prompt.strip());
+    while (name.find()) {
+      final String word = name.group(1).replaceAll("[.]+$", "");
+      if (name.start() > 0
+          && !"I".equals(word)
+          && !word.isEmpty()
+          && !Pattern.compile("\\b" + Pattern.quote(word.toLowerCase(Locale.ROOT)) + "\\b")
+              .matcher(before)
+              .find()) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /**
    * Returns whether a prompt is a short follow-up that refers back with a pronoun or "that/this".

@@ -186,6 +186,24 @@ class ConversationMemoryServiceTest {
     }
 
     @Test
+    @DisplayName("a signal-less prompt naming a subject of its own is not joined")
+    void newSubjectNotJoined() {
+      memory.useClientHistory(
+          "s",
+          List.of(
+              new ChatTurn("user", "What does IDIC stand for?"),
+              new ChatTurn("assistant", "Infinite Diversity in Infinite Combinations.")));
+      final String java28 = "Describe for me the changes in Java version 28";
+      assertAll(
+          () -> assertEquals(java28, memory.routingText(java28, "s", true)),
+          () -> assertEquals(java28, memory.searchText(java28, "s", java28)),
+          () ->
+              assertEquals(
+                  "What does IDIC stand for?\nHow about Vulcan?",
+                  memory.routingText("How about Vulcan?", "s", true)));
+    }
+
+    @Test
     @DisplayName("without a store or session the prompt routes as typed")
     void noMemoryNoJoin() {
       assertAll(
