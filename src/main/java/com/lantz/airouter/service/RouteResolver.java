@@ -216,8 +216,11 @@ public class RouteResolver {
           "Dispatch: follow-up — routing with the previous question session={}",
           decision.sessionId());
     }
-    final PromptClassifier.Decision keywordVerdict =
+    PromptClassifier.Decision keywordVerdict =
         joined ? promptClassifier.decide(decision.routingText()) : decision.promptVerdict();
+    if (joined && keywordVerdict.fallback()) {
+      keywordVerdict = previousRoute(decision, keywordVerdict);
+    }
     final PromptClassifier.Decision verdict =
         semantic == null
             ? promptClassifier.announce(keywordVerdict)
@@ -233,6 +236,33 @@ public class RouteResolver {
       category = probe(search) ? "rag" : "brainiac";
     }
     return decision.classifiedAs(category, verdict);
+  }
+
+  /** A follow-up this short asks the same kind of thing its previous question did. */
+  static final int SHORT_FOLLOW_UP_WORDS = 6;
+
+  /**
+   * The keyword route for a short follow-up whose joined text matched no signal: the route its
+   * previous question gets on its own. "How about Python?" after "Is Java fast?" joined to 31
+   * characters, past the short-question rule, and fell to the brainiac default (52 s); the previous
+   * question alone is a short question, so the follow-up probes and goes to fast like it. A longer
+   * follow-up, or a previous question that matched nothing either, keeps the default.
+   */
+  private PromptClassifier.Decision previousRoute(
+      final RouteDecision decision, final PromptClassifier.Decision fallback) {
+    final String typed = typedText(decision.prompt());
+    final String joined = decision.routingText();
+    if (typed.split("\\s+").length >= SHORT_FOLLOW_UP_WORDS || !joined.endsWith("\n" + typed)) {
+      return fallback;
+    }
+    final String previous = joined.substring(0, joined.length() - typed.length() - 1);
+    final PromptClassifier.Decision before = promptClassifier.decide(previous);
+    return before.fallback()
+        ? fallback
+        : new PromptClassifier.Decision(
+            before.category(),
+            "short follow-up, as its previous question: " + before.reason(),
+            false);
   }
 
   /**

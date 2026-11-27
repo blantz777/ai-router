@@ -229,6 +229,34 @@ class RouteResolverTest {
     }
 
     @Test
+    @DisplayName("a short follow-up with no signal routes as its previous question would")
+    void shortFollowUpRoutesLikeItsQuestion() {
+      f.store(new SessionMemoryStore(30)).probe().build();
+      f.memory.useClientHistory(
+          "sess-py",
+          List.of(
+              new ChatTurn("user", "Is Java fast?"),
+              new ChatTurn("assistant", "Java is fast once the JIT warms up.")));
+      f.decides("Is Java fast?\nHow about Python?", "brainiac", true)
+          .decides("Is Java fast?", "probe");
+      // The knowledge base doesn't cover it: probe → fast, as "Is Java fast?" alone would.
+      assertNull(f.resolver.streamingCategory("auto", "How about Python?", "sess-py"));
+      verify(f.classifier).decide("Is Java fast?");
+    }
+
+    @Test
+    @DisplayName("a short follow-up keeps the default when its previous question matched nothing")
+    void shortFollowUpAfterUnmatchedQuestion() {
+      f.store(new SessionMemoryStore(30)).probe().build();
+      f.memory.useClientHistory(
+          "sess-np",
+          List.of(new ChatTurn("user", "Tell me something"), new ChatTurn("assistant", "Sure.")));
+      f.decides("Tell me something\nand another?", "brainiac", true)
+          .decides("Tell me something", "brainiac", true);
+      assertEquals("brainiac", f.resolver.streamingCategory("auto", "and another?", "sess-np"));
+    }
+
+    @Test
     @DisplayName("a continuation the knowledge base doesn't cover stays on brainiac")
     void continuationProbeMissStaysBrainiac() {
       withCourseHistory().decides(PROMPT, "brainiac", true).decides(JOINED, "brainiac", true);
