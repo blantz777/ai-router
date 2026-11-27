@@ -658,6 +658,122 @@ class RagBeansTest {
 
       assertEquals(2, result.size(), "maxSurvivors=2 must cap the result to 2 chunks");
     }
+
+    private Query withRewrite(String search, String rewrite) {
+      dev.langchain4j.invocation.InvocationParameters params =
+          new dev.langchain4j.invocation.InvocationParameters();
+      params.put("searchText", search);
+      params.put("searchRewrite", rewrite);
+      return Query.from(
+          "and 27?",
+          new dev.langchain4j.rag.query.Metadata.Builder()
+              .chatMessage(UserMessage.from("and 27?"))
+              .chatMemory(List.of())
+              .invocationContext(
+                  dev.langchain4j.invocation.InvocationContext.builder()
+                      .invocationParameters(params)
+                      .build())
+              .build());
+    }
+
+    @SuppressWarnings("unchecked")
+    private void stubLanes(List<ScoredPoint> first, List<ScoredPoint> second) {
+      when(qdrantClient.searchAsync(any(SearchPoints.class)))
+          .thenReturn(Futures.immediateFuture(first), Futures.immediateFuture(second));
+    }
+
+    private static List<String> texts(List<Content> contents) {
+      return contents.stream().map(c -> c.textSegment().text()).toList();
+    }
+
+    @Test
+    @DisplayName(
+        "two lanes: each reranked against its own query, a shared chunk keeps its best score")
+    void twoLanes() throws Exception {
+      stubEmbedding();
+      stubLanes(
+          List.of(textPoint("a", 0.6f), textPoint("shared", 0.55f)),
+          List.of(textPoint("shared", 0.7f), textPoint("b", 0.65f)));
+      TeiScoringModel scorer = mock(TeiScoringModel.class);
+      when(scorer.scoreAll(any(), eq("rules"))).thenReturn(List.of(0.1, 0.75));
+      when(scorer.scoreAll(any(), eq("JDK 27"))).thenReturn(List.of(0.95, 0.8));
+      List<Content> kept =
+          newRetriever(5, 0.3f, scorer, 0.7, 5).retrieve(withRewrite("rules", "JDK 27"));
+      assertEquals(List.of("shared", "b"), texts(kept));
+      verify(embeddingModel).embed("rules");
+      verify(embeddingModel).embed("JDK 27");
+    }
+
+    @Test
+    @DisplayName("two lanes are capped like one, and the gate looks at the better lane")
+    void twoLanesCapAndGate() throws Exception {
+      stubEmbedding();
+      stubLanes(
+          List.of(textPoint("weak", 0.45f)), List.of(textPoint("a", 0.8f), textPoint("b", 0.7f)));
+      TeiScoringModel scorer = mock(TeiScoringModel.class);
+      when(scorer.scoreAll(any(), eq("rules"))).thenReturn(List.of(0.9));
+      when(scorer.scoreAll(any(), eq("JDK 27"))).thenReturn(List.of(0.95, 0.8));
+      List<Content> kept =
+          new QdrantDirectRetriever(
+                  qdrantClient,
+                  embeddingModel,
+                  "documents",
+                  5,
+                  0.3f,
+                  scorer,
+                  0.7,
+                  2,
+                  0.5,
+                  id -> java.util.Set.of())
+              .retrieve(withRewrite("rules", "JDK 27"));
+      assertEquals(List.of("a", "weak"), texts(kept));
+    }
+
+    @Test
+    @DisplayName("two lanes without the reranker, or with it down: the first lane's chunks first")
+    void twoLanesNoReranker() throws Exception {
+      stubEmbedding();
+      stubLanes(List.of(textPoint("a", 0.6f)), List.of(textPoint("a", 0.7f), textPoint("b", 0.6f)));
+      assertEquals(
+          List.of("a", "b"), texts(newRetriever(5, 0.3f).retrieve(withRewrite("rules", "JDK 27"))));
+      stubLanes(List.of(textPoint("a", 0.6f)), List.of(textPoint("b", 0.7f), textPoint("c", 0.6f)));
+      TeiScoringModel down = mock(TeiScoringModel.class);
+      when(down.scoreAll(any(), any())).thenThrow(new TeiScoringModel.Unavailable("down", null));
+      assertEquals(
+          List.of("a", "b"),
+          texts(newRetriever(5, 0.3f, down, 0.7, 2).retrieve(withRewrite("rules", "JDK 27"))));
+      stubLanes(List.of(textPoint("a", 0.6f)), List.of(textPoint("b", 0.7f)));
+      assertEquals(
+          List.of("a", "b"),
+          texts(newRetriever(5, 0.3f, down, 0.7, 0).retrieve(withRewrite("rules", "JDK 27"))));
+    }
+
+    @Test
+    @DisplayName("a rewrite equal to the search text, blank, or with no hits is one lane")
+    void oneLane() throws Exception {
+      stubEmbedding();
+      stubSearch(List.of(textPoint("a", 0.6f)));
+      assertEquals(
+          List.of("a"), texts(newRetriever(5, 0.3f).retrieve(withRewrite("same", "same"))));
+      assertEquals(List.of("a"), texts(newRetriever(5, 0.3f).retrieve(withRewrite("rules", " "))));
+      stubLanes(List.of(textPoint("a", 0.6f)), List.of());
+      assertEquals(
+          List.of("a"), texts(newRetriever(5, 0.3f).retrieve(withRewrite("rules", "JDK 27"))));
+      stubSearch(List.of(textPoint("a", 0.6f)));
+      assertEquals(List.of("a"), texts(newRetriever(5, 0.3f).retrieve(Query.from("plain"))));
+    }
+
+    @Test
+    @DisplayName("an empty lane is skipped by the reranker")
+    void emptyFirstLane() throws Exception {
+      stubEmbedding();
+      stubLanes(List.of(), List.of(textPoint("b", 0.7f)));
+      TeiScoringModel scorer = mock(TeiScoringModel.class);
+      when(scorer.scoreAll(any(), eq("JDK 27"))).thenReturn(List.of(0.9));
+      assertEquals(
+          List.of("b"),
+          texts(newRetriever(5, 0.3f, scorer, 0.7, 0).retrieve(withRewrite("rules", "JDK 27"))));
+    }
   }
 
   @Test

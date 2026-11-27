@@ -108,6 +108,19 @@ public class QdrantDirectRetriever implements ContentRetriever {
         : query.text();
   }
 
+  /**
+   * The second query the router passed ({@link FollowUp#SEARCH_REWRITE}): the small model's
+   * standalone rewrite, searched beside {@link #searchText}.
+   *
+   * @return the query, or {@code null}
+   */
+  static String rewriteText(final Query query) {
+    final dev.langchain4j.rag.query.Metadata meta = query.metadata();
+    if (meta == null || meta.invocationParameters() == null) return null;
+    final Object rewrite = meta.invocationParameters().get(FollowUp.SEARCH_REWRITE);
+    return rewrite instanceof String text && !text.isBlank() ? text : null;
+  }
+
   /** Whether the router marked this call as already searched ({@link FollowUp#NO_RETRIEVAL}). */
   static boolean alreadySearched(final Query query) {
     final dev.langchain4j.rag.query.Metadata meta = query.metadata();
@@ -140,25 +153,46 @@ public class QdrantDirectRetriever implements ContentRetriever {
           maxResults,
           sources.isEmpty() ? "" : " sources=" + sources);
       final List<ScoredSegment> hits = searcher.search(searchText, maxResults, minScore, sources);
-      span.tag("hits", hits.size());
       log.info(
           "Qdrant retrieval: got {} results — scores: {}",
           hits.size(),
           hits.stream().map(h -> String.format("%.4f", h.score())).toList());
+      final String rewrite = rewriteText(query);
+      final List<ScoredSegment> second =
+          rewrite == null || rewrite.equals(searchText)
+              ? List.of()
+              : searcher.search(rewrite, maxResults, minScore, sources);
+      if (!second.isEmpty()) {
+        log.info(
+            "Qdrant retrieval: the rewrite '{}' got {} results — scores: {}",
+            rewrite,
+            second.size(),
+            second.stream().map(h -> String.format("%.4f", h.score())).toList());
+      }
+      span.tag("hits", hits.size() + second.size());
+      final double best =
+          Math.max(
+              hits.isEmpty() ? 0 : hits.get(0).score(),
+              second.isEmpty() ? 0 : second.get(0).score());
       // Ai-router#23: a prompt that isn't about the knowledge base gets nothing, and the
       // reranker isn't asked. Sources the client named are asked for on purpose: no gate.
-      if (gateMinScore > 0
-          && sources.isEmpty()
-          && (hits.isEmpty() || hits.get(0).score() < gateMinScore)) {
+      if (gateMinScore > 0 && sources.isEmpty() && best < gateMinScore) {
         log.info(
             "Qdrant retrieval: best score {} below the gate {} — nothing retrieved",
-            hits.isEmpty() ? "none" : String.format("%.4f", hits.get(0).score()),
+            hits.isEmpty() && second.isEmpty() ? "none" : String.format("%.4f", best),
             gateMinScore);
         com.lantz.airouter.feedback.RequestTrace.retrieved(0);
         return Collections.emptyList();
       }
       final List<Content> contents = hits.stream().map(h -> Content.from(h.segment())).toList();
-      final List<Content> kept = applyReranking(contents, searchText);
+      final List<Content> kept =
+          second.isEmpty()
+              ? applyReranking(contents, searchText)
+              : bothLanes(
+                  contents,
+                  searchText,
+                  second.stream().map(h -> Content.from(h.segment())).toList(),
+                  rewrite);
       com.lantz.airouter.feedback.RequestTrace.retrieved(kept.size());
       span.tag("kept", kept.size());
       // Ai-router#1: a retrieval past the gate (one the gate stops isn't about the documents).
@@ -171,6 +205,84 @@ public class QdrantDirectRetriever implements ContentRetriever {
           collectionName,
           e);
       return Collections.emptyList();
+    }
+  }
+
+  /**
+   * Two lanes, each reranked against its own query; a chunk both found keeps its better score, and
+   * the best survivors of both are kept as one lane's would be. Without the reranker, the first
+   * lane's chunks come first, then the second's.
+   */
+  List<Content> bothLanes(
+      final List<Content> first,
+      final String firstText,
+      final List<Content> second,
+      final String secondText) {
+    if (scoringModel == null) return union(first, second, Integer.MAX_VALUE);
+    final java.util.Map<String, Scored> best = new java.util.LinkedHashMap<>();
+    try {
+      for (final Scored scored : scored(first, firstText)) keep(best, scored);
+      for (final Scored scored : scored(second, secondText)) keep(best, scored);
+    } catch (TeiScoringModel.Unavailable e) {
+      final int cap = maxSurvivors > 0 ? maxSurvivors : first.size() + second.size();
+      log.info("Reranker: unavailable, keeping Qdrant's top {} of both lanes", cap);
+      return union(first, second, cap);
+    }
+    List<Scored> filtered =
+        best.values().stream()
+            .filter(s -> s.score() >= rerankerMinScore)
+            .sorted((a, b) -> Double.compare(b.score(), a.score()))
+            .toList();
+    if (maxSurvivors > 0 && filtered.size() > maxSurvivors) {
+      filtered = filtered.subList(0, maxSurvivors);
+    }
+    log.info(
+        "Reranker: {}/{} chunks of both lanes survived minScore={} (cap={})",
+        filtered.size(),
+        best.size(),
+        rerankerMinScore,
+        maxSurvivors > 0 ? maxSurvivors : "none");
+    return filtered.stream().map(Scored::content).toList();
+  }
+
+  private record Scored(Content content, double score) {}
+
+  private static void keep(final java.util.Map<String, Scored> best, final Scored scored) {
+    best.merge(
+        scored.content().textSegment().text(), scored, (a, b) -> a.score() >= b.score() ? a : b);
+  }
+
+  private static List<Content> union(
+      final List<Content> first, final List<Content> second, final int cap) {
+    final java.util.Map<String, Content> all = new java.util.LinkedHashMap<>();
+    for (final Content c : first) all.putIfAbsent(c.textSegment().text(), c);
+    for (final Content c : second) all.putIfAbsent(c.textSegment().text(), c);
+    return all.values().stream().limit(cap).toList();
+  }
+
+  /** One lane's chunks with the reranker's scores against its query. */
+  private List<Scored> scored(final List<Content> contents, final String queryText) {
+    if (contents.isEmpty()) return List.of();
+    final List<TextSegment> segments =
+        contents.stream()
+            .map(Content::textSegment)
+            .map(QdrantDirectRetriever::withSummary)
+            .toList();
+    final long start = System.nanoTime();
+    try (Spans.OpenSpan span =
+        Spans.open("rag.rerank", "collection", collectionName).tag("candidates", segments.size())) {
+      final List<Double> scores;
+      try {
+        scores = scoringModel.scoreAll(segments, queryText);
+      } catch (TeiScoringModel.Unavailable e) {
+        span.error(e);
+        throw e;
+      } finally {
+        RouterMeters.rerank(collectionName, System.nanoTime() - start);
+      }
+      final List<Scored> out = new ArrayList<>();
+      for (int i = 0; i < contents.size(); i++) out.add(new Scored(contents.get(i), scores.get(i)));
+      return out;
     }
   }
 
@@ -203,7 +315,6 @@ public class QdrantDirectRetriever implements ContentRetriever {
       log.info("Reranker: unavailable, keeping Qdrant's top {} of {}", keep, contents.size());
       return contents.subList(0, Math.min(keep, contents.size()));
     }
-    record Scored(Content content, double score) {}
     List<Scored> filtered = new ArrayList<>();
     for (int i = 0; i < contents.size(); i++) {
       if (scores.get(i) >= rerankerMinScore) {

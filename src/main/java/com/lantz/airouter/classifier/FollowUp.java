@@ -33,6 +33,13 @@ public final class FollowUp {
    */
   public static final String NO_RETRIEVAL = "noRetrieval";
 
+  /**
+   * {@code InvocationParameters} key carrying a second knowledge-base query: the small model's
+   * standalone rewrite of a message with history ({@code cluster.routing.condense}). Retrievers
+   * search it beside {@link #SEARCH_TEXT} and keep the better-reranked chunks of both.
+   */
+  public static final String SEARCH_REWRITE = "searchRewrite";
+
   /** Longer prompts usually restate their subject; only short ones are treated as follow-ups. */
   static final int MAX_LENGTH = 120;
 
@@ -212,8 +219,14 @@ public final class FollowUp {
     return found;
   }
 
-  /** A user message's question, without chunks LangChain4j appended; null for anything else. */
-  private static String questionText(final ChatMessage message) {
+  /**
+   * A user message's question, without chunks LangChain4j appended or a request to speak the
+   * answer.
+   *
+   * @param message a session message
+   * @return the question, or {@code null} for anything but a single-text user message
+   */
+  public static String questionText(final ChatMessage message) {
     if (!(message instanceof UserMessage user) || !user.hasSingleText()) return null;
     String text = user.singleText();
     final int injected = text.indexOf(INJECTED);

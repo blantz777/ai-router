@@ -79,6 +79,7 @@ public class RouteResolver {
   private final SemanticRouter semantic;
   private final Map<String, Remembered> remembered = new ConcurrentHashMap<>();
   private LongSupplier clock = System::currentTimeMillis;
+  private SearchRewriter rewriter;
 
   /**
    * Creates the resolver.
@@ -120,6 +121,16 @@ public class RouteResolver {
     this.memory = memory;
     this.tools = tools;
     this.semantic = semantic;
+  }
+
+  /**
+   * Adds the second search lane ({@code cluster.routing.condense.enabled=true}).
+   *
+   * @param rewriter the rewriter
+   */
+  @Autowired(required = false)
+  void setSearchRewriter(final SearchRewriter rewriter) {
+    this.rewriter = rewriter;
   }
 
   /**
@@ -185,16 +196,35 @@ public class RouteResolver {
             category,
             null,
             false);
+    if (rewriter != null
+        && sessionId != null
+        && !scorer
+        && directTool == null
+        && contextTool == null
+        && !confirmationReply
+        && (role == null || SEARCHING_ROLES.contains(role))) {
+      // Not started yet: only a probe or a retriever starts it, so the live fast stream and the
+      // tool routes never call the model.
+      return logged(decision.withRewrite(rewriter.rewrite(typed, memory.history(sessionId))));
+    }
+    return logged(decision);
+  }
+
+  /** Aliases whose route may search the knowledge base (no alias, {@code null}, may too). */
+  private static final java.util.Set<Role> SEARCHING_ROLES =
+      java.util.EnumSet.of(Role.AUTO, Role.RAG, Role.STRONG, Role.PLAN);
+
+  private static RouteDecision logged(final RouteDecision decision) {
     log.debug(
         "Route: resolved hint='{}' role={} joined={} tool={} contextTool={} confirmation={}"
             + " session={}",
-        modelHint,
-        role,
+        decision.modelHint(),
+        decision.role(),
         decision.isJoined(),
-        directTool,
-        contextTool,
-        confirmationReply,
-        sessionId);
+        decision.directTool(),
+        decision.contextTool(),
+        decision.confirmationReply(),
+        decision.sessionId());
     return decision;
   }
 
@@ -227,13 +257,18 @@ public class RouteResolver {
             : semantic.decide(decision.routingText(), keywordVerdict);
     final String search = joined ? decision.searchText() : typedText(decision.prompt());
     String category = verdict.category();
+    if (SEARCHING_CATEGORIES.contains(category)) {
+      // In parallel with the probe: the rewrite is ready, or nearly, when the probe or the
+      // retriever wants it.
+      decision.rewrite().begin();
+    }
     if ("probe".equals(category)) {
-      category = probe(search) ? "rag" : "fast";
+      category = probe(search, decision) ? "rag" : "fast";
     } else if (joined && "brainiac".equals(category) && verdict.fallback()) {
       // A follow-up that matches no signal even with its previous question ("provide me a more
       // detailed contents of the course") would only reach brainiac by default; when the knowledge
       // base covers it, RAG answers in seconds instead of a web-searching brainiac in a minute.
-      category = probe(search) ? "rag" : "brainiac";
+      category = probe(search, decision) ? "rag" : "brainiac";
     }
     return decision.classifiedAs(category, verdict);
   }
@@ -276,8 +311,20 @@ public class RouteResolver {
     return com.lantz.airouter.classifier.SpokenAsk.strip(typed.isEmpty() ? prompt : typed);
   }
 
-  private boolean probe(final String text) {
-    return ragProbe != null && ragProbe.hasRelevantDocuments(text);
+  /** Classifier routes whose agents search the knowledge base. */
+  private static final java.util.Set<String> SEARCHING_CATEGORIES =
+      java.util.Set.of("probe", "rag", "brainiac", "plan");
+
+  /**
+   * Whether the knowledge base has a close match for the rules' search text or, failing that, for
+   * the rewrite: the rules still decide that this is a factual question; the rewrite only gets a
+   * second look at the knowledge base ("And what about 27?" names nothing the probe can find).
+   */
+  private boolean probe(final String text, final RouteDecision decision) {
+    if (ragProbe == null) return false;
+    if (ragProbe.hasRelevantDocuments(text)) return true;
+    final String second = decision.searchRewrite();
+    return second != null && ragProbe.hasRelevantDocuments(second);
   }
 
   /**

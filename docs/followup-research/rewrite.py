@@ -79,7 +79,8 @@ def run(name, call, cases):
         print(f'{name:8} {c["id"]:22} {"PASS" if ok else "FAIL"} {secs:5.2f}s  {q[:80]!r}  {best}', flush=True)
     return res
 
-cases = json.load(open("cases.json"))
+import os
+cases = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts/followup-eval/cases.json")))
 which = sys.argv[1:] or ["qwen4b", "apple"]
 out = {}
 for w in which:

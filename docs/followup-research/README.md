@@ -4,7 +4,7 @@ Written 2026-11-26. Sources:
 
 - **Other harnesses:** a read of the current source code of LangChain, LlamaIndex, Open WebUI, Onyx and RAGFlow, with brief looks at Haystack and Azure AI Search, plus their GitHub issues.
 - **Our router:** a critical review of its routing and search code.
-- **Measurements:** a 20-case multi-turn eval (`cases.json`), run on the live cluster against today's router and several rewrite variants (`baseline.py`, `rewrite.py`; results in `results-*`).
+- **Measurements:** a 20-case multi-turn eval, run on the live cluster against today's router and several rewrite variants (`rewrite.py`; results in `results-*`). The cases and the end-to-end run are now the permanent eval, `scripts/followup-eval/` (`cases.json`, `run.py`).
 
 ## Bottom line
 

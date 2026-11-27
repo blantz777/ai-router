@@ -98,6 +98,32 @@ public final class BackgroundChat {
   }
 
   /**
+   * A system and a user message in, the answer's text out, at the given priority and a fixed
+   * temperature: for a short, deterministic job a request waits on (the search rewrite).
+   *
+   * @param system the system message
+   * @param user the user message
+   * @param numPredict the answer's token cap
+   * @param priority the place in the node's line
+   * @param temperature the sampling temperature ({@code 0}: the same answer every time)
+   * @return the answer text, {@code ""} when it is empty
+   * @throws IOException if the call fails or Ollama answers with an error status
+   * @throws InterruptedException if interrupted while waiting or calling
+   */
+  public String ask(
+      final String system,
+      final String user,
+      final int numPredict,
+      final Priority priority,
+      final double temperature)
+      throws IOException, InterruptedException {
+    final ArrayNode messages = mapper.createArrayNode();
+    messages.addObject().put("role", "system").put("content", system);
+    messages.addObject().put("role", "user").put("content", user);
+    return call(messages, null, numPredict, priority, temperature).text();
+  }
+
+  /**
    * One {@code /api/chat} call, not streamed, thinking off.
    *
    * @param messages the messages ({@code role}, {@code content})
@@ -114,13 +140,25 @@ public final class BackgroundChat {
       final int numPredict,
       final Priority priority)
       throws IOException, InterruptedException {
+    return call(messages, format, numPredict, priority, null);
+  }
+
+  private Reply call(
+      final ArrayNode messages,
+      final JsonNode format,
+      final int numPredict,
+      final Priority priority,
+      final Double temperature)
+      throws IOException, InterruptedException {
     final String url = this.url.get();
     final String model = this.model.get();
     final ObjectNode body = mapper.createObjectNode().put("model", model).put("stream", false);
     body.put("think", false);
     body.set("messages", messages);
     if (format != null) body.set("format", format);
-    body.putObject("options").put("num_ctx", numCtx).put("num_predict", numPredict);
+    final ObjectNode options =
+        body.putObject("options").put("num_ctx", numCtx).put("num_predict", numPredict);
+    if (temperature != null) options.put("temperature", temperature);
     final HttpRequest request =
         HttpRequest.newBuilder()
             .uri(URI.create(url + "/api/chat"))

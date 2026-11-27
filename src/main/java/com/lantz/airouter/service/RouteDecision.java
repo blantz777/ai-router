@@ -33,6 +33,10 @@ import dev.langchain4j.invocation.InvocationParameters;
  * @param toolStepDone whether this request's keyword-tool step has already run (and did not
  *     answer): later steps then route straight to the agent, so a pending confirmation is never
  *     consumed twice and a failed tool never runs a second time
+ * @param knowledgeBaseSearched whether the RAG route already searched the knowledge base for this
+ *     request and nothing survived
+ * @param rewrite the small model's standalone search query, a second search lane ({@link
+ *     SearchRewrite#NONE} when rewriting is off or there is no history)
  */
 public record RouteDecision(
     String prompt,
@@ -48,7 +52,13 @@ public record RouteDecision(
     String category,
     PromptClassifier.Decision verdict,
     boolean toolStepDone,
-    boolean knowledgeBaseSearched) {
+    boolean knowledgeBaseSearched,
+    SearchRewrite rewrite) {
+
+  /** A missing rewrite is {@link SearchRewrite#NONE}. */
+  public RouteDecision {
+    if (rewrite == null) rewrite = SearchRewrite.NONE;
+  }
 
   /**
    * A decision before the knowledge base has been searched for it (every one but a RAG handoff).
@@ -81,7 +91,8 @@ public record RouteDecision(
         category,
         verdict,
         toolStepDone,
-        false);
+        false,
+        SearchRewrite.NONE);
   }
 
   /**
@@ -105,7 +116,8 @@ public record RouteDecision(
         category,
         verdict,
         true,
-        true);
+        true,
+        rewrite);
   }
 
   /**
@@ -163,8 +175,48 @@ public record RouteDecision(
     // Always: the prompt an agent sees may have skill instructions or remembered facts added
     // (CategoryRouter.withSkills), which would otherwise be searched and reranked too.
     params.put(FollowUp.SEARCH_TEXT, searchText);
-    if (knowledgeBaseSearched) params.put(FollowUp.NO_RETRIEVAL, Boolean.TRUE);
+    if (knowledgeBaseSearched) {
+      params.put(FollowUp.NO_RETRIEVAL, Boolean.TRUE);
+    } else {
+      final String second = searchRewrite();
+      if (second != null) params.put(FollowUp.SEARCH_REWRITE, second);
+    }
     return params;
+  }
+
+  /**
+   * The rewrite's query as a second search lane, waiting for it if it is still running.
+   *
+   * @return the query, or {@code null}: none, or the same as {@link #searchText}
+   */
+  public String searchRewrite() {
+    final String query = rewrite.query();
+    return query == null || query.equalsIgnoreCase(searchText.strip()) ? null : query;
+  }
+
+  /**
+   * Returns this decision with a rewrite to search beside the rules' text.
+   *
+   * @param withRewrite the rewrite
+   * @return the decision
+   */
+  RouteDecision withRewrite(final SearchRewrite withRewrite) {
+    return new RouteDecision(
+        prompt,
+        sessionId,
+        modelHint,
+        role,
+        routingText,
+        searchText,
+        promptVerdict,
+        directTool,
+        contextTool,
+        confirmationReply,
+        category,
+        verdict,
+        toolStepDone,
+        knowledgeBaseSearched,
+        withRewrite);
   }
 
   /**
@@ -189,7 +241,8 @@ public record RouteDecision(
         resolved,
         decided,
         toolStepDone,
-        knowledgeBaseSearched);
+        knowledgeBaseSearched,
+        rewrite);
   }
 
   /**
@@ -213,6 +266,7 @@ public record RouteDecision(
         category,
         verdict,
         true,
-        knowledgeBaseSearched);
+        knowledgeBaseSearched,
+        rewrite);
   }
 }

@@ -1,0 +1,266 @@
+package com.lantz.airouter.service;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.gate.NodeGates;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+
+@DisplayName("SearchRewriter")
+class SearchRewriterTest {
+
+  private static final List<ChatMessage> JAVA =
+      List.of(UserMessage.from("What is new in JDK 28?"), AiMessage.from("JDK 28 adds..."));
+
+  @Nested
+  @DisplayName("accept")
+  class Accept {
+
+    @Test
+    @DisplayName("keeps one plain line, without a list marker or quotes")
+    void keepsQuery() {
+      assertAll(
+          () ->
+              assertEquals("JDK 27 features", SearchRewriter.accept("JDK 27 features", "and 27?")),
+          () ->
+              assertEquals(
+                  "JDK 27 features", SearchRewriter.accept("\n- \"JDK 27 features\"\nmore", "x")),
+          () -> assertEquals("JDK 27", SearchRewriter.accept("1. JDK 27", "x")),
+          () -> assertEquals("2026 Java news", SearchRewriter.accept("2026 Java news", "x")),
+          () ->
+              assertEquals(
+                  "Query DSL in Spring Data",
+                  SearchRewriter.accept("Query DSL in Spring Data", "x")));
+    }
+
+    @Test
+    @DisplayName("NONE, empty, prefixes, refusals, overlong answers and the message itself: none")
+    void rejects() {
+      final String typed = "and what about 27?";
+      assertAll(
+          () -> assertNull(SearchRewriter.accept("NONE", typed)),
+          () -> assertNull(SearchRewriter.accept("none.", typed)),
+          () -> assertNull(SearchRewriter.accept("  \n ", typed)),
+          () -> assertNull(SearchRewriter.accept(null, typed)),
+          () -> assertNull(SearchRewriter.accept("Search query: JDK 27", typed)),
+          () -> assertNull(SearchRewriter.accept("Document search for JDK 27", typed)),
+          () -> assertNull(SearchRewriter.accept("Here is the query: JDK 27", typed)),
+          () -> assertNull(SearchRewriter.accept("I can't help with that.", typed)),
+          () -> assertNull(SearchRewriter.accept("Sorry, I cannot do that", typed)),
+          () -> assertNull(SearchRewriter.accept("x".repeat(121), typed)),
+          () -> assertNull(SearchRewriter.accept("And what about 27?", typed)));
+    }
+
+    @Test
+    @DisplayName("a long message may have a rewrite up to three times its length")
+    void lengthCap() {
+      final String typed = "y".repeat(50);
+      assertAll(
+          () -> assertEquals(150, SearchRewriter.accept("x".repeat(150), typed).length()),
+          () -> assertNull(SearchRewriter.accept("x".repeat(151), typed)));
+    }
+  }
+
+  @Nested
+  @DisplayName("transcript")
+  class Transcript {
+
+    @Test
+    @DisplayName(
+        "the last three exchanges, answers clipped and without Sources, the message left out")
+    void lastExchanges() {
+      final List<ChatMessage> history = new ArrayList<>();
+      history.add(SystemMessage.from("system"));
+      for (int i = 1; i <= 4; i++) {
+        history.add(UserMessage.from("q" + i));
+        history.add(
+            AiMessage.from("a" + i + (i == 4 ? "x".repeat(400) : "") + "\n\n**Sources:** d"));
+      }
+      history.add(UserMessage.from("latest"));
+      final String text = SearchRewriter.transcript("latest", history);
+      assertAll(
+          () -> assertTrue(text.startsWith("User: q2\nAssistant: a2\nUser: q3"), text),
+          () ->
+              assertTrue(
+                  !text.contains("q1") && !text.contains("Sources") && !text.contains("latest")),
+          () -> assertTrue(text.endsWith("Assistant: a4" + "x".repeat(298)), text));
+    }
+
+    @Test
+    @DisplayName("no earlier question: no transcript")
+    void noQuestion() {
+      assertAll(
+          () -> assertEquals("", SearchRewriter.transcript("q", null)),
+          () -> assertEquals("", SearchRewriter.transcript("q", List.of())),
+          () -> assertEquals("", SearchRewriter.transcript("q", List.of(UserMessage.from("q")))),
+          () -> assertEquals("", SearchRewriter.transcript("q", List.of(AiMessage.from("hello")))));
+    }
+
+    @Test
+    @DisplayName("an empty answer is left out")
+    void emptyAnswer() {
+      assertEquals(
+          "User: p",
+          SearchRewriter.transcript("q", List.of(UserMessage.from("p"), AiMessage.from("  "))));
+    }
+  }
+
+  @Nested
+  @DisplayName("rewrite")
+  class Rewrite {
+
+    @Test
+    @DisplayName("asks the model with the transcript and the message, once, when first needed")
+    void asksOnce() {
+      final AtomicInteger calls = new AtomicInteger();
+      final AtomicReference<String> seen = new AtomicReference<>();
+      final SearchRewriter rewriter =
+          new SearchRewriter(
+              (system, user) -> {
+                calls.incrementAndGet();
+                seen.set(user);
+                assertEquals(SearchRewriter.SYSTEM, system);
+                return "JDK 27 new features";
+              },
+              5_000);
+      final SearchRewrite rewrite = rewriter.rewrite("And what about 27?", JAVA);
+      assertEquals(0, calls.get());
+      assertEquals("JDK 27 new features", rewrite.query());
+      assertEquals("JDK 27 new features", rewrite.query());
+      assertAll(
+          () -> assertEquals(1, calls.get()),
+          () ->
+              assertEquals(
+                  "Conversation so far:\nUser: What is new in JDK 28?\nAssistant: JDK 28 adds..."
+                      + "\n\nLatest message: And what about 27?",
+                  seen.get()));
+    }
+
+    @Test
+    @DisplayName("without history there is nothing to rewrite")
+    void noHistory() {
+      final SearchRewriter rewriter = new SearchRewriter((s, u) -> "x", 1_000);
+      assertSame(SearchRewrite.NONE, rewriter.rewrite("What is JPA?", List.of()));
+    }
+
+    @Test
+    @DisplayName("a failing, rejected or slow model gives no rewrite")
+    void noAnswer() {
+      assertAll(
+          () ->
+              assertNull(
+                  new SearchRewriter(
+                          (s, u) -> {
+                            throw new IllegalStateException("down");
+                          },
+                          1_000)
+                      .rewrite("and 27?", JAVA)
+                      .query()),
+          () ->
+              assertNull(
+                  new SearchRewriter((s, u) -> "NONE", 1_000).rewrite("thanks", JAVA).query()),
+          () ->
+              assertNull(
+                  new SearchRewriter(
+                          (s, u) -> {
+                            Thread.sleep(2_000);
+                            return "late";
+                          },
+                          50)
+                      .rewrite("and 27?", JAVA)
+                      .query()));
+    }
+
+    @Test
+    @DisplayName("on the fast node: one interactive call, temperature 0, the configured cap")
+    void fastNode() {
+      final WireMockServer ollama =
+          new WireMockServer(
+              WireMockConfiguration.options().dynamicPort().bindAddress("127.0.0.1"));
+      ollama.start();
+      try {
+        ollama.stubFor(
+            post(urlEqualTo("/api/chat"))
+                .willReturn(aResponse().withBody("{\"message\":{\"content\":\"JDK 27\"}}")));
+        final LocalConfig cfg = mock(LocalConfig.class);
+        when(cfg.getDefaultModelUrl()).thenReturn("http://127.0.0.1:" + ollama.port());
+        when(cfg.getDefaultModelName()).thenReturn("fast");
+        final SearchRewriter rewriter = new SearchRewriter(cfg, 4096, Duration.ofSeconds(5), 40);
+        rewriter.setNodeGates(NodeGates.ungated());
+        assertEquals("JDK 27", rewriter.rewrite("and 27?", JAVA).query());
+        ollama.verify(
+            postRequestedFor(urlEqualTo("/api/chat"))
+                .withRequestBody(matchingJsonPath("$.model", equalTo("fast")))
+                .withRequestBody(matchingJsonPath("$.options.temperature", equalTo("0.0")))
+                .withRequestBody(matchingJsonPath("$.options.num_predict", equalTo("40"))));
+      } finally {
+        ollama.stop();
+      }
+    }
+
+    @Test
+    @DisplayName("the test constructor has no node gates to set")
+    void noGates() {
+      new SearchRewriter((s, u) -> "x", 1).setNodeGates(NodeGates.ungated());
+    }
+  }
+
+  @Nested
+  @DisplayName("SearchRewrite")
+  class Holder {
+
+    @Test
+    @DisplayName("NONE never starts and has no query")
+    void none() {
+      SearchRewrite.NONE.begin();
+      assertNull(SearchRewrite.NONE.query());
+    }
+
+    @Test
+    @DisplayName("an interrupted wait gives no rewrite and keeps the interrupt")
+    void interrupted() {
+      final SearchRewrite rewrite =
+          new SearchRewrite(
+              java.util.concurrent.CompletableFuture::new, 5_000, System::currentTimeMillis);
+      Thread.currentThread().interrupt();
+      assertNull(rewrite.query());
+      assertTrue(Thread.interrupted());
+    }
+
+    @Test
+    @DisplayName("a wait past the deadline doesn't wait at all")
+    void pastDeadline() {
+      final long[] now = {0};
+      final SearchRewrite rewrite =
+          new SearchRewrite(java.util.concurrent.CompletableFuture::new, 10, () -> now[0]);
+      rewrite.begin();
+      now[0] = 1_000;
+      assertNull(rewrite.query());
+    }
+  }
+}

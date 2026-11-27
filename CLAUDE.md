@@ -1173,6 +1173,28 @@ chars), which often names the subject the question didn't. The `RouteDecision` p
 retriever joins pronoun follow-ups itself from the query's chat memory. Tool detection still looks
 at the prompt alone, and the model answering gets the prompt as typed plus the history.
 
+**A second search lane: the rewrite** (Ai-router#28, `service/SearchRewriter`,
+`cluster.routing.condense.*` in `application.properties`, off by default). For a request with a
+session and an earlier question, no tool match, and a route that may search (`auto`, `rag`,
+`brainiac`, `plan`), `RouteResolver.resolve` attaches a `SearchRewrite`: the fast model, at
+`interactive` in its gate, temperature 0, turns the last 3 exchanges (answers clipped to 300
+characters, Sources lines removed) and the typed message into one standalone search query, with
+the research's prompt. It starts only when something needs it: `classified` starts it in parallel
+with the RAG probe for a searching category, and `RouteDecision.searchParams` waits for it; the
+live fast stream and the tool routes never call the model. It never waits past
+`cluster.routing.condense.timeout` (1 s) from its start. Guards (`SearchRewriter.accept`): the
+first line only, list marker and quotes removed; `NONE`, empty, a "Search query:"/"Here is"
+prefix, a refusal, more than 3× the message (at least 120 characters), or the message itself
+again mean no second lane. The rules still decide the route and whether to search: the probe tries
+the rules' text first and the rewrite only when that misses, and `QdrantDirectRetriever` searches
+the rewrite (`FollowUp.SEARCH_REWRITE`) beside the rules' search text, reranks each lane against
+its own query, keeps a shared chunk's better score, and applies the gate (best of both lanes),
+reranker bar and cap as for one lane. Logs `Rewrite: '<typed>' → '<query>' (N ms)`.
+**The follow-up eval** (`scripts/followup-eval/run.py`, cases in `cases.json` there; research in
+`docs/followup-research/`): 20 multi-turn cases through the running router, scored by the answer's
+Sources line, exit 1 below `--min` (15, the rules' score on 2026-11-26). Run it on defiant after
+a routing change.
+
 Memory limits (`memory.properties`): Planner, Coder, RAG and Strong use `TokenWindowChatMemory`
 at 8 192 tokens (`memory.token-limit.planner` / `.coder` / `.default`); Critics use 3 072
 (`memory.token-limit.critic`); FastAgent uses `MessageWindowChatMemory` (40 messages,
