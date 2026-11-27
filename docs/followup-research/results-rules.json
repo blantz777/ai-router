@@ -1,0 +1,305 @@
+[
+ {
+  "id": "java28-after-idic",
+  "ok": false,
+  "secs": 12.1,
+  "sources": "",
+  "log": [
+   "SemanticRouter: semantic fallback (route=review score=0.270 margin=0.014 runnerUp=code) \u2192 keyword: no signal matched (len=46) (default) \u2192 brainiac",
+   "Dispatch: auto \u2192 classifier='brainiac' session=openai:292eb363da7dba78",
+   "Dispatch: category='brainiac' \u2192 StrongAgent (via local) session=openai:292eb363da7dba78",
+   "Reranker: 0/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: category='brainiac' completed in 12115ms session=openai:292eb363da7dba78"
+  ],
+  "answer": "**Java\u202fSE\u202f28 \u2013 Key Changes (Early\u2011Access Overview)**  \n\n1. **Value Objects (Preview)** \u2013 New immutable types that have no object identity. Equality is based solely on the values of their fields, allowing the JVM to represent them more efficiently and improve performance.  \n\n2. **Ahead\u2011of\u2011Time (AOT) Compilation** \u2013 The JDK now includes an AOT compiler that can translate Java bytecode into native code before the program runs, reducing startup latency and improving overall execution speed.  \n\n3. **Structured Concurrency Enhancements** \u2013 Expanded support for structured concurrency, making it easie"
+ },
+ {
+  "id": "jpa-speak",
+  "ok": true,
+  "secs": 16.9,
+  "sources": "",
+  "log": [
+   "SemanticRouter: semantic fallback (route=code score=0.337 margin=0.004 runnerUp=probe) \u2192 keyword: short question (16 chars) \u2192 probe",
+   "RagProbe: top score 0.6502 >= 0.6 \u2192 match in 6ms",
+   "Dispatch: auto \u2192 classifier='rag' session=openai:8d75ade0d337dfa7",
+   "Dispatch: category='rag' \u2192 RagAgent session=openai:8d75ade0d337dfa7",
+   "Reranker: 0/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: RAG found nothing after reranking \u2192 StrongAgent session=openai:8d75ade0d337dfa7",
+   "Dispatch: category='brainiac' \u2192 StrongAgent (via local) session=openai:8d75ade0d337dfa7",
+   "Reranker: 0/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: category='brainiac' completed in 15739ms session=openai:8d75ade0d337dfa7"
+  ],
+  "answer": "Java JPA (Java Persistence API) is a standardized specification for object\u2011relational mapping (ORM) in Java. It defines a set of interfaces and annotations that let developers map Java classes (entities) to relational database tables, and manage the lifecycle of those entities (create, read, update, delete) in a way that is independent of any particular database or ORM implementation.\n\nKey points about JPA:\n\n1. **Standard API** \u2013 JPA is part of the Java EE (now Jakarta EE) platform, but it can also be used in plain Java SE applications. Because it\u2019s a specification, multiple vendors provide im"
+ },
+ {
+  "id": "course-continuation",
+  "ok": true,
+  "secs": 3.7,
+  "sources": "courses (baeldung); about (baeldung); persistence-with-spring-series (baeldung); start-here (baeldung); spring-boot-start (baeldung)",
+  "log": [
+   "Dispatch: follow-up \u2014 routing with the previous question session=openai:e5938a51490179e9",
+   "SemanticRouter: semantic knowledge tie route=probe score=0.281 margin=0.024 runnerUp=rag \u2192 probe \u2192 probe",
+   "RagProbe: top score 0.6570 >= 0.6 \u2192 match in 34ms",
+   "Dispatch: auto \u2192 classifier='rag' session=openai:e5938a51490179e9",
+   "Dispatch: category='rag' \u2192 RagAgent session=openai:e5938a51490179e9",
+   "Reranker: 5/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: category='rag' completed in 3590ms session=openai:e5938a51490179e9"
+  ],
+  "answer": "The course focuses on building JPA repositories using Spring's persistence framework and covers practical topics including CRUDRepository, JpaRepository, PagingAndSortingRepository, and @Query methods for derived query methods. It also details pagination and sorting strategies, the ability to call stored procedures from repositories, handling multiple databases, and configuring data sources programmatically. The curriculum includes showing Hibernate/JPA SQL statements within Spring Boot, loading initial data, and managing multiple data sources. Additionally, it extends into Spring Data Integra"
+ },
+ {
+  "id": "kessel-who",
+  "ok": true,
+  "secs": 1.9,
+  "sources": "The galaxy_Legends (wookieepedia); Kessel Run (wookieepedia); Kessel Run_Legends (wookieepedia)",
+  "log": [
+   "Dispatch: follow-up \u2014 routing with the previous question session=openai:7c0ffb4695004572",
+   "SemanticRouter: semantic knowledge tie route=probe score=0.260 margin=0.052 runnerUp=rag \u2192 probe \u2192 probe",
+   "RagProbe: top score 0.7037 >= 0.6 \u2192 match in 30ms",
+   "Dispatch: auto \u2192 classifier='rag' session=openai:7c0ffb4695004572",
+   "Dispatch: category='rag' \u2192 RagAgent session=openai:7c0ffb4695004572",
+   "Reranker: 5/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: category='rag' completed in 1797ms session=openai:7c0ffb4695004572"
+  ],
+  "answer": "Han Solo is famous for completing the Kessel Run, a feat he achieved with his ship, the Millennium Falcon.\n\n**Sources:** The galaxy_Legends (wookieepedia); Kessel Run (wookieepedia); Kessel Run_Legends (wookieepedia)"
+ },
+ {
+  "id": "idic-symbol",
+  "ok": true,
+  "secs": 2.3,
+  "sources": "IDIC (memory-alpha)",
+  "log": [
+   "Dispatch: follow-up \u2014 routing with the previous question session=openai:292eb363da7dba78",
+   "SemanticRouter: semantic knowledge tie route=probe score=0.309 margin=0.071 runnerUp=fast \u2192 probe \u2192 probe",
+   "RagProbe: top score 0.7907 >= 0.6 \u2192 match in 33ms",
+   "Dispatch: auto \u2192 classifier='rag' session=openai:292eb363da7dba78",
+   "Dispatch: category='rag' \u2192 RagAgent session=openai:292eb363da7dba78",
+   "Reranker: 3/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: category='rag' completed in 2183ms session=openai:292eb363da7dba78"
+  ],
+  "answer": "The IDIC symbol is a triangle-over-circle insignia. In its earliest form from the 4th century AD, the triangle portion was perfectly vertical and elongated, contrasting with the angle displayed in the 22nd century and later. The design motif also appears in Vulcan ship cockpits, skill domes, and wall decorations representing Surak's enlightenment atop Mount Seleya.\n\n**Sources:** IDIC (memory-alpha)"
+ },
+ {
+  "id": "python-after-java",
+  "ok": true,
+  "secs": 0.9,
+  "sources": "",
+  "log": [
+   "SemanticRouter: semantic fallback (route=review score=0.225 margin=0.010 runnerUp=code) \u2192 keyword: short question (17 chars) \u2192 probe",
+   "RagProbe: top score 0.4637 < 0.6 \u2192 no match in 15ms",
+   "Dispatch: auto \u2192 classifier='fast' session=openai:e19ca1b8ffb88d90",
+   "Dispatch: category='fast' \u2192 FastAgent session=openai:e19ca1b8ffb88d90",
+   "Dispatch: category='fast' completed in 805ms session=openai:e19ca1b8ffb88d90"
+  ],
+  "answer": "Python is generally slower than Java for CPU-bound tasks due to its interpreted nature and dynamic typing, though it can be fast when optimized using tools like NumPy, Cython, or by leveraging the C extension library (e.g., in libraries like pandas or scikit-learn)."
+ },
+ {
+  "id": "java27",
+  "ok": false,
+  "secs": 15.8,
+  "sources": "",
+  "log": [
+   "SemanticRouter: semantic fallback (route=code score=0.250 margin=0.046 runnerUp=plan) \u2192 keyword: question signal \u2192 probe",
+   "RagProbe: top score 0.6117 >= 0.6 \u2192 match in 6ms",
+   "Dispatch: auto \u2192 classifier='rag' session=openai:22f241d0fb419cb1",
+   "Dispatch: category='rag' \u2192 RagAgent session=openai:22f241d0fb419cb1",
+   "Reranker: 0/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: RAG found nothing after reranking \u2192 StrongAgent session=openai:22f241d0fb419cb1",
+   "Dispatch: category='brainiac' \u2192 StrongAgent (via local) session=openai:22f241d0fb419cb1",
+   "Reranker: 0/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: category='brainiac' completed in 14622ms session=openai:22f241d0fb419cb1"
+  ],
+  "answer": "Here\u2019s a quick spoken\u2011style rundown of the major changes introduced in **Java\u202f27**:\n\n1. **Compact Object Headers become the default** \u2013 the JVM now uses the smaller, more memory\u2011efficient object header layout out of the box.  \n2. **G1 Garbage Collector is the default everywhere** \u2013 G1 replaces the previous default collectors, giving better pause\u2011time predictability, especially in container\u2011based and serverless environments.  \n3. **Post\u2011Quantum Cryptography for TLS\u202f1.3** \u2013 new quantum\u2011safe cipher suites are shipped, so TLS\u202f1.3 connections can be hardened against future quantum attacks.  \n4. **H"
+ },
+ {
+  "id": "and-27",
+  "ok": false,
+  "secs": 4.1,
+  "sources": "",
+  "log": [
+   "SemanticRouter: semantic knowledge tie route=fast score=0.235 margin=0.024 runnerUp=probe \u2192 probe \u2192 probe",
+   "RagProbe: top score 0.4173 < 0.6 \u2192 no match in 18ms",
+   "Dispatch: auto \u2192 classifier='fast' session=openai:401f75f1fe9e1503",
+   "Dispatch: category='fast' \u2192 FastAgent session=openai:401f75f1fe9e1503",
+   "Dispatch: category='fast' completed in 4083ms session=openai:401f75f1fe9e1503"
+  ],
+  "answer": "JDK 27 is currently in the **Rampdown Phase One** (as of early 2025). It reached General Availability on March 4, 2025, and is being phased out by Oracle starting December 1, 2026.\n\nKey details for JDK 27:\n- **Release Date**: March 4, 2025 (LTS)\n- **Support End Date**: December 31, 2027\n- **Major Features**:\n  - **JEP 489 (Project Loom)**: Released as a feature in JDK 21, but further refinements and stabilization occurred in JDK 21. By JDK 27, virtual threads are fully matured and widely used for high-concurrency applications without blocking threads.\n  - **JEP 450**: Improved support for the "
+ },
+ {
+  "id": "weather-switch",
+  "ok": true,
+  "secs": 2.0,
+  "sources": "",
+  "log": [
+   "Dispatch: MCP tool='get_weather_forecast' session=openai:7c0ffb4695004572",
+   "McpClientSupport[mcpsample]: calling tool='get_weather_forecast' args={\"location\":\"Boston\"}",
+   "McpClientSupport[mcpsample]: tool='get_weather_forecast' returned 634 chars",
+   "Dispatch: MCP tool='get_weather_forecast' narrating result (634 chars) session=openai:7c0ffb4695004572"
+  ],
+  "answer": "The weather in Boston tomorrow (November 27, 2026) will be heavy rain with temperatures between 41.8\u00b0F and 55.5\u00b0F."
+ },
+ {
+  "id": "thanks",
+  "ok": true,
+  "secs": 0.5,
+  "sources": "",
+  "log": [
+   "SemanticRouter: semantic fallback (route=fast score=0.278 margin=0.065 runnerUp=review) \u2192 keyword: short prompt (7 chars) \u2192 fast",
+   "Dispatch: auto \u2192 classifier='fast' session=openai:292eb363da7dba78",
+   "Dispatch: category='fast' \u2192 FastAgent session=openai:292eb363da7dba78",
+   "Dispatch: category='fast' completed in 421ms session=openai:292eb363da7dba78"
+  ],
+  "answer": "You're welcome! Let me know if you have any other questions."
+ },
+ {
+  "id": "sdj-example",
+  "ok": true,
+  "secs": 2.0,
+  "sources": "persistence-with-spring-series (baeldung); spring-tutorial (baeldung)",
+  "log": [
+   "Dispatch: follow-up \u2014 routing with the previous question session=openai:2c02c908fd4784a8",
+   "SemanticRouter: semantic knowledge tie route=probe score=0.434 margin=0.015 runnerUp=rag \u2192 probe \u2192 probe",
+   "RagProbe: top score 0.7116 >= 0.6 \u2192 match in 14ms",
+   "Dispatch: auto \u2192 classifier='rag' session=openai:2c02c908fd4784a8",
+   "Dispatch: category='rag' \u2192 RagAgent session=openai:2c02c908fd4784a8",
+   "Reranker: 2/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: category='rag' completed in 1947ms session=openai:2c02c908fd4784a8"
+  ],
+  "answer": "The provided text does not contain an example repository interface for Spring Data JPA; it only lists \"CrudRepository, JpaRepository, and PagingAndSortingRepository in Spring Data\" as a topic within the tutorial series.\n\n**Sources:** persistence-with-spring-series (baeldung); spring-tutorial (baeldung)"
+ },
+ {
+  "id": "surak-born",
+  "ok": true,
+  "secs": 2.6,
+  "sources": "Surak (shuttlecraft) (memory-alpha); The Teachings of Surak (memory-alpha); Vulcan history (memory-alpha); Surak (memory-alpha)",
+  "log": [
+   "Dispatch: follow-up \u2014 routing with the previous question session=openai:90574a0107ed5bcb",
+   "SemanticRouter: semantic route=probe score=0.323 margin=0.138 runnerUp=fast \u2192 probe",
+   "RagProbe: top score 0.7455 >= 0.6 \u2192 match in 14ms",
+   "Dispatch: auto \u2192 classifier='rag' session=openai:90574a0107ed5bcb",
+   "Dispatch: category='rag' \u2192 RagAgent session=openai:90574a0107ed5bcb",
+   "Reranker: 4/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: category='rag' completed in 2572ms session=openai:90574a0107ed5bcb"
+  ],
+  "answer": "The provided documents do not state when Surak was born; they only indicate that he lived during the 4th century on Vulcan.\n\n**Sources:** Surak (shuttlecraft) (memory-alpha); The Teachings of Surak (memory-alpha); Vulcan history (memory-alpha); Surak (memory-alpha)"
+ },
+ {
+  "id": "falcon-owner",
+  "ok": true,
+  "secs": 2.6,
+  "sources": "Quadex power core_Legends (wookieepedia); Millennium Falcon (wookieepedia); Agent of the Empire \u2013 Iron Eclipse 3 (wookieepedia); Chay Lelando (wookieepedia); Millennium Falcon (novel) (wookieepedia)",
+  "log": [
+   "Dispatch: follow-up \u2014 routing with the previous question session=openai:1ac7db39c8c0062e",
+   "SemanticRouter: semantic knowledge tie route=probe score=0.325 margin=0.019 runnerUp=rag \u2192 probe \u2192 probe",
+   "RagProbe: top score 0.7388 >= 0.6 \u2192 match in 28ms",
+   "Dispatch: auto \u2192 classifier='rag' session=openai:1ac7db39c8c0062e",
+   "Dispatch: category='rag' \u2192 RagAgent session=openai:1ac7db39c8c0062e",
+   "Reranker: 5/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: category='rag' completed in 2495ms session=openai:1ac7db39c8c0062e"
+  ],
+  "answer": "Lando Calrissian owned the Millennium Falcon before Han Solo.\n\n**Sources:** Quadex power core_Legends (wookieepedia); Millennium Falcon (wookieepedia); Agent of the Empire \u2013 Iron Eclipse 3 (wookieepedia); Chay Lelando (wookieepedia); Millennium Falcon (novel) (wookieepedia)"
+ },
+ {
+  "id": "readit-idic",
+  "ok": true,
+  "secs": 1.1,
+  "sources": "IDIC (memory-alpha)",
+  "log": [
+   "SemanticRouter: semantic knowledge tie route=probe score=0.282 margin=0.073 runnerUp=rag \u2192 probe \u2192 probe",
+   "RagProbe: top score 0.6478 >= 0.6 \u2192 match in 6ms",
+   "Dispatch: auto \u2192 classifier='rag' session=openai:ab2b57596e177871",
+   "Dispatch: category='rag' \u2192 RagAgent session=openai:ab2b57596e177871",
+   "Reranker: 1/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: category='rag' completed in 1027ms session=openai:ab2b57596e177871"
+  ],
+  "answer": "IDIC stands for Infinite Diversity in Infinite Combinations.\n\n**Sources:** IDIC (memory-alpha)"
+ },
+ {
+  "id": "weekly-news",
+  "ok": false,
+  "secs": 2.2,
+  "sources": "",
+  "log": [
+   "Dispatch: MCP tool='web_search' session=openai:5f047d904b6bf3cd",
+   "Dispatch: MCP tool='web_search' narrating result (1266 chars) session=openai:5f047d904b6bf3cd"
+  ],
+  "answer": "This week's Java news highlights include a proposed release schedule for JDK 28, JEP 401 (Value Objects) arriving in OpenJDK as a preview feature, updates from InfoQ regarding eMudhra Intermediate CA certificates, and discussions on Oracle vs. Google legal outcomes and the decline of Applets."
+ },
+ {
+  "id": "jeps-28",
+  "ok": true,
+  "secs": 3.0,
+  "sources": "news-2026-11-jep-545-jdk-28 (infoq-java); news-2026-11-java-news-roundup-nov16-2026 (infoq-java)",
+  "log": [
+   "Dispatch: follow-up \u2014 routing with the previous question session=openai:401f75f1fe9e1503",
+   "SemanticRouter: semantic fallback (route=rag score=0.277 margin=0.017 runnerUp=plan) \u2192 keyword: question signal \u2192 probe",
+   "RagProbe: top score 0.7324 >= 0.6 \u2192 match in 14ms",
+   "Dispatch: auto \u2192 classifier='rag' session=openai:401f75f1fe9e1503",
+   "Dispatch: category='rag' \u2192 RagAgent session=openai:401f75f1fe9e1503",
+   "Reranker: 5/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: category='rag' completed in 2945ms session=openai:401f75f1fe9e1503"
+  ],
+  "answer": "The JEPs targeting JDK 28 are JEP 545 (Faster Startup and Warmup with ZGC), JEP 546 (Adaptive Heap Sizing), JEP 547 (Lazy Constants), and JEP 548 (Vector API).\n\n**Sources:** news-2026-11-jep-545-jdk-28 (infoq-java); news-2026-11-java-news-roundup-nov16-2026 (infoq-java)"
+ },
+ {
+  "id": "copilot",
+  "ok": false,
+  "secs": 2.0,
+  "sources": "Kessel Run (wookieepedia); Kessel Run_Legends (wookieepedia); The galaxy_Legends (wookieepedia); Mandrine_Legends (wookieepedia)",
+  "log": [
+   "Dispatch: follow-up \u2014 routing with the previous question session=openai:e5938a51490179e9",
+   "SemanticRouter: semantic knowledge tie route=probe score=0.293 margin=0.062 runnerUp=rag \u2192 probe \u2192 probe",
+   "RagProbe: top score 0.7074 >= 0.6 \u2192 match in 26ms",
+   "Dispatch: auto \u2192 classifier='rag' session=openai:e5938a51490179e9",
+   "Dispatch: category='rag' \u2192 RagAgent session=openai:e5938a51490179e9",
+   "Reranker: 5/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: category='rag' completed in 1964ms session=openai:e5938a51490179e9"
+  ],
+  "answer": "The provided text does not mention Han Solo's co-pilot. It only identifies Chewbacca as a pilot who flew alongside Han Solo during the Kessel Run in the Millennium Falcon.\n\n**Sources:** Kessel Run (wookieepedia); Kessel Run_Legends (wookieepedia); The galaxy_Legends (wookieepedia); Mandrine_Legends (wookieepedia)"
+ },
+ {
+  "id": "code-task",
+  "ok": true,
+  "secs": 8.5,
+  "sources": "",
+  "log": [
+   "Dispatch: follow-up \u2014 routing with the previous question session=openai:7c0ffb4695004572",
+   "SemanticRouter: semantic route=code score=0.312 margin=0.081 runnerUp=review \u2192 code",
+   "Dispatch: auto \u2192 classifier='code' session=openai:7c0ffb4695004572",
+   "Dispatch: category='code' \u2192 CoderAgent session=openai:7c0ffb4695004572",
+   "Dispatch: category='code' completed in 8423ms session=openai:7c0ffb4695004572"
+  ],
+  "answer": "Here is a clean, modern Java 21 method to reverse a string:\n\n```java\n/**\n * Reverses the given string.\n *\n * @param input the string to reverse; may be null\n * @return the reversed string, or null if input is null\n */\npublic static String reverse(String input) {\n    if (input == null) {\n        return null;\n    }\n    // StringBuilder.reverse() is efficient and handles surrogate pairs correctly\n    return new StringBuilder(input).reverse().toString();\n}\n```\n\n### Why this approach?\n- **`StringBuilder.reverse()`** is the idiomatic, built-in way to reverse a string in Java. It handles Unicode surr"
+ },
+ {
+  "id": "kessel-fresh",
+  "ok": false,
+  "secs": 1.7,
+  "sources": "IDIC (memory-alpha)",
+  "log": [
+   "Dispatch: follow-up \u2014 routing with the previous question session=openai:292eb363da7dba78",
+   "SemanticRouter: semantic knowledge tie route=probe score=0.240 margin=0.056 runnerUp=rag \u2192 probe \u2192 probe",
+   "RagProbe: top score 0.6348 >= 0.6 \u2192 match in 11ms",
+   "Dispatch: auto \u2192 classifier='rag' session=openai:292eb363da7dba78",
+   "Dispatch: category='rag' \u2192 RagAgent session=openai:292eb363da7dba78",
+   "Reranker: 1/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: category='rag' completed in 1692ms session=openai:292eb363da7dba78"
+  ],
+  "answer": "The provided text does not contain information about the Kessel Run or who holds its record; it only details the meaning and history of the acronym IDIC (Infinite Diversity in Infinite Combinations).\n\n**Sources:** IDIC (memory-alpha)"
+ },
+ {
+  "id": "idic-meaning-again",
+  "ok": true,
+  "secs": 1.6,
+  "sources": "IDIC (memory-alpha)",
+  "log": [
+   "SemanticRouter: semantic fallback (route=probe score=0.263 margin=0.051 runnerUp=brainiac) \u2192 keyword: question signal \u2192 probe",
+   "RagProbe: top score 0.7738 >= 0.6 \u2192 match in 13ms",
+   "Dispatch: auto \u2192 classifier='rag' session=openai:7c0ffb4695004572",
+   "Dispatch: category='rag' \u2192 RagAgent session=openai:7c0ffb4695004572",
+   "Reranker: 1/20 chunks survived minScore=0.7 (cap=5)",
+   "Dispatch: category='rag' completed in 1596ms session=openai:7c0ffb4695004572"
+  ],
+  "answer": "IDIC stands for Infinite Diversity in Infinite Combinations, representing the elements that create truth and beauty, where the glory of creation lies in its infinite diversity and the ways differences combine to create meaning and beauty. It serves as the basis of Vulcan philosophy, celebrating the vast array of variables in the universe.\n\n**Sources:** IDIC (memory-alpha)"
+ }
+]

@@ -1,0 +1,334 @@
+[
+ {
+  "id": "java28-after-idic",
+  "history": [
+   {
+    "role": "user",
+    "content": "What does IDIC stand for?"
+   },
+   {
+    "role": "assistant",
+    "content": "IDIC stands for Infinite Diversity in Infinite Combinations.\n\n**Sources:** IDIC (memory-alpha)"
+   }
+  ],
+  "prompt": "Describe for me the changes in Java version 28. And speak the response",
+  "gold": [
+   "jdk-28",
+   "roundup-nov16",
+   "roundup-nov02",
+   "roundup-oct26"
+  ],
+  "kind": "new subject + vocabulary + speech"
+ },
+ {
+  "id": "jpa-speak",
+  "history": [],
+  "prompt": "What is Java JPA? Speak the response",
+  "gold": null,
+  "kind": "general knowledge, KB thin"
+ },
+ {
+  "id": "course-continuation",
+  "history": [
+   {
+    "role": "user",
+    "content": "Summarize his main JPA course"
+   },
+   {
+    "role": "assistant",
+    "content": "Baeldung offers a course titled Learn Spring Data JPA, covering repositories, queries and transactions.\n\n**Sources:** all-courses (baeldung)"
+   }
+  ],
+  "prompt": "provide me a more detailed contents of the course",
+  "gold": [
+   "all-courses",
+   "index.html",
+   "about.html"
+  ],
+  "kind": "continuation without pronoun"
+ },
+ {
+  "id": "kessel-who",
+  "history": [
+   {
+    "role": "user",
+    "content": "What is the Kessel Run?"
+   },
+   {
+    "role": "assistant",
+    "content": "The Kessel Run is a smuggling route near the Maw, famous for being completed in under twelve parsecs.\n\n**Sources:** Kessel Run (wookieepedia)"
+   }
+  ],
+  "prompt": "Who is famous for completing it?",
+  "gold": [
+   "Kessel Run"
+  ],
+  "kind": "pronoun follow-up"
+ },
+ {
+  "id": "idic-symbol",
+  "history": [
+   {
+    "role": "user",
+    "content": "What does IDIC stand for?"
+   },
+   {
+    "role": "assistant",
+    "content": "IDIC stands for Infinite Diversity in Infinite Combinations.\n\n**Sources:** IDIC (memory-alpha)"
+   }
+  ],
+  "prompt": "what does its symbol look like?",
+  "gold": [
+   "IDIC"
+  ],
+  "kind": "pronoun follow-up"
+ },
+ {
+  "id": "python-after-java",
+  "history": [
+   {
+    "role": "user",
+    "content": "Is Java fast?"
+   },
+   {
+    "role": "assistant",
+    "content": "Java is fast once the JIT warms up."
+   }
+  ],
+  "prompt": "How about Python?",
+  "gold": null,
+  "kind": "elliptical general follow-up"
+ },
+ {
+  "id": "java27",
+  "history": [],
+  "prompt": "What were the major changes in Java 27? Speak the response",
+  "gold": [
+   "roundup-nov16",
+   "roundup-nov02"
+  ],
+  "kind": "vocabulary + speech"
+ },
+ {
+  "id": "and-27",
+  "history": [
+   {
+    "role": "user",
+    "content": "What are the changes in JDK 28?"
+   },
+   {
+    "role": "assistant",
+    "content": "JDK 28 reaches Rampdown Phase One on December 3, 2026, and adds JEP 545 among others.\n\n**Sources:** java-news-roundup-nov16-2026 (infoq-java)"
+   }
+  ],
+  "prompt": "And what about 27?",
+  "gold": [
+   "roundup-nov16",
+   "roundup-nov02"
+  ],
+  "kind": "elliptical follow-up"
+ },
+ {
+  "id": "weather-switch",
+  "history": [
+   {
+    "role": "user",
+    "content": "What is the Kessel Run?"
+   },
+   {
+    "role": "assistant",
+    "content": "The Kessel Run is a smuggling route near the Maw, famous for being completed in under twelve parsecs.\n\n**Sources:** Kessel Run (wookieepedia)"
+   }
+  ],
+  "prompt": "What's the weather in Boston tomorrow?",
+  "gold": null,
+  "kind": "topic switch to tool"
+ },
+ {
+  "id": "thanks",
+  "history": [
+   {
+    "role": "user",
+    "content": "What does IDIC stand for?"
+   },
+   {
+    "role": "assistant",
+    "content": "IDIC stands for Infinite Diversity in Infinite Combinations.\n\n**Sources:** IDIC (memory-alpha)"
+   }
+  ],
+  "prompt": "Thanks!",
+  "gold": null,
+  "kind": "no lookup"
+ },
+ {
+  "id": "sdj-example",
+  "history": [
+   {
+    "role": "user",
+    "content": "What is Spring Data JPA?"
+   },
+   {
+    "role": "assistant",
+    "content": "Spring Data JPA builds repositories on top of JPA so you write interfaces instead of DAO code.\n\n**Sources:** persistence-with-spring-series (baeldung)"
+   }
+  ],
+  "prompt": "show me an example repository interface",
+  "gold": [
+   "persistence-with-spring",
+   "spring-boot-start"
+  ],
+  "kind": "continuation, task-like"
+ },
+ {
+  "id": "surak-born",
+  "history": [
+   {
+    "role": "user",
+    "content": "Who was Surak?"
+   },
+   {
+    "role": "assistant",
+    "content": "Surak was the Vulcan philosopher whose teachings of logic shaped Vulcan society.\n\n**Sources:** Surak (memory-alpha)"
+   }
+  ],
+  "prompt": "When was he born?",
+  "gold": [
+   "Surak"
+  ],
+  "kind": "pronoun follow-up"
+ },
+ {
+  "id": "falcon-owner",
+  "history": [
+   {
+    "role": "user",
+    "content": "Tell me about the Millennium Falcon"
+   },
+   {
+    "role": "assistant",
+    "content": "The Millennium Falcon is a modified YT-1300 light freighter captained by Han Solo.\n\n**Sources:** Millennium Falcon (wookieepedia)"
+   }
+  ],
+  "prompt": "Who owned it before Han?",
+  "gold": [
+   "Millennium Falcon",
+   "Lando"
+  ],
+  "kind": "pronoun + name follow-up"
+ },
+ {
+  "id": "readit-idic",
+  "history": [],
+  "prompt": "Read it to me: what does IDIC stand for?",
+  "gold": [
+   "IDIC"
+  ],
+  "kind": "speech prefix"
+ },
+ {
+  "id": "weekly-news",
+  "history": [],
+  "prompt": "What's new in this week's Java news?",
+  "gold": [
+   "roundup"
+  ],
+  "kind": "relative time"
+ },
+ {
+  "id": "jeps-28",
+  "history": [
+   {
+    "role": "user",
+    "content": "What are the changes in JDK 28?"
+   },
+   {
+    "role": "assistant",
+    "content": "JDK 28 reaches Rampdown Phase One on December 3, 2026, and adds JEP 545 among others.\n\n**Sources:** java-news-roundup-nov16-2026 (infoq-java)"
+   }
+  ],
+  "prompt": "Which JEPs target it?",
+  "gold": [
+   "jep-545",
+   "roundup-nov16"
+  ],
+  "kind": "pronoun follow-up"
+ },
+ {
+  "id": "copilot",
+  "history": [
+   {
+    "role": "user",
+    "content": "Summarize his main JPA course"
+   },
+   {
+    "role": "assistant",
+    "content": "Baeldung offers a course titled Learn Spring Data JPA, covering repositories, queries and transactions.\n\n**Sources:** all-courses (baeldung)"
+   },
+   {
+    "role": "user",
+    "content": "What is the Kessel Run?"
+   },
+   {
+    "role": "assistant",
+    "content": "The Kessel Run is a smuggling route near the Maw, famous for being completed in under twelve parsecs.\n\n**Sources:** Kessel Run (wookieepedia)"
+   }
+  ],
+  "prompt": "and who was his co-pilot?",
+  "gold": [
+   "Chewbacca"
+  ],
+  "kind": "reference to latest topic after drift (his = Han, implied by Kessel answer)"
+ },
+ {
+  "id": "code-task",
+  "history": [
+   {
+    "role": "user",
+    "content": "What is the Kessel Run?"
+   },
+   {
+    "role": "assistant",
+    "content": "The Kessel Run is a smuggling route near the Maw, famous for being completed in under twelve parsecs.\n\n**Sources:** Kessel Run (wookieepedia)"
+   }
+  ],
+  "prompt": "Write a Java method that reverses a string",
+  "gold": null,
+  "kind": "topic switch to code task"
+ },
+ {
+  "id": "kessel-fresh",
+  "history": [
+   {
+    "role": "user",
+    "content": "What does IDIC stand for?"
+   },
+   {
+    "role": "assistant",
+    "content": "IDIC stands for Infinite Diversity in Infinite Combinations.\n\n**Sources:** IDIC (memory-alpha)"
+   }
+  ],
+  "prompt": "Tell me about the Kessel Run and who holds its record",
+  "gold": [
+   "Kessel Run"
+  ],
+  "kind": "new subject with names"
+ },
+ {
+  "id": "idic-meaning-again",
+  "history": [
+   {
+    "role": "user",
+    "content": "What is the Kessel Run?"
+   },
+   {
+    "role": "assistant",
+    "content": "The Kessel Run is a smuggling route near the Maw, famous for being completed in under twelve parsecs.\n\n**Sources:** Kessel Run (wookieepedia)"
+   }
+  ],
+  "prompt": "What does IDIC mean in Vulcan philosophy?",
+  "gold": [
+   "IDIC"
+  ],
+  "kind": "new subject, history unrelated"
+ }
+]

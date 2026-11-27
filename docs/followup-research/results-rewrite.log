@@ -1,0 +1,126 @@
+raw      java28-after-idic      FAIL  0.00s  'Describe for me the changes in Java version 28. And speak the response'  (0.08, 'news-2026-11-java-news-roundup-nov16-2026.html')
+raw      jpa-speak              FAIL  0.00s  'What is Java JPA? Speak the response'  None
+raw      course-continuation    FAIL  0.00s  'provide me a more detailed contents of the course'  (0.02, 'start-here.html')
+raw      kessel-who             FAIL  0.00s  'Who is famous for completing it?'  (0.04, 'Earth-616_Expanded History Part 2.md')
+raw      idic-symbol            FAIL  0.00s  'what does its symbol look like?'  (0.12, 'Federation logo.md')
+raw      python-after-java      FAIL  0.00s  'How about Python?'  None
+raw      java27                 FAIL  0.00s  'What were the major changes in Java 27? Speak the response'  (0.12, 'java-weekly-672.html')
+raw      and-27                 FAIL  0.00s  'And what about 27?'  (0.28, '27 BBY.md')
+raw      weather-switch         FAIL  0.00s  "What's the weather in Boston tomorrow?"  None
+raw      thanks                 FAIL  0.00s  'Thanks!'  None
+raw      sdj-example            FAIL  0.00s  'show me an example repository interface'  (0.01, 'package-summary.html')
+raw      surak-born             FAIL  0.00s  'When was he born?'  (0.4, 'Isaac Asimov.md')
+raw      falcon-owner           FAIL  0.00s  'Who owned it before Han?'  (0.9, 'Quadex power core_Legends.md')
+raw      readit-idic            PASS  0.00s  'Read it to me: what does IDIC stand for?'  (0.92, 'IDIC.md')
+raw      weekly-news            PASS  0.00s  "What's new in this week's Java news?"  (0.99, 'news-2026-11-java-news-roundup-oct26-2026.html')
+raw      jeps-28                FAIL  0.00s  'Which JEPs target it?'  (0.05, 'news-2026-11-jep-545-jdk-28.html')
+raw      copilot                FAIL  0.00s  'and who was his co-pilot?'  (0.89, 'Jorad Mainos.md')
+raw      code-task              FAIL  0.00s  'Write a Java method that reverses a string'  None
+raw      kessel-fresh           PASS  0.00s  'Tell me about the Kessel Run and who holds its record'  (0.94, 'Kessel Run.md')
+raw      idic-meaning-again     PASS  0.00s  'What does IDIC mean in Vulcan philosophy?'  (0.99, 'IDIC.md')
+raw passed 4 of 20 median secs 0.0
+qwen4b   java28-after-idic      FAIL  0.26s  'Java Version 28 Changes'  (0.64, 'news-2026-11-java-news-roundup-oct26-2026.html')
+qwen4b   jpa-speak              FAIL  0.23s  'What is Java JPA?'  None
+qwen4b   course-continuation    PASS  0.22s  'detailed contents of Baeldung Learn Spring Data JPA course'  (0.86, 'all-courses.html')
+qwen4b   kessel-who             PASS  0.21s  'Who is famous for completing the Kessel Run'  (0.98, 'Kessel Run.md')
+qwen4b   idic-symbol            PASS  0.15s  'symbol of IDIC'  (0.99, 'IDIC.md')
+qwen4b   python-after-java      FAIL  0.15s  'Python performance comparison to Java'  None
+qwen4b   java27                 FAIL  0.18s  'What were the major changes in Java 27?'  (0.3, 'java-weekly-672.html')
+qwen4b   and-27                 PASS  0.20s  'What are the changes in JDK 27?'  (0.93, 'news-2026-11-java-news-roundup-nov16-2026.html')
+qwen4b   weather-switch         PASS  0.12s  'NONE'  None
+qwen4b   thanks                 PASS  0.07s  'NONE'  None
+qwen4b   sdj-example            FAIL  0.16s  'Spring Data JPA Repository Interface Example'  (0.68, 'persistence-with-spring-series.html')
+qwen4b   surak-born             FAIL  0.17s  'When was Surak born?'  (0.7, 'Bruce Gray.md')
+qwen4b   falcon-owner           PASS  0.26s  'Who owned the YT-1300 light freighter before Han Solo'  (0.95, 'Light freighter.md')
+qwen4b   readit-idic            PASS  0.18s  'What does IDIC stand for in technical documentation?'  (0.73, 'IDIC.md')
+qwen4b   weekly-news            PASS  0.12s  'Java Weekly News'  (0.98, 'index.html')
+qwen4b   jeps-28                PASS  0.21s  'Which JEPs target JDK 28?'  (1.0, 'news-2026-11-java-news-roundup-nov16-2026.html')
+qwen4b   copilot                FAIL  0.26s  'Who was the co-pilot of the Kessel Run?'  (0.97, 'Kessel Run.md')
+qwen4b   code-task              PASS  0.09s  'NONE'  None
+qwen4b   kessel-fresh           PASS  0.12s  'Kessel Run record holder'  (0.97, 'Kessel Run.md')
+qwen4b   idic-meaning-again     PASS  0.19s  'What does IDIC mean in Vulcan philosophy?'  (0.99, 'IDIC.md')
+qwen4b passed 13 of 20 median secs 0.18
+apple    java28-after-idic      FAIL  0.74s  'Document search for: Java 28 release notes'  (0.5, 'news-2026-11-java-news-roundup-nov16-2026.html')
+apple    jpa-speak              FAIL  1.19s  'Document: Java Persistence API'  None
+apple    course-continuation    FAIL  0.80s  'Document Search: "Learn Spring Data JPA course contents'  (0.4, 'all-courses.html')
+apple    kessel-who             FAIL  1.38s  'Document search for: "Luke Skywalker, Kessel Run, parsecs'  (0.11, 'Classic Star Wars_ The Early Adventures 6.md')
+apple    idic-symbol            PASS  1.27s  'DOCUMENT SEARCH: Symbol of Infinite Diversity in Infinite Combinations (IDIC)'  (0.99, 'IDIC.md')
+apple    python-after-java      FAIL  1.39s  'Document search for: Python performance benchmarks, JIT compilation, execution s'  None
+apple    java27                 PASS  0.61s  'Java 27 Release Notes'  (0.91, 'news-2026-11-java-news-roundup-nov16-2026.html')
+apple    and-27                 FAIL  1.47s  'Document search for: Java Development Kit 27, Java Enhancement Proposal 545'  (0.08, 'java-weekly-656.html')
+apple    weather-switch         FAIL  0.95s  'Boston weather tomorrow'  None
+apple    thanks                 PASS  0.45s  'NONE'  None
+apple    sdj-example            PASS  0.70s  'Document Search Query:'  (0.89, 'persistence-with-spring-series.html')
+apple    surak-born             FAIL  1.08s  'Birth Date of Surak'  (0.86, 'Bruce Gray.md')
+apple    falcon-owner           PASS  1.42s  'Document search for: Millennium Falcon YT-1300 light freighter previous owner'  (0.97, 'Chay Lelando.md')
+apple    readit-idic            FAIL  0.85s  'Document search for: IDIC identifier'  (0.12, 'IDIC.md')
+apple    weekly-news            FAIL  1.17s  'Java Language Specification updates'  (0.51, 'news-2026-11-java-news-roundup-oct26-2026.html')
+apple    jeps-28                PASS  1.53s  'Document search for: JEP 545, JEP 27, JDK 28'  (0.84, 'news-2026-11-jep-545-jdk-28.html')
+apple    copilot                FAIL  1.33s  'Document search for: "Kessel Run co-pilot Han Solo'  (0.5, 'Kessel Run (comic story).md')
+apple    code-task              FAIL  1.04s  'Document search for: Java method string reversal'  None
+apple    kessel-fresh           FAIL  0.76s  'Search document for: Kessel Run record holder'  (0.01, 'Record keeper.md')
+apple    idic-meaning-again     PASS  1.06s  'DOCUMENT SEARCH: IDIC in Vulcan philosophy'  (0.98, 'IDIC.md')
+apple passed 7 of 20 median secs 1.08
+qwen4b-multi java28-after-idic      PASS  0.37s  'Java version 28 changes'  (0.94, 'news-2026-11-java-news-roundup-nov16-2026.html')
+qwen4b-multi jpa-speak              FAIL  0.38s  'What is Java JPA?'  None
+qwen4b-multi course-continuation    FAIL  0.17s  'Learn Spring Data JPA course syllabus'  (0.3, 'all-courses.html')
+qwen4b-multi kessel-who             PASS  0.42s  'Who completed the Kessel Run?'  (0.97, 'Kessel Run_Legends.md')
+qwen4b-multi idic-symbol            PASS  0.52s  'what does the IDIC symbol look like'  (0.96, 'IDIC.md')
+qwen4b-multi python-after-java      FAIL  0.31s  'Is Python fast?'  None
+qwen4b-multi java27                 FAIL  0.43s  'What were the major changes in Java 27?'  (0.3, 'java-weekly-672.html')
+qwen4b-multi and-27                 PASS  0.52s  'What are the changes in Java SE 27?'  (0.93, 'news-2026-11-java-news-roundup-nov16-2026.html')
+qwen4b-multi weather-switch         PASS  0.19s  'NONE'  None
+qwen4b-multi thanks                 PASS  0.07s  'NONE'  None
+qwen4b-multi sdj-example            PASS  0.37s  'Spring Data JPA Repository Interface Example'  (0.81, 'persistence-with-spring-series.html')
+qwen4b-multi surak-born             FAIL  0.43s  'When was Surak born?'  (0.7, 'Bruce Gray.md')
+qwen4b-multi falcon-owner           PASS  0.63s  'Who owned the YT-1300 light freighter before Han Solo?'  (1.0, 'Quadex power core_Legends.md')
+qwen4b-multi readit-idic            PASS  0.69s  'Read it to me: what does IDIC stand for?'  (0.92, 'IDIC.md')
+qwen4b-multi weekly-news            PASS  0.52s  "What's new in this week's Java news?"  (0.99, 'news-2026-11-java-news-roundup-oct26-2026.html')
+qwen4b-multi jeps-28                PASS  0.58s  'Which Java Enhancement Proposals (JEPs) target JDK 28?'  (1.0, 'news-2026-11-java-news-roundup-nov16-2026.html')
+qwen4b-multi copilot                FAIL  0.68s  'Who was the co-pilot of the Kessel Run?'  (0.97, 'Kessel Run.md')
+qwen4b-multi code-task              PASS  0.17s  'NONE'  None
+qwen4b-multi kessel-fresh           PASS  0.12s  'Kessel Run record holder'  (0.97, 'Kessel Run.md')
+qwen4b-multi idic-meaning-again     PASS  0.45s  'What does IDIC mean in Vulcan philosophy?'  (0.99, 'IDIC.md')
+qwen4b-multi passed 14 of 20 median secs 0.43
+apple-multi java28-after-idic      FAIL  1.08s  'Document search for: Java 28 release notes, Java 28 updates, Java 28 modificatio'  (0.36, 'news-2026-11-java-news-roundup-nov16-2026.html')
+apple-multi jpa-speak              FAIL  1.13s  'Document search for: Java Persistence API'  None
+apple-multi course-continuation    FAIL  1.07s  'Document on Learn Spring Data JPA: JPA Core, JPA Repository, JPA Query, and JPA '  (0.68, 'persistence-with-spring-series.html')
+apple-multi kessel-who             FAIL  1.46s  'Document search for: "Han Solo, Kessel Run, smuggling route, parsecs, Maw'  (0.56, 'Kessel Run_Legends.md')
+apple-multi idic-symbol            PASS  1.47s  'DOCUMENT SEARCH: Symbol of Infinite Diversity in Infinite Combinations (IDIC)'  (0.99, 'IDIC.md')
+apple-multi python-after-java      FAIL  1.36s  'DOCUMENT SEARCH:'  None
+apple-multi java27                 FAIL  0.71s  'Document search for: Java 27 major changes'  (0.15, 'news-2026-11-java-news-roundup-nov16-2026.html')
+apple-multi and-27                 FAIL  1.74s  'Document search for: Java Development Kit 27, Java Platform Standard Edition 27'  (0.31, 'java-weekly-656.html')
+apple-multi weather-switch         FAIL  1.49s  'Weather forecast for Boston, Massachusetts, for tomorrow.'  None
+apple-multi thanks                 FAIL  0.85s  'DOCUMENT SEARCH:'  None
+apple-multi sdj-example            FAIL  0.74s  'Document search for: Spring Data JPA Repository Interface'  (0.3, 'persistence-with-spring-series.html')
+apple-multi surak-born             FAIL  1.41s  'Document search for: "Surak, Vulcan philosopher, logic, Vulcan society, birth da'  (0.52, 'Surak.md')
+apple-multi falcon-owner           PASS  1.48s  'Document search for: Millennium Falcon, YT-1300 light freighter, former owner'  (0.98, 'Light freighter.md')
+apple-multi readit-idic            FAIL  1.75s  'DOCUMENT TITLE: IDIC - Identification and Documentation of Individual Contributi'  (0.44, 'IDIC.md')
+apple-multi weekly-news            FAIL  1.65s  'Document search for: Java language, Java programming language, Java 27.'  (0.25, 'java-weekly-656.html')
+apple-multi jeps-28                FAIL  1.53s  'Document search for: Java Enterprise Edition 28 JEP 545'  (0.11, 'news-2026-11-java-news-roundup-nov16-2026.html')
+apple-multi copilot                FAIL  2.00s  'Document search for: "JPA course by Baeldung, covering repositories, queries, tr'  (0.41, 'about.html')
+apple-multi code-task              FAIL  1.36s  'Document search for: Java method for reversing a string.'  None
+apple-multi kessel-fresh           FAIL  0.93s  'DOCUMENT SEARCH:'  (0.73, 'index.html')
+apple-multi idic-meaning-again     PASS  1.05s  'DOCUMENT SEARCH: What does IDIC mean in Vulcan philosophy?'  (0.98, 'IDIC.md')
+apple-multi passed 3 of 20 median secs 1.41
+qwen35b  java28-after-idic      FAIL 27.18s  'Java version 28 changes documentation'  (0.58, 'news-2026-11-java-news-roundup-nov02-2026.html')
+qwen35b  jpa-speak              FAIL  0.35s  'Java JPA definition'  None
+qwen35b  course-continuation    PASS  0.38s  'Learn Spring Data JPA Baeldung course syllabus topics'  (0.78, 'spring-boot-start.html')
+qwen35b  kessel-who             PASS  0.61s  'who completed the Kessel Run in under twelve parsecs'  (1.0, 'Kessel Run.md')
+qwen35b  idic-symbol            PASS  0.36s  'IDIC symbol appearance'  (0.94, 'IDIC.md')
+qwen35b  python-after-java      FAIL  0.42s  'Python performance JIT warmup'  None
+qwen35b  java27                 PASS  0.65s  'Java 27 major changes features release notes'  (0.88, 'news-2026-11-java-news-roundup-nov16-2026.html')
+qwen35b  and-27                 PASS  0.56s  'JDK 27 changes JEPs'  (0.95, 'news-2026-11-java-news-roundup-nov16-2026.html')
+qwen35b  weather-switch         PASS  0.27s  'NONE'  None
+qwen35b  thanks                 PASS  0.22s  'NONE'  None
+qwen35b  sdj-example            PASS  0.41s  'Spring Data JPA repository interface example'  (0.74, 'persistence-with-spring-series.html')
+qwen35b  surak-born             FAIL  0.37s  'Surak birth date'  (0.27, 'Surak.md')
+qwen35b  falcon-owner           PASS  0.45s  'Millennium Falcon previous owners history'  (0.95, 'Quadex power core_Legends.md')
+qwen35b  readit-idic            PASS  0.28s  'IDIC acronym meaning'  (1.0, 'IDIC.md')
+qwen35b  weekly-news            PASS  0.33s  'Java news updates this week'  (1.0, 'news-2026-11-java-news-roundup-oct26-2026.html')
+qwen35b  jeps-28                PASS  0.34s  'JDK 28 JEPs'  (0.98, 'news-2026-11-jep-545-jdk-28.html')
+qwen35b  copilot                FAIL  0.39s  "who was Han Solo's co-pilot"  (0.45, 'Han Solo.md')
+qwen35b  code-task              PASS  0.21s  'NONE'  None
+qwen35b  kessel-fresh           PASS  0.23s  'Kessel Run record holder'  (0.97, 'Kessel Run.md')
+qwen35b  idic-meaning-again     PASS  0.28s  'IDIC Vulcan philosophy Infinite Diversity in Infinite Combinations'  (1.0, 'IDIC.md')
+qwen35b passed 15 of 20 median secs 0.37
