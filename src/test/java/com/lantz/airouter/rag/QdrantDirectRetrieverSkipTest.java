@@ -1,0 +1,56 @@
+package com.lantz.airouter.rag;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.lantz.airouter.classifier.FollowUp;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.invocation.InvocationParameters;
+import dev.langchain4j.rag.query.Metadata;
+import dev.langchain4j.rag.query.Query;
+import java.util.List;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class QdrantDirectRetrieverSkipTest {
+
+  private static Query query(final InvocationParameters params) {
+    final InvocationContext ctx = InvocationContext.builder().invocationParameters(params).build();
+    return Query.from(
+        "What is JPA",
+        new Metadata.Builder()
+            .chatMessage(UserMessage.from("What is JPA"))
+            .chatMemory(List.of())
+            .invocationContext(ctx)
+            .build());
+  }
+
+  @Test
+  @DisplayName("a call marked as already searched is skipped; an unmarked one isn't")
+  void alreadySearched() {
+    final InvocationParameters marked = new InvocationParameters();
+    marked.put(FollowUp.NO_RETRIEVAL, Boolean.TRUE);
+    assertTrue(QdrantDirectRetriever.alreadySearched(query(marked)));
+    assertFalse(QdrantDirectRetriever.alreadySearched(query(new InvocationParameters())));
+    assertFalse(QdrantDirectRetriever.alreadySearched(Query.from("q")));
+  }
+
+  @Test
+  @DisplayName("the router's search text wins over the prompt the agent saw")
+  void routedSearchText() {
+    final InvocationParameters params = new InvocationParameters();
+    params.put(FollowUp.SEARCH_TEXT, "What is JPA");
+    final InvocationContext ctx = InvocationContext.builder().invocationParameters(params).build();
+    final Query withSkill =
+        Query.from(
+            "Skill: answer briefly.\n\nWhat is JPA",
+            new Metadata.Builder()
+                .chatMessage(UserMessage.from("What is JPA"))
+                .chatMemory(List.of())
+                .invocationContext(ctx)
+                .build());
+    assertEquals("What is JPA", QdrantDirectRetriever.searchText(withSkill));
+  }
+}

@@ -140,7 +140,7 @@ public class ConversationMemoryService {
       final String prompt, final String sessionId, final boolean promptUnmatched) {
     if (sessionMemoryStore == null || sessionId == null) return prompt;
     final List<ChatMessage> history = sessionMemoryStore.getMessages(sessionId);
-    if (FollowUp.isFollowUp(prompt)) return FollowUp.contextual(prompt, history);
+    if (FollowUp.refersBack(prompt, history)) return FollowUp.withPrevious(prompt, history);
     return promptUnmatched && !FollowUp.namesNewSubject(prompt, history)
         ? FollowUp.withPrevious(prompt, history)
         : prompt;

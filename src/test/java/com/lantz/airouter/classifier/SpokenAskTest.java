@@ -29,6 +29,10 @@ class SpokenAskTest {
     assertThat(SpokenAsk.strip("Read me the news headlines"))
         .isEqualTo("Read me the news headlines");
     assertThat(SpokenAsk.strip("Add a read-aloud button")).isEqualTo("Add a read-aloud button");
+    assertThat(SpokenAsk.strip("How do screen readers read text aloud?"))
+        .isEqualTo("How do screen readers read text aloud?");
+    assertThat(SpokenAsk.strip("Write a program that will speak the result of a dice roll"))
+        .isEqualTo("Write a program that will speak the result of a dice roll");
     assertThat(SpokenAsk.strip("Speak the response")).isEqualTo("Speak the response");
     assertThat(SpokenAsk.strip(null)).isNull();
     assertThat(SpokenAsk.strip("  ")).isEqualTo("  ");

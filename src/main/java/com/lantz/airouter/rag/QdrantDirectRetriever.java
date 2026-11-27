@@ -103,13 +103,24 @@ public class QdrantDirectRetriever implements ContentRetriever {
     final dev.langchain4j.invocation.InvocationParameters params = meta.invocationParameters();
     final Object routed = params == null ? null : params.get(FollowUp.SEARCH_TEXT);
     if (routed instanceof String text && !text.isBlank()) return text;
-    return FollowUp.isFollowUp(query.text())
+    return FollowUp.refersBack(query.text(), meta.chatMemory())
         ? FollowUp.withPreviousExchange(query.text(), meta.chatMemory())
         : query.text();
   }
 
+  /** Whether the router marked this call as already searched ({@link FollowUp#NO_RETRIEVAL}). */
+  static boolean alreadySearched(final Query query) {
+    final dev.langchain4j.rag.query.Metadata meta = query.metadata();
+    if (meta == null || meta.invocationParameters() == null) return false;
+    return Boolean.TRUE.equals(meta.invocationParameters().get(FollowUp.NO_RETRIEVAL));
+  }
+
   @Override
   public List<Content> retrieve(final Query query) {
+    if (alreadySearched(query)) {
+      log.info("Qdrant retrieval: skipped — the RAG route already searched and found nothing");
+      return Collections.emptyList();
+    }
     final long start = System.nanoTime();
     // Ai-router#1 phase G: the search, the gate and the rerank, as one span (rerank its own).
     try (Spans.OpenSpan span = Spans.open("rag.retrieval", "collection", collectionName)) {

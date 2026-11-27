@@ -188,9 +188,15 @@ class FollowUpTest {
         () ->
             assertTrue(
                 FollowUp.namesNewSubject("Describe for me the changes in Java version 28", idic)),
+        // A bare number isn't a name ("explain step 2 of the philosophy in more detail").
         () ->
-            assertTrue(
+            assertFalse(
                 FollowUp.namesNewSubject("what were the changes made in release 27 then", idic)),
+        () ->
+            assertFalse(
+                FollowUp.namesNewSubject("Explain step 2 of the philosophy in more detail", idic)),
+        // A capital after a comma starts a clause, not a name.
+        () -> assertFalse(FollowUp.namesNewSubject("Ok, Now give me more details please", idic)),
         // Nothing new named: a continuation.
         () ->
             assertFalse(
@@ -210,5 +216,48 @@ class FollowUpTest {
         () -> assertFalse(FollowUp.namesNewSubject(null, idic)),
         () ->
             assertFalse(FollowUp.namesNewSubject("Describe the changes in Java version 28", null)));
+  }
+
+  @Test
+  @DisplayName("refersBack: a new subject named before the pronoun stands alone; carrying on joins")
+  void refersBack() {
+    final List<ChatMessage> idic =
+        List.of(
+            UserMessage.from("What does IDIC stand for?"), AiMessage.from("Infinite Diversity."));
+    final List<ChatMessage> falcon =
+        List.of(
+            UserMessage.from("Tell me about the Millennium Falcon"),
+            AiMessage.from("A freighter."));
+    assertAll(
+        () ->
+            assertFalse(
+                FollowUp.refersBack("Tell me about the Kessel Run and who holds its record", idic)),
+        () ->
+            assertFalse(
+                FollowUp.refersBack(
+                    "Describe the changes in Java 28 and how it affects records", idic)),
+        () -> assertTrue(FollowUp.refersBack("Who owned it before Han?", falcon)),
+        () -> assertTrue(FollowUp.refersBack("Which JEPs target it?", idic)),
+        () -> assertTrue(FollowUp.refersBack("what does its symbol look like?", idic)),
+        () -> assertTrue(FollowUp.refersBack("And what about 27?", idic)),
+        () -> assertTrue(FollowUp.refersBack("how about Python?", idic)),
+        () -> assertTrue(FollowUp.refersBack("what is it?", null)),
+        () -> assertFalse(FollowUp.refersBack("What is the Kessel Run?", idic)),
+        () ->
+            assertEquals(
+                "What does IDIC stand for?\nAnd what about 27?",
+                FollowUp.contextual("And what about 27?", idic)));
+  }
+
+  @Test
+  @DisplayName("an earlier question's request to speak the answer is left out of the joined text")
+  void earlierSpokenAskStripped() {
+    final List<ChatMessage> jpa =
+        List.of(
+            UserMessage.from("What is Java JPA? And speak the response"),
+            AiMessage.from("JPA is the Java Persistence API."));
+    assertEquals(
+        "What is Java JPA\nwhat are its main annotations?",
+        FollowUp.withPrevious("what are its main annotations?", jpa));
   }
 }

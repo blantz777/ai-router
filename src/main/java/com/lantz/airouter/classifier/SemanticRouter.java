@@ -372,7 +372,8 @@ public class SemanticRouter {
    * @return the best route and runner-up
    */
   public Match match(final String text, final boolean includeTools) {
-    final String key = text.length() > MAX_CHARS ? text.substring(0, MAX_CHARS) : text;
+    // The end of a long text: a follow-up joined to its previous question ends with the prompt.
+    final String key = text.length() > MAX_CHARS ? text.substring(text.length() - MAX_CHARS) : text;
     final Map<String, Double> scores = cache.computeIfAbsent(key, this::scores);
     String best = null;
     String second = null;

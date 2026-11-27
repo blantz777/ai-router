@@ -90,7 +90,8 @@ public class PromptClassifier {
     "system design",
     "api design",
     "database schema",
-    "data model",
+    "design a data model",
+    "data model for",
     "class diagram",
     "sequence diagram"
   };
@@ -98,9 +99,24 @@ public class PromptClassifier {
   // ── Review signals ────────────────────────────────────────────────────────
 
   private static final String[] REVIEW_STRONG = {
-    "review this code", "review the code", "critique this", "what's wrong with",
-    "whats wrong with", "find bugs", "find issues", "check this code",
-    "code review", "security review", "is this code correct", "analyse this code",
+    // "what's wrong with" only about code: "what's wrong with my sourdough starter?" isn't a
+    // review.
+    "review this code",
+    "review the code",
+    "critique this",
+    "what's wrong with this code",
+    "what's wrong with my code",
+    "whats wrong with this code",
+    "whats wrong with my code",
+    "what's wrong with this function",
+    "what's wrong with this method",
+    "find bugs",
+    "find issues",
+    "check this code",
+    "code review",
+    "security review",
+    "is this code correct",
+    "analyse this code",
     "analyze this code"
   };
 
@@ -181,7 +197,10 @@ public class PromptClassifier {
     "create a picture",
     "make an image",
     "make a picture",
-    "paint "
+    // Not "paint " alone: "I want to paint my fence" is a question, not an image request.
+    "paint a ",
+    "paint an ",
+    "paint me "
   };
 
   // ── Factual-question signals → probe ──────────────────────────────────────
@@ -301,7 +320,9 @@ public class PromptClassifier {
       return new Decision("code", "code signal");
     }
     if (containsAny(lower, PLAN_STRONG)) return new Decision("plan", "plan signal");
-    if (containsAny(lower, REVIEW_STRONG)) return new Decision("review", "review signal");
+    if (containsAny(lower, REVIEW_STRONG) || wrongWithCode(lower)) {
+      return new Decision("review", "review signal");
+    }
     if (containsAny(lower, RAG_SIGNALS)) return new Decision("rag", "rag signal");
     if (SOURCE_SAYS.matcher(lower).find()) return new Decision("rag", "source-says signal");
     if (containsAny(lower, STRONG_SIGNALS) || len > 300) {
@@ -319,9 +340,60 @@ public class PromptClassifier {
 
   private static boolean containsAny(final String lower, final String... signals) {
     for (final String signal : signals) {
-      if (lower.contains(signal)) return true;
+      if (WORDS.computeIfAbsent(signal, PromptClassifier::wordPattern).matcher(lower).find()) {
+        return true;
+      }
     }
     return false;
+  }
+
+  // Signals match as whole words, not inside one: "architect" isn't in "the architecture of the
+  // Enterprise-D", "implement a" isn't in "implement all".
+  private static final java.util.Map<String, Pattern> WORDS =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  private static Pattern wordPattern(final String signal) {
+    final String head = Character.isLetterOrDigit(signal.charAt(0)) ? "(?<![\\p{L}\\p{N}])" : "";
+    final String tail =
+        Character.isLetterOrDigit(signal.charAt(signal.length() - 1)) ? "(?![\\p{L}\\p{N}])" : "";
+    return Pattern.compile(head + Pattern.quote(signal) + tail);
+  }
+
+  // "What's wrong with …" is a review when it is about code ("the locking in this routine"), not
+  // "what's wrong with my sourdough starter?".
+  private static final String[] WRONG_WITH = {"what's wrong with", "whats wrong with"};
+  private static final String[] CODE_WORDS = {
+    "code",
+    "function",
+    "method",
+    "routine",
+    "loop",
+    "class",
+    "query",
+    "script",
+    "regex",
+    "config",
+    "configuration",
+    "bug",
+    "exception",
+    "stack trace",
+    "compile",
+    "sql",
+    "variable",
+    "locking",
+    "thread",
+    "test",
+    "build",
+    "deploy",
+    "api",
+    "endpoint",
+    "dockerfile",
+    "yaml",
+    "json"
+  };
+
+  private static boolean wrongWithCode(final String lower) {
+    return containsAny(lower, WRONG_WITH) && containsAny(lower, CODE_WORDS);
   }
 
   /** Returns true if the lower-cased prompt ends with "?" or starts with a question word. */

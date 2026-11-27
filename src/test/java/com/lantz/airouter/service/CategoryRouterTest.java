@@ -270,6 +270,44 @@ class CategoryRouterTest {
     }
 
     @Test
+    @DisplayName("StrongAgent is told not to search the knowledge base again")
+    void strongSkipsTheSecondSearch() {
+      f.provider("local").build();
+      when(f.ragAgent.answerStream(eq("s"), eq("What is JPA"), any()))
+          .thenReturn(TestTokenStream.grounded(noMatch(), List.of(), "No document matched."));
+      when(f.strongAgent.chatStream(eq("s"), eq("What is JPA"), any()))
+          .thenReturn(TestTokenStream.of("JPA."));
+      f.router.stream(plain("What is JPA", "s"), "rag", "s", "What is JPA", pieces::add);
+      verify(f.strongAgent)
+          .chatStream(
+              eq("s"),
+              eq("What is JPA"),
+              argThat(
+                  p ->
+                      Boolean.TRUE.equals(
+                          p.get(com.lantz.airouter.classifier.FollowUp.NO_RETRIEVAL))));
+    }
+
+    @Test
+    @DisplayName("an explicit rag request keeps its answer, even when nothing matched")
+    void explicitRagKeepsItsAnswer() {
+      f.provider("local").build();
+      when(f.ragAgent.answerStream(eq("s"), eq("What is JPA"), any()))
+          .thenReturn(TestTokenStream.grounded(noMatch(), List.of(), "No document matched."));
+      final RouteDecision explicit = f.resolver.resolve("What is JPA", "rag", "s");
+      f.router.stream(explicit, "rag", "s", "What is JPA", pieces::add);
+      assertEquals(List.of("No document matched."), pieces);
+      verifyNoInteractions(f.strongAgent);
+      when(f.ragAgent.answer(eq("s"), eq("What is JPA"), any()))
+          .thenReturn(
+              dev.langchain4j.service.Result.<String>builder()
+                  .content("No document matched.")
+                  .sources(noMatch())
+                  .build());
+      assertEquals("No document matched.", f.router.route(explicit, "rag", "s", "What is JPA"));
+    }
+
+    @Test
     @DisplayName("found chunks still answer from the knowledge base")
     void foundChunksAnswer() {
       f.provider("local").build();

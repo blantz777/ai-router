@@ -202,15 +202,16 @@ class SemanticRouterTest {
   }
 
   @Test
-  @DisplayName("scores are cached per text (cut to MAX_CHARS) and the cache is bounded")
+  @DisplayName("scores are cached per text (its last MAX_CHARS) and the cache is bounded")
   void cache() {
     SemanticRouter r = router();
     int before = model.embedded.get();
     r.match("alpha", true);
     r.match("alpha", false);
-    String longA = "alpha" + "x".repeat(SemanticRouter.MAX_CHARS);
+    // A long text is embedded by its end, where a joined follow-up has its prompt.
+    String longA = "x".repeat(SemanticRouter.MAX_CHARS) + "alpha";
     r.match(longA, true);
-    r.match(longA + "different tail", true);
+    r.match("different head" + longA, true);
     assertEquals(before + 2, model.embedded.get());
     for (int i = 0; i <= SemanticRouter.CACHE_SIZE; i++) r.match("beta " + i, true);
     r.match("alpha", true); // evicted, embedded again

@@ -136,7 +136,7 @@ public class CategoryRouter {
       result = handler.answer(decision.afterToolStep(), sid, withSkills(prompt));
     } catch (RagRouteHandler.NoDocuments e) {
       logNoDocuments(sid);
-      return route(decision.afterToolStep(), Role.STRONG.key(), sid, prompt);
+      return route(decision.afterEmptySearch(), Role.STRONG.key(), sid, prompt);
     }
     log.info(
         "Dispatch: category='{}' completed in {}ms session={}",
@@ -178,7 +178,7 @@ public class CategoryRouter {
       handler.stream(decision.afterToolStep(), sid, withSkills(prompt), onText);
     } catch (RagRouteHandler.NoDocuments e) {
       logNoDocuments(sid);
-      stream(decision.afterToolStep(), Role.STRONG.key(), sid, prompt, onText);
+      stream(decision.afterEmptySearch(), Role.STRONG.key(), sid, prompt, onText);
       return;
     }
     log.info(

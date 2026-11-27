@@ -11,17 +11,21 @@ import java.util.regex.Pattern;
  */
 public final class SpokenAsk {
 
-  // One clause asking for a spoken answer, with what joins it to the rest ("? And", ", please").
+  // One clause asking for a spoken answer, with what joins it to the rest ("? And", ", please"). It
+  // must end where the clause does and name the answer (it, the response), so a question about
+  // speaking keeps its words: "How do screen readers read text aloud?", "speak the result of a
+  // roll".
   private static final Pattern ASK =
       Pattern.compile(
           "(?:^|\\s*[.?!,;:]\\s*|\\s+)(?:(?:and|please|then|also)\\s+)*"
-              + "(?:(?:read|say|speak|tell|give|answer|reply|respond)\\b(?!-)[^.?!]{0,40}?(?<!-)"
-              + "\\b(?:aloud|out loud)"
+              + "(?:(?:read|say|speak|answer|reply|respond)"
+              + "(?: (?:it|this|that|them|(?:the|your) (?:answer|reply|response|result)))?"
+              + "(?: back)? (?:aloud|out loud)"
               + "|read (?:it |this |that |them |(?:the|your) (?:answer|reply|response|result) )?"
               + "(?:back |out )?to me"
               + "|read me (?:the|your) (?:answer|reply|response|result)"
               + "|speak (?:it|(?:the|your) (?:answer|reply|response|result)))"
-              + "(?:\\s+please)?(?:[.!?:,;]+|(?=\\s|$))",
+              + "(?:\\s+please)?(?=\\s*(?:[.!?:,;]|$))[.!?:,;]*",
           Pattern.CASE_INSENSITIVE);
 
   private SpokenAsk() {}

@@ -450,4 +450,21 @@ class PromptClassifierTest {
           () -> assertFalse(classifier.isFallback(null)));
     }
   }
+
+  @org.junit.jupiter.api.Nested
+  @org.junit.jupiter.api.DisplayName("everyday questions that only look like a signal")
+  class NotSignals {
+    @org.junit.jupiter.params.ParameterizedTest(name = "\"{0}\" is not {1}")
+    @org.junit.jupiter.params.provider.CsvSource(
+        delimiter = '|',
+        value = {
+          "What's wrong with my sourdough starter? It is flat and smells sour|review",
+          "What was the architecture of the Enterprise-D compared to the original?|plan",
+          "What is the data model behind Spring Data JPA repositories?|plan",
+          "I want to paint my fence this weekend, which stain lasts longest?|fast",
+        })
+    void notThatRoute(final String prompt, final String route) {
+      org.junit.jupiter.api.Assertions.assertNotEquals(route, classifier.decide(prompt).category());
+    }
+  }
 }

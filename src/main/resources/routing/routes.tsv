@@ -289,14 +289,15 @@ tool:fetch_page	Extract the main points from https://example.com/article
 tool:fetch_page	What's at this link? https://example.com/x
 
 # Confusable negatives: prompts with tool-like words (temperatures, cities, "draw", news-ish
-# phrasing, "what does X mean") that want no tool.
+# phrasing, "what does X mean") that want no tool. "What does X stand for / mean?" is probe like
+# "What does NASA stand for?" above: the knowledge base may define it (IDIC); a miss goes to fast.
 fast	Is 20 degrees Celsius warm or cold?
 fast	How many liters are in a gallon?
 fast	What's 100 kilometers in miles?
 fast	Is Arizona on daylight saving time?
 fast	How many hours behind London is Los Angeles?
-fast	What does the abbreviation EST stand for?
-fast	What does "deprecated" mean?
+probe	What does the abbreviation EST stand for?
+probe	What does "deprecated" mean?
 fast	What does the idiom "under the weather" mean?
 fast	Give me a word that means stormy
 fast	Write a short poem about a rainy day

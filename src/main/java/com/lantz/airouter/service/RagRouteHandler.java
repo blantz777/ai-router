@@ -18,7 +18,9 @@ import org.springframework.stereotype.Component;
  * Both forms end with the documents the answer drew on ({@link RagSources}, Ai-router#23). When no
  * chunk survives retrieval and reranking, neither answers: they throw {@link NoDocuments} and the
  * question goes on to StrongAgent ({@link CategoryRouter}), instead of the RAG model replying "No
- * document in the knowledge base matched" to "What is Java JPA".
+ * document in the knowledge base matched" to "What is Java JPA"; StrongAgent doesn't search the
+ * knowledge base again ({@link RouteDecision#afterEmptySearch}). A request for the knowledge base
+ * by name (the {@code rag} alias) keeps its RAG answer.
  */
 @Component
 public class RagRouteHandler implements RouteHandler {
@@ -81,7 +83,7 @@ public class RagRouteHandler implements RouteHandler {
   @Override
   public String answer(final RouteDecision decision, final String sid, final String prompt) {
     final Result<String> result = ragAgent.answer(sid, prompt, decision.searchParams());
-    if (nothingFound(result.sources())) throw new NoDocuments();
+    if (!decision.explicitRag() && nothingFound(result.sources())) throw new NoDocuments();
     return result.content() + RagSources.line(result.sources());
   }
 
@@ -98,6 +100,16 @@ public class RagRouteHandler implements RouteHandler {
       final Consumer<String> onText) {
     log.info("Dispatch: category='rag' → RagAgent (streaming) session={}", sid);
     final AtomicReference<List<Content>> retrieved = new AtomicReference<>();
+    // Asked for the knowledge base by name: its answer stands, "no document matched" included.
+    if (decision.explicitRag()) {
+      StreamAwait.forward(
+          ragAgent.answerStream(sid, prompt, decision.searchParams()).onRetrieved(retrieved::set),
+          onText,
+          "RAG");
+      final String sources = RagSources.line(retrieved.get());
+      if (!sources.isEmpty()) onText.accept(sources);
+      return;
+    }
     // Retrieval runs before the first piece: with nothing found, the first piece stops the stream
     // (the client sees none of it) and the question goes on.
     try {

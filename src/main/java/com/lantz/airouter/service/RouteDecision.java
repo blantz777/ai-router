@@ -47,7 +47,76 @@ public record RouteDecision(
     boolean confirmationReply,
     String category,
     PromptClassifier.Decision verdict,
-    boolean toolStepDone) {
+    boolean toolStepDone,
+    boolean knowledgeBaseSearched) {
+
+  /**
+   * A decision before the knowledge base has been searched for it (every one but a RAG handoff).
+   */
+  public RouteDecision(
+      final String prompt,
+      final String sessionId,
+      final String modelHint,
+      final Role role,
+      final String routingText,
+      final String searchText,
+      final PromptClassifier.Decision promptVerdict,
+      final String directTool,
+      final String contextTool,
+      final boolean confirmationReply,
+      final String category,
+      final PromptClassifier.Decision verdict,
+      final boolean toolStepDone) {
+    this(
+        prompt,
+        sessionId,
+        modelHint,
+        role,
+        routingText,
+        searchText,
+        promptVerdict,
+        directTool,
+        contextTool,
+        confirmationReply,
+        category,
+        verdict,
+        toolStepDone,
+        false);
+  }
+
+  /**
+   * This decision once the RAG route searched the knowledge base and nothing survived reranking:
+   * the agent it is handed to doesn't search again ({@link FollowUp#NO_RETRIEVAL}).
+   *
+   * @return the decision, marked
+   */
+  public RouteDecision afterEmptySearch() {
+    return new RouteDecision(
+        prompt,
+        sessionId,
+        modelHint,
+        role,
+        routingText,
+        searchText,
+        promptVerdict,
+        directTool,
+        contextTool,
+        confirmationReply,
+        category,
+        verdict,
+        true,
+        true);
+  }
+
+  /**
+   * Whether the user asked for the knowledge base by name (the {@code rag} alias), so its answer
+   * stands even when nothing matched.
+   *
+   * @return {@code true} for an explicit RAG request
+   */
+  public boolean explicitRag() {
+    return role == Role.RAG;
+  }
 
   /** Session-id suffix of Gemini complexity-rubric scorer calls, which are never tool-routed. */
   static final String SCORER_SUFFIX = ":scorer";
@@ -91,7 +160,10 @@ public record RouteDecision(
    */
   public InvocationParameters searchParams() {
     final InvocationParameters params = new InvocationParameters();
-    if (!searchText.equals(prompt)) params.put(FollowUp.SEARCH_TEXT, searchText);
+    // Always: the prompt an agent sees may have skill instructions or remembered facts added
+    // (CategoryRouter.withSkills), which would otherwise be searched and reranked too.
+    params.put(FollowUp.SEARCH_TEXT, searchText);
+    if (knowledgeBaseSearched) params.put(FollowUp.NO_RETRIEVAL, Boolean.TRUE);
     return params;
   }
 
@@ -116,7 +188,8 @@ public record RouteDecision(
         confirmationReply,
         resolved,
         decided,
-        toolStepDone);
+        toolStepDone,
+        knowledgeBaseSearched);
   }
 
   /**
@@ -139,6 +212,7 @@ public record RouteDecision(
         confirmationReply,
         category,
         verdict,
-        true);
+        true,
+        knowledgeBaseSearched);
   }
 }

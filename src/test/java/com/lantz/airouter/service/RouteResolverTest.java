@@ -115,14 +115,12 @@ class RouteResolverTest {
     }
 
     @Test
-    @DisplayName("a prompt that is not a continuation carries no search text")
-    void noSearchTextForFreshPrompt() {
+    @DisplayName("a fresh prompt searches as typed, so added skill text is never searched")
+    void freshPromptSearchesAsTyped() {
       f.build();
-      assertFalse(
-          f.resolver
-              .resolve("What is IDIC?", null, "s")
-              .searchParams()
-              .containsKey(FollowUp.SEARCH_TEXT));
+      assertEquals(
+          "What is IDIC?",
+          f.resolver.resolve("What is IDIC?", null, "s").searchParams().get(FollowUp.SEARCH_TEXT));
     }
   }
 

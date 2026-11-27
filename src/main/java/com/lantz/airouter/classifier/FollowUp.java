@@ -27,6 +27,12 @@ public final class FollowUp {
    */
   public static final String SEARCH_TEXT = "searchText";
 
+  /**
+   * {@code InvocationParameters} key set when the knowledge base was already searched for this
+   * prompt and nothing survived (a RAG answer handed on to StrongAgent): retrievers then skip it.
+   */
+  public static final String NO_RETRIEVAL = "noRetrieval";
+
   /** Longer prompts usually restate their subject; only short ones are treated as follow-ups. */
   static final int MAX_LENGTH = 120;
 
@@ -34,6 +40,12 @@ public final class FollowUp {
       Pattern.compile(
           "\\b(it|its|that|this|these|those|they|them|their|he|him|his|she|her|hers)\\b",
           Pattern.CASE_INSENSITIVE);
+
+  // A short prompt that carries on from the last answer by its first word ("and what about 27?",
+  // "how about Python?"), with no pronoun to show it.
+  private static final Pattern CONTINUING =
+      Pattern.compile(
+          "^\\s*(and|but|or|also|then|so|how about|what about)\\b", Pattern.CASE_INSENSITIVE);
 
   /** Longest answer opening {@link #withPreviousExchange} adds; it stops at a sentence end. */
   static final int ANSWER_OPENING_MAX = 200;
@@ -50,19 +62,18 @@ public final class FollowUp {
   /** A prompt this short ("how about Python?") follows on even when it names something new. */
   static final int NEW_SUBJECT_MIN_WORDS = 6;
 
-  // A name (capitalised, not the first word of a sentence) or a number: "Java", "JPA", "28".
-  private static final Pattern NAME =
-      Pattern.compile("(?<![.?!:]\\s)\\b([A-Z][\\w+#.-]*|\\d[\\w.]*)");
+  // A name: a capitalised word that doesn't start the prompt, a sentence or a clause ("Java",
+  // "JPA"; not the "Now" of "Ok, Now give me more"). A bare number isn't one ("step 2").
+  private static final Pattern NAME = Pattern.compile("(?<![.?!:,;]\\s)\\b([A-Z][\\w+#.-]*)");
 
   private FollowUp() {}
 
   /**
    * Returns whether a prompt that matched no routing signal starts a subject of its own rather than
    * continuing the previous question: it is at least {@value #NEW_SUBJECT_MIN_WORDS} words long and
-   * names something (a capitalised word other than a sentence's first, or a number) the previous
-   * question doesn't. "Describe for me the changes in Java version 28" after "What does IDIC stand
-   * for?" was joined to it and searched as IDIC; "provide me a more detailed contents of the
-   * course" names nothing new and still continues.
+   * names something ({@link #NAME}) the previous question doesn't. "Describe for me the changes in
+   * Java version 28" after "What does IDIC stand for?" was joined to it and searched as IDIC;
+   * "provide me a more detailed contents of the course" names nothing new and still continues.
    *
    * @param prompt the user prompt
    * @param history the session's messages, oldest first (may be {@code null})
@@ -70,12 +81,22 @@ public final class FollowUp {
    */
   public static boolean namesNewSubject(final String prompt, final List<ChatMessage> history) {
     if (prompt == null || history == null) return false;
-    if (prompt.strip().split("\\s+").length < NEW_SUBJECT_MIN_WORDS) return false;
+    final String text = prompt.strip();
+    return text.split("\\s+").length >= NEW_SUBJECT_MIN_WORDS
+        && newNameBefore(text, text.length(), history);
+  }
+
+  /**
+   * Whether {@code prompt} names something the previous question doesn't before position {@code
+   * end}.
+   */
+  private static boolean newNameBefore(
+      final String prompt, final int end, final List<ChatMessage> history) {
     final String previous = previousQuestion(prompt, history);
     if (previous == null) return false;
     final String before = previous.toLowerCase(Locale.ROOT);
-    final Matcher name = NAME.matcher(prompt.strip());
-    while (name.find()) {
+    final Matcher name = NAME.matcher(prompt);
+    while (name.find() && name.start() < end) {
       final String word = name.group(1).replaceAll("[.]+$", "");
       if (name.start() > 0
           && !"I".equals(word)
@@ -90,7 +111,8 @@ public final class FollowUp {
   }
 
   /**
-   * Returns whether a prompt is a short follow-up that refers back with a pronoun or "that/this".
+   * Returns whether a prompt is a short follow-up: it refers back with a pronoun or "that/this", or
+   * it starts by carrying on ("and what about 27?", "how about Python?").
    *
    * @param prompt the user prompt
    * @return {@code true} for a follow-up
@@ -99,7 +121,29 @@ public final class FollowUp {
     return prompt != null
         && !prompt.isBlank()
         && prompt.length() <= MAX_LENGTH
-        && REFERRING.matcher(prompt).find();
+        && (REFERRING.matcher(prompt).find() || CONTINUING.matcher(prompt).find());
+  }
+
+  /**
+   * Returns whether a prompt refers back to the conversation: {@link #isFollowUp}, unless it names
+   * a new subject before its first pronoun, which then refers to that subject. "Tell me about the
+   * Kessel Run and who holds its record" after "What does IDIC stand for?" was searched as IDIC;
+   * "who owned it before Han?" still refers back ("it" comes first), and so does any prompt under
+   * {@value #NEW_SUBJECT_MIN_WORDS} words ("Which JEPs target it?").
+   *
+   * @param prompt the user prompt
+   * @param history the session's messages, oldest first (may be {@code null})
+   * @return {@code true} when the prompt should be joined to its previous question
+   */
+  public static boolean refersBack(final String prompt, final List<ChatMessage> history) {
+    if (!isFollowUp(prompt)) return false;
+    if (CONTINUING.matcher(prompt).find() || history == null) return true;
+    final String text = prompt.strip();
+    // A short prompt refers back even when it names something: "Which JEPs target it?".
+    if (text.split("\\s+").length < NEW_SUBJECT_MIN_WORDS) return true;
+    final Matcher pronoun = REFERRING.matcher(text);
+    final int first = pronoun.find() ? pronoun.start() : text.length();
+    return !newNameBefore(text, first, history);
   }
 
   /**
@@ -112,7 +156,7 @@ public final class FollowUp {
    * @return the routing text
    */
   public static String contextual(final String prompt, final List<ChatMessage> history) {
-    return isFollowUp(prompt) ? withPrevious(prompt, history) : prompt;
+    return refersBack(prompt, history) ? withPrevious(prompt, history) : prompt;
   }
 
   /**
@@ -174,7 +218,8 @@ public final class FollowUp {
     String text = user.singleText();
     final int injected = text.indexOf(INJECTED);
     if (injected >= 0) text = text.substring(0, injected);
-    return text.strip();
+    // An earlier "… And speak the response" is no more about the subject than the current one's.
+    return SpokenAsk.strip(text.strip());
   }
 
   /**
