@@ -637,8 +637,8 @@ rather than always using FastAgent.
 **Semantic router** (`classifier/SemanticRouter`, `cluster.routing.classifier=semantic` — the
 default; `keyword` restores the substring rules alone). Route examples in
 `src/main/resources/routing/routes.tsv` (fast, probe, rag, brainiac, plan, code, review and
-`tool:<name>` routes, 20–40 each) are embedded once at startup with AllMiniLmL6V2; a prompt's first
-512 chars are embedded (~2 ms) and scored per route as the mean cosine of its top-5 examples. The
+`tool:<name>` routes, 20–40 each) are embedded once at startup with AllMiniLmL6V2; a prompt's last
+512 chars are embedded (~2 ms; the last, so a follow-up joined to its previous question keeps the new prompt) and scored per route as the mean cosine of its top-5 examples. The
 leader wins at score ≥ 0.20 and margin ≥ 0.08 (`cluster.routing.semantic.*`, picked by
 leave-one-out over the examples, not the eval); a fast/probe/rag near-tie goes to `probe` (the
 RagProbe arbitrates); a keyword no-signal default yields to the semantic leader; otherwise the

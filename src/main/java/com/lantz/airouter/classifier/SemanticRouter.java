@@ -29,11 +29,12 @@ import org.springframework.stereotype.Component;
  * turns it off).
  *
  * <p>Each route has 20–40 example prompts in {@code routing/routes.tsv}, embedded once at startup
- * with the AllMiniLmL6V2 model the RAG pipeline already loads. A prompt (its first {@value
- * #MAX_CHARS} characters, which keeps the cost of a pasted file bounded) is embedded once and
- * scored against every route as the mean cosine similarity of its {@code top-k} closest examples of
- * that route. The best route is taken when it scores at least {@code min-score} <em>and</em> beats
- * the best other route by at least {@code margin}; otherwise:
+ * with the AllMiniLmL6V2 model the RAG pipeline already loads. A prompt (its last {@value
+ * #MAX_CHARS} characters, which keeps the cost of a pasted file bounded and keeps the new prompt of
+ * a follow-up joined to its previous question) is embedded once and scored against every route as
+ * the mean cosine similarity of its {@code top-k} closest examples of that route. The best route is
+ * taken when it scores at least {@code min-score} <em>and</em> beats the best other route by at
+ * least {@code margin}; otherwise:
  *
  * <ul>
  *   <li>when the two leaders are both knowledge routes ({@code fast}, {@code probe}, {@code rag}),
@@ -78,7 +79,7 @@ public class SemanticRouter {
   /** Prefix of the routes that name an MCP tool, e.g. {@code tool:web_search}. */
   public static final String TOOL_PREFIX = "tool:";
 
-  /** Only the first this-many characters of a prompt are embedded. */
+  /** Only the last this-many characters of a prompt are embedded. */
   static final int MAX_CHARS = 512;
 
   /** Distinct prompts whose route scores are kept (resolve and classify score the same text). */
