@@ -216,6 +216,7 @@
         </div>
         <div class="card-desc">${svc.desc}</div>
         <a href="${svc.url}" target="_blank" rel="noopener">${svc.url}</a>
+        ${svc.publicUrl ? `<a href="${svc.publicUrl}" target="_blank" rel="noopener" style="margin-top:0.4rem;display:block">HTTPS: ${svc.publicUrl}</a>` : ''}
         ${svc.dashboard ? `<a href="${svc.dashboard}" target="_blank" rel="noopener" style="margin-top:0.4rem;display:block">Dashboard &rarr;</a>` : ''}
         <div class="card-version" id="version-${svc.key}"></div>
         ${svc.gate ? `<div class="card-gate" id="gate-${svc.gate}"></div>` : ''}

@@ -73,6 +73,21 @@ class DashboardStatusControllerTest {
   }
 
   @Test
+  @DisplayName("a card with an HTTPS address carries it; a blank one is left off")
+  void publicUrlOnCard() {
+    DashboardProperties.Service spock = service("spock", "http://127.0.0.1:9/", null, null);
+    spock.setPublicUrl("https://nas.example:8443");
+    DashboardProperties.Service blank = service("blank", "http://127.0.0.1:9/", null, null);
+    blank.setPublicUrl(" ");
+    DashboardProperties props = new DashboardProperties();
+    props.setServices(List.of(spock, blank));
+    DashboardStatusController c = new DashboardStatusController(props, mcpRegistry, pluginRegistry);
+
+    assertEquals("https://nas.example:8443", c.services().get(0).get("publicUrl"));
+    assertFalse(c.services().get(1).containsKey("publicUrl"));
+  }
+
+  @Test
   @DisplayName("a blank dashboard link is left off the card")
   void blankDashboardLinkOmitted() {
     DashboardProperties props = new DashboardProperties();
@@ -81,6 +96,7 @@ class DashboardStatusControllerTest {
 
     assertFalse(c.services().get(0).containsKey("dashboard"));
     assertFalse(c.services().get(0).containsKey("gate"));
+    assertFalse(c.services().get(0).containsKey("publicUrl"));
     assertEquals("", new DashboardProperties().getIngestStatusUrl());
   }
 

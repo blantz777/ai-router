@@ -192,7 +192,8 @@ public class DashboardStatusController {
   /**
    * The dashboard's service cards, in display order (from {@code dashboard.properties}).
    *
-   * @return one entry per card: key, name, desc, link and the optional dashboard link
+   * @return one entry per card: key, name, desc, link and the optional dashboard link, gate and
+   *     HTTPS address
    */
   @GetMapping(value = "/api/services", produces = MediaType.APPLICATION_JSON_VALUE)
   public List<Map<String, String>> services() {
@@ -209,6 +210,9 @@ public class DashboardStatusController {
               }
               if (s.getGate() != null && !s.getGate().isBlank()) {
                 card.put("gate", s.getGate());
+              }
+              if (s.getPublicUrl() != null && !s.getPublicUrl().isBlank()) {
+                card.put("publicUrl", s.getPublicUrl());
               }
               return card;
             })

@@ -42,6 +42,12 @@ public class DashboardProperties {
     private String dashboard;
 
     /**
+     * The service's HTTPS address through the NAS's reverse proxy ({@code public-url}), shown on
+     * its card beside the LAN link; blank for services without one.
+     */
+    private String publicUrl;
+
+    /**
      * The service's {@code /actuator/info} URL, for the commit and build time shown on its card
      * ({@code /api/versions}); blank for services we don't build.
      */
