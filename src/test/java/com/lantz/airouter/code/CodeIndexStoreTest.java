@@ -132,6 +132,23 @@ class CodeIndexStoreTest {
   }
 
   @Test
+  @DisplayName("chunks scrolls every page with the whole payload")
+  void chunks() throws Exception {
+    final ScrollResponse page1 =
+        ScrollResponse.newBuilder()
+            .addResult(point("r1", "A.java", "h1"))
+            .setNextPageOffset(PointIdFactory.id(UUID.randomUUID()))
+            .build();
+    final ScrollResponse page2 =
+        ScrollResponse.newBuilder().addResult(point("r2", "B.py", "h2")).build();
+    when(client.scrollAsync(any(ScrollPoints.class)))
+        .thenReturn(Futures.immediateFuture(page1), Futures.immediateFuture(page2));
+    assertEquals(
+        List.of("A.java", "B.py"),
+        store.chunks().stream().map(p -> p.getPayloadMap().get("path").getStringValue()).toList());
+  }
+
+  @Test
   @DisplayName("replaceFile upserts, then deletes the file's other points; none means delete only")
   void replaceFile() throws Exception {
     when(client.deleteAsync(eq("code_v1"), any(Filter.class)))

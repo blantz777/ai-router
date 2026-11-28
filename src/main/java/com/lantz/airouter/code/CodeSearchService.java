@@ -4,33 +4,44 @@ import com.lantz.airouter.config.RerankerConfig;
 import com.lantz.airouter.rag.TeiScoringModel;
 import com.lantz.rag.RagContract;
 import dev.langchain4j.data.segment.TextSegment;
-import dev.langchain4j.model.embedding.EmbeddingModel;
 import io.qdrant.client.grpc.JsonWithInt.Value;
 import io.qdrant.client.grpc.Points.ScoredPoint;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.stereotype.Service;
 
 /**
- * Searches the code collection: embeds the question, asks Qdrant for the closest chunks (over-
- * fetching when the reranker is on, which then reorders them), and attaches what the repo's
- * knowledge graph says about each file — its layer, the files it uses, the files that use it and
- * its tests.
+ * Searches the code collection in two lanes (cluster-build#26): the vector search (the code
+ * embedder) and the keyword search ({@link CodeKeywordIndex}, BM25 over identifiers), each fetching
+ * {@code rerank-candidates}, fused by reciprocal rank; the reranker then reorders the fused list's
+ * first {@code rerank-candidates}. Each hit carries what the repo's knowledge graph says about its
+ * file — its layer, the files it uses, the files that use it and its tests. Either lane may be
+ * missing (keyword search off or not built yet; the embedding service down), and the reranker may
+ * fail: the search then goes on with what it has.
  */
 @Service
 @ConditionalOnBooleanProperty(name = "cluster.code-search.enabled", matchIfMissing = true)
 public class CodeSearchService {
 
+  private static final Logger log = LoggerFactory.getLogger(CodeSearchService.class);
+
   /** Longest question embedded; a pasted file is cut here. */
   static final int MAX_QUERY_CHARS = 2000;
 
-  /** Candidates fetched per wanted result when reranking. */
-  private static final int RERANK_FACTOR = 3;
+  /** Reciprocal-rank fusion's constant (the usual 60, as in step 1). */
+  static final int RRF_K = 60;
+
+  /** The language of the chunks {@code max-doc-hits} caps. */
+  static final String DOC_LANGUAGE = "markdown";
 
   /** Related files listed per hit. */
   private static final int RELATED = 6;
@@ -38,7 +49,8 @@ public class CodeSearchService {
   /**
    * One search result.
    *
-   * @param score the vector score, or the reranker's when reranked
+   * @param score the reranker's score when reranked, else the vector score (0 for a hit only the
+   *     keyword search found)
    * @param repo repo name
    * @param path repo-relative path
    * @param language language
@@ -63,26 +75,40 @@ public class CodeSearchService {
       String code,
       CodeGraph.FileInfo file) {}
 
+  /** Hits, and whether the reranker scored them. */
+  private record Ranked(List<CodeHit> hits, boolean reranked) {}
+
   private final CodeIndexStore store;
   private final CodeRepos repos;
-  private final EmbeddingModel embeddingModel;
+  private final CodeEmbedder embedder;
   private final TeiScoringModel reranker;
+  private final int candidates;
+  private final int maxDocHits;
+  private CodeKeywordIndex keywords;
 
   /**
    * Creates the service.
    *
    * @param store the code collection
    * @param repos supplies each repo's knowledge graph
-   * @param embeddingModel the model the collection was embedded with
+   * @param embedder the model the collection was embedded with
    * @param rerankerConfig the reranker settings; reranking is used when enabled
+   * @param properties supplies {@code rerank-candidates} and {@code max-doc-hits}
    */
   @Autowired
   public CodeSearchService(
       final CodeIndexStore store,
       final CodeRepos repos,
-      final EmbeddingModel embeddingModel,
-      final RerankerConfig rerankerConfig) {
-    this(store, repos, embeddingModel, reranker(rerankerConfig));
+      final CodeEmbedder embedder,
+      final RerankerConfig rerankerConfig,
+      final CodeSearchProperties properties) {
+    this(
+        store,
+        repos,
+        embedder,
+        reranker(rerankerConfig),
+        properties.getRerankCandidates(),
+        properties.getMaxDocHits());
   }
 
   /**
@@ -90,21 +116,37 @@ public class CodeSearchService {
    *
    * @param store the code collection
    * @param repos supplies each repo's knowledge graph
-   * @param embeddingModel the embedding model
+   * @param embedder the embedder
    * @param reranker the reranker, or {@code null} for none
+   * @param candidates what each lane fetches, and the reranker reorders
+   * @param maxDocHits Markdown hits kept in place, or negative for no cap
    */
   CodeSearchService(
       final CodeIndexStore store,
       final CodeRepos repos,
-      final EmbeddingModel embeddingModel,
-      final TeiScoringModel reranker) {
+      final CodeEmbedder embedder,
+      final TeiScoringModel reranker,
+      final int candidates,
+      final int maxDocHits) {
     this.store = store;
     this.repos = repos;
-    this.embeddingModel = embeddingModel;
+    this.embedder = embedder;
     this.reranker = reranker;
+    this.candidates = Math.max(1, candidates);
+    this.maxDocHits = maxDocHits;
   }
 
-  private static TeiScoringModel reranker(final RerankerConfig config) {
+  /**
+   * The keyword lane; without it the search is the vector search alone.
+   *
+   * @param keywords the keyword index
+   */
+  @Autowired(required = false)
+  public void setKeywordIndex(final CodeKeywordIndex keywords) {
+    this.keywords = keywords;
+  }
+
+  static TeiScoringModel reranker(final RerankerConfig config) {
     final String url = config.getBaseUrl();
     return config.isEnabled() && url != null && !url.isBlank()
         ? new TeiScoringModel(url, config.getTimeout())
@@ -118,7 +160,7 @@ public class CodeSearchService {
    * @param repo only this repo, or {@code null}/blank for all
    * @param includeTests whether test files may be returned
    * @param limit most results
-   * @param minScore lowest vector score
+   * @param minScore lowest vector score of the vector lane's hits
    * @return the hits, best first
    * @throws ExecutionException if Qdrant fails
    * @throws InterruptedException if interrupted
@@ -135,13 +177,13 @@ public class CodeSearchService {
 
   /**
    * {@link #search(String, String, boolean, int, double)}, with the reranker or without it (the
-   * vector order, for the retrieval eval: Ai-router#13).
+   * fused order, for the retrieval eval: Ai-router#13).
    *
    * @param query what to look for
    * @param repo only this repo, or {@code null}
    * @param includeTests whether test code may be returned
    * @param limit number of results
-   * @param minScore vector score floor
+   * @param minScore vector score floor of the vector lane
    * @param rerank whether the reranker reorders the hits (when it's on)
    * @return the hits, best first
    * @throws ExecutionException if Qdrant fails
@@ -155,20 +197,120 @@ public class CodeSearchService {
       final double minScore,
       final boolean rerank)
       throws ExecutionException, InterruptedException {
-    final String text =
-        query.length() > MAX_QUERY_CHARS ? query.substring(0, MAX_QUERY_CHARS) : query;
-    final float[] vector = embeddingModel.embed(text).content().vector();
-    final int fetch = reranker == null || !rerank ? limit : limit * RERANK_FACTOR;
-    final String onlyRepo = repo == null || repo.isBlank() ? null : repo.strip();
-    final List<CodeHit> hits = new ArrayList<>();
-    for (final ScoredPoint point : store.search(vector, fetch, minScore, onlyRepo, includeTests)) {
-      hits.add(hit(point.getScore(), point.getPayloadMap()));
-    }
-    return (rerank ? rerank(text, hits) : hits).stream().limit(limit).toList();
+    return ranked(query, repo, includeTests, limit, minScore, rerank).hits().stream()
+        .limit(limit)
+        .toList();
   }
 
-  private List<CodeHit> rerank(final String query, final List<CodeHit> hits) {
-    if (reranker == null || hits.size() < 2) return hits;
+  /**
+   * Code for an agent's prompt, without test code: only hits that clear a bar, so an unrelated
+   * prompt gets none. The bar is the reranker's score when it scored the hits; otherwise the vector
+   * score, which a hit only the keyword search found never clears.
+   *
+   * @param query the prompt
+   * @param repo only this repo, or {@code null}
+   * @param limit most hits
+   * @param candidateMinScore vector score floor of the vector lane
+   * @param minVectorScore the bar without the reranker
+   * @param minRerankScore the bar with it
+   * @return the hits, best first
+   * @throws ExecutionException if Qdrant fails
+   * @throws InterruptedException if interrupted
+   */
+  public List<CodeHit> contextSearch(
+      final String query,
+      final String repo,
+      final int limit,
+      final double candidateMinScore,
+      final double minVectorScore,
+      final double minRerankScore)
+      throws ExecutionException, InterruptedException {
+    final Ranked ranked = ranked(query, repo, false, limit, candidateMinScore, true);
+    final double bar = ranked.reranked() ? minRerankScore : minVectorScore;
+    return ranked.hits().stream().filter(h -> h.score() >= bar).limit(limit).toList();
+  }
+
+  private Ranked ranked(
+      final String query,
+      final String repo,
+      final boolean includeTests,
+      final int limit,
+      final double minScore,
+      final boolean rerank)
+      throws ExecutionException, InterruptedException {
+    final String text =
+        query.length() > MAX_QUERY_CHARS ? query.substring(0, MAX_QUERY_CHARS) : query;
+    final String onlyRepo = repo == null || repo.isBlank() ? null : repo.strip();
+    final int fetch = Math.max(limit, candidates);
+    final Map<String, CodeHit> byId = new LinkedHashMap<>();
+    final Map<String, Double> fused = new HashMap<>();
+    int rank = 1;
+    for (final ScoredPoint point : vectorLane(text, fetch, minScore, onlyRepo, includeTests)) {
+      final String id = id(point);
+      byId.put(id, hit(point.getScore(), point.getPayloadMap()));
+      fused.merge(id, 1.0 / (RRF_K + rank++), Double::sum);
+    }
+    if (keywords != null) {
+      rank = 1;
+      for (final CodeKeywordIndex.Match m : keywords.search(text, fetch, onlyRepo, includeTests)) {
+        byId.computeIfAbsent(m.id(), k -> hit(0, m.payload()));
+        fused.merge(m.id(), 1.0 / (RRF_K + rank++), Double::sum);
+      }
+    }
+    final List<String> order = new ArrayList<>(byId.keySet());
+    order.sort(Comparator.comparingDouble(fused::get).reversed());
+    final List<CodeHit> hits = new ArrayList<>(order.size());
+    for (final String id : order) hits.add(byId.get(id));
+    final Ranked ranked =
+        rerank ? rerank(text, hits.size() > fetch ? hits.subList(0, fetch) : hits) : null;
+    return ranked == null
+        ? new Ranked(capDocs(hits), false)
+        : new Ranked(capDocs(ranked.hits()), ranked.reranked());
+  }
+
+  /**
+   * Moves the Markdown hits past the first {@code maxDocHits} behind all the others, each group
+   * keeping its order.
+   */
+  private List<CodeHit> capDocs(final List<CodeHit> hits) {
+    if (maxDocHits < 0) return hits;
+    final List<CodeHit> kept = new ArrayList<>(hits.size());
+    final List<CodeHit> moved = new ArrayList<>();
+    int docs = 0;
+    for (final CodeHit h : hits) {
+      if (DOC_LANGUAGE.equals(h.language()) && docs++ >= maxDocHits) moved.add(h);
+      else kept.add(h);
+    }
+    kept.addAll(moved);
+    return kept;
+  }
+
+  /** The vector lane, or nothing when the question can't be embedded (the service is down). */
+  private List<ScoredPoint> vectorLane(
+      final String text,
+      final int fetch,
+      final double minScore,
+      final String repo,
+      final boolean includeTests)
+      throws ExecutionException, InterruptedException {
+    final float[] vector;
+    try {
+      vector = embedder.embedQuery(text);
+    } catch (RuntimeException e) {
+      log.warn("Code search: cannot embed the question, keyword search only — {}", e.getMessage());
+      return List.of();
+    }
+    return store.search(vector, fetch, minScore, repo, includeTests);
+  }
+
+  private static String id(final ScoredPoint point) {
+    return point.getId().hasUuid()
+        ? point.getId().getUuid()
+        : Long.toString(point.getId().getNum());
+  }
+
+  private Ranked rerank(final String query, final List<CodeHit> hits) {
+    if (reranker == null || hits.isEmpty()) return new Ranked(hits, false);
     final List<TextSegment> segments =
         hits.stream()
             .map(h -> TextSegment.from(h.symbol() + "\n" + h.summary() + "\n" + h.code()))
@@ -177,7 +319,7 @@ public class CodeSearchService {
     try {
       scores = reranker.scoreAll(segments, query);
     } catch (TeiScoringModel.Unavailable e) {
-      return hits; // the vector order (Ai-router#12)
+      return new Ranked(hits, false); // the fused order (Ai-router#12)
     }
     final List<CodeHit> reranked = new ArrayList<>(hits.size());
     for (int i = 0; i < hits.size(); i++) {
@@ -197,7 +339,7 @@ public class CodeSearchService {
               h.file()));
     }
     reranked.sort(Comparator.comparingDouble(CodeHit::score).reversed());
-    return reranked;
+    return new Ranked(reranked, true);
   }
 
   private CodeHit hit(final double score, final Map<String, Value> payload) {

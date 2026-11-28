@@ -44,6 +44,59 @@ public class CodeSearchProperties {
   /** Search defaults for the {@code search_code} tool and {@code /api/code/search}. */
   private Search search = new Search();
 
+  /** The embedding model: the reranker service's {@code /embed}, or the router's MiniLM. */
+  private Embedder embedder = new Embedder();
+
+  /** Keyword search (BM25 over identifiers), fused with the vector search. */
+  private Keyword keyword = new Keyword();
+
+  /**
+   * Candidates the reranker reorders: each search lane fetches this many, and the fused list's
+   * first this many are reranked (cluster-build#26 step 1 reranked the top 30).
+   */
+  private int rerankCandidates = 30;
+
+  /**
+   * Markdown hits kept in place; the rest move behind every other hit, so docs (whose sentences the
+   * keyword search matches word for word) don't push the code out (cluster-build#26). Negative: no
+   * cap.
+   */
+  private int maxDocHits = 2;
+
+  /** {@code cluster.code-search.embedder.*}. */
+  @Getter
+  @Setter
+  public static class Embedder {
+
+    /** Creates the settings. */
+    public Embedder() {}
+
+    /**
+     * Base URL of a TEI-compatible {@code /embed} (the reranker service with {@code
+     * --embed-model}); blank for the router's in-process MiniLM. Changing the model needs another
+     * collection: the vectors of one model mean nothing to another.
+     */
+    private String url = "";
+
+    /** Prepended to a question before it is embedded (Qwen3-Embedding's instruction). */
+    private String queryPrefix = "";
+
+    /** How long one call to {@code /embed} may take (an index batch embeds many chunks). */
+    private Duration timeout = Duration.ofSeconds(60);
+  }
+
+  /** {@code cluster.code-search.keyword.*}. */
+  @Getter
+  @Setter
+  public static class Keyword {
+
+    /** Creates the settings. */
+    public Keyword() {}
+
+    /** Whether keyword search runs beside the vector search. */
+    private boolean enabled = true;
+  }
+
   /** Code given to the planner and coder agents as context. */
   private Context context = new Context();
 
@@ -76,7 +129,16 @@ public class CodeSearchProperties {
     /** Most chunks added to a prompt. */
     private int maxResults = 4;
 
-    /** Lowest vector score added: high, so unrelated prompts get no code at all. */
+    /**
+     * Lowest vector score added when the reranker didn't score the hits: high, so unrelated prompts
+     * get no code at all. Only vector hits pass it.
+     */
     private double minScore = 0.45;
+
+    /**
+     * Lowest reranker score added when the reranker scored the hits (off-topic prompts score
+     * ~0.04).
+     */
+    private double minRerankScore = 0.2;
   }
 }

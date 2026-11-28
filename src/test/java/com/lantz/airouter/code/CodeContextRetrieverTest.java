@@ -3,7 +3,6 @@ package com.lantz.airouter.code;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -53,7 +52,7 @@ class CodeContextRetrieverTest {
     final ProjectScope scope = new ProjectScope();
     scope.set("sess", "Ai-router");
     retriever.setProjectScope(scope);
-    when(search.search(eq("q"), eq("Ai-router"), eq(false), eq(4), eq(0.45)))
+    when(search.contextSearch(eq("q"), eq("Ai-router"), eq(4), eq(0.2), eq(0.45), eq(0.2)))
         .thenReturn(List.of(hit("x")));
     final Query scoped =
         Query.from(
@@ -62,14 +61,15 @@ class CodeContextRetrieverTest {
                 dev.langchain4j.data.message.UserMessage.from("q"), "sess", List.of()));
     assertEquals(1, retriever.retrieve(scoped).size());
     // No metadata (or another session): every repo.
-    when(search.search(eq("q"), isNull(), eq(false), eq(4), eq(0.45))).thenReturn(List.of());
+    when(search.contextSearch(eq("q"), isNull(), eq(4), eq(0.2), eq(0.45), eq(0.2)))
+        .thenReturn(List.of());
     assertTrue(retriever.retrieve(Query.from("q")).isEmpty());
   }
 
   @Test
   @DisplayName("matching code becomes content with its location, summary and fenced code")
   void content() throws Exception {
-    when(search.search(eq("how does run work"), isNull(), eq(false), eq(4), eq(0.45)))
+    when(search.contextSearch(eq("how does run work"), isNull(), eq(4), eq(0.2), eq(0.45), eq(0.2)))
         .thenReturn(List.of(hit("Runs A."), hit("")));
     final List<Content> found = retriever.retrieve(Query.from("how does run work"));
     assertEquals(
@@ -83,7 +83,7 @@ class CodeContextRetrieverTest {
   @Test
   @DisplayName("no match, disabled, a failure or an interrupt all add nothing")
   void nothing() throws Exception {
-    when(search.search(any(), any(), anyBoolean(), anyInt(), anyDouble()))
+    when(search.contextSearch(any(), any(), anyInt(), anyDouble(), anyDouble(), anyDouble()))
         .thenReturn(List.of())
         .thenThrow(new ExecutionException(new RuntimeException("down")))
         .thenThrow(new InterruptedException());

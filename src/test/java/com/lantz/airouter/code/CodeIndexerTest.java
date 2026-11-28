@@ -171,6 +171,28 @@ class CodeIndexerTest {
   }
 
   @Test
+  @DisplayName("the keyword index is rebuilt after the first run and after runs that changed files")
+  void keywordRebuild() throws Exception {
+    final CodeKeywordIndex keywords = org.mockito.Mockito.mock(CodeKeywordIndex.class);
+    indexer.setKeywordIndex(keywords);
+    indexer.run();
+    verify(keywords).rebuild();
+    // Nothing changed, but the index was never built (a restart): rebuilt.
+    final Map<String, String> hashes = new java.util.HashMap<>();
+    for (final var e : written().entrySet()) {
+      hashes.put(e.getKey(), e.getValue().get(0).getPayloadMap().get("doc_hash").getStringValue());
+    }
+    when(store.fileHashes()).thenReturn(Map.of("r", hashes));
+    when(keywords.loaded()).thenReturn(false);
+    indexer.run();
+    verify(keywords, org.mockito.Mockito.times(2)).rebuild();
+    // Nothing changed and it is built: left alone.
+    when(keywords.loaded()).thenReturn(true);
+    indexer.run();
+    verify(keywords, org.mockito.Mockito.times(2)).rebuild();
+  }
+
+  @Test
   @DisplayName("embedding is batched by embed-batch")
   void batching() throws Exception {
     props.setEmbedBatch(1);

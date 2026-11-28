@@ -30,8 +30,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProp
 import org.springframework.stereotype.Component;
 
 /**
- * The Qdrant side of code search: the {@code code_v1} collection (same 384-dim cosine vectors as
- * the document collection), one point per chunk.
+ * The Qdrant side of code search: the code collection ({@code code_v2}: the code embedder's
+ * vectors, cosine), one point per chunk.
  *
  * <p>Payload: {@code text_segment} (the code, so rag-common's decoder reads it like any chunk),
  * {@code repo}, {@code path}, {@code language}, {@code kind}, {@code symbol}, {@code start_line},
@@ -173,6 +173,29 @@ public class CodeIndexStore {
       request.setOffset(response.getNextPageOffset());
     }
     return hashes;
+  }
+
+  /**
+   * Every chunk in the collection, with its whole payload and no vector (the keyword index).
+   *
+   * @return the points
+   * @throws ExecutionException if the scroll fails
+   * @throws InterruptedException if interrupted while waiting
+   */
+  public List<RetrievedPoint> chunks() throws ExecutionException, InterruptedException {
+    final List<RetrievedPoint> out = new ArrayList<>();
+    final ScrollPoints.Builder request =
+        ScrollPoints.newBuilder()
+            .setCollectionName(collection)
+            .setLimit(SCROLL_PAGE)
+            .setWithPayload(WithPayloadSelectorFactory.enable(true));
+    while (true) {
+      final ScrollResponse response = client.scrollAsync(request.build()).get();
+      out.addAll(response.getResultList());
+      if (!response.hasNextPageOffset()) break;
+      request.setOffset(response.getNextPageOffset());
+    }
+    return out;
   }
 
   /**

@@ -4,8 +4,6 @@ import static io.qdrant.client.ValueFactory.value;
 
 import com.lantz.airouter.metrics.RouterMeters;
 import com.lantz.rag.RagContract;
-import dev.langchain4j.data.embedding.Embedding;
-import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import io.qdrant.client.PointIdFactory;
 import io.qdrant.client.VectorsFactory;
@@ -48,9 +46,10 @@ import org.springframework.stereotype.Component;
  * too), re-embeds only the files whose content (or knowledge graph) changed, and drops files and
  * repos that are gone.
  *
- * <p>Each chunk is embedded as {@code repo/path — symbol}, the knowledge graph's summary, then the
- * code: the summary is plain English, which is what the MiniLM embedding model matches questions
- * against best. Runs one at a time on its own thread.
+ * <p>Each chunk is embedded as {@code repo/path — symbol}, the knowledge graph's summary (when the
+ * repo has one), then the code: plain English summaries help MiniLM most, and still add a little
+ * for Qwen3-Embedding (cluster-build#26). After a run that changed anything (and after the first),
+ * the keyword index is rebuilt. Runs one at a time on its own thread.
  */
 @Component
 @ConditionalOnBooleanProperty(name = "cluster.code-search.enabled", matchIfMissing = true)
@@ -114,8 +113,9 @@ public class CodeIndexer {
   private final CodeSearchProperties properties;
   private final CodeRepos repos;
   private final CodeIndexStore store;
-  private final EmbeddingModel embeddingModel;
+  private final CodeEmbedder embedder;
   private final FileLister lister;
+  private CodeKeywordIndex keywords;
   private final CodeChunker chunker = new CodeChunker();
   private final ScheduledExecutorService executor =
       Executors.newSingleThreadScheduledExecutor(
@@ -138,15 +138,15 @@ public class CodeIndexer {
    * @param properties the settings
    * @param repos finds the repos and their graphs
    * @param store the Qdrant collection
-   * @param embeddingModel the model chunks are embedded with (the router's MiniLM)
+   * @param embedder the model chunks are embedded with
    */
   @Autowired
   public CodeIndexer(
       final CodeSearchProperties properties,
       final CodeRepos repos,
       final CodeIndexStore store,
-      final EmbeddingModel embeddingModel) {
-    this(properties, repos, store, embeddingModel, CodeIndexer::gitFiles);
+      final CodeEmbedder embedder) {
+    this(properties, repos, store, embedder, CodeIndexer::gitFiles);
   }
 
   /**
@@ -164,11 +164,39 @@ public class CodeIndexer {
       final CodeIndexStore store,
       final EmbeddingModel embeddingModel,
       final FileLister lister) {
+    this(properties, repos, store, CodeEmbedder.of(embeddingModel), lister);
+  }
+
+  /**
+   * Creates the indexer with a given embedder and file lister.
+   *
+   * @param properties the settings
+   * @param repos finds the repos and their graphs
+   * @param store the Qdrant collection
+   * @param embedder the embedder
+   * @param lister lists a repo's files
+   */
+  CodeIndexer(
+      final CodeSearchProperties properties,
+      final CodeRepos repos,
+      final CodeIndexStore store,
+      final CodeEmbedder embedder,
+      final FileLister lister) {
     this.properties = properties;
     this.repos = repos;
     this.store = store;
-    this.embeddingModel = embeddingModel;
+    this.embedder = embedder;
     this.lister = lister;
+  }
+
+  /**
+   * The keyword index to rebuild after a run that changed the collection (and after the first).
+   *
+   * @param keywords the keyword index
+   */
+  @Autowired(required = false)
+  public void setKeywordIndex(final CodeKeywordIndex keywords) {
+    this.keywords = keywords;
   }
 
   /** Schedules the periodic runs once the application is up. */
@@ -230,7 +258,7 @@ public class CodeIndexer {
     final long started = System.nanoTime();
     try {
       if (!collectionReady) {
-        store.ensureCollection(embeddingModel.dimension());
+        store.ensureCollection(embedder.dimension());
         collectionReady = true;
       }
       final Map<String, Map<String, String>> stored = store.fileHashes();
@@ -252,6 +280,7 @@ public class CodeIndexer {
       lastError = "";
       final int changed = results.values().stream().mapToInt(RepoStatus::changed).sum();
       final int removed = results.values().stream().mapToInt(RepoStatus::removed).sum();
+      if (keywords != null && (changed + removed > 0 || !keywords.loaded())) keywords.rebuild();
       lastMillis = (System.nanoTime() - started) / 1_000_000;
       if (changed + removed > 0) {
         log.info(
@@ -349,18 +378,17 @@ public class CodeIndexer {
     final List<CodeChunk> chunks = chunker.chunk(path, text);
     final boolean test = isTest(path);
     final List<String> summaries = new ArrayList<>(chunks.size());
-    final List<TextSegment> segments = new ArrayList<>(chunks.size());
+    final List<String> texts = new ArrayList<>(chunks.size());
     for (final CodeChunk chunk : chunks) {
       final String summary = graph.summary(path, chunk.startLine(), chunk.endLine());
       summaries.add(summary);
-      segments.add(TextSegment.from(embeddedText(repo, path, chunk, summary)));
+      texts.add(embeddedText(repo, path, chunk, summary));
     }
-    final List<Embedding> embeddings = new ArrayList<>(segments.size());
+    final List<float[]> embeddings = new ArrayList<>(texts.size());
     final int batch = Math.max(1, properties.getEmbedBatch());
-    for (int from = 0; from < segments.size(); from += batch) {
-      final List<TextSegment> slice =
-          segments.subList(from, Math.min(segments.size(), from + batch));
-      embeddings.addAll(embeddingModel.embedAll(slice).content());
+    for (int from = 0; from < texts.size(); from += batch) {
+      embeddings.addAll(
+          embedder.embedAll(texts.subList(from, Math.min(texts.size(), from + batch))));
     }
     final String now = Instant.now().toString();
     final List<PointStruct> points = new ArrayList<>(chunks.size());
@@ -384,7 +412,7 @@ public class CodeIndexer {
       points.add(
           PointStruct.newBuilder()
               .setId(PointIdFactory.id(id))
-              .setVectors(VectorsFactory.vectors(embeddings.get(i).vector()))
+              .setVectors(VectorsFactory.vectors(embeddings.get(i)))
               .putAllPayload(payload)
               .build());
     }

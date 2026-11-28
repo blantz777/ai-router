@@ -4,6 +4,7 @@ import static io.qdrant.client.ValueFactory.value;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -23,10 +24,13 @@ import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.output.Response;
+import io.qdrant.client.PointIdFactory;
+import io.qdrant.client.grpc.JsonWithInt.Value;
 import io.qdrant.client.grpc.Points.ScoredPoint;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -43,18 +47,36 @@ class CodeSearchServiceTest {
   private CodeRepos repos;
 
   static ScoredPoint point(final float score, final String symbol) {
+    return point(score, symbol, "id-" + symbol);
+  }
+
+  static ScoredPoint point(final float score, final String symbol, final String id) {
     return ScoredPoint.newBuilder()
+        .setId(PointIdFactory.id(java.util.UUID.nameUUIDFromBytes(id.getBytes())))
         .setScore(score)
-        .putPayload("repo", value("r"))
-        .putPayload("path", value("A.java"))
-        .putPayload("language", value("java"))
-        .putPayload("kind", value("method"))
-        .putPayload("symbol", value(symbol))
-        .putPayload("start_line", value(10))
-        .putPayload("end_line", value(20))
-        .putPayload("summary", value("Runs A."))
-        .putPayload("text_segment", value("void run() {}"))
+        .putAllPayload(payload(symbol))
         .build();
+  }
+
+  static Map<String, Value> payload(final String symbol) {
+    return Map.of(
+        "repo", value("r"),
+        "path", value("A.java"),
+        "language", value("java"),
+        "kind", value("method"),
+        "symbol", value(symbol),
+        "start_line", value(10),
+        "end_line", value(20),
+        "summary", value("Runs A."),
+        "text_segment", value("void run() {}"));
+  }
+
+  static String uuid(final String id) {
+    return java.util.UUID.nameUUIDFromBytes(id.getBytes()).toString();
+  }
+
+  private CodeSearchService service(final TeiScoringModel reranker, final int candidates) {
+    return new CodeSearchService(store, repos, CodeEmbedder.of(model), reranker, candidates, -1);
   }
 
   @BeforeEach
@@ -74,11 +96,11 @@ class CodeSearchServiceTest {
   void search() throws Exception {
     when(store.search(any(), eq(3), eq(0.2), isNull(), eq(false)))
         .thenReturn(
-            List.of(point(0.7f, "A.run()"), ScoredPoint.newBuilder().setScore(0.1f).build()));
-    final CodeSearchService service =
-        new CodeSearchService(store, repos, model, (TeiScoringModel) null);
+            List.of(
+                point(0.7f, "A.run()"),
+                ScoredPoint.newBuilder().setId(PointIdFactory.id(7)).setScore(0.1f).build()));
     final List<CodeSearchService.CodeHit> hits =
-        service.search("x".repeat(3000), " ", false, 3, 0.2);
+        service(null, 1).search("x".repeat(3000), " ", false, 3, 0.2);
     assertEquals(2, hits.size());
     final CodeSearchService.CodeHit hit = hits.get(0);
     assertEquals("A.run()", hit.symbol());
@@ -90,15 +112,57 @@ class CodeSearchServiceTest {
     assertEquals(CodeSearchService.MAX_QUERY_CHARS, query.getValue().length());
   }
 
+  static ScoredPoint doc(final float score, final String symbol) {
+    final Map<String, Value> payload = new java.util.HashMap<>(payload(symbol));
+    payload.put("language", value(CodeSearchService.DOC_LANGUAGE));
+    return ScoredPoint.newBuilder()
+        .setId(PointIdFactory.id(java.util.UUID.nameUUIDFromBytes(symbol.getBytes())))
+        .setScore(score)
+        .putAllPayload(payload)
+        .build();
+  }
+
   @Test
-  @DisplayName("with a reranker: over-fetches, reorders by its scores, trims to the limit")
+  @DisplayName("Markdown hits past max-doc-hits move behind the code, in order")
+  void docCap() throws Exception {
+    when(store.search(any(), anyInt(), anyDouble(), isNull(), eq(false)))
+        .thenReturn(
+            List.of(
+                doc(0.9f, "d1"),
+                doc(0.8f, "d2"),
+                doc(0.7f, "d3"),
+                point(0.6f, "c1"),
+                doc(0.5f, "d4"),
+                point(0.4f, "c2")));
+    final CodeSearchService capped =
+        new CodeSearchService(store, repos, CodeEmbedder.of(model), null, 6, 1);
+    assertEquals(
+        List.of("d1", "c1", "c2", "d2", "d3", "d4"),
+        capped.search("q", null, false, 6, 0.2).stream().map(h -> h.symbol()).toList());
+    final TeiScoringModel reranker = mock(TeiScoringModel.class);
+    when(reranker.scoreAll(anyList(), eq("q"))).thenReturn(List.of(0.9, 0.8, 0.7, 0.6, 0.5, 0.4));
+    final CodeSearchService reranked =
+        new CodeSearchService(store, repos, CodeEmbedder.of(model), reranker, 6, 0);
+    assertEquals(
+        List.of("c1", "c2", "d1", "d2", "d3", "d4"),
+        reranked.search("q", null, false, 6, 0.2).stream().map(h -> h.symbol()).toList());
+    assertEquals(
+        List.of("c1", "c2", "d1"),
+        reranked.contextSearch("q", null, 3, 0.2, 0.45, 0.2).stream()
+            .map(h -> h.symbol())
+            .toList());
+  }
+
+  @Test
+  @DisplayName(
+      "with a reranker: fetches the candidates, reorders by its scores, trims to the limit")
   void rerank() throws Exception {
     when(store.search(any(), eq(6), anyDouble(), eq("r"), eq(true)))
         .thenReturn(List.of(point(0.9f, "first"), point(0.8f, "second"), point(0.7f, "third")));
     final TeiScoringModel reranker = mock(TeiScoringModel.class);
     when(reranker.scoreAll(anyList(), eq("q"))).thenReturn(List.of(0.1, 0.9, 0.5));
-    final CodeSearchService service = new CodeSearchService(store, repos, model, reranker);
-    final List<CodeSearchService.CodeHit> hits = service.search("q", " r ", true, 2, 0.2);
+    final List<CodeSearchService.CodeHit> hits =
+        service(reranker, 6).search("q", " r ", true, 2, 0.2);
     assertEquals(List.of("second", "third"), hits.stream().map(h -> h.symbol()).toList());
     assertEquals(0.9, hits.get(0).score());
     @SuppressWarnings("unchecked")
@@ -108,53 +172,126 @@ class CodeSearchServiceTest {
   }
 
   @Test
-  @DisplayName("rerank=false: the vector order, without over-fetching (the retrieval eval)")
+  @DisplayName("a limit above the candidates fetches the limit")
+  void limitAboveCandidates() throws Exception {
+    when(store.search(any(), eq(5), anyDouble(), any(), anyBoolean()))
+        .thenReturn(List.of(point(0.9f, "first")));
+    assertEquals(1, service(null, 2).search("q", null, false, 5, 0.2).size());
+  }
+
+  @Test
+  @DisplayName("rerank=false: the fused order, no reranker call (the retrieval eval)")
   void noRerank() throws Exception {
     when(store.search(any(), eq(2), anyDouble(), eq("r"), eq(true)))
         .thenReturn(List.of(point(0.9f, "first"), point(0.8f, "second")));
     final TeiScoringModel reranker = mock(TeiScoringModel.class);
-    final CodeSearchService service = new CodeSearchService(store, repos, model, reranker);
     assertEquals(
         List.of("first", "second"),
-        service.search("q", "r", true, 2, 0.2, false).stream().map(h -> h.symbol()).toList());
+        service(reranker, 2).search("q", "r", true, 2, 0.2, false).stream()
+            .map(h -> h.symbol())
+            .toList());
     org.mockito.Mockito.verifyNoInteractions(reranker);
   }
 
   @Test
-  @DisplayName("a failed reranker keeps the vector order (Ai-router#12)")
-  void rerankerFailureKeepsVectorOrder() throws Exception {
+  @DisplayName("a failed reranker keeps the fused order (Ai-router#12)")
+  void rerankerFailureKeepsFusedOrder() throws Exception {
     when(store.search(any(), eq(6), anyDouble(), eq("r"), eq(true)))
         .thenReturn(List.of(point(0.9f, "first"), point(0.8f, "second"), point(0.7f, "third")));
     final TeiScoringModel reranker = mock(TeiScoringModel.class);
     when(reranker.scoreAll(anyList(), eq("q")))
         .thenThrow(new TeiScoringModel.Unavailable("down", null));
-    final CodeSearchService service = new CodeSearchService(store, repos, model, reranker);
-    final List<CodeSearchService.CodeHit> hits = service.search("q", "r", true, 2, 0.2);
+    final List<CodeSearchService.CodeHit> hits =
+        service(reranker, 6).search("q", "r", true, 2, 0.2);
     assertEquals(List.of("first", "second"), hits.stream().map(h -> h.symbol()).toList());
   }
 
   @Test
-  @DisplayName("a single hit is not reranked")
-  void singleHitNotReranked() throws Exception {
-    when(store.search(any(), anyInt(), anyDouble(), any(), anyBoolean()))
-        .thenReturn(List.of(point(0.9f, "only")));
+  @DisplayName("nothing found: the reranker isn't called")
+  void nothingFound() throws Exception {
+    when(store.search(any(), anyInt(), anyDouble(), any(), anyBoolean())).thenReturn(List.of());
     final TeiScoringModel reranker = mock(TeiScoringModel.class);
-    final CodeSearchService service = new CodeSearchService(store, repos, model, reranker);
-    assertEquals(0.9f, (float) service.search("q", null, false, 2, 0.2).get(0).score());
+    assertTrue(service(reranker, 3).search("q", null, false, 2, 0.2).isEmpty());
     org.mockito.Mockito.verifyNoInteractions(reranker);
+  }
+
+  @Test
+  @DisplayName("the keyword lane: fused by reciprocal rank; a keyword-only hit has score 0")
+  void keywordFusion() throws Exception {
+    when(store.search(any(), eq(3), anyDouble(), isNull(), eq(false)))
+        .thenReturn(List.of(point(0.9f, "a"), point(0.8f, "b")));
+    final CodeKeywordIndex keywords = mock(CodeKeywordIndex.class);
+    when(keywords.search("q", 3, null, false))
+        .thenReturn(
+            List.of(
+                new CodeKeywordIndex.Match(uuid("id-b"), 5, payload("b")),
+                new CodeKeywordIndex.Match(uuid("id-c"), 4, payload("c"))));
+    final CodeSearchService service = service(null, 3);
+    service.setKeywordIndex(keywords);
+    final List<CodeSearchService.CodeHit> hits = service.search("q", null, false, 3, 0.2);
+    assertEquals(List.of("b", "a", "c"), hits.stream().map(h -> h.symbol()).toList());
+    assertEquals(0.8f, (float) hits.get(0).score(), "a vector hit keeps its vector score");
+    assertEquals(0.0, hits.get(2).score());
+  }
+
+  @Test
+  @DisplayName("the question can't be embedded: the keyword lane alone")
+  void embedFailureKeywordOnly() throws Exception {
+    final CodeEmbedder broken = mock(CodeEmbedder.class);
+    when(broken.embedQuery(anyString())).thenThrow(new IllegalStateException("down"));
+    final CodeKeywordIndex keywords = mock(CodeKeywordIndex.class);
+    when(keywords.search(anyString(), anyInt(), any(), anyBoolean()))
+        .thenReturn(List.of(new CodeKeywordIndex.Match("k", 1, payload("kw"))));
+    final CodeSearchService service = new CodeSearchService(store, repos, broken, null, 3, -1);
+    service.setKeywordIndex(keywords);
+    assertEquals(
+        List.of("kw"),
+        service.search("q", null, false, 3, 0.2).stream().map(h -> h.symbol()).toList());
+    org.mockito.Mockito.verifyNoInteractions(store);
+  }
+
+  @Test
+  @DisplayName("context: the reranker's bar when it scored, else the vector bar")
+  void contextSearch() throws Exception {
+    when(store.search(any(), anyInt(), anyDouble(), any(), eq(false)))
+        .thenReturn(List.of(point(0.9f, "a"), point(0.3f, "b"), point(0.6f, "c")));
+    final TeiScoringModel reranker = mock(TeiScoringModel.class);
+    when(reranker.scoreAll(anyList(), eq("q"))).thenReturn(List.of(0.2, 0.8, 0.6));
+    assertEquals(
+        List.of("b", "c"),
+        service(reranker, 3).contextSearch("q", null, 4, 0.2, 0.5, 0.5).stream()
+            .map(h -> h.symbol())
+            .toList());
+    when(reranker.scoreAll(anyList(), eq("q")))
+        .thenThrow(new TeiScoringModel.Unavailable("down", null));
+    assertEquals(
+        List.of("a", "c"),
+        service(reranker, 3).contextSearch("q", null, 4, 0.2, 0.5, 0.5).stream()
+            .map(h -> h.symbol())
+            .toList());
+    assertEquals(
+        List.of("a"),
+        service(reranker, 3).contextSearch("q", null, 1, 0.2, 0.5, 0.5).stream()
+            .map(h -> h.symbol())
+            .toList());
   }
 
   @Test
   @DisplayName("the Spring constructor makes a reranker only when it is enabled with a URL")
   void springConstructor() {
     final RerankerConfig config = new RerankerConfig();
-    assertNotNull(new CodeSearchService(store, repos, model, config));
+    final CodeSearchProperties props = new CodeSearchProperties();
+    final CodeEmbedder embedder = CodeEmbedder.of(model);
+    assertNotNull(new CodeSearchService(store, repos, embedder, config, props));
+    assertNull(CodeSearchService.reranker(config));
     config.setEnabled(true);
-    assertNotNull(new CodeSearchService(store, repos, model, config));
+    assertNull(CodeSearchService.reranker(config));
     config.setBaseUrl("  ");
-    assertNotNull(new CodeSearchService(store, repos, model, config));
+    assertNull(CodeSearchService.reranker(config));
     config.setBaseUrl("http://localhost:1");
-    assertNotNull(new CodeSearchService(store, repos, model, config));
+    assertNotNull(CodeSearchService.reranker(config));
+    config.setEnabled(false);
+    assertNull(CodeSearchService.reranker(config));
   }
 
   @Test

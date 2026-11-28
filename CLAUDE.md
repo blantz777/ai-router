@@ -439,10 +439,19 @@ Semantic search over the user's own repos (package `com.lantz.airouter.code`, se
   `repo/path — symbol`, summary, code — because MiniLM matches English questions against English
   summaries far better than against code. Results carry the file's layer and the files it uses,
   is used by and is tested by. A repo without a graph still indexes, without summaries.
-- **Store** (`CodeIndexStore`): Qdrant collection `code_v1` (384-dim cosine, created on first
-  run; keyword indexes on `repo`/`path`, bool index on `test`). Payload: `text_segment` (code),
-  `repo`, `path`, `language`, `kind`, `symbol`, `start_line`, `end_line`, `test`, `summary`,
-  `doc_hash`, `ingested_at`.
+- **Embedder** (`CodeEmbedder`, cluster-build#26): `embedder.url` set (application.properties
+  gives it `cluster.reranker.url`) embeds through the reranker service's `/embed`
+  (`TeiEmbedder`: Qwen3-Embedding-0.6B, 1024 dims, the question after `embedder.query-prefix`,
+  Qwen3's instruction); blank embeds with the router's MiniLM (`CodeSearchBeans`). Another model
+  needs another collection.
+- **Store** (`CodeIndexStore`): Qdrant collection `code_v2` (Qwen3's vectors, cosine, created on
+  first run; `code_v1` holds the old MiniLM ones; keyword indexes on `repo`/`path`, bool index on
+  `test`). Payload: `text_segment` (code), `repo`, `path`, `language`, `kind`, `symbol`,
+  `start_line`, `end_line`, `test`, `summary`, `doc_hash`, `ingested_at`.
+- **Keyword index** (`CodeKeywordIndex`, `keyword.enabled`): BM25 (k1 1.2, b 0.75) in memory over
+  each chunk's `repo/path — symbol` and code, identifiers split into their words; rebuilt from the
+  collection (`CodeIndexStore.chunks`) after an index run that changed something and after the
+  first run, so a restart has no keyword lane until the first run (`initial-delay`).
 - **Who may search** (`CodeSearchAccess`, Ai-router#24): the router's own host (loopback or one
   of its addresses: Claude Code, scripts) and Spock's host (`cluster.spock.url`). Anyone else
   gets 403 from `/api/code/search`, and a JSON-RPC error (code -32001) for an MCP `tools/call`
@@ -450,15 +459,23 @@ Semantic search over the user's own repos (package `com.lantz.airouter.code`, se
   reads a `POST /mcp` body from another host, refuses that call (alone or in a batch) and passes
   everything else on unchanged. `/api/code/status` and `/index` stay open. The working tree only:
   no branch awareness, by decision.
-- **Search** (`CodeSearchService`): embeds the question (first 2,000 chars), filters by repo and
-  (by default) out test files; with the reranker enabled it fetches 3× and reorders by the
-  cross-encoder. Used by:
+- **Search** (`CodeSearchService`, cluster-build#26): two lanes, each fetching
+  `rerank-candidates` (30): the vector search (the question's first 2,000 chars embedded; repo
+  filter; test files out by default; `search.min-score` floor) and the keyword search, fused by
+  reciprocal rank (k 60); the reranker then reorders the fused list's first 30 (the text it reads:
+  symbol, summary, code). A hit's score is the reranker's, else its vector score (0 for a
+  keyword-only hit). Then Markdown hits past the first `max-doc-hits` (2) move behind the rest
+  (CLAUDE.md sentences matched word for word took #1 in half the searches; `-1`: no cap). The
+  question can't be embedded: keyword lane alone; the reranker fails: the fused order. Step 1 measured the arms offline (`evals/experiments/code_search_embedders.py`);
+  `evals/experiments/code_search_endtoend.py` runs the same questions through
+  `/api/code/search` to compare the whole pipeline. Used by:
   - the **`search_code` MCP tool** (`SearchCodeTool`: `query`, optional `repo`,
     `include_tests`, `limit` ≤ 20; Markdown with location, summary, layer, related files, code);
   - `GET /api/code/search` (JSON hits);
-  - **`CodeContextRetriever`**: the planner (after its documents) and coder agents get up to
-    `context.max-results` (4) chunks scoring ≥ `context.min-score` (0.45). An offline check:
-    questions about this code scored 0.44–0.70, unrelated prompts at most 0.33, so ordinary
+  - **`CodeContextRetriever`** (`CodeSearchService.contextSearch`): the planner (after its
+    documents) and coder agents get up to `context.max-results` (4) chunks, no test code, that
+    clear a bar: the reranker's score ≥ `context.min-rerank-score` when it scored them, else the
+    vector score ≥ `context.min-score` (a keyword-only hit never clears that one). So ordinary
     prompts get no code. A failed search adds nothing.
   - **Project scope** (2026-11-10): a chat request with OpenAI `metadata.project` (Spock sends the
     project's repo) is scoped to that repo while it runs (`ProjectScope`, keyed by session;
@@ -869,7 +886,7 @@ dispatch), `LLM` (callable by StrongAgent through LangChain4j tool-use, via `Llm
 | `generate_image` | MCP | `prompt` | SCS enhancement → Ollama `/api/generate` on the image node → saves PNG → returns URL + inline base64; a reference/edit image URL on this network is refused unless it is the router's own `/images/` or a `fetch-page.allowed-urls` prefix |
 | `web_search` | BOTH | `query` | SearXNG (`searxng.url`) → top-5 results as Markdown |
 | `fetch_page` | BOTH | `url` | Fetches a web page and returns its main readable text; refuses addresses on this network (loopback, 10/8, 172.16/12, 192.168/16, link-local, IPv6 ULA), checking every redirect hop, unless the URL starts with a `fetch-page.allowed-urls` prefix (Ai-router#10) |
-| `search_code` | MCP | `query` (+ `repo`, `include_tests`, `limit`) | Code search over `~/git/ai` (`code_v1`) — see "Code search" |
+| `search_code` | MCP | `query` (+ `repo`, `include_tests`, `limit`) | Code search over `~/git/ai` (`code_v2`) — see "Code search" |
 
 When any Agent Skills are bundled, an `activate_skill` tool (input `skill_name`) is also
 registered — it returns the named skill's full instructions. `get_weather_forecast` is loaded
@@ -1367,11 +1384,14 @@ src/main/java/com/lantz/airouter/
 │   ├── CloudBlockedException.java / CloudProperties.java (cluster.cloud.*)
 │   └── CloudStatusController.java GET /api/cloud/status
 ├── code/                          Code search (see "Code search")
-│   ├── CodeIndexer.java           git ls-files → chunk → embed → code_v1; timer + POST /api/code/index
+│   ├── CodeIndexer.java           git ls-files → chunk → embed → code_v2; timer + POST /api/code/index
 │   ├── CodeChunker.java / CodeChunk.java   JavaParser methods/types; sections for other languages
 │   ├── CodeGraph.java / CodeRepos.java     .ua knowledge graphs; repo discovery
-│   ├── CodeIndexStore.java        Qdrant code_v1: ensure, hashes, replace file, search
-│   ├── CodeSearchService.java     search + rerank + graph context; Markdown
+│   ├── CodeIndexStore.java        Qdrant code_v2: ensure, hashes, replace file, search, chunks
+│   ├── CodeEmbedder.java / TeiEmbedder.java   MiniLM or the reranker service's /embed (Qwen3)
+│   ├── CodeKeywordIndex.java      BM25 over identifiers, in memory
+│   ├── CodeSearchBeans.java       the embedder and keyword index beans
+│   ├── CodeSearchService.java     vector + keyword lanes, RRF, rerank, graph context; Markdown
 │   ├── CodeContextRetriever.java  planner/coder context
 │   ├── ProjectScope.java          per-session repo from metadata.project (Spock projects)
 │   ├── CodeSearchController.java  /api/code/search, /status, /index

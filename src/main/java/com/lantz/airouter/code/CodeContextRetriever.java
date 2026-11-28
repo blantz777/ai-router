@@ -61,8 +61,13 @@ public class CodeContextRetriever implements ContentRetriever {
     if (!context.isEnabled()) return List.of();
     try {
       final List<CodeSearchService.CodeHit> hits =
-          search.search(
-              query.text(), repoFor(query), false, context.getMaxResults(), context.getMinScore());
+          search.contextSearch(
+              query.text(),
+              repoFor(query),
+              context.getMaxResults(),
+              properties.getSearch().getMinScore(),
+              context.getMinScore(),
+              context.getMinRerankScore());
       if (!hits.isEmpty()) {
         log.info(
             "Code context: {} chunk(s) — {}",
