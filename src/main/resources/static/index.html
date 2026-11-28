@@ -185,6 +185,16 @@
   </tbody>
 </table>
 
+<h2 class="section-title">Scheduled Jobs &mdash; <span style="font-weight:normal">jobs.yaml</span></h2>
+<table class="feed-table">
+  <thead>
+    <tr><th>Job</th><th>Next run</th><th>Last run</th><th>Result</th><th></th></tr>
+  </thead>
+  <tbody id="jobs-tbody">
+    <tr><td colspan="5" class="never">Loading&hellip;</td></tr>
+  </tbody>
+</table>
+
 <button class="refresh-btn" onclick="refresh()">Refresh Now</button>
 
 <script>
@@ -268,6 +278,7 @@
     await refreshFeeds();
     await refreshVersions();
     await refreshGates();
+    await refreshJobs();
 
     document.getElementById('last-checked').textContent =
       'Last checked: ' + new Date().toLocaleTimeString();
@@ -319,6 +330,52 @@
         el.innerHTML = [head, ...rows].join('<br>');
       });
     } catch (e) { /* gates are optional */ }
+  }
+
+  // Scheduled jobs (cluster-build#9): next and last run, the RESULT, "Run now" (this host only).
+  function when(iso) {
+    if (!iso) return '';
+    return new Date(iso).toLocaleString([], {
+      weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    });
+  }
+
+  async function refreshJobs() {
+    const body = document.getElementById('jobs-tbody');
+    try {
+      const res = await fetch('/api/jobs');
+      const data = await res.json();
+      const rows = data.jobs.map(j => {
+        const last = j.last;
+        const issue = j.issue
+          ? ` <span class="never">(${esc(j.issue)})</span>` : '';
+        const lastText = last ? `${when(last.startedAt)} &middot; ${esc(last.outcome)}` : '<span class="never">never</span>';
+        const next = j.next ? when(j.next) : '<span class="never">off</span>';
+        return `<tr><td>${esc(j.name)}${issue}</td><td>${next}</td><td>${lastText}</td>`
+          + `<td title="${last ? esc(last.answer) : ''}">${last ? esc(last.result) : ''}</td>`
+          + `<td><button class="refresh-btn" style="margin:0;padding:0.2rem 0.6rem" `
+          + `onclick="runJob('${esc(j.name)}', this)">Run now</button></td></tr>`;
+      });
+      const errors = (data.errors || []).map(e =>
+        `<tr><td colspan="5" class="never">jobs.yaml: ${esc(e)}</td></tr>`);
+      body.innerHTML = rows.concat(errors).join('')
+        || '<tr><td colspan="5" class="never">No jobs</td></tr>';
+    } catch (e) {
+      body.innerHTML = '<tr><td colspan="5" class="never">Jobs unavailable</td></tr>';
+    }
+  }
+
+  async function runJob(name, button) {
+    button.disabled = true;
+    button.textContent = 'Running\u2026';
+    try {
+      const res = await fetch('/api/jobs/' + encodeURIComponent(name) + '/run', { method: 'POST' });
+      if (res.status === 403) alert('Jobs run now only from the router\'s own host.');
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Run now';
+      await refreshJobs();
+    }
   }
 
   // "Up since" from the router's JVM start time (ISO instant in /api/status), with the uptime.

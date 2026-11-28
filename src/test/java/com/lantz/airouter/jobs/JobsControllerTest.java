@@ -18,8 +18,10 @@ import org.springframework.mock.web.MockHttpServletRequest;
 class JobsControllerTest {
 
   private final BriefingJob job = mock(BriefingJob.class);
-  private final BriefingProperties props = new BriefingProperties();
-  private final JobsController controller = new JobsController(job, props);
+  private final JobScheduler scheduler = mock(JobScheduler.class);
+  private final JobsController controller = new JobsController(job, scheduler);
+  private final JobScheduler.Run run =
+      new JobScheduler.Run("a", Instant.EPOCH, 1, "OK", "no", "RESULT: no", false);
 
   private static MockHttpServletRequest from(final String address) {
     final MockHttpServletRequest r = new MockHttpServletRequest();
@@ -28,18 +30,42 @@ class JobsControllerTest {
   }
 
   @Test
-  @DisplayName("lists the briefing with its last run")
-  @SuppressWarnings("unchecked")
+  @DisplayName("lists the jobs and the file's problems")
   void jobs() {
-    props.setTopics(List.of(new BriefingProperties.Topic("Apple", "x")));
-    final Map<String, Object> b = (Map<String, Object>) controller.jobs().get("briefing");
-    assertEquals(List.of("Apple"), b.get("topics"));
-    assertEquals("0 0 8 * * *", b.get("cron"));
+    final JobScheduler.Status s =
+        new JobScheduler.Status("a", "prompt", "0 0 9 * * *", "UTC", true, null, null, run);
+    when(scheduler.status()).thenReturn(List.of(s));
+    when(scheduler.errors()).thenReturn(List.of("b: bad"));
+    final Map<String, Object> out = controller.jobs();
+    assertEquals(List.of(s), out.get("jobs"));
+    assertEquals(List.of("b: bad"), out.get("errors"));
   }
 
   @Test
-  @DisplayName("runs only for this host")
-  void run() {
+  @DisplayName("runs history, clamped")
+  void runs() {
+    when(scheduler.history("a", 200)).thenReturn(List.of(run));
+    when(scheduler.history("a", 1)).thenReturn(List.of());
+    assertEquals(List.of(run), controller.runs("a", 999));
+    assertEquals(List.of(), controller.runs("a", 0));
+  }
+
+  @Test
+  @DisplayName("run now and reload: this host only; unknown job 404")
+  void runAndReload() {
+    when(scheduler.run("a", "run now")).thenReturn(Optional.of(run));
+    when(scheduler.run("x", "run now")).thenReturn(Optional.empty());
+    when(scheduler.reload()).thenReturn(List.of());
+    assertEquals(run, controller.runJob("a", from("127.0.0.1")).getBody());
+    assertEquals(404, controller.runJob("x", from("127.0.0.1")).getStatusCode().value());
+    assertEquals(403, controller.runJob("a", from("10.255.255.254")).getStatusCode().value());
+    assertEquals(List.of(), controller.reload(from("127.0.0.1")).getBody().get("errors"));
+    assertEquals(403, controller.reload(from("10.255.255.254")).getStatusCode().value());
+  }
+
+  @Test
+  @DisplayName("the briefing runs only for this host")
+  void briefingRun() {
     final BriefingJob.Run r =
         new BriefingJob.Run(Instant.EPOCH, Instant.EPOCH, 0, 0, 0, "", "NOT_ASKED", "", 0);
     when(job.run(false)).thenReturn(r);

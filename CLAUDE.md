@@ -243,7 +243,9 @@ this way. Text-only protocols (Ollama, Anthropic) reach it through `answer()` as
 | `/memory`, `/api/memory/facts` | GET/POST/DELETE | HTML / JSON | Durable memory: remembered facts, this host and Spock's only — see "Durable memory" |
 | `/v1/feedback`         | POST   | JSON                | A thumbs up/down (and note) on an answer, logged with its request's route and models — see "Feedback on answers" |
 | `/v1/audio/speech`     | POST   | JSON → `audio/wav`  | OpenAI text to speech in a configured voice (Spock's 🔊) — see "Text to speech" |
-| `/api/jobs`            | GET    | JSON                | Scheduled jobs and their last run (the morning briefing) — see "Scheduled jobs" |
+| `/api/jobs`            | GET    | JSON                | Scheduled jobs (`jobs.yaml`): next and last run, the file's problems — see "Scheduled jobs" |
+| `/api/jobs/{name}/runs` | GET   | JSON                | A job's run history, newest first |
+| `/api/jobs/{name}/run`, `/api/jobs/reload` | POST | JSON | Run a job now; read `jobs.yaml` again; this host only |
 | `/api/jobs/briefing/run` | POST | JSON                | Build the briefing now (`send=true` mails it); this host only |
 | `/api/jobs/briefing/latest` | GET | HTML               | The newest briefing |
 | `/api/cloud/status`    | GET    | JSON                | Cloud gate: on/off, why blocked, today's spend and calls, escalation target, latest calls |
@@ -463,16 +465,52 @@ Semantic search over the user's own repos (package `com.lantz.airouter.code`, se
     `ClusterService.chat` sets and clears it). `CodeContextRetriever` reads the scope from the
     query's chat memory id (the session id, or `<session>:<suffix>`) and searches only that repo.
 
-## Scheduled jobs: the morning briefing (cluster-build#11)
+## Scheduled jobs (cluster-build#9)
 
-Package `com.lantz.airouter.jobs`, settings `cluster.briefing.*` in `jobs.properties`. The start
-of cluster-build#9's scheduler (one job, in code) and #10's outbound channel (email); both issues
-keep the general versions.
+Package `com.lantz.airouter.jobs`, settings `cluster.jobs.*` in `jobs.properties`. The jobs are
+data: `~/ai-env/router/jobs.yaml` (`cluster.jobs.file`; the bundled `resources/jobs/jobs.yaml`,
+whose header documents every key, is copied there when it is missing). `JobScheduler` reads it at
+startup and on `POST /api/jobs/reload`, and runs each enabled job on its Spring cron on its own
+two-thread scheduler (`JobsConfig`; not a bean, so Boot's `@Scheduled` scheduler is untouched).
 
-- **When:** `cron` (08:00, `zone` America/New_York), after the daily feed fetches on mini3.
-  `enabled=false` stops the schedule. `POST /api/jobs/briefing/run?send=false|true` runs it now,
-  from the router's own host only (`config/ThisHost`); `GET /api/jobs` gives the last run;
-  `GET /api/jobs/briefing/latest` shows the newest briefing.
+- **Kinds:** `briefing` (the morning briefing below) and `prompt`: its `inputs` are fetched first
+  (`http` a plain GET, e.g. a service's `/api/version` on this network; `fetch` through
+  `fetch_page`; `search` through `web_search`), each cut to 12,000 characters and fenced as data,
+  then the prompt goes to `brainiac` or `fast` (`jobStrongModel` / `jobFastModel` in `ModelBeans`:
+  the role's first backend at `background` priority in the node gates). The model may call only
+  the `tools` the job names, and only tools that need no confirmation (`PromptJobRunner.check`;
+  a job has no one to confirm, so its untrusted inputs never meet a write tool). `${...}` in the
+  file is resolved from the router's settings.
+- **Tied to an issue** (`issue: owner/repo#n`): each run first reads the issue's state from
+  Forgejo (`IssueClient`, `cluster.jobs.forgejo-url`, git-agent's token file, so comments appear
+  as git-agent). Closed: the job is **retired**, cut from `jobs.yaml` as text (its comments with
+  it, every other line kept) into `jobs-retired.yaml` with the date and reason, and unscheduled, so
+  a closed issue is never checked again. Unreachable: the run is `SKIPPED`. Open: after the run
+  the job comments its answer (`comment: change`, the default, only when its `RESULT:` line
+  differs from the last comment's; `always`; `never`) and a `RESULT` equal to `attention` adds
+  `needs-you`. A job never closes its issue.
+- **Runs:** one JSON line each in `cluster.jobs.dir/<job>.jsonl` (newest `keep`, 50): outcome
+  (`OK`, `FAILED`, `SKIPPED`, `RETIRED`), the `RESULT:` value (else the first line), the answer,
+  whether it commented. `jobs-state.json` there holds each job's last run and last commented
+  result. `catch-up: true` runs a job once at startup when its time passed while the router was
+  down (the briefing has it).
+- **API and page:** `GET /api/jobs` (jobs, next and last run, the file's problems), `GET
+  /api/jobs/{name}/runs`, `POST /api/jobs/{name}/run` and `POST /api/jobs/reload` (the router's
+  own host only, `config/ThisHost`); the dashboard's "Scheduled Jobs" table, with "Run now".
+- **Jobs today:** `briefing` (08:00) and `ollama-image-check` (Mondays 09:00, Ai-router#4: the two
+  Ollamas' versions and Ollama's release notes; comments on #4 when the answer changes).
+- YAML reads `off`, `no`, `yes` and `on` as booleans: quote such a name or value (`attention:
+  "yes"`).
+
+### The morning briefing (cluster-build#11)
+
+Settings `cluster.briefing.*` in `jobs.properties`. The start of cluster-build#10's outbound
+channel (email).
+
+- **When:** the `briefing` job in `jobs.yaml` (08:00 America/New_York, after the daily feed
+  fetches on mini3; `cluster.briefing.zone` is only the zone of the dates it shows).
+  `POST /api/jobs/briefing/run?send=false|true` builds one outside the schedule, from the
+  router's own host only; `GET /api/jobs/briefing/latest` shows the newest briefing.
 - **What it reads** (`FeedItems`): the first chunk of every RSS item in `documents_v2` published
   since the last briefing *sent* (`out-dir/briefing-last-sent.txt`; `first-lookback` 24 h
   before the first, never more than `max-lookback` 3 days), from ingest-watcher's per-item
@@ -1363,9 +1401,10 @@ src/main/java/com/lantz/airouter/
 │   ├── AdminController.java            POST /api/admin/refresh, GET /api/admin/health
 │   ├── DashboardStatusController.java  GET /api/status health proxy
 │   └── ImageController.java            GET /images/{filename}; image.dir + eviction
-├── jobs/                          Scheduled jobs (see "Scheduled jobs"): BriefingJob, FeedItems,
-│                                  TopicClassifier, BriefingSelector, MoreReading,
-│                                  BriefingRenderer, Mailer, JobsController
+├── jobs/                          Scheduled jobs (see "Scheduled jobs"): JobScheduler, JobFile,
+│                                  JobSpec, PromptJobRunner, IssueClient, JobsConfig, JobsController;
+│                                  the briefing: BriefingJob, FeedItems, TopicClassifier,
+│                                  BriefingSelector, MoreReading, BriefingRenderer, Mailer
 ├── gate/                          Node gates (see "Node gates")
 │   ├── NodeGate.java              one node: slots per model, priority line, max wait, starvation
 │   ├── NodeGates.java             all nodes (by id or URL), Micrometer gauges + wait timer

@@ -28,7 +28,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
@@ -155,12 +154,6 @@ public class BriefingJob {
    */
   public Run last() {
     return last;
-  }
-
-  /** The scheduled run: builds the briefing and mails it, unless turned off. */
-  @Scheduled(cron = "${cluster.briefing.cron:0 0 8 * * *}", zone = "${cluster.briefing.zone:}")
-  public void scheduled() {
-    if (props.isEnabled()) run(true);
   }
 
   /**

@@ -254,7 +254,7 @@ class BriefingJobTest {
   }
 
   @Test
-  @DisplayName("keeps the newest briefings, and the schedule obeys enabled")
+  @DisplayName("keeps the newest briefings")
   void keepAndSchedule() throws Exception {
     props.setKeep(1);
     Files.writeString(dir.resolve("briefing-20200101-000000.html"), "old");
@@ -263,12 +263,8 @@ class BriefingJobTest {
     assertEquals(1, job.saved().size());
     assertTrue(Files.exists(dir.resolve("other.txt")));
 
-    props.setEnabled(false);
-    job.scheduled();
-    verify(mailer, never()).send(anyString(), anyString(), anyString());
-    props.setEnabled(true);
     props.setZone("");
-    job.scheduled();
+    job.run(true);
     verify(mailer).send(anyString(), anyString(), anyString());
 
     props.setOutDir(dir.resolve("missing").toString());

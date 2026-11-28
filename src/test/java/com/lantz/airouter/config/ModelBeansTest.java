@@ -72,6 +72,23 @@ class ModelBeansTest {
   }
 
   @Test
+  @DisplayName("the jobs' models use the brainiac and fast roles' first backends (cluster-build#9)")
+  void jobModels() {
+    BackendConfig.Entry strong = backend("http://s:11434", "gpt-oss", "60s");
+    strong.setRole("brainiac");
+    BackendConfig.Entry fast = backend("http://f:11434", "qwen", "60s");
+    fast.setRole("fast");
+    when(backendConfig.findByType("ollama")).thenReturn(List.of(strong, fast));
+    assertAll(
+        () ->
+            assertInstanceOf(
+                dev.langchain4j.model.ollama.OllamaChatModel.class, models.jobStrongModel()),
+        () ->
+            assertInstanceOf(
+                dev.langchain4j.model.ollama.OllamaChatModel.class, models.jobFastModel()));
+  }
+
+  @Test
   @DisplayName("a role with two Ollama backends gets failover models over both (Ai-router#17)")
   void roleFailoverModels() {
     BackendConfig.Entry a = backend("http://a:11434", "m1", "60s");

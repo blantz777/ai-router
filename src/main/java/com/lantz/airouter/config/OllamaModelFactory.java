@@ -103,11 +103,31 @@ public final class OllamaModelFactory {
       final BackendConfig.Entry backend,
       final Role role,
       final NodeGates gates) {
+    return chat(beanName, backend, role, gates, Priority.INTERACTIVE);
+  }
+
+  /**
+   * Builds the blocking chat model for a role whose calls wait in the gate at a given priority
+   * (scheduled jobs: {@link Priority#BACKGROUND}).
+   *
+   * @param beanName the bean name, for the startup log line
+   * @param backend the backend the role runs on
+   * @param role the role whose options apply
+   * @param gates the gates its calls wait in, or {@code null} for none
+   * @param priority every call's priority in the gate
+   * @return the configured chat model
+   */
+  public static OllamaChatModel chat(
+      final String beanName,
+      final BackendConfig.Entry backend,
+      final Role role,
+      final NodeGates gates,
+      final Priority priority) {
     logBean(beanName, backend);
     return OllamaChatModel.builder()
         .baseUrl(backend.getUrl())
         .timeout(parseDuration(backend.getTimeout()))
-        .httpClientBuilder(httpClientBuilder(gates, backend))
+        .httpClientBuilder(httpClientBuilder(gates, backend, priority))
         .logRequests(role.options().logRequests())
         .defaultRequestParameters(requestParameters(backend, role.options()))
         .listeners(java.util.List.of(TokenUsageMetrics.INSTANCE))
@@ -171,8 +191,13 @@ public final class OllamaModelFactory {
    */
   static dev.langchain4j.http.client.HttpClientBuilder httpClientBuilder(
       final NodeGates gates, final BackendConfig.Entry backend) {
+    return httpClientBuilder(gates, backend, Priority.INTERACTIVE);
+  }
+
+  private static dev.langchain4j.http.client.HttpClientBuilder httpClientBuilder(
+      final NodeGates gates, final BackendConfig.Entry backend, final Priority priority) {
     return com.lantz.airouter.effort.ThinkEffortHttpClient.builder(
-        GatedHttpClient.builder(gates == null ? NodeGates.ungated() : gates, Priority.INTERACTIVE),
+        GatedHttpClient.builder(gates == null ? NodeGates.ungated() : gates, priority),
         backend.getEffort());
   }
 

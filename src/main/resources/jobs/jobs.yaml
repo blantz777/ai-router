@@ -1,0 +1,55 @@
+# The router's scheduled jobs (cluster-build#9). The router copies this file to
+# ~/ai-env/router/jobs.yaml when that is missing and reads that copy; edit the copy, then
+# POST /api/jobs/reload (or restart). A job tied to an issue is moved from there to
+# jobs-retired.yaml by the router once the issue is closed.
+#
+# Each job:
+#   name        [a-z0-9-]+, unique
+#   kind        prompt (default) or briefing
+#   schedule    Spring cron, seconds first ("0 0 9 * * MON")
+#   zone        the schedule's time zone (default cluster.jobs.zone)
+#   enabled     false: only "run now" (default true)
+#   catch-up    true: a run missed while the router was down runs once at startup
+# A prompt job also has:
+#   role        brainiac (default, gpt-oss) or fast; at background priority in the node gates
+#   system      its system message (optional)
+#   prompt      the instructions; ask for a first line "RESULT: <short answer>"
+#   inputs      fetched first, given to the model as data: http (a plain GET, e.g. a service on
+#               this network), fetch (a web page's text, fetch_page's rules), search (web_search)
+#   tools       tools the model may call itself (read-only only, e.g. web_search, fetch_page)
+#   issue       owner/repo#number: the job comments there, and ends when it's closed
+#   comment     change (default: when RESULT changes), always or never
+#   attention   a RESULT value that also adds the needs-you label
+# ${...} is replaced with the router's settings.
+
+jobs:
+  # The morning briefing (cluster-build#11): the feeds since the last one, by topic, mailed.
+  - name: briefing
+    kind: briefing
+    schedule: "0 0 8 * * *"
+    zone: America/New_York
+    catch-up: true
+
+  # Ai-router#4: has a current Ollama brought image generation back? Until then Flux runs on a
+  # second, old Ollama (0.32.5, port 11435).
+  - name: ollama-image-check
+    schedule: "0 0 9 * * MON"
+    zone: America/New_York
+    issue: ai/Ai-router#4
+    attention: "yes"
+    inputs:
+      - http: ${cluster.ollama.ultra128.url}/api/version
+      - http: ${cluster.ollama.image.url}/api/version
+      - fetch: https://github.com/ollama/ollama/releases
+    prompt: |
+      Ollama 0.32.6 removed image generation: image models such as x/flux2-klein fail with
+      "image generation models are not currently supported". This cluster therefore runs Flux on
+      a second Ollama kept at 0.32.5 (the second version input), beside the main Ollama (the
+      first version input).
+
+      From Ollama's release notes below, has any release after 0.32.5 brought image generation
+      back (image models in /api/generate, Flux, or "image generation" support)?
+
+      Answer with a first line "RESULT: yes", "RESULT: no" or "RESULT: unclear". Then 2 to 4
+      sentences: the newest release in the notes, the main Ollama's version, and the release and
+      wording that show image generation is back, if it is.

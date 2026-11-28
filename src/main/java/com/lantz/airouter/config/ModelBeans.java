@@ -179,6 +179,37 @@ public class ModelBeans {
     return roleStreaming("fastStreamingModel", "fast", Role.FAST);
   }
 
+  /**
+   * Scheduled jobs' brainiac model (cluster-build#9): the strong role's first backend, its calls
+   * waiting in the gate at {@code background} priority so a job never holds up a chat.
+   *
+   * @return the model
+   */
+  @Bean
+  public ChatModel jobStrongModel() {
+    return OllamaModelFactory.chat(
+        "jobStrongModel",
+        ollamaBackendsForRole(BRAINIAC).get(0),
+        Role.STRONG,
+        nodeGates,
+        com.lantz.airouter.gate.Priority.BACKGROUND);
+  }
+
+  /**
+   * Scheduled jobs' fast model, at {@code background} priority.
+   *
+   * @return the model
+   */
+  @Bean
+  public ChatModel jobFastModel() {
+    return OllamaModelFactory.chat(
+        "jobFastModel",
+        ollamaBackendsForRole("fast").get(0),
+        Role.FAST,
+        nodeGates,
+        com.lantz.airouter.gate.Priority.BACKGROUND);
+  }
+
   /** The Ollama backends configured with a role, in failover order; fails startup when none is. */
   private List<BackendConfig.Entry> ollamaBackendsForRole(final String role) {
     final List<BackendConfig.Entry> found =

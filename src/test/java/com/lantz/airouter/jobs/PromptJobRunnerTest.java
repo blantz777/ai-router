@@ -1,0 +1,193 @@
+package com.lantz.airouter.jobs;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.lantz.airouter.jobs.JobSpec.Comment;
+import com.lantz.airouter.jobs.JobSpec.Input;
+import com.lantz.airouter.jobs.JobSpec.Kind;
+import com.lantz.airouter.tools.ClusterToolDefinition;
+import com.lantz.airouter.tools.FetchPageTool;
+import com.lantz.airouter.tools.WebSearchTool;
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.service.tool.ToolExecutor;
+import java.io.IOException;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+@DisplayName("PromptJobRunner")
+class PromptJobRunnerTest {
+
+  private final ChatModel brainiac = mock(ChatModel.class);
+  private final FetchPageTool fetchPage = mock(FetchPageTool.class);
+  private final WebSearchTool webSearch = mock(WebSearchTool.class);
+  private final HttpClient http = mock(HttpClient.class);
+
+  @SuppressWarnings("unchecked")
+  private final HttpResponse<String> response = mock(HttpResponse.class);
+
+  private final Map<ToolSpecification, ToolExecutor> llmTools = new LinkedHashMap<>();
+  private final List<ClusterToolDefinition> allTools = new ArrayList<>();
+  private final List<String> seen = new ArrayList<>();
+  private Map<ToolSpecification, ToolExecutor> givenTools;
+  private String givenSystem;
+  private PromptJobRunner runner;
+
+  @BeforeEach
+  @SuppressWarnings("unchecked")
+  void setUp() throws Exception {
+    llmTools.put(ToolSpecification.builder().name("web_search").build(), mock(ToolExecutor.class));
+    llmTools.put(ToolSpecification.builder().name("fix_issue").build(), mock(ToolExecutor.class));
+    allTools.add(
+        new ClusterToolDefinition("fix_issue", "d", List.of(), p -> false, (a, k) -> null)
+            .withConfirmation(true));
+    runner =
+        new PromptJobRunner(
+            Map.of("brainiac", brainiac),
+            () -> llmTools,
+            () -> allTools,
+            fetchPage,
+            webSearch,
+            http,
+            (model, system, tools) -> {
+              givenTools = tools;
+              givenSystem = system;
+              return message -> {
+                seen.add(message);
+                return "  RESULT: no\nnothing yet  ";
+              };
+            });
+    when(http.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+        .thenReturn(response);
+  }
+
+  private static JobSpec job(
+      final List<Input> inputs, final List<String> tools, final String system) {
+    return new JobSpec(
+        "j",
+        Kind.PROMPT,
+        "0 0 9 * * *",
+        ZoneId.of("UTC"),
+        true,
+        false,
+        "brainiac",
+        system,
+        "Is it back?",
+        inputs,
+        tools,
+        null,
+        Comment.CHANGE,
+        "");
+  }
+
+  @Test
+  @DisplayName("fetches inputs fenced as data, gives only the named tools, trims the answer")
+  void run() throws Exception {
+    when(response.statusCode()).thenReturn(200, 500);
+    when(response.body()).thenReturn("{\"version\":\"0.40.17\"}");
+    when(fetchPage.fetch("https://r")).thenReturn("x".repeat(PromptJobRunner.MAX_INPUT_CHARS + 5));
+    when(webSearch.search("q")).thenReturn(null);
+    final String answer =
+        runner.run(
+            job(
+                List.of(
+                    new Input("http", "http://o/api/version"),
+                    new Input("http", "http://o/bad"),
+                    new Input("fetch", "https://r"),
+                    new Input("search", "q")),
+                List.of("web_search"),
+                ""));
+    assertEquals("RESULT: no\nnothing yet", answer);
+    final String msg = seen.get(0);
+    assertTrue(
+        msg.startsWith(
+            "Is it back?\n\n<<<input http http://o/api/version\n{\"version\":\"0.40.17\"}\ninput>>>"));
+    assertTrue(msg.contains("(the request answered HTTP 500)"));
+    assertTrue(msg.contains("[cut]"));
+    assertTrue(msg.contains("<<<input search q\n\ninput>>>"));
+    assertEquals(
+        List.of("web_search"), givenTools.keySet().stream().map(ToolSpecification::name).toList());
+    assertEquals(PromptJobRunner.DEFAULT_SYSTEM, givenSystem);
+  }
+
+  @Test
+  @DisplayName("a failed request becomes a note; the job's own system message is used")
+  @SuppressWarnings("unchecked")
+  void failedRequest() throws Exception {
+    when(http.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+        .thenThrow(new IOException("refused"));
+    runner.run(
+        job(
+            List.of(new Input("http", "http://o/v"), new Input("http", "not a url")),
+            List.of(),
+            "Be terse."));
+    assertTrue(seen.get(0).contains("(the request failed: refused)"));
+    assertTrue(seen.get(0).contains("(the request failed: "));
+    assertEquals("Be terse.", givenSystem);
+    assertTrue(givenTools.isEmpty());
+  }
+
+  @Test
+  @DisplayName("check refuses unknown tools and tools that need confirmation")
+  void check() {
+    assertNull(runner.check(job(List.of(), List.of("web_search"), "")));
+    assertTrue(runner.check(job(List.of(), List.of("nope"), "")).contains("not a tool"));
+    assertTrue(runner.check(job(List.of(), List.of("fix_issue"), "")).contains("read-only"));
+    assertThrows(
+        IllegalStateException.class, () -> runner.run(job(List.of(), List.of("fix_issue"), "")));
+  }
+
+  @Test
+  @DisplayName("a null answer is empty")
+  void nullAnswer() throws Exception {
+    final PromptJobRunner r =
+        new PromptJobRunner(
+            Map.of("brainiac", brainiac),
+            () -> llmTools,
+            () -> allTools,
+            fetchPage,
+            webSearch,
+            http,
+            (m, s, t) -> message -> null);
+    assertEquals("", r.run(job(List.of(), List.of(), "")));
+  }
+
+  @Test
+  @DisplayName(
+      "the LangChain4j agent calls the model with the system message, with and without tools")
+  void langchain4j() {
+    when(brainiac.chat(any(ChatRequest.class)))
+        .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("answer")).build());
+    final PromptJobRunner.Agent plain =
+        PromptJobRunner.LANGCHAIN4J.create(brainiac, "sys", Map.of());
+    assertEquals("answer", plain.run("hi"));
+    final PromptJobRunner.Agent withTools =
+        PromptJobRunner.LANGCHAIN4J.create(
+            brainiac,
+            "sys",
+            Map.of(
+                ToolSpecification.builder().name("web_search").description("d").build(),
+                (req, mem) -> "r"));
+    assertNotNull(withTools);
+    assertEquals("answer", withTools.run("hi"));
+  }
+}

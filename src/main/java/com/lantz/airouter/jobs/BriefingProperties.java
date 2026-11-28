@@ -45,13 +45,10 @@ public class BriefingProperties {
     private String description;
   }
 
-  /** Whether the scheduled run happens at all ({@code POST /api/jobs/briefing/run} still works). */
-  private boolean enabled = true;
-
-  /** When it runs (Spring cron, seconds first); after the 07:00 daily feed fetches on mini3. */
-  private String cron = "0 0 8 * * *";
-
-  /** The time zone of {@link #cron} and of the dates in the briefing; blank for the system's. */
+  /**
+   * The time zone of the dates in the briefing; blank for the system's. When it runs is the {@code
+   * briefing} job's schedule in {@code jobs.yaml} (cluster-build#9).
+   */
   private String zone = "";
 
   /** The topics, in the order the briefing shows them. */
