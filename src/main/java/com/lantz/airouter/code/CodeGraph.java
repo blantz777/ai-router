@@ -58,14 +58,46 @@ public final class CodeGraph {
   private final String version;
   private final Map<String, FileInfo> files;
   private final Map<String, List<Symbol>> symbols;
+  private final boolean local;
 
   private CodeGraph(
       final String version,
       final Map<String, FileInfo> files,
       final Map<String, List<Symbol>> symbols) {
+    this(version, files, symbols, false);
+  }
+
+  private CodeGraph(
+      final String version,
+      final Map<String, FileInfo> files,
+      final Map<String, List<Symbol>> symbols,
+      final boolean local) {
     this.version = version;
     this.files = files;
     this.symbols = symbols;
+    this.local = local;
+  }
+
+  /**
+   * A graph built from the repo's own files ({@link LocalGraph}): file summaries only, no symbols.
+   *
+   * @param files each file's info
+   * @return the graph
+   */
+  static CodeGraph local(final Map<String, FileInfo> files) {
+    return new CodeGraph("local", Map.copyOf(files), Map.of(), true);
+  }
+
+  /**
+   * What a file's embedded text depends on besides its own content: the file's summary for a local
+   * graph, which changes only when that file's doc comment does; the whole graph's {@link
+   * #version()} for a {@code /understand} graph.
+   *
+   * @param path repo-relative path
+   * @return a key that changes when the file's chunks must be re-embedded
+   */
+  public String embedKey(final String path) {
+    return local ? "local\0" + file(path).summary() : version;
   }
 
   /**

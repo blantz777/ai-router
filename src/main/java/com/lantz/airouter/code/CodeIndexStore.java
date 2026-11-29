@@ -30,7 +30,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProp
 import org.springframework.stereotype.Component;
 
 /**
- * The Qdrant side of code search: the code collection ({@code code_v2}: the code embedder's
+ * The Qdrant side of code search: the code collection ({@code code_v3}: the code embedder's
  * vectors, cosine), one point per chunk.
  *
  * <p>Payload: {@code text_segment} (the code, so rag-common's decoder reads it like any chunk),

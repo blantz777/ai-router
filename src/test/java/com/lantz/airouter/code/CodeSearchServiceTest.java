@@ -87,6 +87,7 @@ class CodeSearchServiceTest {
     Files.writeString(repo.resolve(".ua/knowledge-graph.json"), CodeGraphTest.GRAPH);
     final CodeSearchProperties props = new CodeSearchProperties();
     props.setRoots(List.of(root.toString()));
+    props.setGraph("ua");
     repos = new CodeRepos(props);
     when(model.embed(anyString())).thenReturn(Response.from(Embedding.from(new float[] {1f})));
   }

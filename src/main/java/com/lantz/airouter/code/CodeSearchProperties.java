@@ -47,6 +47,14 @@ public class CodeSearchProperties {
   /** The embedding model: the reranker service's {@code /embed}, or the router's MiniLM. */
   private Embedder embedder = new Embedder();
 
+  /**
+   * Where each file's summary, layer and related files come from: {@code local} (built from the
+   * repo's own doc comments, packages and imports on every index run, no model; cluster-build#26),
+   * {@code ua} (the {@code /understand} knowledge graph in {@code .ua/}) or {@code none}. Summaries
+   * are embedded, so changing it needs another collection, or re-embeds everything.
+   */
+  private String graph = "local";
+
   /** Keyword search (BM25 over identifiers), fused with the vector search. */
   private Keyword keyword = new Keyword();
 

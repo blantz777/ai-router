@@ -311,7 +311,6 @@ public class CodeIndexer {
   // The repo's files indexed; null when they can't be listed.
   private RepoStatus indexFiles(final String repo, final Path dir, final Map<String, String> stored)
       throws ExecutionException, InterruptedException {
-    final CodeGraph graph = repos.graph(dir);
     List<String> files;
     try {
       files = lister.list(dir);
@@ -319,17 +318,23 @@ public class CodeIndexer {
       log.warn("Code search: cannot list files of '{}' — {}", repo, e.getMessage());
       return null;
     }
+    final Map<String, String> texts = new LinkedHashMap<>();
+    for (final String path : files) {
+      if (CodeChunker.language(path) == null || excluded(path)) continue;
+      final String text = read(dir.resolve(path));
+      if (text != null) texts.put(path, text);
+    }
+    final CodeGraph graph = repos.graph(dir, texts);
     final Set<String> seen = new HashSet<>();
     int changed = 0;
     int chunks = 0;
-    for (final String path : files) {
-      final String language = CodeChunker.language(path);
-      if (language == null || excluded(path)) continue;
-      final String text = read(dir.resolve(path));
-      if (text == null) continue;
+    for (final Map.Entry<String, String> file : texts.entrySet()) {
+      final String path = file.getKey();
+      final String text = file.getValue();
       seen.add(path);
-      final String hash = sha256(CHUNKER_VERSION + "\0" + graph.version() + "\0" + text);
+      final String hash = sha256(CHUNKER_VERSION + "\0" + graph.embedKey(path) + "\0" + text);
       if (hash.equals(stored.get(path))) continue;
+      final String language = CodeChunker.language(path);
       final List<PointStruct> points = points(repo, path, language, hash, graph, text);
       store.replaceFile(repo, path, points);
       changed++;

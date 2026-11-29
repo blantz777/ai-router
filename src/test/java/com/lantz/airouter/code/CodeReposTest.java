@@ -16,9 +16,30 @@ import org.junit.jupiter.api.io.TempDir;
 class CodeReposTest {
 
   private static CodeRepos repos(final String... roots) {
+    return withGraph("ua", roots);
+  }
+
+  private static CodeRepos withGraph(final String graph, final String... roots) {
     final CodeSearchProperties props = new CodeSearchProperties();
     props.setRoots(List.of(roots));
+    props.setGraph(graph);
     return new CodeRepos(props);
+  }
+
+  @Test
+  @DisplayName("local graphs: built from an index run's files and kept; none: always EMPTY")
+  void localAndNone(@TempDir final Path dir) throws Exception {
+    final Path repo = repo(dir.resolve("r"));
+    final java.util.Map<String, String> texts =
+        java.util.Map.of("A.java", "/** Does A. */\nclass A {}\n");
+    final CodeRepos local = withGraph(null, dir.toString());
+    assertSame(CodeGraph.EMPTY, local.graph(repo), "before the first run");
+    final CodeGraph built = local.graph(repo, texts);
+    assertEquals("Does A.", built.file("A.java").summary());
+    assertSame(built, local.graph("r"));
+    final CodeRepos none = withGraph(" NONE ", dir.toString());
+    assertSame(CodeGraph.EMPTY, none.graph(repo, texts));
+    assertSame(CodeGraph.EMPTY, none.graph(repo));
   }
 
   private static Path repo(final Path dir) throws Exception {

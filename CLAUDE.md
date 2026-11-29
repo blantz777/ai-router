@@ -424,8 +424,8 @@ Semantic search over the user's own repos (package `com.lantz.airouter.code`, se
   tracked files are searchable before commit but untracked scratch isn't (Ai-router#24); `exclude-dirs` (build output, `node_modules`, `golden`, …),
   files over `max-file-bytes` and binaries are skipped. Runs `initial-delay` after startup, then
   every `sweep-interval`, and on `POST /api/code/index` (cluster-build's post-commit hook); one at
-  a time on the `code-indexer` thread. A file is re-embedded only when its content, the repo's
-  knowledge graph or `CodeIndexer.CHUNKER_VERSION` changes (`doc_hash`); deleted files and
+  a time on the `code-indexer` thread. A file is re-embedded only when its content, its summary
+  (a `ua` graph: the whole graph's version) or `CodeIndexer.CHUNKER_VERSION` changes (`doc_hash`); deleted files and
   repos are dropped. A changed file's new points are written before its old ones are deleted.
   A full first run of `~/git/ai` is ~5,400 chunks, ~20 s of embedding.
 - **Chunks** (`CodeChunker`): Java is parsed with JavaParser — one chunk per method/constructor
@@ -434,18 +434,27 @@ Semantic search over the user's own repos (package `com.lantz.airouter.code`, se
   `.properties` files aren't indexed (they can hold secrets); Python, JS/TS, shell, Markdown, Gradle, YAML, HTML,
   CSS, SQL and TOML cut at their top-level definitions/headings, packed to 60 lines. Pieces over
   100 lines are split into 60-line windows (10 overlap). Unparseable Java falls back to lines.
-- **Knowledge graph** (`CodeGraph`, from each repo's `.ua/knowledge-graph.json`): the smallest
-  class/function summary overlapping a chunk (else the file's) is embedded with it — text
-  `repo/path — symbol`, summary, code — because MiniLM matches English questions against English
-  summaries far better than against code. Results carry the file's layer and the files it uses,
-  is used by and is tested by. A repo without a graph still indexes, without summaries.
+- **Graph** (`CodeGraph`; `graph`, cluster-build#26): a chunk is embedded as `repo/path — symbol`,
+  summary, code; results carry the file's layer and the files it uses, is used by and is tested by.
+  - `local` (default, `LocalGraph`, no model): built from the files each index run reads (~250 ms
+    for Ai-router). Summary: the first paragraph of the file's main doc comment (a Java type's
+    Javadoc, a Python module docstring, a JS file's or script's leading comment), for every chunk
+    of the file. Layer: the Java package below the repo's common prefix, else the directory. Uses:
+    Java types named in the file (imports, then its package, then a unique simple name); relative
+    JS imports; Python imports of repo modules. A test file's uses make it a test of them. Searches
+    before the first run get no graph info.
+  - `ua`: the `/understand` graph in `.ua/knowledge-graph.json` (Claude-written summaries, the
+    smallest class/function summary overlapping a chunk, else the file's), re-read when it
+    changes. `none`: no summaries or related files.
+  Summaries are embedded, so changing `graph` needs another collection.
 - **Embedder** (`CodeEmbedder`, cluster-build#26): `embedder.url` set (application.properties
   gives it `cluster.reranker.url`) embeds through the reranker service's `/embed`
   (`TeiEmbedder`: Qwen3-Embedding-0.6B, 1024 dims, the question after `embedder.query-prefix`,
   Qwen3's instruction); blank embeds with the router's MiniLM (`CodeSearchBeans`). Another model
   needs another collection.
-- **Store** (`CodeIndexStore`): Qdrant collection `code_v2` (Qwen3's vectors, cosine, created on
-  first run; `code_v1` holds the old MiniLM ones; keyword indexes on `repo`/`path`, bool index on
+- **Store** (`CodeIndexStore`): Qdrant collection `code_v3` (Qwen3's vectors with local-graph
+  summaries, cosine, created on first run; `code_v2` has the same vectors with Claude's `.ua`
+  summaries, `code_v1` the old MiniLM ones; keyword indexes on `repo`/`path`, bool index on
   `test`). Payload: `text_segment` (code), `repo`, `path`, `language`, `kind`, `symbol`,
   `start_line`, `end_line`, `test`, `summary`, `doc_hash`, `ingested_at`.
 - **Keyword index** (`CodeKeywordIndex`, `keyword.enabled`): BM25 (k1 1.2, b 0.75) in memory over
@@ -886,7 +895,7 @@ dispatch), `LLM` (callable by StrongAgent through LangChain4j tool-use, via `Llm
 | `generate_image` | MCP | `prompt` | SCS enhancement → Ollama `/api/generate` on the image node → saves PNG → returns URL + inline base64; a reference/edit image URL on this network is refused unless it is the router's own `/images/` or a `fetch-page.allowed-urls` prefix |
 | `web_search` | BOTH | `query` | SearXNG (`searxng.url`) → top-5 results as Markdown |
 | `fetch_page` | BOTH | `url` | Fetches a web page and returns its main readable text; refuses addresses on this network (loopback, 10/8, 172.16/12, 192.168/16, link-local, IPv6 ULA), checking every redirect hop, unless the URL starts with a `fetch-page.allowed-urls` prefix (Ai-router#10) |
-| `search_code` | MCP | `query` (+ `repo`, `include_tests`, `limit`) | Code search over `~/git/ai` (`code_v2`) — see "Code search" |
+| `search_code` | MCP | `query` (+ `repo`, `include_tests`, `limit`) | Code search over `~/git/ai` (`code_v3`) — see "Code search" |
 
 When any Agent Skills are bundled, an `activate_skill` tool (input `skill_name`) is also
 registered — it returns the named skill's full instructions. `get_weather_forecast` is loaded
@@ -1384,10 +1393,11 @@ src/main/java/com/lantz/airouter/
 │   ├── CloudBlockedException.java / CloudProperties.java (cluster.cloud.*)
 │   └── CloudStatusController.java GET /api/cloud/status
 ├── code/                          Code search (see "Code search")
-│   ├── CodeIndexer.java           git ls-files → chunk → embed → code_v2; timer + POST /api/code/index
+│   ├── CodeIndexer.java           git ls-files → chunk → embed → code_v3; timer + POST /api/code/index
 │   ├── CodeChunker.java / CodeChunk.java   JavaParser methods/types; sections for other languages
-│   ├── CodeGraph.java / CodeRepos.java     .ua knowledge graphs; repo discovery
-│   ├── CodeIndexStore.java        Qdrant code_v2: ensure, hashes, replace file, search, chunks
+│   ├── CodeGraph.java / CodeRepos.java     per-repo graphs (local or .ua); repo discovery
+│   ├── LocalGraph.java                     a repo's graph from its doc comments and imports
+│   ├── CodeIndexStore.java        Qdrant code_v3: ensure, hashes, replace file, search, chunks
 │   ├── CodeEmbedder.java / TeiEmbedder.java   MiniLM or the reranker service's /embed (Qwen3)
 │   ├── CodeKeywordIndex.java      BM25 over identifiers, in memory
 │   ├── CodeSearchBeans.java       the embedder and keyword index beans

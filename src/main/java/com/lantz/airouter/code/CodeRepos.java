@@ -11,17 +11,22 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProp
 import org.springframework.stereotype.Component;
 
 /**
- * Finds the git repos under {@code cluster.code-search.roots} and keeps each one's knowledge graph,
- * re-reading a graph only when its file changes.
+ * Finds the git repos under {@code cluster.code-search.roots} and keeps each one's graph, by {@code
+ * cluster.code-search.graph}: {@code local} (the default) builds it from the files each index run
+ * reads ({@link LocalGraph}); {@code ua} reads the {@code /understand} knowledge graph, re-reading
+ * it only when its file changes; {@code none} uses none.
  */
 @Component
 @ConditionalOnBooleanProperty(name = "cluster.code-search.enabled", matchIfMissing = true)
 public class CodeRepos {
 
   private static final String GRAPH = ".ua/knowledge-graph.json";
+  private static final String LOCAL = "local";
+  private static final String UA = "ua";
 
   private final CodeSearchProperties properties;
   private final Map<Path, CachedGraph> graphs = new ConcurrentHashMap<>();
+  private final Map<Path, CodeGraph> localGraphs = new ConcurrentHashMap<>();
 
   private record CachedGraph(long modified, CodeGraph graph) {}
 
@@ -66,12 +71,42 @@ public class CodeRepos {
   }
 
   /**
-   * Returns a repo's knowledge graph, or {@link CodeGraph#EMPTY} when it has none.
+   * Returns a repo's graph for an index run, given the files it read: in {@code local} mode built
+   * from them (and kept for searches), otherwise {@link #graph(Path)}.
+   *
+   * @param repo the repo's folder
+   * @param texts each indexed file's text, by repo-relative path
+   * @return its graph
+   */
+  public CodeGraph graph(final Path repo, final Map<String, String> texts) {
+    if (!LOCAL.equals(mode())) return graph(repo);
+    final CodeGraph graph = LocalGraph.build(texts);
+    localGraphs.put(repo, graph);
+    return graph;
+  }
+
+  private String mode() {
+    final String mode = properties.getGraph();
+    return mode == null ? LOCAL : mode.strip().toLowerCase(java.util.Locale.ROOT);
+  }
+
+  /**
+   * Returns a repo's graph: in {@code local} mode the one its last index run built ({@link
+   * CodeGraph#EMPTY} before that), in {@code ua} mode its knowledge graph, else {@link
+   * CodeGraph#EMPTY}.
    *
    * @param repo the repo's folder
    * @return its graph
    */
   public CodeGraph graph(final Path repo) {
+    return switch (mode()) {
+      case LOCAL -> localGraphs.getOrDefault(repo, CodeGraph.EMPTY);
+      case UA -> understandGraph(repo);
+      default -> CodeGraph.EMPTY;
+    };
+  }
+
+  private CodeGraph understandGraph(final Path repo) {
     final Path file = repo.resolve(GRAPH);
     long modified;
     try {
