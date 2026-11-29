@@ -6,17 +6,17 @@ import java.net.URI;
 import java.net.UnknownHostException;
 import java.util.function.Function;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.stereotype.Component;
 
 /**
  * Who may search the code index (Ai-router#24): {@code /api/code/search} and the {@code
  * search_code} MCP tool serve the user's source to whoever asks, so only callers on the router's
  * own host (loopback, or one of its own addresses: Claude Code, the CLI, scripts there) and Spock's
- * host ({@code cluster.spock.url}) may. Every other LAN client is refused.
+ * host ({@code cluster.spock.url}) may. Every other LAN client is refused. The durable-memory page
+ * uses the same rule, so this bean exists even with {@code cluster.code-search.enabled=false}
+ * (before 2026-11-28 the router then failed to start).
  */
 @Component
-@ConditionalOnBooleanProperty(name = "cluster.code-search.enabled", matchIfMissing = true)
 public class CodeSearchAccess {
 
   private final String spockHost;
