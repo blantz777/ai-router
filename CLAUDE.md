@@ -1172,7 +1172,8 @@ Tuned via `retriever.*` (`rag.properties`) and `cluster.reranker.*`
   brackets, or a link for an RSS item. `RagAgent.answer` returns a `Result` with the retrieved
   contents; streamed, `RagRouteHandler` collects them from `TokenStream.onRetrieved` and sends the
   line after the answer. Session memory keeps the answer without it. The model itself still
-  doesn't cite (its system message).
+  doesn't cite (its system message). A local brainiac (StrongAgent) answer gets the same line from
+  the chunks it retrieved (`StrongAnswerService`, whole or streamed; Ai-router#28).
 
 **Reranker service** (`bge-reranker-v2-m3`):
 - Runs as the launchd login agent `com.lantz.reranker` on defiant, on its GPU (`--device mps`) —
@@ -1254,6 +1255,11 @@ the rules' text first and the rewrite only when that misses, and `QdrantDirectRe
 the rewrite (`FollowUp.SEARCH_REWRITE`) beside the rules' search text, reranks each lane against
 its own query, keeps a shared chunk's better score, and applies the gate (best of both lanes),
 reranker bar and cap as for one lane. Logs `Rewrite: '<typed>' → '<query>' (N ms)`.
+**Search aliases** (`classifier/SearchAliases`, Ai-router#28): the rules' search text, the probe's
+text and the rewrite get the documents' name for what they name appended, once: "Java 28" / "Java
+version 28" / "Java SE 28" also as "(JDK 28)", the InfoQ articles' word. The user's words stay;
+the reranker scored "…changes in Java version 28" 0.269 against the JDK 28 articles and 0.835
+with "(JDK 28)" (the bar is 0.7). Add an entry only with a measured case.
 **The follow-up eval** (`scripts/followup-eval/run.py`, cases in `cases.json` there; research in
 `docs/followup-research/`): 20 multi-turn cases through the running router, scored by the answer's
 Sources line, exit 1 below `--min` (15, the rules' score on 2026-11-26). Run it on defiant after

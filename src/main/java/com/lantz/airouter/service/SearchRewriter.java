@@ -1,6 +1,7 @@
 package com.lantz.airouter.service;
 
 import com.lantz.airouter.classifier.FollowUp;
+import com.lantz.airouter.classifier.SearchAliases;
 import com.lantz.airouter.config.LocalConfig;
 import com.lantz.airouter.gate.NodeGates;
 import com.lantz.airouter.gate.Priority;
@@ -166,7 +167,7 @@ public class SearchRewriter {
     final long start = System.nanoTime();
     try {
       final String raw = model.ask(SYSTEM, user);
-      final String query = accept(raw, typed);
+      final String query = SearchAliases.expand(accept(raw, typed));
       log.info(
           "Rewrite: '{}' → {} ({} ms)",
           typed,

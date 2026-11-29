@@ -159,7 +159,10 @@ public class RouteResolver {
     final String typed = typedText(prompt);
     final PromptClassifier.Decision promptVerdict = promptClassifier.decide(typed);
     final String routingText = memory.routingText(typed, sessionId, promptVerdict.fallback());
-    final String searchText = memory.searchText(typed, sessionId, routingText);
+    // The documents' names for what the prompt names ("Java 28" → also "JDK 28").
+    final String searchText =
+        com.lantz.airouter.classifier.SearchAliases.expand(
+            memory.searchText(typed, sessionId, routingText));
     final boolean scorer = sessionId != null && sessionId.endsWith(RouteDecision.SCORER_SUFFIX);
     String directTool = null;
     String contextTool = null;
@@ -255,7 +258,10 @@ public class RouteResolver {
         semantic == null
             ? promptClassifier.announce(keywordVerdict)
             : semantic.decide(decision.routingText(), keywordVerdict);
-    final String search = joined ? decision.searchText() : typedText(decision.prompt());
+    final String search =
+        joined
+            ? decision.searchText()
+            : com.lantz.airouter.classifier.SearchAliases.expand(typedText(decision.prompt()));
     String category = verdict.category();
     if (SEARCHING_CATEGORIES.contains(category)) {
       // In parallel with the probe: the rewrite is ready, or nearly, when the probe or the

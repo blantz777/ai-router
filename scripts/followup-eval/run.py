@@ -9,9 +9,8 @@ is. The router log lines for each case (routing, probe, rewrite, rerank) are kep
     scripts/followup-eval/run.py [--url http://localhost:8080] [--min 15] [--out results.json]
 
 Exits 1 when fewer than --min cases pass, so it can gate a change (rules alone passed 15 of 20 on
-2026-11-26). Run it on the router's host: it reads the router's log. Known limits: StrongAgent's
-answers carry no Sources line, so a correct brainiac answer from the documents still fails
-("kessel-fresh"); "copilot" can't be answered from its history.
+2026-11-26). Run it on the router's host: it reads the router's log. Known limit: "copilot" can't
+be answered from its history. (Brainiac answers from the documents cite them too since 2026-11-29.)
 """
 import argparse, json, os, re, sys, time, urllib.request
 

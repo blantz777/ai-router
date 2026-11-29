@@ -33,6 +33,14 @@ class StrongAnswerServiceTest {
     return Content.from(dev.langchain4j.data.segment.TextSegment.from("6 modules, 36 lessons"));
   }
 
+  /** A chunk from the knowledge base, with the path its Sources entry is named by. */
+  private static Content document(String path) {
+    return Content.from(
+        dev.langchain4j.data.segment.TextSegment.from(
+            "The Kessel Run is a smuggling route.",
+            dev.langchain4j.data.document.Metadata.from(com.lantz.rag.RagContract.PATH, path)));
+  }
+
   private static ToolExecution tool(boolean failed) {
     ToolExecution t = mock(ToolExecution.class);
     when(t.hasFailed()).thenReturn(failed);
@@ -228,6 +236,24 @@ class StrongAnswerServiceTest {
     }
 
     @Test
+    @DisplayName("an answer from knowledge-base documents names them, as a RAG answer does")
+    void namesItsDocuments() {
+      f.provider("local").verifyStrong().build();
+      when(f.strongAgent.chat(eq("g"), eq("hi"), any()))
+          .thenReturn(result("Han Solo.", List.of(document("wookieepedia/Kessel_Run.html")), null));
+      assertEquals("Han Solo.\n\n**Sources:** Kessel_Run", generate("g"));
+    }
+
+    @Test
+    @DisplayName("a verified answer names its documents too")
+    void verifiedNamesItsDocuments() {
+      f.provider("local").build();
+      when(f.strongAgent.chat(eq("g"), eq("hi"), any()))
+          .thenReturn(result("Han Solo.", List.of(document("a/Kessel_Run.html")), null));
+      assertEquals("Han Solo.\n\n**Sources:** Kessel_Run", generate("g"));
+    }
+
+    @Test
     @DisplayName("an answer built on a successful tool call skips verification")
     void groundedInToolSkipsVerification() {
       f.provider("local").verifyStrong().build();
@@ -282,6 +308,18 @@ class StrongAnswerServiceTest {
       stream("st");
       assertEquals(List.of("Six ", "modules."), pieces);
       verifyNoInteractions(f.critic1Agent);
+    }
+
+    @Test
+    @DisplayName("a streamed answer from documents ends with their Sources line")
+    void streamedNamesItsDocuments() {
+      f.provider("local").verifyStrong().build();
+      when(f.strongAgent.chatStream(eq("st"), eq("q"), any()))
+          .thenReturn(
+              TestTokenStream.grounded(
+                  List.of(document("wookieepedia/Kessel_Run.html")), List.of(), "Han Solo."));
+      stream("st");
+      assertEquals(List.of("Han Solo.", "\n\n**Sources:** Kessel_Run"), pieces);
     }
 
     @Test

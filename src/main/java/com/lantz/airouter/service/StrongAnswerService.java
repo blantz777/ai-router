@@ -3,6 +3,7 @@ package com.lantz.airouter.service;
 import com.lantz.airouter.agents.StrongAgent;
 import com.lantz.airouter.cloud.CloudBlockedException;
 import com.lantz.airouter.cloud.CloudGate;
+import com.lantz.airouter.rag.RagSources;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.tool.ToolExecution;
@@ -160,17 +161,23 @@ public class StrongAnswerService {
   }
 
   /**
-   * Answers with the local StrongAgent. The verification pass (a critic check, plus a rewrite when
-   * it flags something: about 16 s) is skipped when the answer is grounded in retrieved chunks or
-   * tool results — the verifier only sees the question and the answer, so it can't check those, and
-   * second-guessing a fetched course outline from the critic's own knowledge only adds time.
+   * Answers with the local StrongAgent, naming the documents its retrieved chunks came from under
+   * the answer as RAG answers do ({@link RagSources}; Ai-router#28). The verification pass (a
+   * critic check, plus a rewrite when it flags something: about 16 s) is skipped when the answer is
+   * grounded in retrieved chunks or tool results — the verifier only sees the question and the
+   * answer, so it can't check those, and second-guessing a fetched course outline from the critic's
+   * own knowledge only adds time.
    */
   private String localStrong(final RouteDecision decision, final String sid, final String prompt) {
     final Result<String> result = strongAgent.chat(sid, prompt, decision.searchParams());
-    if (isGrounded(sid, result.sources(), result.toolExecutions())) return result.content();
+    final String cited = RagSources.line(result.sources());
+    if (isGrounded(sid, result.sources(), result.toolExecutions())) {
+      return result.content() + cited;
+    }
     final Escalation escalation = escalation(prompt);
     return verifier.apply(
-        sid, prompt, result.content(), escalation == null ? null : escalation.answer());
+            sid, prompt, result.content(), escalation == null ? null : escalation.answer())
+        + cited;
   }
 
   /**
@@ -178,7 +185,8 @@ public class StrongAnswerService {
    * minute. Verification can only judge a finished answer, so it runs afterwards: an answer
    * grounded in retrieved chunks or tool results skips it (see {@link #isGrounded}), and otherwise
    * any claims the verifier flags are appended as a short note rather than rewritten (the text has
-   * already been shown).
+   * already been shown). The documents its retrieved chunks came from follow the answer, as under a
+   * RAG answer ({@link RagSources}).
    *
    * @param decision the request's route decision
    * @param sid the session id
@@ -211,6 +219,8 @@ public class StrongAnswerService {
         .onError(done::completeExceptionally)
         .start();
     cancel.await(done, "brainiac");
+    final String cited = RagSources.line(sources);
+    if (!cited.isEmpty()) onText.accept(cited);
     if (isGrounded(sid, sources, tools)) return;
     final String flagged = verifier.flags(sid, prompt, answer.toString());
     if (flagged == null) return;
