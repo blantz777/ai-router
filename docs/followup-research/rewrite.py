@@ -25,7 +25,10 @@ def post(url, body, timeout=120):
 
 def ollama(model, system=None):
     def call(user):
+        # keep_alive: defiant's Ollama keeps every model forever by default (OLLAMA_KEEP_ALIVE=-1), so a
+        # model no role uses there (qwen3.6:35b-mlx, 22 GB) stayed loaded for 3 days after this ran.
         r = post("http://defiant.blantz.net:11434/api/chat", {"model": model, "stream": False, "think": False,
+             "keep_alive": "5m",
              "options": {"temperature": 0, "num_predict": 90},
              "messages": [{"role": "system", "content": system or SYSTEM}, {"role": "user", "content": user}]})
         return r["message"]["content"]
