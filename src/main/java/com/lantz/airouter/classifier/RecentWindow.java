@@ -23,6 +23,13 @@ public final class RecentWindow {
   /** Two days: "today" in another time zone is still yesterday here. */
   private static final Duration DAY = Duration.ofDays(2);
 
+  /**
+   * Eight days: a weekly roundup published a day before the question is still this week's news
+   * (2026-11-30: InfoQ's Nov 16 roundup, out on Nov 23 at 15:30, missed a 7-day window by three
+   * hours).
+   */
+  private static final Duration WEEK = Duration.ofDays(8);
+
   private static final List<Rule> RULES =
       List.of(
           new Rule(
@@ -36,7 +43,7 @@ public final class RecentWindow {
               words(
                   "this week|this week's|this weekend|latest|newest|recent|recently|news"
                       + "|headlines|what's happening|what is happening"),
-              Duration.ofDays(7)));
+              WEEK));
 
   private RecentWindow() {}
 

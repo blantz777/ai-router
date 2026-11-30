@@ -52,7 +52,7 @@ class RouteResolverTest {
       when(f.mcpTools.findMcpTool(NEWS)).thenReturn("web_search");
       when(f.ragProbe.hasRecentDocuments(eq(NEWS), any())).thenReturn(true);
 
-      final java.time.Instant before = java.time.Instant.now().minus(java.time.Duration.ofDays(7));
+      final java.time.Instant before = java.time.Instant.now().minus(java.time.Duration.ofDays(8));
       final RouteDecision d = f.resolver.resolve(NEWS, "auto", "s");
 
       assertAll(

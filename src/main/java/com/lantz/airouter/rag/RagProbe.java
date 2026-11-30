@@ -50,7 +50,7 @@ public class RagProbe {
       final AllMiniLmL6V2EmbeddingModel embeddingModel,
       final QdrantConfig qdrantConfig,
       @Value("${cluster.routing.rag-probe-min-score:0.60}") final double minScore,
-      @Value("${cluster.routing.recent-probe-min-score:0.65}") final double recentMinScore) {
+      @Value("${cluster.routing.recent-probe-min-score:0.60}") final double recentMinScore) {
     this.searcher = new QdrantSearcher(qdrantClient, qdrantConfig.getCollection(), embeddingModel);
     this.minScore = minScore;
     this.recentMinScore = recentMinScore;

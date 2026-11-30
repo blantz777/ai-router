@@ -728,10 +728,10 @@ else (or a Qdrant error) to `fast`; `0` disables the probe.
 **News questions → recent items first** (Ai-router#31). Under `auto`, a prompt whose keyword
 tool is `web_search` and whose words name the news or a recent time (`classifier/RecentWindow`:
 today/tonight/breaking 2 days, yesterday/last night 3, this month 31, this week/latest/recent/news/
-headlines 7; "current", "right now" name none) is probed first, limited to chunks published in
+headlines 8, so last week's roundup published a day late still counts; "current", "right now" name none) is probed first, limited to chunks published in
 that window (`RagProbe.hasRecentDocuments`: rag-common's `topScore(text, publishedSince)` on the
 `published_at` datetime index). A best chunk at or above `cluster.routing.recent-probe-min-score`
-(0.65) drops the web search: the decision is `rag` (`RouteDecision.recentNews`) and carries
+(0.60; the newest Java roundup alone scored 0.6497, unrelated news questions 0.54 at most) drops the web search: the decision is `rag` (`RouteDecision.recentNews`) and carries
 `publishedSince`, which `searchParams` passes as `FollowUp.PUBLISHED_SINCE`, so
 `QdrantDirectRetriever` searches only those chunks. A miss, a prompt that asks for the web outright
 (`WebSearchTool.asksForTheWeb`), another alias or no probe keeps the web search. If nothing

@@ -10,8 +10,8 @@ class RecentWindowTest {
   @Test
   void theNewsAndTheRecentPastNameAWindow() {
     assertThat(RecentWindow.of("What's new in this week's Java news?"))
-        .contains(Duration.ofDays(7));
-    assertThat(RecentWindow.of("latest Spring Boot news")).contains(Duration.ofDays(7));
+        .contains(Duration.ofDays(8));
+    assertThat(RecentWindow.of("latest Spring Boot news")).contains(Duration.ofDays(8));
     assertThat(RecentWindow.of("What are today’s top headlines?")).contains(Duration.ofDays(2));
     assertThat(RecentWindow.of("Who won the game last night?")).contains(Duration.ofDays(3));
     assertThat(RecentWindow.of("Any big releases this month?")).contains(Duration.ofDays(31));
