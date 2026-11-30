@@ -4,6 +4,7 @@ import com.lantz.airouter.config.QdrantConfig;
 import com.lantz.rag.QdrantSearcher;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
 import io.qdrant.client.QdrantClient;
+import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -30,6 +31,7 @@ public class RagProbe {
 
   private final QdrantSearcher searcher;
   private final double minScore;
+  private final double recentMinScore;
 
   /**
    * Creates the probe.
@@ -39,14 +41,19 @@ public class RagProbe {
    * @param qdrantConfig supplies the collection name
    * @param minScore best-chunk similarity needed to route to RAG ({@code
    *     cluster.routing.rag-probe-min-score}); {@code 0} or less disables the probe
+   * @param recentMinScore best similarity among recently published chunks needed to answer a news
+   *     question from the knowledge base instead of a web search ({@code
+   *     cluster.routing.recent-probe-min-score}); {@code 0} or less disables that probe
    */
   public RagProbe(
       final QdrantClient qdrantClient,
       final AllMiniLmL6V2EmbeddingModel embeddingModel,
       final QdrantConfig qdrantConfig,
-      @Value("${cluster.routing.rag-probe-min-score:0.60}") final double minScore) {
+      @Value("${cluster.routing.rag-probe-min-score:0.60}") final double minScore,
+      @Value("${cluster.routing.recent-probe-min-score:0.65}") final double recentMinScore) {
     this.searcher = new QdrantSearcher(qdrantClient, qdrantConfig.getCollection(), embeddingModel);
     this.minScore = minScore;
+    this.recentMinScore = recentMinScore;
   }
 
   /**
@@ -57,25 +64,45 @@ public class RagProbe {
    * @return {@code true} to route to RAG, {@code false} to route to FastAgent
    */
   public boolean hasRelevantDocuments(final String prompt) {
-    if (minScore <= 0 || prompt == null || prompt.isBlank()) return false;
+    return matches(prompt, null, minScore);
+  }
+
+  /**
+   * Returns whether the knowledge base holds a chunk published since {@code since} close enough to
+   * the prompt to answer a news question from (Ai-router#31): "this week's Java news" is answered
+   * from the week's InfoQ and Baeldung items instead of a web search's top five. Any failure counts
+   * as no match, so the question still gets its web search.
+   *
+   * @param prompt the user prompt
+   * @param since the earliest publish time the question's words allow
+   * @return {@code true} to answer from the recent items
+   */
+  public boolean hasRecentDocuments(final String prompt, final Instant since) {
+    return matches(prompt, since, recentMinScore);
+  }
+
+  private boolean matches(final String prompt, final Instant since, final double bar) {
+    if (bar <= 0 || prompt == null || prompt.isBlank()) return false;
+    final String what = since == null ? "" : " since " + since;
     final long t = System.currentTimeMillis();
     try {
-      final double top = searcher.topScore(prompt);
-      final boolean match = top >= minScore;
+      final double top = searcher.topScore(prompt, since);
+      final boolean match = top >= bar;
       log.info(
-          "RagProbe: top score {} {} {} → {} in {}ms",
+          "RagProbe: top score{} {} {} {} → {} in {}ms",
+          what,
           String.format("%.4f", top),
           match ? ">=" : "<",
-          minScore,
+          bar,
           match ? "match" : "no match",
           System.currentTimeMillis() - t);
       return match;
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      log.warn("RagProbe: interrupted — routing to fast");
+      log.warn("RagProbe: interrupted — no match");
       return false;
     } catch (Exception e) {
-      log.warn("RagProbe: search failed — routing to fast: {}", e.getMessage());
+      log.warn("RagProbe: search failed — no match: {}", e.getMessage());
       return false;
     }
   }

@@ -167,6 +167,7 @@ public class RouteResolver {
     String directTool = null;
     String contextTool = null;
     boolean confirmationReply = false;
+    java.time.Instant recentSince = null;
     if (!scorer) {
       directTool = tools.findTool(prompt);
       boolean notATool = false;
@@ -176,6 +177,10 @@ public class RouteResolver {
         directTool = choice.tool();
         notATool = choice.confidentNonTool();
       }
+      recentSince = recentNewsSince(typed, searchText, role, directTool);
+      // A news question answered from recent items: no context tool either (recentNews below
+      // drops the web search).
+      notATool |= recentSince != null;
       if (sessionId != null) {
         if (directTool == null && !notATool) {
           contextTool = tools.findToolInContext(prompt, sessionId);
@@ -184,7 +189,7 @@ public class RouteResolver {
       }
     }
     final String category = role == null || role == Role.AUTO ? null : role.key();
-    final RouteDecision decision =
+    final RouteDecision resolved =
         new RouteDecision(
             prompt,
             sessionId,
@@ -199,11 +204,13 @@ public class RouteResolver {
             category,
             null,
             false);
+    final RouteDecision decision =
+        recentSince == null ? resolved : resolved.recentNews(recentSince);
     if (rewriter != null
         && sessionId != null
         && !scorer
-        && directTool == null
-        && contextTool == null
+        && decision.directTool() == null
+        && decision.contextTool() == null
         && !confirmationReply
         && (role == null || SEARCHING_ROLES.contains(role))) {
       // Not started yet: only a probe or a retriever starts it, so the live fast stream and the
@@ -212,6 +219,35 @@ public class RouteResolver {
     }
     return logged(decision);
   }
+
+  /**
+   * For an {@code auto} news question that matched {@code web_search} on its time words ("this
+   * week's Java news"), the earliest publish time to answer it from when the knowledge base holds
+   * recent items close to it (Ai-router#31): ingest-watcher's feeds bring in the InfoQ and Baeldung
+   * Java news as it is published, newer than a web search's top five. Not for a prompt that asks
+   * for the web outright, names no news or recent time ("the current price of gold"), or whose
+   * recent items don't match ({@link RagProbe#hasRecentDocuments}): those keep their web search.
+   *
+   * @return the earliest publish time, or {@code null} to keep the web search
+   */
+  private java.time.Instant recentNewsSince(
+      final String typed, final String searchText, final Role role, final String directTool) {
+    if (ragProbe == null
+        || role != Role.AUTO
+        || !WEB_SEARCH.equals(directTool)
+        || com.lantz.airouter.tools.WebSearchTool.asksForTheWeb(typed)) return null;
+    final java.time.Instant since =
+        com.lantz.airouter.classifier.RecentWindow.of(typed)
+            .map(window -> java.time.Instant.now().minus(window))
+            .orElse(null);
+    final boolean answer = since != null && ragProbe.hasRecentDocuments(searchText, since);
+    if (answer) {
+      log.info("Route: a news question with recent items since {} → rag, not web_search", since);
+    }
+    return answer ? since : null;
+  }
+
+  private static final String WEB_SEARCH = "web_search";
 
   /** Aliases whose route may search the knowledge base (no alias, {@code null}, may too). */
   private static final java.util.Set<Role> SEARCHING_ROLES =

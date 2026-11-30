@@ -2,6 +2,7 @@ package com.lantz.airouter.rag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.lantz.airouter.classifier.FollowUp;
@@ -52,5 +53,18 @@ class QdrantDirectRetrieverSkipTest {
                 .invocationContext(ctx)
                 .build());
     assertEquals("What is JPA", QdrantDirectRetriever.searchText(withSkill));
+  }
+
+  @Test
+  @DisplayName("a date limit the router passed is read; anything else is no limit")
+  void publishedSince() {
+    final java.time.Instant since = java.time.Instant.parse("2026-11-23T00:00:00Z");
+    final InvocationParameters params = new InvocationParameters();
+    params.put(FollowUp.PUBLISHED_SINCE, since);
+    final InvocationParameters wrong = new InvocationParameters();
+    wrong.put(FollowUp.PUBLISHED_SINCE, "2026-11-23");
+    assertEquals(since, QdrantDirectRetriever.publishedSince(query(params)));
+    assertNull(QdrantDirectRetriever.publishedSince(query(wrong)));
+    assertNull(QdrantDirectRetriever.publishedSince(Query.from("q")));
   }
 }

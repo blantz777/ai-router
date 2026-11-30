@@ -121,6 +121,21 @@ public class QdrantDirectRetriever implements ContentRetriever {
     return rewrite instanceof String text && !text.isBlank() ? text : null;
   }
 
+  /**
+   * The earliest publish time the router passed ({@link FollowUp#PUBLISHED_SINCE}): a news question
+   * keeps only chunks published since then.
+   *
+   * @return the time, or {@code null} for no date limit
+   */
+  static java.time.Instant publishedSince(final Query query) {
+    final dev.langchain4j.rag.query.Metadata meta = query.metadata();
+    if (meta == null || meta.invocationParameters() == null) return null;
+    return meta.invocationParameters().get(FollowUp.PUBLISHED_SINCE)
+            instanceof java.time.Instant since
+        ? since
+        : null;
+  }
+
   /** Whether the router marked this call as already searched ({@link FollowUp#NO_RETRIEVAL}). */
   static boolean alreadySearched(final Query query) {
     final dev.langchain4j.rag.query.Metadata meta = query.metadata();
@@ -146,13 +161,16 @@ public class QdrantDirectRetriever implements ContentRetriever {
       final String searchText = searchText(query);
       final Set<String> sources =
           query.metadata() == null ? Set.of() : sourcesFor.apply(query.metadata().chatMemoryId());
+      final java.time.Instant since = publishedSince(query);
       log.info(
-          "Qdrant retrieval: querying '{}' minScore={} maxResults={}{}",
+          "Qdrant retrieval: querying '{}' minScore={} maxResults={}{}{}",
           collectionName,
           minScore,
           maxResults,
-          sources.isEmpty() ? "" : " sources=" + sources);
-      final List<ScoredSegment> hits = searcher.search(searchText, maxResults, minScore, sources);
+          sources.isEmpty() ? "" : " sources=" + sources,
+          since == null ? "" : " publishedSince=" + since);
+      final List<ScoredSegment> hits =
+          searcher.search(searchText, maxResults, minScore, sources, since);
       log.info(
           "Qdrant retrieval: got {} results — scores: {}",
           hits.size(),
@@ -161,7 +179,7 @@ public class QdrantDirectRetriever implements ContentRetriever {
       final List<ScoredSegment> second =
           rewrite == null || rewrite.equals(searchText)
               ? List.of()
-              : searcher.search(rewrite, maxResults, minScore, sources);
+              : searcher.search(rewrite, maxResults, minScore, sources, since);
       if (!second.isEmpty()) {
         log.info(
             "Qdrant retrieval: the rewrite '{}' got {} results — scores: {}",

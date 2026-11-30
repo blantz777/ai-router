@@ -98,6 +98,11 @@ tool:web_search	Search the web for the latest Spring Boot release
 tool:web_search	What's in the news today about the Mars mission?
 tool:web_search	Look up current reviews of the M5 MacBook Pro
 tool:web_search	Find recent articles about Qdrant 2.0
+# News questions the feeds cover go to rag through the dated probe (Ai-router#31); one they
+# don't cover keeps its web search.
+rag	What's new in this week's Java news?
+rag	Any Spring news this week?
+tool:web_search	What's the latest on the Artemis mission this week?
 tool:fetch_page	Fetch https://spring.io/blog and summarize it
 tool:fetch_page	Read this page and tell me what it says: https://example.com/release-notes
 # Negative traps from the substring rules ("draw " in "withdraw", "architect" in architecture).

@@ -49,9 +49,10 @@ import org.mockito.Mockito;
  *       {@code get_weather_forecast}, whose mcpclient predicate matches "weather" or "forecast").
  *   <li>Stood in: the {@link RagProbe}. A real probe needs Qdrant, so a deterministic stand-in
  *       reports a knowledge-base hit for exactly the rows labelled {@code rag} and a miss for every
- *       other row. A {@code probe} decision is therefore scored as if the probe were perfect; what
- *       the eval measures is whether the classifier sends a prompt to the probe (or to {@code rag}
- *       / {@code fast} directly) rather than to a specialist or the wrong tool.
+ *       other row, for the plain probe and for the dated one a news question gets. A {@code probe}
+ *       decision is therefore scored as if the probe were perfect; what the eval measures is
+ *       whether the classifier sends a prompt to the probe (or to {@code rag} / {@code fast}
+ *       directly) rather than to a specialist or the wrong tool.
  * </ul>
  *
  * <p>Two row sets are reported separately: the original {@code routing/eval.tsv} and {@code
@@ -90,6 +91,9 @@ class RoutingEvalTest {
         rows.stream().filter(r -> "rag".equals(r[0])).map(r -> r[1]).collect(Collectors.toSet());
     final RagProbe probe = mock(RagProbe.class);
     when(probe.hasRelevantDocuments(anyString()))
+        .thenAnswer(inv -> ragPrompts.contains(inv.<String>getArgument(0)));
+    // The same stand-in for the dated probe a news question gets (Ai-router#31).
+    when(probe.hasRecentDocuments(anyString(), Mockito.any()))
         .thenAnswer(inv -> ragPrompts.contains(inv.<String>getArgument(0)));
 
     final McpToolProvider mcpTools = mock(McpToolProvider.class, Mockito.CALLS_REAL_METHODS);

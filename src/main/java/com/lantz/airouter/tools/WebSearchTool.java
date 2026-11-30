@@ -166,16 +166,7 @@ public class WebSearchTool implements RouterTool {
     String lower = prompt.toLowerCase(Locale.ROOT);
 
     // Explicit search intent
-    if (lower.contains("search the web")
-        || lower.contains("web search")
-        || lower.contains("search online")
-        || lower.contains("search the internet")
-        || lower.contains("look up online")
-        || lower.contains("search for")
-        || lower.contains("look up")
-        || lower.contains("find me ")
-        || lower.contains("google ")
-        || lower.contains("look it up")) return true;
+    if (asksForTheWeb(lower)) return true;
 
     // Weather/forecast belongs to get_weather_forecast (see above).
     if (lower.contains("weather") || lower.contains("forecast")) return false;
@@ -203,5 +194,27 @@ public class WebSearchTool implements RouterTool {
         || lower.startsWith("who are the new ")
         || lower.startsWith("what is the status")
         || lower.startsWith("what is the score");
+  }
+
+  /**
+   * Whether the prompt asks outright for a web search ("search the web", "look up", "google ...").
+   * The router then never answers from the knowledge base instead, even for a news question it
+   * holds recent items for (Ai-router#31).
+   *
+   * @param prompt the user prompt
+   * @return {@code true} for explicit search intent
+   */
+  public static boolean asksForTheWeb(String prompt) {
+    String lower = prompt.toLowerCase(Locale.ROOT);
+    return lower.contains("search the web")
+        || lower.contains("web search")
+        || lower.contains("search online")
+        || lower.contains("search the internet")
+        || lower.contains("look up online")
+        || lower.contains("search for")
+        || lower.contains("look up")
+        || lower.contains("find me ")
+        || lower.contains("google ")
+        || lower.contains("look it up");
   }
 }

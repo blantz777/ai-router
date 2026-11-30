@@ -37,7 +37,7 @@ class RagProbeTest {
   private RagProbe probe(final double minScore) {
     final QdrantConfig config = new QdrantConfig();
     config.setCollection("documents_v2");
-    return new RagProbe(qdrantClient, embeddingModel, config, minScore);
+    return new RagProbe(qdrantClient, embeddingModel, config, minScore, 0.65);
   }
 
   @SuppressWarnings({"unchecked", "rawtypes"})
@@ -132,5 +132,39 @@ class RagProbeTest {
 
     assertFalse(probe(0.60).hasRelevantDocuments("What is IDIC?"));
     assertTrue(Thread.currentThread().isInterrupted());
+  }
+
+  @Test
+  @DisplayName("a recent-news probe filters on published_at and needs its own, higher bar")
+  void recentProbe() {
+    stubEmbedding();
+    stubTopScore(0.66f);
+    final java.time.Instant since = java.time.Instant.parse("2026-11-23T00:00:00Z");
+
+    assertTrue(probe(0.60).hasRecentDocuments("this week's Java news", since));
+
+    final ArgumentCaptor<SearchPoints> req = ArgumentCaptor.forClass(SearchPoints.class);
+    verify(qdrantClient).searchAsync(req.capture());
+    assertEquals(
+        com.lantz.rag.RagContract.PUBLISHED_AT,
+        req.getValue().getFilter().getMust(0).getField().getKey());
+    assertEquals(
+        since.getEpochSecond(),
+        req.getValue().getFilter().getMust(0).getField().getDatetimeRange().getGte().getSeconds());
+  }
+
+  @Test
+  @DisplayName("a recent-news probe below its bar, or turned off, is no match")
+  void recentProbeBelowBarOrOff() {
+    stubEmbedding();
+    stubTopScore(0.64f);
+    final java.time.Instant since = java.time.Instant.parse("2026-11-23T00:00:00Z");
+    assertFalse(probe(0.60).hasRecentDocuments("this week's Java news", since));
+
+    final QdrantConfig config = new QdrantConfig();
+    config.setCollection("documents_v2");
+    assertFalse(
+        new RagProbe(qdrantClient, embeddingModel, config, 0.60, 0)
+            .hasRecentDocuments("this week's Java news", since));
   }
 }

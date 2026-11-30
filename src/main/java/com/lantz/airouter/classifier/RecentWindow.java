@@ -1,0 +1,61 @@
+package com.lantz.airouter.classifier;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+/**
+ * How far back a news question reaches (Ai-router#31): "today's headlines" means the last day or
+ * so, "this week's Java news" the last week. The router uses it to look for recent feed items and
+ * dated pages in the knowledge base ({@code published_at}) before a web search.
+ *
+ * <p>Only words about the news and the recent past count. "Current", "currently" and "right now"
+ * ask about the present state of something (a price, a score, who holds an office), which the
+ * knowledge base's dated items don't answer, so they name no window and keep their web search.
+ */
+public final class RecentWindow {
+
+  /** A window and the words that name it; the first that matches wins. */
+  private record Rule(Pattern words, Duration window) {}
+
+  /** Two days: "today" in another time zone is still yesterday here. */
+  private static final Duration DAY = Duration.ofDays(2);
+
+  private static final List<Rule> RULES =
+      List.of(
+          new Rule(
+              words(
+                  "today|today's|tonight|tonight's|this morning|this afternoon|this evening"
+                      + "|breaking"),
+              DAY),
+          new Rule(words("yesterday|yesterday's|last night"), Duration.ofDays(3)),
+          new Rule(words("this month|this month's"), Duration.ofDays(31)),
+          new Rule(
+              words(
+                  "this week|this week's|this weekend|latest|newest|recent|recently|news"
+                      + "|headlines|what's happening|what is happening"),
+              Duration.ofDays(7)));
+
+  private RecentWindow() {}
+
+  private static Pattern words(final String alternatives) {
+    return Pattern.compile("(?<![\\w'])(?:" + alternatives + ")(?![\\w'])");
+  }
+
+  /**
+   * Returns how far back the prompt's news question reaches.
+   *
+   * @param prompt the user prompt
+   * @return the window, or empty when the prompt names no recent time or news
+   */
+  public static Optional<Duration> of(final String prompt) {
+    if (prompt == null) return Optional.empty();
+    final String lower = prompt.toLowerCase(Locale.ROOT).replace('’', '\'');
+    return RULES.stream()
+        .filter(rule -> rule.words().matcher(lower).find())
+        .map(Rule::window)
+        .findFirst();
+  }
+}

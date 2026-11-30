@@ -725,6 +725,20 @@ is / who was / when did / how do I…" or start with what/who/when/where/which/h
 A best chunk at or above `cluster.routing.rag-probe-min-score` (0.60) routes to `rag`, anything
 else (or a Qdrant error) to `fast`; `0` disables the probe.
 
+**News questions → recent items first** (Ai-router#31). Under `auto`, a prompt whose keyword
+tool is `web_search` and whose words name the news or a recent time (`classifier/RecentWindow`:
+today/tonight/breaking 2 days, yesterday/last night 3, this month 31, this week/latest/recent/news/
+headlines 7; "current", "right now" name none) is probed first, limited to chunks published in
+that window (`RagProbe.hasRecentDocuments`: rag-common's `topScore(text, publishedSince)` on the
+`published_at` datetime index). A best chunk at or above `cluster.routing.recent-probe-min-score`
+(0.65) drops the web search: the decision is `rag` (`RouteDecision.recentNews`) and carries
+`publishedSince`, which `searchParams` passes as `FollowUp.PUBLISHED_SINCE`, so
+`QdrantDirectRetriever` searches only those chunks. A miss, a prompt that asks for the web outright
+(`WebSearchTool.asksForTheWeb`), another alias or no probe keeps the web search. If nothing
+survives the reranker, StrongAgent answers with its own `web_search` as for any empty RAG search.
+Dated chunks are RSS items and, since ingest-watcher's `DocumentParser.pageHeader`, HTML pages
+that state their publish date (InfoQ, Baeldung).
+
 **Asking what a source says → RAG directly.** "What does Baeldung say about JPA?", "how does
 Memory Alpha describe the Borg?" and similar (`what/how do/does/did … say / write / describe /
 explain / recommend / cover`) are a `rag` signal, alongside "according to" and "based on the

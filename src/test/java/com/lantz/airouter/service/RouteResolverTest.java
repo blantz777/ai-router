@@ -40,6 +40,64 @@ class RouteResolverTest {
   }
 
   @Nested
+  @DisplayName("news questions (Ai-router#31)")
+  class RecentNews {
+
+    private static final String NEWS = "What's new in this week's Java news?";
+
+    @Test
+    @DisplayName("recent items in the knowledge base turn a web_search match into rag, dated")
+    void recentItemsGoToRag() {
+      f.probe().build();
+      when(f.mcpTools.findMcpTool(NEWS)).thenReturn("web_search");
+      when(f.ragProbe.hasRecentDocuments(eq(NEWS), any())).thenReturn(true);
+
+      final java.time.Instant before = java.time.Instant.now().minus(java.time.Duration.ofDays(7));
+      final RouteDecision d = f.resolver.resolve(NEWS, "auto", "s");
+
+      assertAll(
+          () -> assertNull(d.directTool()),
+          () -> assertNull(d.contextTool()),
+          () -> assertTrue(d.isClassified()),
+          () -> assertEquals("rag", f.resolver.classified(d).category()),
+          () -> assertFalse(d.publishedSince().isBefore(before)),
+          () -> assertEquals(d.publishedSince(), d.searchParams().get(FollowUp.PUBLISHED_SINCE)),
+          () -> assertEquals(d.publishedSince(), d.afterToolStep().publishedSince()));
+    }
+
+    @Test
+    @DisplayName("no recent match, an explicit web search, no time words or another alias keep it")
+    void otherwiseTheWebSearchStays() {
+      f.probe().build();
+      when(f.mcpTools.findMcpTool(anyString())).thenReturn("web_search");
+
+      assertAll(
+          () -> assertEquals("web_search", f.resolver.resolve(NEWS, "auto", "s").directTool()),
+          () ->
+              assertEquals(
+                  "web_search",
+                  f.resolver
+                      .resolve("Search the web for this week's Java news", "auto", "s")
+                      .directTool()),
+          () ->
+              assertEquals(
+                  "web_search",
+                  f.resolver.resolve("Who is the current CEO of Intel?", "auto", "s").directTool()),
+          () -> assertEquals("web_search", f.resolver.resolve(NEWS, "fast", "s").directTool()),
+          () -> assertNull(f.resolver.resolve(NEWS, "auto", "s").publishedSince()));
+      verify(f.ragProbe, times(2)).hasRecentDocuments(eq(NEWS), any());
+    }
+
+    @Test
+    @DisplayName("without a probe nothing is asked")
+    void noProbe() {
+      f.build();
+      when(f.mcpTools.findMcpTool(NEWS)).thenReturn("web_search");
+      assertEquals("web_search", f.resolver.resolve(NEWS, "auto", "s").directTool());
+    }
+  }
+
+  @Nested
   @DisplayName("resolve")
   class Resolve {
 

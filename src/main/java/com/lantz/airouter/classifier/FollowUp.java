@@ -40,6 +40,12 @@ public final class FollowUp {
    */
   public static final String SEARCH_REWRITE = "searchRewrite";
 
+  /**
+   * {@code InvocationParameters} key carrying an {@link java.time.Instant}: retrievers keep only
+   * chunks published since then (a news question answered from recent feed items, Ai-router#31).
+   */
+  public static final String PUBLISHED_SINCE = "publishedSince";
+
   /** Longer prompts usually restate their subject; only short ones are treated as follow-ups. */
   static final int MAX_LENGTH = 120;
 

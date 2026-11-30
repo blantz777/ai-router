@@ -3,6 +3,7 @@ package com.lantz.airouter.service;
 import com.lantz.airouter.classifier.FollowUp;
 import com.lantz.airouter.classifier.PromptClassifier;
 import dev.langchain4j.invocation.InvocationParameters;
+import java.time.Instant;
 
 /**
  * Everything routing works out about one request, computed once by {@link RouteResolver} and handed
@@ -37,6 +38,8 @@ import dev.langchain4j.invocation.InvocationParameters;
  *     request and nothing survived
  * @param rewrite the small model's standalone search query, a second search lane ({@link
  *     SearchRewrite#NONE} when rewriting is off or there is no history)
+ * @param publishedSince for a news question answered from the knowledge base instead of a web
+ *     search, the earliest publish time its retrieval keeps (Ai-router#31); else {@code null}
  */
 public record RouteDecision(
     String prompt,
@@ -53,11 +56,49 @@ public record RouteDecision(
     PromptClassifier.Decision verdict,
     boolean toolStepDone,
     boolean knowledgeBaseSearched,
-    SearchRewrite rewrite) {
+    SearchRewrite rewrite,
+    Instant publishedSince) {
 
   /** A missing rewrite is {@link SearchRewrite#NONE}. */
   public RouteDecision {
     if (rewrite == null) rewrite = SearchRewrite.NONE;
+  }
+
+  /** A decision without a date limit. */
+  @SuppressWarnings("PMD.ExcessiveParameterList")
+  public RouteDecision(
+      final String prompt,
+      final String sessionId,
+      final String modelHint,
+      final Role role,
+      final String routingText,
+      final String searchText,
+      final PromptClassifier.Decision promptVerdict,
+      final String directTool,
+      final String contextTool,
+      final boolean confirmationReply,
+      final String category,
+      final PromptClassifier.Decision verdict,
+      final boolean toolStepDone,
+      final boolean knowledgeBaseSearched,
+      final SearchRewrite rewrite) {
+    this(
+        prompt,
+        sessionId,
+        modelHint,
+        role,
+        routingText,
+        searchText,
+        promptVerdict,
+        directTool,
+        contextTool,
+        confirmationReply,
+        category,
+        verdict,
+        toolStepDone,
+        knowledgeBaseSearched,
+        rewrite,
+        null);
   }
 
   /**
@@ -117,7 +158,8 @@ public record RouteDecision(
         verdict,
         true,
         true,
-        rewrite);
+        rewrite,
+        publishedSince);
   }
 
   /**
@@ -181,6 +223,7 @@ public record RouteDecision(
       final String second = searchRewrite();
       if (second != null) params.put(FollowUp.SEARCH_REWRITE, second);
     }
+    if (publishedSince != null) params.put(FollowUp.PUBLISHED_SINCE, publishedSince);
     return params;
   }
 
@@ -216,7 +259,8 @@ public record RouteDecision(
         verdict,
         toolStepDone,
         knowledgeBaseSearched,
-        withRewrite);
+        withRewrite,
+        publishedSince);
   }
 
   /**
@@ -242,7 +286,8 @@ public record RouteDecision(
         decided,
         toolStepDone,
         knowledgeBaseSearched,
-        rewrite);
+        rewrite,
+        publishedSince);
   }
 
   /**
@@ -267,6 +312,36 @@ public record RouteDecision(
         verdict,
         true,
         knowledgeBaseSearched,
-        rewrite);
+        rewrite,
+        publishedSince);
+  }
+
+  /**
+   * Returns this decision as a news question answered from the knowledge base (Ai-router#31): no
+   * keyword tool (the web search it matched), the {@code rag} route, and retrieval limited to
+   * chunks published since {@code since}.
+   *
+   * @param since the earliest publish time
+   * @return the decision, classified as {@code rag}
+   */
+  RouteDecision recentNews(final Instant since) {
+    return new RouteDecision(
+        prompt,
+        sessionId,
+        modelHint,
+        role,
+        routingText,
+        searchText,
+        promptVerdict,
+        null,
+        null,
+        confirmationReply,
+        "rag",
+        new PromptClassifier.Decision(
+            "rag", "a news question the knowledge base has recent items for", false),
+        toolStepDone,
+        knowledgeBaseSearched,
+        rewrite,
+        since);
   }
 }
