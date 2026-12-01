@@ -210,7 +210,9 @@ class FailoverChatModelTest {
             h.onPartialToolCall(null, null);
             h.onCompleteToolCall(null);
             h.onUnmappedRawEvent("x");
-            h.onCompleteResponse(null);
+            // A real response: langchain4j-test's capture listener (on the test classpath)
+            // rejects a null one, as a real model never sends it.
+            h.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("hi")).build());
           }
         }
       };

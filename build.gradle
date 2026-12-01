@@ -83,6 +83,8 @@ dependencies {
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'com.github.tomakehurst:wiremock-standalone:3.0.1'
+    // Scripted chat models and AI Service capture (cluster-build#31): StrongAgentBehaviourTest.
+    testImplementation 'dev.langchain4j:langchain4j-test'
     testImplementation 'io.micrometer:micrometer-tracing-test'   // SimpleTracer (Spans, Ai-router#1 phase G)
 }
 
