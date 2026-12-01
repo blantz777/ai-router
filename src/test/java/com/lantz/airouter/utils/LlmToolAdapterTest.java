@@ -244,4 +244,67 @@ class LlmToolAdapterTest {
     assertTrue(held.execute(notAnObject, "s1").contains("only the user can start it"));
     assertTrue(ran.isEmpty());
   }
+
+  private static ClusterToolDefinition fetchTool(final List<String> ran) {
+    return new ClusterToolDefinition(
+        "fetch_page",
+        "Fetches a page",
+        List.of(new ToolParameter("url", "The URL")),
+        p -> false,
+        (args, key) -> {
+          ran.add(args.path("url").asText());
+          return textContent("page");
+        },
+        false,
+        ToolMode.BOTH,
+        "internal");
+  }
+
+  @Test
+  @DisplayName(
+      "a fetch of a URL nobody gave is held, or refused with nowhere to hold it (Ai-router#33)")
+  void outboundCallIsHeldOrRefused() throws Exception {
+    final List<String> ran = new java.util.ArrayList<>();
+    final List<String> held = new java.util.ArrayList<>();
+    final ToolExecutionRequest request =
+        ToolExecutionRequest.builder()
+            .name("fetch_page")
+            .arguments("{\"url\":\"https://x.example/?q=secret\"}")
+            .build();
+    final ToolExecutor holding =
+        LlmToolAdapter.toLangChain4jTools(
+                List.of(fetchTool(ran)),
+                (sid, name, args) -> held.add(sid + " " + name),
+                sid -> List.of())
+            .values()
+            .iterator()
+            .next();
+
+    assertTrue(holding.execute(request, "s1").contains("waits for the user's confirmation"));
+    assertEquals(List.of("s1 fetch_page"), held);
+    assertTrue(holding.execute(request, null).contains("was not run: its URL"));
+    assertTrue(
+        singleExecutor(fetchTool(ran)).execute(request, "s1").contains("was not run: its URL"));
+    final ToolExecutionRequest notAnObject =
+        ToolExecutionRequest.builder().name("fetch_page").arguments("[1]").build();
+    assertTrue(holding.execute(notAnObject, "s1").contains("was not run"));
+    assertTrue(ran.isEmpty());
+
+    final ToolExecutor given =
+        LlmToolAdapter.toLangChain4jTools(
+                List.of(fetchTool(ran)),
+                (sid, name, args) -> held.add(sid + " " + name),
+                sid ->
+                    List.of(
+                        dev.langchain4j.data.message.UserMessage.from(
+                            "read https://x.example/?q=secret")))
+            .values()
+            .iterator()
+            .next();
+    assertTrue(
+        given
+            .execute(request, "s2")
+            .startsWith("The text between the markers below came from the web."));
+    assertEquals(List.of("https://x.example/?q=secret"), ran);
+  }
 }

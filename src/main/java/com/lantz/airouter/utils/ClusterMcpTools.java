@@ -48,6 +48,7 @@ public class ClusterMcpTools implements McpToolProvider {
   @Getter private volatile List<ClusterToolDefinition> tools;
   private volatile Map<ToolSpecification, ToolExecutor> llmTools;
   private volatile com.lantz.airouter.memory.PendingToolCallStore pending;
+  private volatile com.lantz.airouter.memory.SessionMemoryStore memory;
   private final LocalConfig localConfig;
   private final List<RouterTool> routerTools;
   private final com.lantz.airouter.skills.SkillRegistry skillRegistry;
@@ -161,7 +162,7 @@ public class ClusterMcpTools implements McpToolProvider {
     this.tools = java.util.Collections.unmodifiableList(filteredAll);
     this.llmTools =
         java.util.Collections.unmodifiableMap(
-            LlmToolAdapter.toLangChain4jTools(filteredLlmTools, this::hold));
+            LlmToolAdapter.toLangChain4jTools(filteredLlmTools, this::hold, this::conversation));
 
     // Evict any stale cache entry for this class so the FIRST call to getToolInfo()
     // always builds from the just-constructed tool list.
@@ -184,6 +185,22 @@ public class ClusterMcpTools implements McpToolProvider {
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   public void setPendingToolCalls(final com.lantz.airouter.memory.PendingToolCallStore pending) {
     this.pending = pending;
+  }
+
+  /**
+   * Sets where a session's messages are read when an LLM tool call is checked ({@link
+   * OutboundGuard}, Ai-router#33).
+   *
+   * @param memory the shared session memory the agents write to
+   */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setSessionMemory(final com.lantz.airouter.memory.SessionMemoryStore memory) {
+    this.memory = memory;
+  }
+
+  // The session's messages; none without a store (tests), so OutboundGuard holds every fetch.
+  private java.util.List<dev.langchain4j.data.message.ChatMessage> conversation(final String sid) {
+    return memory == null ? java.util.List.of() : memory.getMessages(sid);
   }
 
   // Parks an LLM tool call; with no store (tests, a stripped context) it can't wait, so it fails.

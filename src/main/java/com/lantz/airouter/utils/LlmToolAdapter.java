@@ -10,6 +10,7 @@ import com.lantz.airouter.tools.ClusterToolDefinition;
 import com.lantz.mcp.api.ToolParameter;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.service.tool.ToolExecutor;
 import java.util.LinkedHashMap;
@@ -39,6 +40,11 @@ import org.slf4j.LoggerFactory;
  * store) and the model is told to ask the user, whose "yes" on the next turn runs it through {@code
  * KeywordToolDispatcher}. So a web page or a retrieved document that talks the model into a write
  * tool gets a question to the user, not the write. Web results come back fenced as untrusted data.
+ *
+ * <p>Ai-router#33: the read-only tools that send text off this network ({@code fetch_page}, {@code
+ * web_search}, {@code get_weather_forecast}) are checked by {@link OutboundGuard} against the
+ * session's conversation first; a call it doesn't pass (a URL nobody gave, a query carrying a key)
+ * is held for the user's "yes" the same way.
  */
 public final class LlmToolAdapter {
 
@@ -59,6 +65,18 @@ public final class LlmToolAdapter {
      * @param args its arguments
      */
     void put(String sid, String toolName, ObjectNode args);
+  }
+
+  /** The session's messages when a tool runs, for {@link OutboundGuard}. */
+  @FunctionalInterface
+  public interface Conversation {
+    /**
+     * The session's messages.
+     *
+     * @param sid the session id (the chat memory id)
+     * @return its messages; empty when it has none
+     */
+    List<ChatMessage> of(String sid);
   }
 
   private LlmToolAdapter() {}
@@ -85,9 +103,25 @@ public final class LlmToolAdapter {
    */
   public static Map<ToolSpecification, ToolExecutor> toLangChain4jTools(
       final List<ClusterToolDefinition> tools, final ConfirmationHold hold) {
+    return toLangChain4jTools(tools, hold, sid -> List.of());
+  }
+
+  /**
+   * Like {@link #toLangChain4jTools(List, ConfirmationHold)}, with the session's conversation for
+   * {@link OutboundGuard}.
+   *
+   * @param tools the tool definitions to expose to the model
+   * @param hold where a call that needs the user's confirmation waits; null runs none of them
+   * @param conversation the session's messages when a tool runs
+   * @return a map from tool specification to executor, one entry per input tool
+   */
+  public static Map<ToolSpecification, ToolExecutor> toLangChain4jTools(
+      final List<ClusterToolDefinition> tools,
+      final ConfirmationHold hold,
+      final Conversation conversation) {
     final Map<ToolSpecification, ToolExecutor> result = new LinkedHashMap<>();
     for (final ClusterToolDefinition tool : tools) {
-      result.put(toSpecification(tool), toExecutor(tool, hold));
+      result.put(toSpecification(tool), toExecutor(tool, hold, conversation));
     }
     return result;
   }
@@ -113,13 +147,22 @@ public final class LlmToolAdapter {
   }
 
   private static ToolExecutor toExecutor(
-      final ClusterToolDefinition tool, final ConfirmationHold hold) {
+      final ClusterToolDefinition tool,
+      final ConfirmationHold hold,
+      final Conversation conversation) {
     return (final ToolExecutionRequest request, final Object memoryId) -> {
       try {
         final JsonNode args = MAPPER.readTree(request.arguments());
         final String memoryKey = memoryId == null ? null : memoryId.toString();
         if (tool.requiresConfirmation()) {
           return held(tool.name(), args, memoryKey, hold);
+        }
+        final String outbound =
+            OutboundGuard.check(
+                tool.name(), args, memoryKey == null ? List.of() : conversation.of(memoryKey));
+        if (outbound != null) {
+          RouterMeters.toolHeld(tool.name(), tool.source());
+          return heldOutbound(tool.name(), args, memoryKey, hold, outbound);
         }
         final long start = System.nanoTime();
         final ArrayNode content;
@@ -158,6 +201,35 @@ public final class LlmToolAdapter {
         + name
         + "' was not run yet: it changes things, so it waits for the user's confirmation. Tell"
         + " the user you want to run '"
+        + name
+        + "' with these arguments, and why:\n"
+        + args.toPrettyString()
+        + "\nand that they reply \"yes\" to run it or \"no\" to cancel. Don't call it again.";
+  }
+
+  // Holds a call OutboundGuard stopped for the user's "yes", or refuses it with nowhere to hold it.
+  private static String heldOutbound(
+      final String name,
+      final JsonNode args,
+      final String sid,
+      final ConfirmationHold hold,
+      final String reason) {
+    if (hold == null || sid == null || !(args instanceof ObjectNode objectArgs)) {
+      log.info("LlmToolAdapter: tool '{}' stopped ({}); nowhere to hold it, not run", name, reason);
+      return "Tool '"
+          + name
+          + "' was not run: "
+          + reason
+          + ". Answer without it, or tell the user what you wanted to look up so they can ask"
+          + " for it themselves.";
+    }
+    hold.put(sid, name, objectArgs);
+    log.info("LlmToolAdapter: tool '{}' held for confirmation ({}) session={}", name, reason, sid);
+    return "Tool '"
+        + name
+        + "' was not run yet: "
+        + reason
+        + ", so it waits for the user's confirmation. Tell the user you want to run '"
         + name
         + "' with these arguments, and why:\n"
         + args.toPrettyString()

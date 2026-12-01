@@ -41,6 +41,25 @@ public final class RouterMeters {
   }
 
   /**
+   * A model's tool call held for the user's confirmation instead of run (Ai-router#33): {@code
+   * router.tool.calls{outcome="held"}}.
+   *
+   * @param tool the tool
+   * @param server where it lives
+   */
+  public static void toolHeld(final String tool, final String server) {
+    Metrics.counter(
+            "router.tool.calls",
+            "tool",
+            orUnknown(tool),
+            "server",
+            orUnknown(server),
+            "outcome",
+            "held")
+        .increment();
+  }
+
+  /**
    * A skill put into a prompt: {@code router.skills.injected{skill}}.
    *
    * @param skill its name

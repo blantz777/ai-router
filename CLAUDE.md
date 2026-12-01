@@ -1562,7 +1562,15 @@ external tool that isn't read-only, e.g. git-agent's write tools) isn't run. `Ll
 it in `PendingToolCallStore` and tells the model to ask the user; the user's "yes" next turn runs it
 through `KeywordToolDispatcher.toolStep`, "no" cancels. `web_search`/`fetch_page` results reach the
 model fenced as untrusted data, and the retrieved RAG chunks are injected under
-`ClusterConfig.RAG_TEMPLATE` (reference data, not instructions). (This is why
+`ClusterConfig.RAG_TEMPLATE` (reference data, not instructions). The read-only tools that send text off
+this network run only past `utils/OutboundGuard` (Ai-router#33), which reads the session's
+memory when the call comes: `fetch_page`'s URL must appear in a user message, a tool result or a
+retrieved document (fragment, trailing slash, scheme and host case aside), so a URL the model
+composes (`https://x/?q=<the conversation>`) never runs unasked; a `web_search` query may not carry
+a URL nobody gave, a 24+ character letters-and-digits token (a key) or more than 300 characters;
+`get_weather_forecast` no argument over 100 characters. A call it stops is held for the user's
+"yes" like a write tool (`router_tool_calls_total{outcome="held"}`). The keyword path and `/mcp`
+calls aren't checked: there the user or the client chose the call. (This is why
 the `activate_skill` tool does not work on the local chat path — see "Agent Skills".)
 
 ## Client connection settings
