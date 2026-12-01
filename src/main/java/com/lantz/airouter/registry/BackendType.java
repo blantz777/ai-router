@@ -8,7 +8,7 @@ package com.lantz.airouter.registry;
  *
  * <ul>
  *   <li>{@code OLLAMA} — Ollama server; discovery via {@code GET /api/tags}; requests routed
- *       through the appropriate LangChain4j {@code @AiService}.
+ *       through the appropriate LangChain4j AI service.
  *   <li>{@code OPENAI} — OpenAI-compatible API (Groq, DeepSeek, Together AI, vLLM, LM Studio, real
  *       OpenAI…); discovery via {@code GET /v1/models}; requests forwarded by {@code ProxyService}
  *       with a {@code Bearer} token.

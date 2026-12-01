@@ -4,8 +4,6 @@ import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.SystemMessage;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
-import dev.langchain4j.service.spring.AiService;
-import dev.langchain4j.service.spring.AiServiceWiringMode;
 
 /**
  * LangChain4j AI service for general-purpose chat and prompt classification.
@@ -23,10 +21,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  * defined in {@link com.lantz.airouter.memory.ChatMemoryConfig#fastMemoryProvider} — short window
  * because responses are typically brief and long context wastes the model's effective window.
  */
-@AiService(
-    wiringMode = AiServiceWiringMode.EXPLICIT,
-    chatModel = "fastModel",
-    chatMemoryProvider = "fastMemoryProvider")
+// Built by config.AgentBeans with AiServices.builder (Ai-router#34).
 // clusterTools removed: no @Tool methods remain after moving all pipelines to MCP-only.
 // llama3.2:3b/8b cannot reliably decide when NOT to call a tool; weather and general
 // questions triggered generateImage, reviewDirectory, etc. All tools are MCP-only now.

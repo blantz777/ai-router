@@ -6,8 +6,6 @@ import dev.langchain4j.service.Result;
 import dev.langchain4j.service.SystemMessage;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.UserMessage;
-import dev.langchain4j.service.spring.AiService;
-import dev.langchain4j.service.spring.AiServiceWiringMode;
 
 /**
  * LangChain4j AI service for document-grounded question answering (RAG).
@@ -35,12 +33,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  * memory.token-limit.default}) defined in {@link
  * com.lantz.airouter.memory.ChatMemoryConfig#ragMemoryProvider}.
  */
-@AiService(
-    wiringMode = AiServiceWiringMode.EXPLICIT,
-    chatModel = "fastModel",
-    streamingChatModel = "fastStreamingModel",
-    chatMemoryProvider = "ragMemoryProvider",
-    contentRetriever = "ragRetriever")
+// Built by config.AgentBeans with AiServices.builder (Ai-router#34).
 @SystemMessage(
     """
         Answer questions using only the documents provided to you. Do not use prior knowledge.

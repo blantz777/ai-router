@@ -25,7 +25,7 @@ public final class ToolUtils {
    * connection on the next token write and stops immediately, preventing duplicate inference runs
    * when the router retries.
    *
-   * @param stream the token stream returned by a streaming {@code @AiService} method
+   * @param stream the token stream returned by a streaming AI service method
    * @return the fully assembled response text
    * @throws RuntimeException if the stream errors or the waiting thread is interrupted
    */

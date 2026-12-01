@@ -4,8 +4,6 @@ import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.SystemMessage;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.UserMessage;
-import dev.langchain4j.service.spring.AiService;
-import dev.langchain4j.service.spring.AiServiceWiringMode;
 
 /**
  * LangChain4j AI service for design-quality and security-focused code review.
@@ -22,13 +20,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  * memory.token-limit.critic}) defined in {@link
  * com.lantz.airouter.memory.ChatMemoryConfig#critic2MemoryProvider}.
  */
-@AiService(
-    wiringMode = AiServiceWiringMode.EXPLICIT,
-    chatModel = "critic2Model",
-    streamingChatModel = "critic2StreamingModel",
-    chatMemoryProvider = "critic2MemoryProvider"
-    // no tools here — tool use is handled upstream by the router
-    )
+// Built by config.AgentBeans with AiServices.builder (Ai-router#34).
 @SystemMessage(
     """
         You are a senior code reviewer focused on design quality. Analyse the provided code for:

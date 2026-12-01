@@ -4,8 +4,6 @@ import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.SystemMessage;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.UserMessage;
-import dev.langchain4j.service.spring.AiService;
-import dev.langchain4j.service.spring.AiServiceWiringMode;
 
 /**
  * LangChain4j AI service for code generation, refactoring, and implementation tasks.
@@ -22,12 +20,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode;
  * memory.token-limit.coder}) defined in {@link
  * com.lantz.airouter.memory.ChatMemoryConfig#coderMemoryProvider}.
  */
-@AiService(
-    wiringMode = AiServiceWiringMode.EXPLICIT,
-    streamingChatModel = "coderStreamingModel",
-    chatMemoryProvider = "coderMemoryProvider",
-    // no tools here — tool use is handled upstream by the router
-    contentRetriever = "coderRetriever")
+// Built by config.AgentBeans with AiServices.builder (Ai-router#34).
 @SystemMessage(
     """
         You are an expert Java developer. Write clean, well-structured code that follows

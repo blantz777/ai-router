@@ -989,8 +989,7 @@ Claude Code's MCP tool calls require a two-layer protocol:
 3. Claude Code calls `POST /mcp tools/call` with the tool name and arguments
 4. Claude Code sends the `tool_result` back to `/v1/messages`
 
-When Claude Code is connected to the router, step 2 can't come from the local agents (the
-`@AiService` agents return no Anthropic-format `tool_use` blocks). The router compensates by
+When Claude Code is connected to the router, step 2 can't come from the local agents (the local agents return no Anthropic-format `tool_use` blocks). The router compensates by
 detecting tool requests via the keyword-matching predicates each tool registers (e.g.
 `GenerateImageTool::isImageRequest`, `WebSearchTool::isWebSearchRequest`) through
 `McpToolProvider.findMcpTool()` (mcpserver; `ClusterMcpTools` is the provider), then emitting synthetic `tool_use` SSE blocks so Claude Code still
@@ -1023,7 +1022,7 @@ excluded); `src/main/resources/skills/README.md` documents the format and is its
   the whole message and MiniLM reads only its first ~256 tokens. `CategoryRouter.withSkills` applies
   it to every handler (`answer` and `stream`, after the keyword-tool step, which sees the bare
   prompt) and `ClusterService` to the direct fast stream. Not applied to native tool calling
-  (agent clients bring their own context). The augmented prompt is what `@AiService` chat memory
+  (agent clients bring their own context). The augmented prompt is what the agents' chat memory
   stores. Settings in `tools.properties`; `skills.inject.enabled=false` turns it off. Logs
   `Skills: injecting [name (score)]`.
 - `ClusterMcpTools` registers an `activate_skill` tool (only when at least one skill is present)
@@ -1395,7 +1394,7 @@ tail -f ~/ai-env/router/logs/ai-router-access.$(date +%Y-%m-%d).log
 ```
 src/main/java/com/lantz/airouter/
 ├── AiRouterApplication.java
-├── agents/                        @AiService interfaces (EXPLICIT wiring)
+├── agents/                        AI service interfaces, built in config/AgentBeans
 │   ├── PlannerAgent.java          plannerModel (role=plan), plannerRetriever
 │   ├── CoderAgent.java            coderModel (role=code), coderRetriever
 │   ├── Critic1Agent.java          critic1Model (role=review) — correctness/bugs
@@ -1429,6 +1428,7 @@ src/main/java/com/lantz/airouter/
 ├── config/
 │   ├── OllamaModelFactory.java    per-role option table (Role); builds each chat bean and its
 │   │                              streaming twin from one OllamaChatRequestParameters
+│   ├── AgentBeans.java            the six specialist agents (AiServices.builder, Ai-router#34)
 │   ├── ClusterConfig.java         StrongAgent (tools, fenced RAG template), request logging;
 │   │                              implements LocalConfig
 │   ├── ModelBeans.java            the agents' chat models and streaming twins, per role
@@ -1535,11 +1535,13 @@ the private cluster and no LLM calls — the one seam is `ChatBackend` (implemen
 `ClusterService`). To change the protocol layer, edit that library and check both with
 `cd ~/git/ai/cluster-build && ./check-all.sh frontend-protocols`.
 
-## Wiring mode
+## Agent wiring
 
-All `@AiService` interfaces use `wiringMode = AiServiceWiringMode.EXPLICIT` because there are
-several `OllamaChatModel` beans. Without EXPLICIT, LangChain4j throws an ambiguity error at
-startup.
+Every agent is built with `AiServices.builder` from beans named by `@Qualifier` (there are
+several `ChatModel` beans): the six specialists in `config/AgentBeans`, StrongAgent in
+`ClusterConfig`. Until Ai-router#34 the specialists were `@AiService` interfaces wired by
+`langchain4j-spring-boot4-starter` in EXPLICIT mode; that was the starter's only use, so it was
+dropped.
 
 | Interface    | chatModel     | chatMemoryProvider    | contentRetriever  | Notes |
 |--------------|---------------|-----------------------|-------------------|-------|
@@ -1616,10 +1618,12 @@ const client = new OpenAI({
   converters and the injected `ObjectMapper` bean (`CloudGate`, `GeminiCloudService`) on Jackson 2
   (`build-logic/README.md`, "Spring Boot 4 and Jackson"). Jackson 2 is Boot 4.2.0's managed
   `2.21.8`; never set `jackson-bom.version` (the Jackson 3 BOM in Boot 4).
-- **LangChain4j BOM `1.24.0`** — imported in `build.gradle` (`dev.langchain4j:langchain4j-bom`),
-  with the Boot 4 starter `langchain4j-spring-boot4-starter` (`1.24.0-beta34`, built against Boot
-  4.1.2). `langchain4j-mcp`, `langchain4j-embeddings-all-minilm-l6-v2` and the Qdrant store are on
-  the beta line (`1.24.0-beta34`), managed by the same BOM; the Qdrant client resolves to `1.20.0`.
+- **LangChain4j BOM `1.24.1`** — imported in `build.gradle` (`dev.langchain4j:langchain4j-bom`):
+  `langchain4j` (AiServices), `langchain4j-ollama` and `langchain4j-embeddings-all-minilm-l6-v2`
+  (beta line, `1.24.1-beta34`). Not declared (Ai-router#34): the Spring starter (the agents are
+  built in `config/AgentBeans`), `langchain4j-qdrant` (unused; the Qdrant client, `1.20.0`, comes
+  from rag-common) and `langchain4j-mcp` (mcpclient exports it as `api`, with
+  `langchain4j-http-client-jdk`).
 - **gRPC `1.84.1`** (Qdrant client): Boot 4.2.0 manages grpc-java, so the old force to
   grpc-netty-shaded 1.73.0 is gone; any gRPC since 1.73.0 bundles a Netty that uses VarHandles.
 - **Logback pinned to `1.6.6`** (`dependencyManagement` in `build.gradle`, Spring Boot 4.2.0's

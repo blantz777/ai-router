@@ -57,17 +57,21 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'org.springframework.boot:spring-boot-starter-mail'   // jobs: the briefing by email
     implementation 'io.micrometer:micrometer-registry-prometheus'
-    implementation 'dev.langchain4j:langchain4j-spring-boot4-starter'
+    // AiServices, chat memory, RAG. No Spring starter: the agents are built in config/AgentBeans
+    // (Ai-router#34; the starter's @AiService wiring was its only use).
+    implementation 'dev.langchain4j:langchain4j'
     implementation 'dev.langchain4j:langchain4j-ollama'
     implementation 'dev.langchain4j:langchain4j-embeddings-all-minilm-l6-v2'
-    implementation 'dev.langchain4j:langchain4j-qdrant'
+    // No langchain4j-qdrant: RAG and code search use the Qdrant gRPC client, which rag-common
+    // brings at the version that module used (Ai-router#34).
     implementation 'com.fasterxml.jackson.core:jackson-databind'
     implementation 'com.lantz:mcpserver:2.1.1-SNAPSHOT'
     implementation 'com.lantz:mcpclient:2.0.1-SNAPSHOT'    // external MCP servers (ExternalMcpRegistry)
     implementation 'com.lantz:frontend-protocols:3.3.2-SNAPSHOT'
     implementation 'com.lantz:rag-common:1.0.1-SNAPSHOT'    // Qdrant contract shared with ingest-watcher
     implementation 'com.lantz:cloud-chat:1.0.1-SNAPSHOT'    // OpenAI-compatible + Anthropic Messages clients
-    implementation 'dev.langchain4j:langchain4j-mcp'
+    // langchain4j-mcp (and with it langchain4j-http-client-jdk, the one HttpClientBuilderFactory
+    // langchain4j-ollama needs) comes through mcpclient, which exports it as api (Ai-router#34).
     implementation 'org.jsoup:jsoup:1.20.1'
     implementation 'com.github.javaparser:javaparser-core:3.28.2'   // code search: Java chunking
 
@@ -102,7 +106,7 @@ dependencies {
 //   Performance impact is negligible — every request already waits on LLM inference.
 //
 // No -Dlangchain4j.http.clientBuilderFactory pin is needed (or wanted): langchain4j-http-client-jdk
-//   (via langchain4j-mcp) must stay the only HttpClientBuilderFactory on the classpath. If a
+//   (via mcpclient's langchain4j-mcp) must stay the only HttpClientBuilderFactory on the classpath. If a
 //   dependency ever adds a second one (e.g. langchain4j-http-client-spring-restclient, which the
 //   langchain4j-ollama-spring-boot-starter pulls in), startup fails with an IllegalStateException
 //   naming the conflict — which is the signal to remove it, not to pin around it.
