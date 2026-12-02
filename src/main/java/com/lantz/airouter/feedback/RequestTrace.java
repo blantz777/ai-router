@@ -1,5 +1,7 @@
 package com.lantz.airouter.feedback;
 
+import dev.langchain4j.internal.CurrentInvocation;
+import io.micrometer.tracing.Span;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -23,7 +25,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * client's, and a stream that fails over starts its next attempt there (Ai-router#32). So the
  * agents' model listener registers each call's LangChain4j invocation id while it is still on the
  * request's thread ({@link #invocation}), and the call's answer finds the request by that id
- * ({@link #model(UUID, String)}) wherever it arrives. The ids are forgotten when the request ends.
+ * ({@link #model(UUID, String)}) wherever it arrives. A streamed answer's tool calls, and the model
+ * call after them, also run on the HTTP client's thread; LangChain4j keeps the invocation id in a
+ * thread-local there ({@code CurrentInvocation}, internal API), so a thread with no request of its
+ * own records into the request its invocation is tied to, and {@link #invocationSpan} gives {@code
+ * Spans} the span to open its spans under. The ids are forgotten when the request ends.
  */
 public final class RequestTrace {
 
@@ -89,7 +95,11 @@ public final class RequestTrace {
   }
 
   private static final ThreadLocal<InFlight> CURRENT = new ThreadLocal<>();
-  private static final Map<UUID, InFlight> BY_INVOCATION = new ConcurrentHashMap<>();
+  private static final Map<UUID, Bound> BY_INVOCATION = new ConcurrentHashMap<>();
+
+  /** An invocation's request, and the span that was current when it started (or null). */
+  private record Bound(InFlight trace, Span span) {}
+
   private static final Map<String, Trace> BY_ID =
       new LinkedHashMap<>(256, 0.75f, false) {
         @Override
@@ -162,8 +172,23 @@ public final class RequestTrace {
    * @param route the route
    */
   public static void route(final String route) {
+    final InFlight o = active();
+    if (o == null) return;
+    synchronized (o) {
+      if (o.route == null) o.route = route;
+    }
+  }
+
+  /** The request on this thread, else the one this thread's LangChain4j invocation is tied to. */
+  private static InFlight active() {
     final InFlight o = CURRENT.get();
-    if (o != null && o.route == null) o.route = route;
+    if (o != null) return o;
+    final Bound b = bound(CurrentInvocation.invocationId());
+    return b == null ? null : b.trace();
+  }
+
+  private static Bound bound(final UUID invocation) {
+    return invocation == null ? null : BY_INVOCATION.get(invocation);
   }
 
   /**
@@ -172,7 +197,7 @@ public final class RequestTrace {
    * @param model its name
    */
   public static void model(final String model) {
-    final InFlight o = CURRENT.get();
+    final InFlight o = active();
     if (o != null && model != null) o.addModel(model);
   }
 
@@ -182,12 +207,27 @@ public final class RequestTrace {
    * or without an id, nothing happens.
    *
    * @param invocation the invocation id, or {@code null}
+   * @param span the span current on this thread, or {@code null}
    */
-  public static void invocation(final UUID invocation) {
+  public static void invocation(final UUID invocation, final Span span) {
     final InFlight o = CURRENT.get();
-    if (o != null && invocation != null && BY_INVOCATION.putIfAbsent(invocation, o) == null) {
+    if (o != null
+        && invocation != null
+        && BY_INVOCATION.putIfAbsent(invocation, new Bound(o, span)) == null) {
       o.invocations.add(invocation);
     }
+  }
+
+  /**
+   * The span to open spans under on a thread that runs part of a LangChain4j invocation for a
+   * request elsewhere (a streamed answer's tool call, the model call after it).
+   *
+   * @return that span; {@code null} on a request's own thread or outside any invocation
+   */
+  public static Span invocationSpan() {
+    if (CURRENT.get() != null) return null;
+    final Bound b = bound(CurrentInvocation.invocationId());
+    return b == null ? null : b.span();
   }
 
   /**
@@ -198,8 +238,11 @@ public final class RequestTrace {
    * @param model its name
    */
   public static void model(final UUID invocation, final String model) {
-    InFlight o = CURRENT.get();
-    if (o == null && invocation != null) o = BY_INVOCATION.get(invocation);
+    InFlight o = active();
+    if (o == null) {
+      final Bound b = bound(invocation);
+      if (b != null) o = b.trace();
+    }
     if (o != null && model != null) o.addModel(model);
   }
 
@@ -209,7 +252,7 @@ public final class RequestTrace {
    * @param node the node id
    */
   public static void node(final String node) {
-    final InFlight o = CURRENT.get();
+    final InFlight o = active();
     if (o == null) return;
     synchronized (o) {
       if (o.node == null) o.node = node;
@@ -260,8 +303,11 @@ public final class RequestTrace {
    * @param chunks how many
    */
   public static void retrieved(final int chunks) {
-    final InFlight o = CURRENT.get();
-    if (o != null) o.retrieved += chunks;
+    final InFlight o = active();
+    if (o == null) return;
+    synchronized (o) {
+      o.retrieved += chunks;
+    }
   }
 
   /**
@@ -270,8 +316,11 @@ public final class RequestTrace {
    * @param tool its name
    */
   public static void tool(final String tool) {
-    final InFlight o = CURRENT.get();
-    if (o != null) o.tool = tool;
+    final InFlight o = active();
+    if (o == null) return;
+    synchronized (o) {
+      o.tool = tool;
+    }
   }
 
   /**

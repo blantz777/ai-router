@@ -96,8 +96,23 @@ public final class Spans {
     };
   }
 
+  /**
+   * The span current on this thread.
+   *
+   * @return it, or {@code null}
+   */
+  public static Span current() {
+    return tracer.currentSpan();
+  }
+
   private static Span started(final String name, final String... tags) {
-    final Span span = tracer.nextSpan().name(name);
+    // A thread running part of a request's LangChain4j invocation (a streamed answer's tool call
+    // or follow-up model call) has no current span; it opens its spans under the request's.
+    final Span parent =
+        tracer.currentSpan() == null
+            ? com.lantz.airouter.feedback.RequestTrace.invocationSpan()
+            : null;
+    final Span span = (parent == null ? tracer.nextSpan() : tracer.nextSpan(parent)).name(name);
     for (int i = 0; i + 1 < tags.length; i += 2) {
       if (tags[i + 1] != null) span.tag(tags[i], tags[i + 1]);
     }

@@ -102,7 +102,7 @@ class RequestTraceTest {
   void invocations() throws InterruptedException {
     final java.util.UUID id = java.util.UUID.randomUUID();
     final java.util.UUID other = java.util.UUID.randomUUID();
-    RequestTrace.invocation(id); // outside a request: nothing
+    RequestTrace.invocation(id, null); // outside a request: nothing
     RequestTrace.model(id, "ignored");
     final RequestTrace.Seen[] inside = new RequestTrace.Seen[1];
     RequestTrace.during(
@@ -111,9 +111,9 @@ class RequestTraceTest {
         "OPENAI",
         "plan",
         () -> {
-          RequestTrace.invocation(null);
-          RequestTrace.invocation(id);
-          RequestTrace.invocation(id); // twice: still one
+          RequestTrace.invocation(null, null);
+          RequestTrace.invocation(id, null);
+          RequestTrace.invocation(id, null); // twice: still one
           final Thread t =
               Thread.ofPlatform()
                   .start(
@@ -205,5 +205,60 @@ class RequestTraceTest {
         });
     final RequestTrace.Trace t = RequestTrace.find("carried").orElseThrow();
     assertEquals(java.util.List.of("critic-2"), t.models());
+  }
+
+  @Test
+  @DisplayName(
+      "a thread inside a request's invocation records into that request and finds its span")
+  void currentInvocation() throws InterruptedException {
+    final java.util.UUID id = java.util.UUID.randomUUID();
+    final io.micrometer.tracing.Span span = io.micrometer.tracing.Span.NOOP;
+    final Object[] seenSpan = new Object[3];
+    org.junit.jupiter.api.Assertions.assertNull(RequestTrace.invocationSpan());
+    RequestTrace.during(
+        "current-inv",
+        "s",
+        "OPENAI",
+        "brainiac",
+        () -> {
+          RequestTrace.invocation(id, span);
+          seenSpan[0] = RequestTrace.invocationSpan(); // the request's own thread: none
+          final Thread t =
+              Thread.ofPlatform()
+                  .start(
+                      () -> {
+                        seenSpan[1] = RequestTrace.invocationSpan(); // no invocation: none
+                        dev.langchain4j.internal.CurrentInvocation.callWithId(
+                            id,
+                            () -> {
+                              seenSpan[2] = RequestTrace.invocationSpan();
+                              RequestTrace.route("brainiac");
+                              RequestTrace.model("gpt-oss:120b");
+                              RequestTrace.node("ultra128");
+                              RequestTrace.tool("web_search");
+                              RequestTrace.retrieved(2);
+                              return null;
+                            });
+                        dev.langchain4j.internal.CurrentInvocation.callWithId(
+                            java.util.UUID.randomUUID(),
+                            () -> {
+                              RequestTrace.tool("unknown invocation");
+                              return null;
+                            });
+                      });
+          try {
+            t.join();
+          } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+          }
+        });
+    org.junit.jupiter.api.Assertions.assertNull(seenSpan[0]);
+    org.junit.jupiter.api.Assertions.assertNull(seenSpan[1]);
+    org.junit.jupiter.api.Assertions.assertSame(span, seenSpan[2]);
+    final RequestTrace.Trace t = RequestTrace.find("current-inv").orElseThrow();
+    assertEquals("brainiac", t.route());
+    assertEquals(java.util.List.of("gpt-oss:120b"), t.models());
+    assertEquals("web_search", t.tool());
+    assertEquals(2, t.retrievedChunks());
   }
 }

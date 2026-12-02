@@ -309,7 +309,11 @@ answer finishes on the HTTP client's thread; a failover attempt starts there) st
 request: `TokenUsageMetrics.onRequest`, on the request's thread, ties the call's LangChain4j
 invocation id to the request, and the answer's model is recorded by that id
 (`RequestTrace.invocation` / `model(UUID, …)`; `FailoverStreamingChatModel` passes the id in each
-attempt's options, since LangChain4j keeps it in a thread-local). The review route's second critic
+attempt's options, since LangChain4j keeps it in a thread-local). A streamed answer's tool calls
+and the model call after them also run on the HTTP client's thread, where LangChain4j does set that
+thread-local (`CurrentInvocation`, internal API): a thread with no request of its own records into
+the request its invocation is tied to, and `Spans` opens its spans (`tool.call`, `gate.wait`,
+`model.call`) under the span current when the invocation started. The review route's second critic
 runs under `RequestTrace.carrying` and `Spans.carrying`, so its model, node and spans belong to the
 request (Ai-router#32).
 

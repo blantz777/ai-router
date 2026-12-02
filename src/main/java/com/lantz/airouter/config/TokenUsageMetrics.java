@@ -31,7 +31,8 @@ final class TokenUsageMetrics implements ChatModelListener {
 
   @Override
   public void onRequest(final ChatModelRequestContext context) {
-    com.lantz.airouter.feedback.RequestTrace.invocation(context.invocationId());
+    com.lantz.airouter.feedback.RequestTrace.invocation(
+        context.invocationId(), com.lantz.airouter.metrics.Spans.current());
   }
 
   @Override

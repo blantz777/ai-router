@@ -99,4 +99,46 @@ class SpansTest {
       assertThat(parentSeen.get()).isEqualTo(parentId);
     }
   }
+
+  @Test
+  @DisplayName(
+      "a thread inside a request's LangChain4j invocation opens its spans under the request's")
+  void underTheInvocationsSpan() throws Exception {
+    final java.util.UUID id = java.util.UUID.randomUUID();
+    final String[] ids = new String[3];
+    com.lantz.airouter.feedback.RequestTrace.during(
+        null,
+        "s",
+        "OPENAI",
+        "brainiac",
+        () -> {
+          try (Spans.OpenSpan chat = Spans.open("chat")) {
+            ids[0] = Spans.current().context().spanId();
+            com.lantz.airouter.feedback.RequestTrace.invocation(id, Spans.current());
+            final Thread t =
+                Thread.ofPlatform()
+                    .start(
+                        () ->
+                            dev.langchain4j.internal.CurrentInvocation.callWithId(
+                                id,
+                                () -> {
+                                  try (Spans.OpenSpan tool = Spans.open("tool.call")) {
+                                    ids[1] = tracer.currentSpan().context().parentId();
+                                  }
+                                  return null;
+                                }));
+            try {
+              t.join();
+            } catch (InterruptedException e) {
+              throw new IllegalStateException(e);
+            }
+          }
+        });
+    // Outside any invocation a span is a root.
+    try (Spans.OpenSpan root = Spans.open("alone")) {
+      ids[2] = tracer.currentSpan().context().parentId();
+    }
+    assertThat(ids[1]).isEqualTo(ids[0]);
+    assertThat(ids[2]).isNullOrEmpty();
+  }
 }

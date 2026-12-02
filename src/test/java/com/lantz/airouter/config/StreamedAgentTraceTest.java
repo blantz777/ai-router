@@ -135,4 +135,72 @@ class StreamedAgentTraceTest {
     assertThat(carried.invocationId()).isEqualTo(id);
     assertThat(carried.listenerAttributes()).containsEntry("k", "v");
   }
+
+  @Test
+  @DisplayName("a streamed answer's tool call, run on the model's thread, is traced in its request")
+  void toolOnTheModelsThread() {
+    final java.util.concurrent.atomic.AtomicInteger calls =
+        new java.util.concurrent.atomic.AtomicInteger();
+    final StreamingChatModel model =
+        new OtherThreadModel("gpt-oss:120b") {
+          @Override
+          public void doChat(
+              final ChatRequest request, final StreamingChatResponseHandler handler) {
+            if (calls.incrementAndGet() > 1) {
+              super.doChat(request, handler);
+              return;
+            }
+            Thread.ofPlatform()
+                .start(
+                    () ->
+                        handler.onCompleteResponse(
+                            ChatResponse.builder()
+                                .aiMessage(
+                                    AiMessage.from(
+                                        dev.langchain4j.agent.tool.ToolExecutionRequest.builder()
+                                            .id("1")
+                                            .name("web_search")
+                                            .arguments("{}")
+                                            .build()))
+                                .build()));
+          }
+        };
+    final dev.langchain4j.service.tool.ToolExecutor search =
+        (call, memory) -> {
+          RequestTrace.tool("web_search");
+          RequestTrace.node("ultra128");
+          return "results";
+        };
+    final Agent agent =
+        AiServices.builder(Agent.class)
+            .streamingChatModel(model)
+            .tools(
+                java.util.Map.of(
+                    dev.langchain4j.agent.tool.ToolSpecification.builder()
+                        .name("web_search")
+                        .description("search")
+                        .build(),
+                    search))
+            .build();
+    final AtomicReference<RequestTrace.Seen> seen = new AtomicReference<>();
+    RequestTrace.during(
+        "streamed-tool",
+        "s",
+        "openai",
+        "brainiac",
+        () -> {
+          final CompletableFuture<Void> done = new CompletableFuture<>();
+          agent
+              .answer("hi")
+              .onPartialResponse(t -> {})
+              .onCompleteResponse(r -> done.complete(null))
+              .onError(done::completeExceptionally)
+              .start();
+          done.orTimeout(10, TimeUnit.SECONDS).join();
+          seen.set(RequestTrace.seen());
+        });
+    assertThat(seen.get().node()).isEqualTo("ultra128");
+    assertThat(seen.get().model()).isEqualTo("gpt-oss:120b");
+    assertThat(RequestTrace.find("streamed-tool").orElseThrow().tool()).isEqualTo("web_search");
+  }
 }
