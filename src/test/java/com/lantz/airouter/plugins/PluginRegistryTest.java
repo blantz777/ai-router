@@ -361,10 +361,7 @@ class PluginRegistryTest {
   }
 
   private static McpClientSupport makeUnavailable(final String name) throws Exception {
-    Constructor<McpClientSupport> c =
-        McpClientSupport.class.getDeclaredConstructor(String.class, McpClient.class, boolean.class);
-    c.setAccessible(true);
-    return c.newInstance(name, null, false);
+    return support(name, null);
   }
 
   /** Makes an available McpClientSupport backed by a mock McpClient that advertises one tool. */
@@ -373,9 +370,27 @@ class PluginRegistryTest {
     ToolSpecification spec = ToolSpecification.builder().name(toolName).description("desc").build();
     when(mockClient.listTools()).thenReturn(List.of(spec));
 
-    Constructor<McpClientSupport> c =
-        McpClientSupport.class.getDeclaredConstructor(String.class, McpClient.class, boolean.class);
-    c.setAccessible(true);
-    return c.newInstance("server", mockClient, true);
+    return support("server", mockClient);
+  }
+
+  /**
+   * An McpClientSupport over {@code client} (available when it isn't null), through its private
+   * constructor: {@code (name, client)} since mcpclient's mutation-testing work (2026-12-02),
+   * {@code (name, client, available)} in the snapshot published before it.
+   */
+  private static McpClientSupport support(final String name, final McpClient client)
+      throws Exception {
+    try {
+      final Constructor<McpClientSupport> c =
+          McpClientSupport.class.getDeclaredConstructor(String.class, McpClient.class);
+      c.setAccessible(true);
+      return c.newInstance(name, client);
+    } catch (NoSuchMethodException older) {
+      final Constructor<McpClientSupport> c =
+          McpClientSupport.class.getDeclaredConstructor(
+              String.class, McpClient.class, boolean.class);
+      c.setAccessible(true);
+      return c.newInstance(name, client, client != null);
+    }
   }
 }
