@@ -96,4 +96,114 @@ class RequestTraceTest {
     assertEquals(new RequestTrace.Seen("fast-stream", "qwen3.5:4b", "ultra128"), inside[1]);
     assertEquals(new RequestTrace.Seen(null, null, null), RequestTrace.seen());
   }
+
+  @Test
+  @DisplayName("an invocation tied to a request records its model from any thread, until it ends")
+  void invocations() throws InterruptedException {
+    final java.util.UUID id = java.util.UUID.randomUUID();
+    final java.util.UUID other = java.util.UUID.randomUUID();
+    RequestTrace.invocation(id); // outside a request: nothing
+    RequestTrace.model(id, "ignored");
+    final RequestTrace.Seen[] inside = new RequestTrace.Seen[1];
+    RequestTrace.during(
+        "inv",
+        "s",
+        "OPENAI",
+        "plan",
+        () -> {
+          RequestTrace.invocation(null);
+          RequestTrace.invocation(id);
+          RequestTrace.invocation(id); // twice: still one
+          final Thread t =
+              Thread.ofPlatform()
+                  .start(
+                      () -> {
+                        RequestTrace.model(id, "qwen3.6:35b-mlx");
+                        RequestTrace.model(id, null);
+                        RequestTrace.model(other, "unknown invocation");
+                        RequestTrace.model(null, "no invocation");
+                      });
+          try {
+            t.join();
+          } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+          }
+          RequestTrace.model(null, "qwen3.6:35b-mlx"); // on the request's thread: same model
+          inside[0] = RequestTrace.seen();
+        });
+    assertEquals("qwen3.6:35b-mlx", inside[0].model());
+    assertEquals(
+        java.util.List.of("qwen3.6:35b-mlx"), RequestTrace.find("inv").orElseThrow().models());
+    // The request is over: its invocation is forgotten.
+    RequestTrace.during(
+        "after",
+        "s",
+        "OPENAI",
+        "plan",
+        () -> {
+          final Thread t = Thread.ofPlatform().start(() -> RequestTrace.model(id, "late"));
+          try {
+            t.join();
+          } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+          }
+        });
+    assertEquals(java.util.List.of(), RequestTrace.find("after").orElseThrow().models());
+  }
+
+  @Test
+  @DisplayName("carrying: work on another thread is traced as part of the request")
+  void carrying() throws InterruptedException {
+    final java.util.function.Supplier<String> none = () -> "x";
+    org.junit.jupiter.api.Assertions.assertSame(none, RequestTrace.carrying(none));
+    RequestTrace.during(
+        "carried",
+        "s",
+        "OPENAI",
+        "review",
+        () -> {
+          final java.util.function.Supplier<String> work =
+              RequestTrace.carrying(
+                  () -> {
+                    RequestTrace.model("critic-2");
+                    RequestTrace.node("ultra64");
+                    return "ok";
+                  });
+          final Thread t = Thread.ofPlatform().start(work::get);
+          try {
+            t.join();
+          } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+          }
+          // On a thread already in another request: that request comes back afterwards.
+          RequestTrace.during(
+              null,
+              "s2",
+              "OPENAI",
+              "fast",
+              () -> {
+                final Thread inner =
+                    Thread.ofPlatform()
+                        .start(
+                            () ->
+                                RequestTrace.during(
+                                    null,
+                                    "s3",
+                                    "OPENAI",
+                                    "fast",
+                                    () -> {
+                                      work.get();
+                                      RequestTrace.route("own");
+                                      assertEquals("own", RequestTrace.seen().route());
+                                    }));
+                try {
+                  inner.join();
+                } catch (InterruptedException e) {
+                  throw new IllegalStateException(e);
+                }
+              });
+        });
+    final RequestTrace.Trace t = RequestTrace.find("carried").orElseThrow();
+    assertEquals(java.util.List.of("critic-2"), t.models());
+  }
 }

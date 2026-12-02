@@ -1,6 +1,7 @@
 package com.lantz.airouter.config;
 
 import dev.langchain4j.model.chat.listener.ChatModelListener;
+import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
 import dev.langchain4j.model.chat.listener.ChatModelResponseContext;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.TokenUsage;
@@ -12,7 +13,10 @@ import io.micrometer.core.instrument.Metrics;
  * {@code prompt_eval_count} and {@code eval_count}, through LangChain4j's {@link TokenUsage}.
  *
  * <p>It also adds them to the request being counted on the calling thread ({@link RequestTokens}),
- * for a non-streamed answer's {@code usage}.
+ * for a non-streamed answer's {@code usage}, and the model to the request's trace ({@code
+ * RequestTrace}). A streamed answer ends on the HTTP client's thread, so the call's invocation id
+ * is tied to the request when it starts, on the request's thread, and the model is recorded by that
+ * id (Ai-router#32).
  *
  * <p>Not used to size the chat memory window: Ollama reuses the cached prefix of a conversation and
  * reports only the prompt tokens it had to evaluate, so a follow-up turn of thousands of tokens can
@@ -26,10 +30,16 @@ final class TokenUsageMetrics implements ChatModelListener {
   private TokenUsageMetrics() {}
 
   @Override
+  public void onRequest(final ChatModelRequestContext context) {
+    com.lantz.airouter.feedback.RequestTrace.invocation(context.invocationId());
+  }
+
+  @Override
   public void onResponse(final ChatModelResponseContext context) {
     // LangChain4j never passes a null response or request.
     final ChatResponse response = context.chatResponse();
     com.lantz.airouter.feedback.RequestTrace.model(
+        context.invocationId(),
         response.modelName() != null ? response.modelName() : context.chatRequest().modelName());
     final TokenUsage usage = response.tokenUsage();
     if (usage == null) return;

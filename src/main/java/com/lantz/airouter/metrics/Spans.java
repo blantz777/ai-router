@@ -76,6 +76,26 @@ public final class Spans {
     if (span != null) span.event(name);
   }
 
+  /**
+   * Work handed to another thread, run there under this thread's current span, so the spans it
+   * opens (a gate wait, a model call) stay under the request instead of starting traces of their
+   * own.
+   *
+   * @param work the work
+   * @param <T> its result
+   * @return the work, carrying the current span; {@code work} itself when there is none
+   */
+  public static <T> java.util.function.Supplier<T> carrying(
+      final java.util.function.Supplier<T> work) {
+    final Span parent = tracer.currentSpan();
+    if (parent == null) return work;
+    return () -> {
+      try (Tracer.SpanInScope ignored = tracer.withSpan(parent)) {
+        return work.get();
+      }
+    };
+  }
+
   private static Span started(final String name, final String... tags) {
     final Span span = tracer.nextSpan().name(name);
     for (int i = 0; i + 1 < tags.length; i += 2) {

@@ -76,4 +76,27 @@ class SpansTest {
     }
     assertThat(tracer.getSpans()).isEmpty();
   }
+
+  @Test
+  @DisplayName("carrying: work on another thread opens its spans under the caller's span")
+  void carrying() throws Exception {
+    final java.util.function.Supplier<String> none = () -> "x";
+    assertThat(Spans.carrying(none)).isSameAs(none);
+    final java.util.concurrent.atomic.AtomicReference<String> parentSeen =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    try (Spans.OpenSpan chat = Spans.open("chat")) {
+      final String parentId = tracer.currentSpan().context().spanId();
+      final java.util.function.Supplier<String> work =
+          Spans.carrying(
+              () -> {
+                parentSeen.set(tracer.currentSpan().context().spanId());
+                return "done";
+              });
+      assertThat(java.util.concurrent.CompletableFuture.supplyAsync(work, Runnable::run).get())
+          .isEqualTo("done");
+      final Thread t = Thread.ofPlatform().start(work::get);
+      t.join();
+      assertThat(parentSeen.get()).isEqualTo(parentId);
+    }
+  }
 }

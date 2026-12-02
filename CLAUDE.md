@@ -304,8 +304,14 @@ newest 2,000 traces stay in memory. `POST /v1/feedback` `{"request_id", "rating"
 "note"?}` (under `/v1` for Spock's CORS) appends one JSON line to `cluster.feedback.log-file`
 (`~/ai-env/router/feedback.jsonl`) with the vote, the note (at most 2,000 characters) and the trace
 (each model with its node), and counts `airouter_feedback_total{rating, route}`. A changed vote
-is another line; the newest wins. Work handed to another thread (the review route's second
-critic, a streaming agent's model call) isn't seen by the trace; its route still is.
+is another line; the newest wins. An agent's model call that ends on another thread (a streamed
+answer finishes on the HTTP client's thread; a failover attempt starts there) still reaches its
+request: `TokenUsageMetrics.onRequest`, on the request's thread, ties the call's LangChain4j
+invocation id to the request, and the answer's model is recorded by that id
+(`RequestTrace.invocation` / `model(UUID, …)`; `FailoverStreamingChatModel` passes the id in each
+attempt's options, since LangChain4j keeps it in a thread-local). The review route's second critic
+runs under `RequestTrace.carrying` and `Spans.carrying`, so its model, node and spans belong to the
+request (Ai-router#32).
 
 ## Metrics (Ai-router#1 phase D)
 
@@ -321,7 +327,9 @@ counters. Prometheus names: dots become underscores, counters end in `_total`, t
   call); `router_chat_tokens_in_total` / `_out_total` and `router_chat_tokens_per_second`, from the
   answer's `Done` (Ollama's counts). Route, model and node are what `RequestTrace` saw on the
   request's thread (`NodeGates.acquire` records the node, `CloudGate` the cloud model and node
-  `cloud`); work on other threads (an agent's streaming model call) leaves them `unknown`.
+  `cloud`); a streamed agent answer and the second critic count too (Ai-router#32, see "Feedback on
+answers"). The raw-HTTP paths (`FastStreamService`, `BackgroundChat`, `NativeToolService`) don't
+go through LangChain4j's listeners and are unaffected.
   `client` comes from the User-Agent (`ClientTag`: claude-code, gemini-cli, java, ollama, python,
   curl, browser, other, none), held by a filter in an inheritable thread-local and carried into
   Spring's task executor by a `TaskDecorator`; a request with `metadata.request_id` is `spock`.

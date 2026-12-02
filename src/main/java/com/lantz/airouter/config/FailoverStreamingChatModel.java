@@ -3,6 +3,7 @@ package com.lantz.airouter.config;
 import com.lantz.airouter.config.FailoverChatModel.Member;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.Connectivity;
+import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.Capability;
 import dev.langchain4j.model.chat.ChatRequestOptions;
@@ -19,7 +20,9 @@ import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.PartialToolCallContext;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -27,6 +30,11 @@ import org.slf4j.LoggerFactory;
  * The streaming twin of {@link FailoverChatModel} (Ai-router#17): a stream that fails to reach its
  * backend before anything arrived is started again on the role's next healthy backend. Once a piece
  * has reached the caller, an error is passed on: the answer can't be restarted elsewhere.
+ *
+ * <p>The next attempt starts on the HTTP client's thread, where LangChain4j no longer knows which
+ * AI-service invocation the call belongs to (it keeps that in a thread-local), so the invocation id
+ * is read on the caller's thread and passed to every attempt in its options: the model listeners
+ * then tie the answer to its request ({@code RequestTrace}, Ai-router#32).
  */
 public final class FailoverStreamingChatModel implements StreamingChatModel {
 
@@ -63,7 +71,24 @@ public final class FailoverStreamingChatModel implements StreamingChatModel {
       final ChatRequest request,
       final ChatRequestOptions options,
       final StreamingChatResponseHandler handler) {
-    start(FailoverChatModel.order(registry, members), 0, request, options, handler);
+    start(FailoverChatModel.order(registry, members), 0, request, withInvocation(options), handler);
+  }
+
+  /**
+   * The options with the caller's invocation id in them, so an attempt started on another thread
+   * keeps it.
+   *
+   * @param options the caller's options, or {@code null}
+   * @return options naming the invocation; {@code options} itself outside an invocation
+   */
+  static ChatRequestOptions withInvocation(final ChatRequestOptions options) {
+    final UUID id =
+        CurrentInvocation.invocationId(options == null ? ChatRequestOptions.EMPTY : options);
+    if (id == null) return options;
+    final Map<Object, Object> attributes = options == null ? null : options.listenerAttributes();
+    final ChatRequestOptions.Builder carried = ChatRequestOptions.builder().invocationId(id);
+    if (attributes != null) carried.listenerAttributes(attributes);
+    return carried.build();
   }
 
   @Override

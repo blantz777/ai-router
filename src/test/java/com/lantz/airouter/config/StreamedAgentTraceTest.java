@@ -1,0 +1,138 @@
+package com.lantz.airouter.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.lantz.airouter.feedback.RequestTrace;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.chat.listener.ChatModelListener;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.model.output.TokenUsage;
+import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.TokenStream;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Ai-router#32: an agent's streamed answer finishes on the HTTP client's thread, not the request's,
+ * yet the request still learns the model that answered.
+ */
+class StreamedAgentTraceTest {
+
+  interface Agent {
+    TokenStream answer(String question);
+  }
+
+  /** Answers on a thread of its own, like the HTTP client's, with the listeners it was given. */
+  private static class OtherThreadModel implements StreamingChatModel {
+    private final String model;
+
+    OtherThreadModel(final String model) {
+      this.model = model;
+    }
+
+    @Override
+    public List<ChatModelListener> listeners() {
+      return List.of(TokenUsageMetrics.INSTANCE);
+    }
+
+    @Override
+    public void doChat(final ChatRequest request, final StreamingChatResponseHandler handler) {
+      Thread.ofPlatform()
+          .start(
+              () -> {
+                handler.onPartialResponse("ok");
+                handler.onCompleteResponse(
+                    ChatResponse.builder()
+                        .aiMessage(AiMessage.from("ok"))
+                        .modelName(model)
+                        .tokenUsage(new TokenUsage(10, 1))
+                        .build());
+              });
+    }
+  }
+
+  private static RequestTrace.Seen streamed(final StreamingChatModel model) {
+    final Agent agent = AiServices.builder(Agent.class).streamingChatModel(model).build();
+    final AtomicReference<RequestTrace.Seen> seen = new AtomicReference<>();
+    RequestTrace.during(
+        null,
+        "s",
+        "openai",
+        "auto",
+        () -> {
+          final CompletableFuture<Void> done = new CompletableFuture<>();
+          agent
+              .answer("hi")
+              .onPartialResponse(t -> {})
+              .onCompleteResponse(r -> done.complete(null))
+              .onError(done::completeExceptionally)
+              .start();
+          done.orTimeout(10, TimeUnit.SECONDS).join();
+          seen.set(RequestTrace.seen());
+        });
+    return seen.get();
+  }
+
+  @Test
+  @DisplayName("a streamed agent answer finished on another thread still names its model")
+  void streamedAnswerNamesItsModel() {
+    assertThat(streamed(new OtherThreadModel("qwen3.6:35b-mlx")).model())
+        .isEqualTo("qwen3.6:35b-mlx");
+  }
+
+  @Test
+  @DisplayName("a stream that fails over on the client's thread names the model that answered")
+  void failoverOnAnotherThreadNamesItsModel() {
+    final StreamingChatModel down =
+        new OtherThreadModel("down") {
+          @Override
+          public void doChat(
+              final ChatRequest request, final StreamingChatResponseHandler handler) {
+            Thread.ofPlatform()
+                .start(() -> handler.onError(new java.net.ConnectException("refused")));
+          }
+        };
+    final var registry =
+        org.mockito.Mockito.mock(com.lantz.airouter.registry.BackendRegistry.class);
+    org.mockito.Mockito.when(registry.isHealthy(org.mockito.ArgumentMatchers.anyString()))
+        .thenReturn(true);
+    final FailoverStreamingChatModel failover =
+        new FailoverStreamingChatModel(
+            "plan",
+            List.of(
+                new FailoverChatModel.Member<>("a", down),
+                new FailoverChatModel.Member<>("b", new OtherThreadModel("qwen3.8:27b-mlx"))),
+            registry);
+    assertThat(streamed(failover).model()).isEqualTo("qwen3.8:27b-mlx");
+  }
+
+  @Test
+  @DisplayName("the caller's invocation id travels in the options of every failover attempt")
+  void invocationTravelsInTheOptions() {
+    final dev.langchain4j.model.chat.ChatRequestOptions none =
+        dev.langchain4j.model.chat.ChatRequestOptions.builder().build();
+    assertThat(FailoverStreamingChatModel.withInvocation(null)).isNull();
+    assertThat(FailoverStreamingChatModel.withInvocation(none)).isSameAs(none);
+    final java.util.UUID id = java.util.UUID.randomUUID();
+    assertThat(
+            dev.langchain4j.internal.CurrentInvocation.callWithId(
+                    id, () -> FailoverStreamingChatModel.withInvocation(null))
+                .invocationId())
+        .isEqualTo(id);
+    final var withAttribute =
+        dev.langchain4j.model.chat.ChatRequestOptions.builder()
+            .addListenerAttribute("k", "v")
+            .invocationId(id)
+            .build();
+    final var carried = FailoverStreamingChatModel.withInvocation(withAttribute);
+    assertThat(carried.invocationId()).isEqualTo(id);
+    assertThat(carried.listenerAttributes()).containsEntry("k", "v");
+  }
+}

@@ -6,6 +6,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * What one chat request did, for feedback on its answer (spock#12): its route, the models that
@@ -15,6 +18,12 @@ import java.util.Optional;
  * gates), and kept for the newest {@link #KEEP} requests that carried a client request id. Every
  * request is traced while it runs, id or not, so its chat metrics ({@code
  * com.lantz.airouter.metrics.ChatMetrics}) can read what it did ({@link #seen()}).
+ *
+ * <p>An agent's model call may end on another thread: a streamed answer finishes on the HTTP
+ * client's, and a stream that fails over starts its next attempt there (Ai-router#32). So the
+ * agents' model listener registers each call's LangChain4j invocation id while it is still on the
+ * request's thread ({@link #invocation}), and the call's answer finds the request by that id
+ * ({@link #model(UUID, String)}) wherever it arrives. The ids are forgotten when the request ends.
  */
 public final class RequestTrace {
 
@@ -59,13 +68,28 @@ public final class RequestTrace {
   /** What a request has done so far. */
   private static final class InFlight {
     private String route;
+    // Guarded by itself: a model call's answer may add to it from another thread.
     private final List<String> models = new ArrayList<>();
     private int retrieved;
     private String tool;
     private String node;
+    private final Set<UUID> invocations = ConcurrentHashMap.newKeySet();
+
+    void addModel(final String model) {
+      synchronized (models) {
+        if (!models.contains(model)) models.add(model);
+      }
+    }
+
+    List<String> models() {
+      synchronized (models) {
+        return List.copyOf(models);
+      }
+    }
   }
 
   private static final ThreadLocal<InFlight> CURRENT = new ThreadLocal<>();
+  private static final Map<UUID, InFlight> BY_INVOCATION = new ConcurrentHashMap<>();
   private static final Map<String, Trace> BY_ID =
       new LinkedHashMap<>(256, 0.75f, false) {
         @Override
@@ -102,6 +126,7 @@ public final class RequestTrace {
       call.run();
     } finally {
       CURRENT.remove();
+      open.invocations.forEach(BY_INVOCATION::remove);
       if (requestId != null && !requestId.isBlank())
         keep(requestId, session, protocol, requestedModel, open, start);
     }
@@ -121,7 +146,7 @@ public final class RequestTrace {
             protocol,
             requestedModel,
             open.route,
-            List.copyOf(open.models),
+            open.models(),
             open.retrieved,
             open.tool,
             start,
@@ -148,7 +173,34 @@ public final class RequestTrace {
    */
   public static void model(final String model) {
     final InFlight o = CURRENT.get();
-    if (o != null && model != null && !o.models.contains(model)) o.models.add(model);
+    if (o != null && model != null) o.addModel(model);
+  }
+
+  /**
+   * Ties a LangChain4j invocation (an agent call) to the request running on this thread, so its
+   * model calls can be recorded from any thread ({@link #model(UUID, String)}). Outside a request,
+   * or without an id, nothing happens.
+   *
+   * @param invocation the invocation id, or {@code null}
+   */
+  public static void invocation(final UUID invocation) {
+    final InFlight o = CURRENT.get();
+    if (o != null && invocation != null && BY_INVOCATION.putIfAbsent(invocation, o) == null) {
+      o.invocations.add(invocation);
+    }
+  }
+
+  /**
+   * Records a model that answered an agent call: for the request on this thread, else for the
+   * request the call's invocation was tied to ({@link #invocation}).
+   *
+   * @param invocation the call's invocation id, or {@code null}
+   * @param model its name
+   */
+  public static void model(final UUID invocation, final String model) {
+    InFlight o = CURRENT.get();
+    if (o == null && invocation != null) o = BY_INVOCATION.get(invocation);
+    if (o != null && model != null) o.addModel(model);
   }
 
   /**
@@ -158,7 +210,34 @@ public final class RequestTrace {
    */
   public static void node(final String node) {
     final InFlight o = CURRENT.get();
-    if (o != null && o.node == null) o.node = node;
+    if (o == null) return;
+    synchronized (o) {
+      if (o.node == null) o.node = node;
+    }
+  }
+
+  /**
+   * Work the request on this thread hands to another thread (the review route's second critic),
+   * traced as part of that request while it runs there.
+   *
+   * @param work the work
+   * @param <T> its result
+   * @return the work, carrying this thread's request; {@code work} itself outside a request
+   */
+  public static <T> java.util.function.Supplier<T> carrying(
+      final java.util.function.Supplier<T> work) {
+    final InFlight o = CURRENT.get();
+    if (o == null) return work;
+    return () -> {
+      final InFlight before = CURRENT.get();
+      CURRENT.set(o);
+      try {
+        return work.get();
+      } finally {
+        if (before == null) CURRENT.remove();
+        else CURRENT.set(before);
+      }
+    };
   }
 
   /**
@@ -169,7 +248,10 @@ public final class RequestTrace {
   public static Seen seen() {
     final InFlight o = CURRENT.get();
     if (o == null) return new Seen(null, null, null);
-    return new Seen(o.route, o.models.isEmpty() ? null : o.models.get(0), o.node);
+    final List<String> models = o.models();
+    synchronized (o) {
+      return new Seen(o.route, models.isEmpty() ? null : models.get(0), o.node);
+    }
   }
 
   /**

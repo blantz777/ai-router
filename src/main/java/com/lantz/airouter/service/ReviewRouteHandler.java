@@ -103,14 +103,19 @@ public class ReviewRouteHandler implements RouteHandler {
     onText.accept(BETWEEN + c2.join() + "\n");
   }
 
-  /** Runs one critic on a virtual thread; a failure becomes a short note in its section. */
+  /**
+   * Runs one critic on a virtual thread, as part of the request (its trace and span, Ai-router#32);
+   * a failure becomes a short note in its section.
+   */
   private CompletableFuture<String> critic(final int n, final String sid, final String code) {
     return CompletableFuture.supplyAsync(
-            () ->
-                ToolUtils.collectStream(
-                    n == 1
-                        ? critic1Agent.review(sid + ":c1", code)
-                        : critic2Agent.review(sid + ":c2", code)),
+            com.lantz.airouter.metrics.Spans.carrying(
+                com.lantz.airouter.feedback.RequestTrace.carrying(
+                    () ->
+                        ToolUtils.collectStream(
+                            n == 1
+                                ? critic1Agent.review(sid + ":c1", code)
+                                : critic2Agent.review(sid + ":c2", code)))),
             CRITIC_EXECUTOR)
         .exceptionally(e -> criticFailed(n, sid, e));
   }
