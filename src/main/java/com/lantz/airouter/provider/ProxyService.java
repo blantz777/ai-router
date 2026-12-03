@@ -156,7 +156,8 @@ public class ProxyService {
   // ── OpenAI-compatible (Groq, DeepSeek, Together AI, real OpenAI, …) ──────
 
   private String forwardOpenAi(String prompt, BackendEntry backend, String modelName) {
-    final String url = backend.url() + "/chat/completions";
+    // The backend url is the API root (no /v1), as for model discovery (GET /v1/models).
+    final String url = backend.url() + "/v1/chat/completions";
     return gated(
             new OpenAiCompatibleChatProvider(
                 "OpenAI proxy to '" + backend.id() + "'",

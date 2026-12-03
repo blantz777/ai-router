@@ -47,7 +47,7 @@ class ProxyServiceTest {
   @DisplayName("OpenAI forward returns assistant content on 200")
   void openAiSuccess() {
     wireMock.stubFor(
-        post(urlEqualTo("/chat/completions"))
+        post(urlEqualTo("/v1/chat/completions"))
             .willReturn(
                 aResponse()
                     .withStatus(200)
@@ -58,7 +58,7 @@ class ProxyServiceTest {
 
     assertEquals("hello from openai", result);
     wireMock.verify(
-        postRequestedFor(urlEqualTo("/chat/completions"))
+        postRequestedFor(urlEqualTo("/v1/chat/completions"))
             .withHeader("Authorization", equalTo("Bearer key123"))
             .withHeader("Content-Type", equalTo("application/json")));
   }
@@ -67,7 +67,7 @@ class ProxyServiceTest {
   @DisplayName("OpenAI forward throws on non-200")
   void openAiNon200() {
     wireMock.stubFor(
-        post(urlEqualTo("/chat/completions"))
+        post(urlEqualTo("/v1/chat/completions"))
             .willReturn(aResponse().withStatus(429).withBody("rate limited")));
 
     RuntimeException ex =
@@ -192,7 +192,7 @@ class ProxyServiceTest {
   @DisplayName("forward succeeds with a non-numeric 's' timeout (falls back to default duration)")
   void timeoutNonNumericFallsBack() {
     wireMock.stubFor(
-        post(urlEqualTo("/chat/completions"))
+        post(urlEqualTo("/v1/chat/completions"))
             .willReturn(
                 aResponse()
                     .withStatus(200)
@@ -206,7 +206,7 @@ class ProxyServiceTest {
   @DisplayName("forward succeeds with a non-'s' timeout (falls back to default duration)")
   void timeoutNoSuffixFallsBack() {
     wireMock.stubFor(
-        post(urlEqualTo("/chat/completions"))
+        post(urlEqualTo("/v1/chat/completions"))
             .willReturn(
                 aResponse()
                     .withStatus(200)
@@ -220,7 +220,7 @@ class ProxyServiceTest {
   @DisplayName("forward succeeds with a null timeout (falls back to default duration)")
   void timeoutNullFallsBack() {
     wireMock.stubFor(
-        post(urlEqualTo("/chat/completions"))
+        post(urlEqualTo("/v1/chat/completions"))
             .willReturn(
                 aResponse()
                     .withStatus(200)
@@ -343,7 +343,7 @@ class ProxyServiceTest {
   @DisplayName("OpenAI forward: timeout keeps HttpTimeoutException as the cause (failover sees it)")
   void openAiTimeout() {
     wireMock.stubFor(
-        post(urlEqualTo("/chat/completions"))
+        post(urlEqualTo("/v1/chat/completions"))
             .willReturn(okJson("{\"choices\":[]}").withFixedDelay(2500)));
     RuntimeException ex =
         assertThrows(
@@ -404,7 +404,7 @@ class ProxyServiceTest {
             props, new com.fasterxml.jackson.databind.ObjectMapper()));
 
     wireMock.stubFor(
-        post(urlEqualTo("/chat/completions"))
+        post(urlEqualTo("/v1/chat/completions"))
             .willReturn(okJson("{\"choices\":[{\"message\":{\"content\":\"lan\"}}]}")));
     wireMock.stubFor(
         post(urlEqualTo("/api/chat")).willReturn(okJson("{\"message\":{\"content\":\"ollama\"}}")));
