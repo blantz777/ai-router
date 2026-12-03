@@ -51,7 +51,12 @@ class BriefingLiveTest {
     final QdrantClient client =
         new QdrantClient(
             QdrantGrpcClient.newBuilder("10.0.0.254", 6334, false, false)
-                .withApiKey(p.getProperty("qdrant.api-key"))
+                .withApiKey(
+                    java.nio.file.Files.readString(
+                            java.nio.file.Path.of(
+                                System.getProperty("user.home"),
+                                ".config/ai-secrets/qdrant.api-key"))
+                        .strip())
                 .build());
     final LocalConfig local = mock(LocalConfig.class);
     when(local.getDefaultModelUrl()).thenReturn("http://localhost:11434");
