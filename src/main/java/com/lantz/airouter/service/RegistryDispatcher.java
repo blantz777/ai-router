@@ -173,9 +173,9 @@ public class RegistryDispatcher {
               new FastStreamService.Target(
                   backend.url(),
                   modelHint,
-                  modelHint.equals(backend.defaultModel()) && backend.numCtx() > 0
-                      ? backend.numCtx()
-                      : null,
+                  // Not the backend's default model (that one is agent-backed, above), so the
+                  // backend's num-ctx doesn't apply: Ollama's own default is used.
+                  null,
                   backend.timeout(),
                   null),
               sid,

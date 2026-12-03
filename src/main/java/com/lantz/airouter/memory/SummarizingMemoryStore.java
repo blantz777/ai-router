@@ -65,10 +65,12 @@ final class SummarizingMemoryStore implements ChatMemoryStore {
   static List<ChatMessage> dropped(final List<ChatMessage> before, final List<ChatMessage> after) {
     final List<ChatMessage> old = turns(before);
     final List<ChatMessage> now = turns(after);
-    for (int k = 0; k < old.size(); k++) {
-      if (startsWith(now, old.subList(k, old.size()))) return old.subList(0, k);
+    // The first tail of old that now starts with; none (k = size) drops all of old.
+    int k = 0;
+    while (k < old.size() && !startsWith(now, old.subList(k, old.size()))) {
+      k++;
     }
-    return old;
+    return old.subList(0, k);
   }
 
   private static boolean startsWith(final List<ChatMessage> list, final List<ChatMessage> prefix) {

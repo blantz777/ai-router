@@ -153,7 +153,7 @@ public class AnthropicCloudService {
     this.providerUrl = settings.baseUrl() + "/v1/messages";
     log.info(
         "AnthropicCloudService: initialized — enabled={} model={} effort={} baseUrl={}",
-        apiKey != null && !apiKey.isBlank(),
+        hasKey(apiKey),
         model,
         effort,
         settings.baseUrl());
@@ -169,6 +169,10 @@ public class AnthropicCloudService {
    * @return {@code true} if this service can be used to make live calls
    */
   public boolean isEnabled() {
+    return hasKey(apiKey);
+  }
+
+  private static boolean hasKey(final String apiKey) {
     return apiKey != null && !apiKey.isBlank();
   }
 

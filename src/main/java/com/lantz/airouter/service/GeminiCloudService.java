@@ -139,7 +139,7 @@ public class GeminiCloudService {
     this.providerUrl = baseUrl + "/chat/completions";
     log.info(
         "GeminiCloudService: initialized — enabled={} model={} baseUrl={}",
-        apiKey != null && !apiKey.isBlank(),
+        hasKey(apiKey),
         model,
         baseUrl);
   }
@@ -150,6 +150,10 @@ public class GeminiCloudService {
    * @return {@code true} if this service can be used to make live calls
    */
   public boolean isEnabled() {
+    return hasKey(apiKey);
+  }
+
+  private static boolean hasKey(final String apiKey) {
     return apiKey != null && !apiKey.isBlank();
   }
 
