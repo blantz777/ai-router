@@ -167,4 +167,28 @@ class RagProbeTest {
         new RagProbe(qdrantClient, embeddingModel, config, 0.60, 0)
             .hasRecentDocuments("this week's Java news", since));
   }
+
+  @Test
+  @DisplayName("exactly at the bar is a match; each probe logs its score, verdict and time")
+  void exactBarAndLog() {
+    stubEmbedding();
+    stubTopScore(0.5f);
+    final java.time.Instant since = java.time.Instant.parse("2026-11-23T00:00:00Z");
+    try (LogCapture logs = new LogCapture(RagProbe.class)) {
+      assertTrue(probe(0.5).hasRelevantDocuments("What is IDIC?"));
+      assertFalse(probe(0.5).hasRecentDocuments("news", since));
+      final List<String> lines = logs.messages();
+      assertEquals(2, lines.size());
+      assertTrue(
+          lines.get(0).matches("RagProbe: top score 0[.,]5000 >= 0.5 → match in \\d{1,4}ms"),
+          lines.get(0));
+      assertTrue(
+          lines
+              .get(1)
+              .matches(
+                  "RagProbe: top score since 2026-11-23T00:00:00Z 0[.,]5000 < 0.65 → no match in"
+                      + " \\d{1,4}ms"),
+          lines.get(1));
+    }
+  }
 }

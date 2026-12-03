@@ -119,4 +119,20 @@ class SummarizingMemoryStoreTest {
     assertEquals(List.of(a, b), SummarizingMemoryStore.dropped(List.of(a, b), List.of(c)));
     assertEquals(List.of(a, b), SummarizingMemoryStore.dropped(List.of(a, b), List.of()));
   }
+
+  @Test
+  @DisplayName("a list that still starts with every old turn dropped none")
+  void droppedNoneWhenSame() {
+    final ChatMessage a = UserMessage.from("a");
+    final ChatMessage b = AiMessage.from("b");
+    assertEquals(List.of(), SummarizingMemoryStore.dropped(List.of(a, b), List.of(a, b)));
+  }
+
+  @Test
+  @DisplayName("a system message without a summary is stored as it is")
+  void keepsPlainSystemMessage() {
+    final SystemMessage sys = SystemMessage.from("SYS");
+    view.updateMessages("s", List.of(sys, UserMessage.from("q")));
+    org.junit.jupiter.api.Assertions.assertSame(sys, store.getMessages("s").get(0));
+  }
 }

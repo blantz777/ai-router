@@ -104,4 +104,46 @@ class PendingToolCallStoreTest {
         () -> assertEquals("tool_a", store.consume("alpha").orElseThrow().toolName()),
         () -> assertEquals("tool_b", store.consume("beta").orElseThrow().toolName()));
   }
+
+  @Test
+  @DisplayName("hasPending: a fresh call waits, an expired, consumed or unknown one doesn't")
+  void hasPending() throws Exception {
+    store.put("sess-p", "tool", args("x"));
+    PendingToolCallStore shortStore = new PendingToolCallStore(0);
+    shortStore.put("sess-old", "tool", args("x"));
+    Thread.sleep(10);
+    assertAll(
+        () -> assertTrue(store.hasPending("sess-p")),
+        () -> assertFalse(store.hasPending("unknown")),
+        () -> assertFalse(shortStore.hasPending("sess-old")));
+    store.consume("sess-p");
+    assertFalse(store.hasPending("sess-p"));
+  }
+
+  @Test
+  @DisplayName("evictExpired drops expired entries from the map itself")
+  void evictDropsEntries() throws Exception {
+    PendingToolCallStore shortStore = new PendingToolCallStore(0);
+    shortStore.put("sess-evict", "some_tool", args("x"));
+    Thread.sleep(10);
+    Method evict = PendingToolCallStore.class.getDeclaredMethod("evictExpired");
+    evict.setAccessible(true);
+    evict.invoke(shortStore);
+    java.lang.reflect.Field field = PendingToolCallStore.class.getDeclaredField("store");
+    field.setAccessible(true);
+    assertTrue(((java.util.Map<?, ?>) field.get(shortStore)).isEmpty());
+  }
+
+  @Test
+  @DisplayName("the eviction thread is a daemon")
+  void daemonThread() {
+    java.util.Set<Thread> before = Thread.getAllStackTraces().keySet();
+    new PendingToolCallStore(10);
+    java.util.List<Thread> started =
+        Thread.getAllStackTraces().keySet().stream()
+            .filter(t -> !before.contains(t))
+            .filter(t -> t.getName().equals("pending-tool-call-eviction"))
+            .toList();
+    assertAll(() -> assertEquals(1, started.size()), () -> assertTrue(started.get(0).isDaemon()));
+  }
 }

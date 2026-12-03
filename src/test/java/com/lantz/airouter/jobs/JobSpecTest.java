@@ -148,4 +148,26 @@ class JobSpecTest {
                 RESOLVE,
                 UTC));
   }
+
+  @Test
+  @DisplayName("an input map with two pairs is refused")
+  void twoPairInput() {
+    final IllegalArgumentException e =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                JobSpec.from(
+                    entry(
+                        "name",
+                        "a",
+                        "schedule",
+                        "0 0 8 * * *",
+                        "prompt",
+                        "p",
+                        "inputs",
+                        List.of(Map.of("http", "x", "search", "y"))),
+                    RESOLVE,
+                    UTC));
+    assertEquals("a: each input is one 'type: value' pair", e.getMessage());
+  }
 }

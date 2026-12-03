@@ -48,4 +48,14 @@ class RagScopeTest {
     assertEquals(Set.of(), scope.sourcesFor("s"));
     assertEquals(Set.of(), scope.sourcesFor(null));
   }
+
+  @Test
+  @DisplayName("an object's text values aren't sources; the result can be added to")
+  void objectAndMutable() throws Exception {
+    assertTrue(RagScope.sourcesOf(json("{\"a\":\"b\"}")).isEmpty());
+    assertTrue(RagScope.sourcesOf(json("[{\"a\":\"b\"}]")).isEmpty());
+    final Set<String> none = RagScope.sourcesOf(null);
+    none.add("x");
+    assertEquals(Set.of("x"), none);
+  }
 }

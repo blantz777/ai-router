@@ -288,4 +288,79 @@ class ChatMetricsTest {
       Spans.use(null);
     }
   }
+
+  @Test
+  @DisplayName("the first text is kept; times are measured from a start that isn't zero")
+  void firstTextFromANonZeroStart() {
+    now.set(TimeUnit.MILLISECONDS.toNanos(1000));
+    ChatMetrics.run(
+        request(Protocol.OLLAMA, true),
+        e -> {},
+        sink -> {
+          sink.text("");
+          now.set(TimeUnit.MILLISECONDS.toNanos(1200));
+          sink.text("Hi");
+          now.set(TimeUnit.MILLISECONDS.toNanos(1500));
+          sink.text(" there");
+          now.set(TimeUnit.MILLISECONDS.toNanos(2000));
+          sink.accept(new ChatEvent.Done(10, 5));
+        },
+        clock);
+    assertThat(registry.find("router.chat.duration").timer().totalTime(TimeUnit.MILLISECONDS))
+        .isEqualTo(1000);
+    assertThat(registry.find("router.chat.ttft").timer().totalTime(TimeUnit.MILLISECONDS))
+        .isEqualTo(200);
+    assertThat(registry.find("router.chat.tokens.in").counter().count()).isEqualTo(5);
+    // 10 tokens in the 0.8 s after the first text.
+    assertThat(registry.find("router.chat.tokens.per.second").summary().mean()).isEqualTo(12.5);
+  }
+
+  @Test
+  @DisplayName("a first text at the very start counts (TTFT 0); no input tokens, no counter")
+  void firstTextAtTheStart() {
+    ChatMetrics.run(
+        request(Protocol.OLLAMA, true),
+        e -> {},
+        sink -> {
+          sink.text("Hi");
+          now.set(TimeUnit.MILLISECONDS.toNanos(100));
+          sink.text(" there");
+          now.set(TimeUnit.MILLISECONDS.toNanos(1000));
+          sink.accept(new ChatEvent.Done(10, 0));
+        },
+        clock);
+    final Timer ttft = registry.find("router.chat.ttft").timer();
+    assertThat(ttft).isNotNull();
+    assertThat(ttft.count()).isEqualTo(1);
+    assertThat(ttft.totalTime(TimeUnit.MILLISECONDS)).isZero();
+    assertThat(registry.find("router.chat.tokens.in").counter()).isNull();
+    assertThat(registry.find("router.chat.tokens.per.second").summary().mean()).isEqualTo(10);
+  }
+
+  @Test
+  @DisplayName("the first of several tool calls, even at the very start, is the first output")
+  void firstToolCallAtTheStart() {
+    ChatMetrics.run(
+        request(Protocol.OPENAI, true),
+        e -> {},
+        sink -> {
+          sink.accept(new ChatEvent.ToolCalls(List.<ToolCall>of(), 1, 2));
+          now.set(TimeUnit.MILLISECONDS.toNanos(300));
+          sink.accept(new ChatEvent.ToolCalls(List.<ToolCall>of(), 1, 2));
+        },
+        clock);
+    final Timer ttft = registry.find("router.chat.ttft").timer();
+    assertThat(ttft.count()).isEqualTo(1);
+    assertThat(ttft.totalTime(TimeUnit.MILLISECONDS)).isZero();
+  }
+
+  @Test
+  @DisplayName("outcomeOf looks 16 causes deep, no deeper")
+  void causeDepth() {
+    Throwable at15 = new ClientDisconnectedException(null);
+    for (int i = 0; i < 15; i++) at15 = new RuntimeException(at15);
+    final Throwable at16 = new RuntimeException(at15);
+    assertThat(ChatMetrics.outcomeOf(at15)).isEqualTo("cancelled");
+    assertThat(ChatMetrics.outcomeOf(at16)).isEqualTo("error");
+  }
 }

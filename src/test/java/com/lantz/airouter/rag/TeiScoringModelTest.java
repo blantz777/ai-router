@@ -139,6 +139,25 @@ class TeiScoringModelTest {
     }
 
     @Test
+    @DisplayName("counts each failure in airouter.reranker.failures")
+    void failureCounted() throws Exception {
+      Mockito.when(httpClient.send(Mockito.any(HttpRequest.class), Mockito.any()))
+          .thenThrow(new IOException("connection refused"));
+      final io.micrometer.core.instrument.simple.SimpleMeterRegistry registry =
+          new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+      io.micrometer.core.instrument.Metrics.addRegistry(registry);
+      try {
+        TeiScoringModel model = new TeiScoringModel("http://10.0.1.252:8090", httpClient);
+        assertThrows(
+            TeiScoringModel.Unavailable.class,
+            () -> model.scoreAll(List.of(TextSegment.from("chunk")), "query"));
+        assertEquals(1.0, registry.get("airouter.reranker.failures").counter().count(), 1e-9);
+      } finally {
+        io.micrometer.core.instrument.Metrics.removeRegistry(registry);
+      }
+    }
+
+    @Test
     @DisplayName("throws Unavailable and restores interrupt flag on InterruptedException")
     void interruptedExceptionThrows() throws Exception {
       Mockito.when(httpClient.send(Mockito.any(HttpRequest.class), Mockito.any()))
@@ -188,6 +207,14 @@ class TeiScoringModelTest {
           () -> assertEquals(2, scores.size()),
           () -> assertEquals(0.3, scores.get(0), 1e-9),
           () -> assertEquals(0.0, scores.get(1), 1e-9));
+    }
+
+    @Test
+    @DisplayName("ignores an entry whose index equals the count")
+    void indexAtCountIgnored() throws IOException {
+      String json = "[{\"index\":1,\"score\":0.99},{\"index\":0,\"score\":0.42}]";
+      List<Double> scores = TeiScoringModel.parseScores(json, 1);
+      assertEquals(List.of(0.42), scores);
     }
 
     @Test

@@ -33,4 +33,14 @@ class ModelFamiliesTest {
         () -> assertEquals(Optional.empty(), ModelFamilies.of(null)),
         () -> assertFalse(ModelFamilies.known("never")));
   }
+
+  @Test
+  @DisplayName("clear forgets every recorded family")
+  void clears() {
+    ModelFamilies.record("my-oss:latest", "gptoss");
+    ModelFamilies.clear();
+    assertAll(
+        () -> assertFalse(ModelFamilies.known("my-oss:latest")),
+        () -> assertEquals(Optional.empty(), ModelFamilies.of("my-oss:latest")));
+  }
 }

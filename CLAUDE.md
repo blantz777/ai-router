@@ -1725,3 +1725,9 @@ Conventions come from the `lantz.app-conventions` plugin in `../build-logic`. `.
 `./gradlew bootJar` builds the deployable artifact without running these gates. The OWASP
 `dependencyCheckAnalyze` task is configured (fails on CVSS ≥ 7) but opt-in — not wired into
 `check`/`build`. `withJavadocJar()` + the `expandJavadoc` task render Javadoc into `javadoc/`.
+
+**Mutation testing** (`./gradlew pitest`, not part of `check`): 96.6% on 2026-12-03 (6,441
+mutants, 221 survivors; was 82.8%). Most survivors left are equivalent mutants (log-only values,
+boundaries with the same result, guards whose other branch ends the same way). Mutation-focused
+tests are the `*MutationTest` classes; log-only branches are checked with a logback
+`ListAppender` (`config/LogCapture`, `rag/LogCapture`, `code/CodeLogCapture`).

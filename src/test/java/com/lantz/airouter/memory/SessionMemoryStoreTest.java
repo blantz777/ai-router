@@ -171,4 +171,29 @@ class SessionMemoryStoreTest {
     for (Thread t : threads) t.join();
     assertEquals(20, store.getMessages("c").size());
   }
+
+  @Test
+  @DisplayName("evicting tells the listener only about idle sessions")
+  void onRemoveOnlyIdle() throws Exception {
+    final List<Object> removed = new java.util.ArrayList<>();
+    store.setOnRemove(removed::add);
+    store.updateMessages("fresh", List.of(UserMessage.from("hi")));
+    Method evict = SessionMemoryStore.class.getDeclaredMethod("evictExpiredSessions");
+    evict.setAccessible(true);
+    evict.invoke(store);
+    assertEquals(List.of(), removed);
+  }
+
+  @Test
+  @DisplayName("the eviction thread is a daemon")
+  void daemonThread() {
+    java.util.Set<Thread> before = Thread.getAllStackTraces().keySet();
+    new SessionMemoryStore(30);
+    List<Thread> started =
+        Thread.getAllStackTraces().keySet().stream()
+            .filter(t -> !before.contains(t))
+            .filter(t -> t.getName().equals("session-eviction"))
+            .toList();
+    assertAll(() -> assertEquals(1, started.size()), () -> assertTrue(started.get(0).isDaemon()));
+  }
 }

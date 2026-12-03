@@ -74,4 +74,26 @@ class ReasoningEffortTest {
         () -> assertFalse(ReasoningEffort.takesLevels("qwen3.5:4b")),
         () -> assertFalse(ReasoningEffort.takesLevels(null)));
   }
+
+  @Test
+  @DisplayName("budget thresholds: under 4096 low, under 16384 medium, else high")
+  void budgetEdges() {
+    assertAll(
+        () -> assertEquals("low", ReasoningEffort.ofBudget(0)),
+        () -> assertEquals("low", ReasoningEffort.ofBudget(4095)),
+        () -> assertEquals("medium", ReasoningEffort.ofBudget(4096)),
+        () -> assertEquals("medium", ReasoningEffort.ofBudget(16_383)),
+        () -> assertEquals("high", ReasoningEffort.ofBudget(16_384)),
+        () -> assertNull(ReasoningEffort.ofBudget(-1)));
+  }
+
+  @Test
+  @DisplayName("Anthropic thinking needs type enabled and a numeric budget")
+  void anthropicThinkingNeedsBoth() {
+    assertAll(
+        () -> assertNull(of("{\"thinking\":{\"type\":\"other\",\"budget_tokens\":8000}}")),
+        () -> assertNull(of("{\"thinking\":{\"budget_tokens\":8000}}")),
+        () -> assertNull(of("{\"thinking\":{\"type\":\"enabled\",\"budget_tokens\":\"8000\"}}")),
+        () -> assertNull(of("{\"thinking\":{\"type\":\"enabled\"}}")));
+  }
 }

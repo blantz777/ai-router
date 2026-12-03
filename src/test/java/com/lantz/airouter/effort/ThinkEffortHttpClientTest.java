@@ -22,11 +22,13 @@ class ThinkEffortHttpClientTest {
   /** Records what it is asked to send. */
   private static final class Recording implements HttpClient {
     final List<HttpRequest> sent = new ArrayList<>();
+    final SuccessfulHttpResponse response =
+        SuccessfulHttpResponse.builder().statusCode(200).body("{}").build();
 
     @Override
     public SuccessfulHttpResponse execute(final HttpRequest request) {
       sent.add(request);
-      return null;
+      return response;
     }
 
     @Override
@@ -53,11 +55,13 @@ class ThinkEffortHttpClientTest {
     final Recording recording = new Recording();
     final ThinkEffortHttpClient client = new ThinkEffortHttpClient(recording, "medium");
 
-    client.execute(chat("{\"model\":\"gpt-oss:120b\",\"think\":true}"));
+    final SuccessfulHttpResponse response =
+        client.execute(chat("{\"model\":\"gpt-oss:120b\",\"think\":true}"));
     ReasoningEffort.during(
         "high", () -> client.execute(chat("{\"model\":\"gpt-oss:120b\"}"), null, null));
 
     assertAll(
+        () -> assertSame(recording.response, response),
         () ->
             assertEquals(
                 "{\"model\":\"gpt-oss:120b\",\"think\":\"medium\"}", recording.sent.get(0).body()),
@@ -125,10 +129,13 @@ class ThinkEffortHttpClientTest {
         };
     final HttpClientBuilder builder = ThinkEffortHttpClient.builder(inner, "high");
 
-    builder.connectTimeout(Duration.ofSeconds(3)).readTimeout(Duration.ofSeconds(9));
+    final HttpClientBuilder chained =
+        builder.connectTimeout(Duration.ofSeconds(3)).readTimeout(Duration.ofSeconds(9));
     builder.build().execute(chat("{\"model\":\"gpt-oss:20b\"}"));
 
     assertAll(
+        () -> assertSame(builder, chained),
+        () -> assertSame(builder, builder.readTimeout(Duration.ofSeconds(9))),
         () -> assertEquals(Duration.ofSeconds(3), builder.connectTimeout()),
         () -> assertEquals(Duration.ofSeconds(9), builder.readTimeout()),
         () ->

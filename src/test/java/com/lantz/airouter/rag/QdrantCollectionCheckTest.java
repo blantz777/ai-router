@@ -122,4 +122,40 @@ class QdrantCollectionCheckTest {
     // Thread.interrupted() also clears the flag so later tests aren't affected.
     assertAll(() -> assertTrue(Thread.interrupted()));
   }
+
+  @Test
+  @DisplayName("verify logs a match (naming an alias's collection) or the mismatch")
+  void verifyLogs() {
+    when(embeddingModel.dimension()).thenReturn(384);
+    when(qdrantClient.getCollectionInfoAsync("documents_v2"))
+        .thenReturn(
+            Futures.immediateFuture(unnamed(384, Distance.Cosine)),
+            Futures.immediateFuture(unnamed(384, Distance.Cosine)),
+            Futures.immediateFuture(unnamed(768, Distance.Cosine)));
+    when(qdrantClient.listAliasesAsync())
+        .thenReturn(
+            Futures.immediateFuture(
+                List.of(
+                    io.qdrant.client.grpc.Collections.AliasDescription.newBuilder()
+                        .setAliasName("documents_v2")
+                        .setCollectionName("documents_minilm_v1")
+                        .build())),
+            Futures.immediateFuture(List.of()));
+    try (LogCapture logs = new LogCapture(QdrantCollectionCheck.class)) {
+      check.verify();
+      check.verify();
+      check.verify();
+      final List<String> lines = logs.messages();
+      org.junit.jupiter.api.Assertions.assertEquals(3, lines.size());
+      org.junit.jupiter.api.Assertions.assertEquals(
+          "Qdrant: collection 'documents_v2' (alias of 'documents_minilm_v1') matches the"
+              + " embedding model",
+          lines.get(0));
+      org.junit.jupiter.api.Assertions.assertEquals(
+          "Qdrant: collection 'documents_v2' matches the embedding model", lines.get(1));
+      assertTrue(
+          lines.get(2).startsWith("Qdrant: collection 'documents_v2' does not match"),
+          lines.get(2));
+    }
+  }
 }

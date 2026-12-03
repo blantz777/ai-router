@@ -70,4 +70,29 @@ class RagSourcesTest {
                 "\n\n**Sources:** [a (b) c](http://x/)",
                 RagSources.line(List.of(doc("path", "s/a [b] c.md", "link", "http://x/")))));
   }
+
+  @Test
+  @DisplayName("skips null contents and blank paths; the first of a path's chunks names it")
+  void skipsAndFirstWins() {
+    List<Content> contents = new ArrayList<>();
+    contents.add(null);
+    contents.add(org.mockito.Mockito.mock(Content.class));
+    contents.add(doc("path", " ", "source", "blank"));
+    contents.add(doc("path", "a.md", "source", "x"));
+    contents.add(doc("path", "a.md", "source", "y"));
+    contents.add(doc("path", "b.md", "source", " "));
+    contents.add(doc("path", "c.md"));
+    assertEquals("\n\n**Sources:** a (x); b; c", RagSources.line(contents));
+  }
+
+  @Test
+  @DisplayName("titles: a dot-file or a file without a dot is never taken for a feed")
+  void dotlessAndDotFiles() {
+    assertAll(
+        () -> assertEquals(".xml", RagSources.title(".xml", "src")),
+        () -> assertEquals("xml", RagSources.title("xml", "src")),
+        () -> assertEquals("src", RagSources.title("f.XML", "src")),
+        () -> assertEquals("f", RagSources.title("f.xml", " ")),
+        () -> assertEquals("docs", RagSources.title("docs/Index.md", "s")));
+  }
 }

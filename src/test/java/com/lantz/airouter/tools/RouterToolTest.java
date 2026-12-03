@@ -42,7 +42,10 @@ class RouterToolTest {
   @DisplayName("default parameters() returns empty list")
   void defaultParameters() {
     RouterTool tool = minimal("t", "d", (args, key) -> null);
-    assertTrue(tool.parameters().isEmpty());
+    List<ToolParameter> params = tool.parameters();
+    assertTrue(params.isEmpty());
+    params.add(new ToolParameter("x", "mutable"));
+    assertEquals(1, params.size());
   }
 
   @Test

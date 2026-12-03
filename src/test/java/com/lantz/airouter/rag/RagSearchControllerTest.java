@@ -106,4 +106,103 @@ class RagSearchControllerTest {
         new RagSearchController(
             mock(QdrantClient.class), mock(AllMiniLmL6V2EmbeddingModel.class), qdrant, on));
   }
+
+  @Test
+  @DisplayName("a hit without a source has an empty one")
+  @SuppressWarnings("unchecked")
+  void noSource() throws Exception {
+    when(searcher.search("q", 1, 0f))
+        .thenReturn(
+            List.of(
+                new ScoredSegment(
+                    0.5f, TextSegment.from("t", Metadata.from(Map.of("path", "p.md"))))));
+    final List<RagSearchController.Hit> vector =
+        (List<RagSearchController.Hit>)
+            new RagSearchController(searcher, null)
+                .search("q", 1, from("127.0.0.1"))
+                .getBody()
+                .get("vector");
+    assertEquals(new RagSearchController.Hit("p.md", "", 0.5), vector.get(0));
+  }
+
+  @Test
+  @DisplayName("no hits: the reranker isn't asked")
+  void noHitsNoRerank() throws Exception {
+    when(searcher.search("q", 3, 0f)).thenReturn(List.of());
+    when(reranker.scoreAll(anyList(), anyString())).thenReturn(List.of());
+    assertNull(
+        new RagSearchController(searcher, reranker)
+            .search("q", 3, from("127.0.0.1"))
+            .getBody()
+            .get("reranked"));
+    org.mockito.Mockito.verifyNoInteractions(reranker);
+  }
+
+  @Test
+  @DisplayName("the Spring constructor's reranker is used when it's on with a URL")
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  void springConstructorReranks() throws Exception {
+    final com.github.tomakehurst.wiremock.WireMockServer tei =
+        new com.github.tomakehurst.wiremock.WireMockServer(
+            com.github.tomakehurst.wiremock.core.WireMockConfiguration.options()
+                .dynamicPort()
+                .bindAddress(com.lantz.airouter.TestNet.LOOPBACK));
+    tei.start();
+    try {
+      tei.stubFor(
+          com.github.tomakehurst.wiremock.client.WireMock.post(
+                  com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo("/rerank"))
+              .willReturn(
+                  com.github.tomakehurst.wiremock.client.WireMock.aResponse()
+                      .withStatus(200)
+                      .withBody("[{\"index\":0,\"score\":0.7}]")));
+      final QdrantClient client = mock(QdrantClient.class);
+      final AllMiniLmL6V2EmbeddingModel embedding = mock(AllMiniLmL6V2EmbeddingModel.class);
+      when(embedding.embed(anyString()))
+          .thenReturn(
+              (dev.langchain4j.model.output.Response)
+                  dev.langchain4j.model.output.Response.from(
+                      dev.langchain4j.data.embedding.Embedding.from(new float[] {0.1f})));
+      when(client.searchAsync(org.mockito.ArgumentMatchers.any()))
+          .thenReturn(
+              com.google.common.util.concurrent.Futures.immediateFuture(
+                  List.of(
+                      io.qdrant.client.grpc.Points.ScoredPoint.newBuilder()
+                          .setScore(0.4f)
+                          .putPayload(
+                              com.lantz.rag.RagContract.TEXT_SEGMENT,
+                              io.qdrant.client.ValueFactory.value("chunk"))
+                          .putPayload("path", io.qdrant.client.ValueFactory.value("a.md"))
+                          .build())));
+      final QdrantConfig qdrant = new QdrantConfig();
+      qdrant.setCollection("documents_v2");
+      final RerankerConfig on = new RerankerConfig();
+      on.setEnabled(true);
+      on.setBaseUrl("http://" + com.lantz.airouter.TestNet.LOOPBACK + ":" + tei.port());
+      final List<RagSearchController.Hit> reranked =
+          (List<RagSearchController.Hit>)
+              new RagSearchController(client, embedding, qdrant, on)
+                  .search("q", 5, from("127.0.0.1"))
+                  .getBody()
+                  .get("reranked");
+      assertEquals(List.of(new RagSearchController.Hit("a.md", "", 0.7)), reranked);
+      final RerankerConfig blank = new RerankerConfig();
+      blank.setEnabled(true);
+      blank.setBaseUrl(" ");
+      assertNull(
+          new RagSearchController(client, embedding, qdrant, blank)
+              .search("q", 5, from("127.0.0.1"))
+              .getBody()
+              .get("reranked"));
+      final RerankerConfig off = new RerankerConfig();
+      off.setBaseUrl(on.getBaseUrl());
+      assertNull(
+          new RagSearchController(client, embedding, qdrant, off)
+              .search("q", 5, from("127.0.0.1"))
+              .getBody()
+              .get("reranked"));
+    } finally {
+      tei.stop();
+    }
+  }
 }

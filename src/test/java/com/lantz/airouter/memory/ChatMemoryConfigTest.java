@@ -256,4 +256,16 @@ class ChatMemoryConfigTest {
       assertEquals(3, count);
     }
   }
+
+  @Test
+  @DisplayName("an assistant message counts its text and its tool calls")
+  void aiTextAndToolCalls() throws Exception {
+    final AiMessage both =
+        AiMessage.from(
+            "12345678",
+            List.of(ToolExecutionRequest.builder().id("x").name("fn").arguments("{}").build()));
+    assertAll(
+        () -> assertEquals(2, tokenizer().estimateTokenCountInMessage(AiMessage.from("12345678"))),
+        () -> assertEquals(3, tokenizer().estimateTokenCountInMessage(both)));
+  }
 }

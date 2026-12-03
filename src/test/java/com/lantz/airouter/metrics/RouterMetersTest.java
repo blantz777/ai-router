@@ -85,4 +85,16 @@ class RouterMetersTest {
     assertThat(count("router.cloud.calls", "model", "unknown", "outcome", "refused")).isEqualTo(1);
     assertThat(count("router.cloud.cost.usd", "provider", "Anthropic")).isEqualTo(0.007);
   }
+
+  @Test
+  @DisplayName("a free cloud call adds no cost meter; a held tool call is counted")
+  void freeCallAndHeldTool() {
+    RouterMeters.cloudCall("Groq", "llama", "ok", 0);
+    assertThat(registry.find("router.cloud.cost.usd").counter()).isNull();
+    RouterMeters.toolHeld("create_app", null);
+    assertThat(
+            count(
+                "router.tool.calls", "tool", "create_app", "server", "unknown", "outcome", "held"))
+        .isEqualTo(1);
+  }
 }

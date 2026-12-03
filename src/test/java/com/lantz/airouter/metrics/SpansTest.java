@@ -94,6 +94,7 @@ class SpansTest {
               });
       assertThat(java.util.concurrent.CompletableFuture.supplyAsync(work, Runnable::run).get())
           .isEqualTo("done");
+      parentSeen.set(null);
       final Thread t = Thread.ofPlatform().start(work::get);
       t.join();
       assertThat(parentSeen.get()).isEqualTo(parentId);
@@ -105,7 +106,7 @@ class SpansTest {
       "a thread inside a request's LangChain4j invocation opens its spans under the request's")
   void underTheInvocationsSpan() throws Exception {
     final java.util.UUID id = java.util.UUID.randomUUID();
-    final String[] ids = new String[3];
+    final String[] ids = new String[4];
     com.lantz.airouter.feedback.RequestTrace.during(
         null,
         "s",
@@ -124,6 +125,14 @@ class SpansTest {
                                 () -> {
                                   try (Spans.OpenSpan tool = Spans.open("tool.call")) {
                                     ids[1] = tracer.currentSpan().context().parentId();
+                                    final String toolId = tracer.currentSpan().context().spanId();
+                                    // A span current on this thread wins over the invocation's.
+                                    try (Spans.OpenSpan inner = Spans.open("inner")) {
+                                      ids[3] =
+                                          toolId.equals(tracer.currentSpan().context().parentId())
+                                              ? "under tool"
+                                              : "elsewhere";
+                                    }
                                   }
                                   return null;
                                 }));
@@ -140,5 +149,20 @@ class SpansTest {
     }
     assertThat(ids[1]).isEqualTo(ids[0]);
     assertThat(ids[2]).isNullOrEmpty();
+    assertThat(ids[3]).isEqualTo("under tool");
+  }
+
+  @Test
+  @DisplayName("close ends the span and leaves its scope only once")
+  void closeOnce() {
+    final io.micrometer.tracing.Span span =
+        org.mockito.Mockito.mock(io.micrometer.tracing.Span.class);
+    final io.micrometer.tracing.Tracer.SpanInScope scope =
+        org.mockito.Mockito.mock(io.micrometer.tracing.Tracer.SpanInScope.class);
+    final Spans.OpenSpan open = new Spans.OpenSpan(span, scope);
+    open.close();
+    open.close();
+    org.mockito.Mockito.verify(span, org.mockito.Mockito.times(1)).end();
+    org.mockito.Mockito.verify(scope, org.mockito.Mockito.times(1)).close();
   }
 }

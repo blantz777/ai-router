@@ -163,4 +163,86 @@ class ClassPathSkillLoaderTest {
       assertEquals(2, ClassPathSkillLoader.loadSkills("/skills-fixtures/").size());
     }
   }
+
+  // ── Edge cases (mutation tests) ────────────────────────────────────────────
+
+  @Nested
+  @DisplayName("edge cases")
+  class EdgeCases {
+
+    @Test
+    @DisplayName("a --- line later in a document without front matter is just content")
+    void fenceNotAtTheStart() {
+      String raw = "Title line\nname: y\n---\nbody";
+      ClassPathSkillLoader.Parsed parsed = ClassPathSkillLoader.parseManifest(raw);
+      assertAll(
+          () -> assertNull(parsed.name()),
+          () -> assertEquals("", parsed.description()),
+          () -> assertEquals(raw, parsed.content()));
+    }
+
+    @Test
+    @DisplayName("front-matter lines without a colon and unknown keys are ignored")
+    void otherLinesIgnored() {
+      ClassPathSkillLoader.Parsed parsed =
+          ClassPathSkillLoader.parseManifest(
+              "---\nname: x\nmetadata:\njust words\nauthor: me\n---\nbody");
+      assertAll(
+          () -> assertEquals("x", parsed.name()),
+          () -> assertEquals("", parsed.description()),
+          () -> assertEquals("body", parsed.content()));
+    }
+
+    @Test
+    @DisplayName("only values wrapped in a matching pair of quotes are unquoted")
+    void unquoting() {
+      assertAll(
+          () -> assertEquals("", describe("\"\"")),
+          () -> assertEquals("", describe("''")),
+          () -> assertEquals("\"", describe("\"")),
+          () -> assertEquals("'", describe("'")),
+          () -> assertEquals("\"abc", describe("\"abc")),
+          () -> assertEquals("abc\"", describe("abc\"")),
+          () -> assertEquals("'abc", describe("'abc")),
+          () -> assertEquals("abc'", describe("abc'")),
+          () -> assertEquals("\"abc'", describe("\"abc'")),
+          () -> assertEquals("'abc\"", describe("'abc\"")),
+          () -> assertEquals("a", describe("'a'")));
+    }
+
+    private String describe(String value) {
+      return ClassPathSkillLoader.parseManifest("---\ndescription: " + value + "\n---\nb")
+          .description();
+    }
+
+    @Test
+    @DisplayName("a front-matter name wins over the directory name")
+    void frontMatterNameWins() {
+      List<Skill> skills = ClassPathSkillLoader.loadSkills("skills-renamed-fixtures");
+      assertAll(
+          () -> assertEquals(1, skills.size()),
+          () -> assertEquals("renamed-skill", skills.get(0).name()),
+          () -> assertEquals("Renamed body.", skills.get(0).content()));
+    }
+
+    @Test
+    @DisplayName("directories are not read as files (no read warnings)")
+    void directoriesSkipped() {
+      ch.qos.logback.classic.Logger logger =
+          (ch.qos.logback.classic.Logger)
+              org.slf4j.LoggerFactory.getLogger(ClassPathSkillLoader.class);
+      ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs =
+          new ch.qos.logback.core.read.ListAppender<>();
+      logs.start();
+      logger.addAppender(logs);
+      try {
+        assertEquals(2, ClassPathSkillLoader.loadSkills("skills-fixtures").size());
+      } finally {
+        logger.detachAppender(logs);
+      }
+      assertTrue(
+          logs.list.stream().noneMatch(e -> e.getMessage().contains("could not read")),
+          () -> logs.list.toString());
+    }
+  }
 }

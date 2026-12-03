@@ -82,4 +82,15 @@ class OllamaPsMetricsTest {
     assertThat(m.nodeOf("not a url")).isEqualTo("not a url");
     assertThat(m.nodeOf("mailto:x")).isEqualTo("mailto:x");
   }
+
+  @Test
+  @DisplayName("a miss from a node with nothing loaded leaves the other nodes' gauges alone")
+  void missWithNothingLoaded() throws Exception {
+    final OllamaPsMetrics m = metrics();
+    m.seen(ULTRA64, ps("plan@32768"));
+    final Gauge plan = loaded("plan");
+    m.missed("http://studio.local:11434");
+    assertThat(loaded("plan")).isSameAs(plan);
+    assertThat(registry.find("ollama.up").tag("node", "studio.local").gauge().value()).isZero();
+  }
 }

@@ -244,4 +244,104 @@ class ConversationSummariesTest {
     summaries.fold("u", List.of(UserMessage.from("late")));
     assertEquals("", summaries.summary("u"));
   }
+
+  @Test
+  @DisplayName("withoutSummary cuts a summary that follows an empty system text")
+  void withoutSummaryAtStart() {
+    assertEquals(
+        "", ConversationSummaries.withoutSummary("\n\n" + ConversationSummaries.MARKER + "x"));
+  }
+
+  @Test
+  @DisplayName("a turn of exactly max-turn-chars is not cut; a tool-call-only turn is skipped")
+  void turnAtLimit() throws Exception {
+    answer("Counted.");
+    final AiMessage toolOnly =
+        AiMessage.from(
+            List.of(
+                dev.langchain4j.agent.tool.ToolExecutionRequest.builder()
+                    .id("1")
+                    .name("web")
+                    .arguments("{}")
+                    .build()));
+    summaries.fold("s", List.of(toolOnly, UserMessage.from("12345678901234567890")));
+    await(() -> summaries.summary("s").equals("Counted."));
+    final String body =
+        ollama.findAll(postRequestedFor(urlEqualTo("/api/chat"))).get(0).getBodyAsString();
+    assertTrue(body.contains("User: 12345678901234567890"), body);
+    assertTrue(!body.contains("\u2026") && !body.contains("…"), body);
+    assertTrue(!body.contains("Assistant:"), body);
+  }
+
+  @Test
+  @DisplayName("the summary thread is a daemon")
+  void daemonThread() throws Exception {
+    final java.util.Set<Thread> before = Thread.getAllStackTraces().keySet();
+    answer("Done.");
+    summaries.fold("s", List.of(UserMessage.from("hi")));
+    await(() -> summaries.summary("s").equals("Done."));
+    final List<Thread> started =
+        Thread.getAllStackTraces().keySet().stream()
+            .filter(t -> !before.contains(t))
+            .filter(t -> t.getName().equals("conversation-summary"))
+            .toList();
+    assertEquals(1, started.size());
+    assertTrue(started.get(0).isDaemon());
+  }
+
+  /** Gates whose first acquire waits for {@code release}, then throws or lets the call through. */
+  private NodeGates firstCallWaits(
+      final java.util.concurrent.CountDownLatch entered,
+      final java.util.concurrent.CountDownLatch release,
+      final boolean interrupt,
+      final java.util.concurrent.atomic.AtomicInteger calls)
+      throws Exception {
+    final NodeGates gates = mock(NodeGates.class);
+    when(gates.acquire(anyString(), any(), any()))
+        .thenAnswer(
+            inv -> {
+              if (calls.incrementAndGet() == 1) {
+                entered.countDown();
+                release.await();
+                if (interrupt) throw new InterruptedException("stop");
+              }
+              return mock(NodeGate.Permit.class);
+            });
+    return gates;
+  }
+
+  @Test
+  @DisplayName("an interrupted call stops the session's work; turns that came meanwhile wait")
+  void interruptStopsDrain() throws Exception {
+    final java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+    final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+    final java.util.concurrent.atomic.AtomicInteger calls =
+        new java.util.concurrent.atomic.AtomicInteger();
+    summaries.setNodeGates(firstCallWaits(entered, release, true, calls));
+    answer("Folded.");
+    summaries.fold("s", List.of(UserMessage.from("one")));
+    assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+    summaries.fold("s", List.of(UserMessage.from("two")));
+    release.countDown();
+    Thread.sleep(300);
+    assertEquals(1, calls.get());
+    assertEquals("", summaries.summary("s"));
+  }
+
+  @Test
+  @DisplayName("turns that came during a call are folded right after it")
+  void drainsLaterBatches() throws Exception {
+    final java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+    final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+    final java.util.concurrent.atomic.AtomicInteger calls =
+        new java.util.concurrent.atomic.AtomicInteger();
+    summaries.setNodeGates(firstCallWaits(entered, release, false, calls));
+    answer("Folded.");
+    summaries.fold("s", List.of(UserMessage.from("one")));
+    assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+    summaries.fold("s", List.of(UserMessage.from("two")));
+    release.countDown();
+    await(() -> calls.get() == 2);
+    await(() -> ollama.findAll(postRequestedFor(urlEqualTo("/api/chat"))).size() == 2);
+  }
 }
