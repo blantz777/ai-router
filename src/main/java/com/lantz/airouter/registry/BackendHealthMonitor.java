@@ -2,8 +2,6 @@ package com.lantz.airouter.registry;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.lantz.airouter.metrics.OllamaPsMetrics;
-import com.lantz.airouter.warmup.ModelWarmupService;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;

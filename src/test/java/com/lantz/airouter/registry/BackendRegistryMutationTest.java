@@ -17,7 +17,6 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import com.lantz.airouter.config.BackendConfig;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;

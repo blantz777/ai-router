@@ -1,8 +1,5 @@
 package com.lantz.airouter.metrics;
 
-import com.lantz.airouter.cloud.CloudGate;
-import io.micrometer.core.instrument.Gauge;
-import io.micrometer.core.instrument.binder.MeterBinder;
 import io.micrometer.tracing.Tracer;
 import io.opentelemetry.context.Context;
 import org.springframework.beans.factory.ObjectProvider;
@@ -52,19 +49,5 @@ public class MetricsConfig {
   @Bean
   public SmartInitializingSingleton spansTracer(final ObjectProvider<Tracer> tracer) {
     return () -> Spans.use(tracer.getIfAvailable());
-  }
-
-  /**
-   * {@code router.cloud.budget.remaining.usd}: today's cloud budget left (NaN with no cap).
-   *
-   * @param gate the cloud gate
-   * @return the binder
-   */
-  @Bean
-  public MeterBinder cloudBudgetGauge(final CloudGate gate) {
-    return registry ->
-        Gauge.builder("router.cloud.budget.remaining.usd", gate, CloudGate::remainingUsd)
-            .description("Today's cloud budget left, in US dollars")
-            .register(registry);
   }
 }

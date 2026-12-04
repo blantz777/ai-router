@@ -3,6 +3,7 @@ package com.lantz.airouter.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.tools.ImageCaptions;
 import java.util.Base64;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -19,7 +20,7 @@ import org.springframework.stereotype.Component;
  * pressure, no Apple backend is up) means none. Turned off by {@code cluster.image.caption=false}.
  */
 @Component
-public class ImageCaptioner {
+public class ImageCaptioner implements ImageCaptions {
 
   /** The longest caption kept, in characters. */
   static final int MAX_LENGTH = 300;
@@ -59,6 +60,7 @@ public class ImageCaptioner {
    * @param png the image's bytes
    * @return one plain sentence, or empty when captioning is off or fails
    */
+  @Override
   public Optional<String> caption(final byte[] png) {
     if (!enabled) return Optional.empty();
     final ObjectNode body = MAPPER.createObjectNode();

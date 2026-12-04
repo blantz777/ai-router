@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lantz.airouter.controller.FeedbackController;
 import com.lantz.airouter.registry.BackendRegistry;
 import dev.langchain4j.internal.CurrentInvocation;
 import io.micrometer.core.instrument.Metrics;

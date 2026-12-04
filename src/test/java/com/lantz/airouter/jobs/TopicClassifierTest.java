@@ -9,7 +9,7 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import com.lantz.airouter.service.BackgroundChat;
+import com.lantz.airouter.gate.BackgroundChat;
 import java.io.IOException;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;

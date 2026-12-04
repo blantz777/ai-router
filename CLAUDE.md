@@ -902,7 +902,7 @@ with the internal cluster tools plus any tools discovered from external MCP serv
 (`com.lantz.mcpclient.ExternalMcpRegistry`) and plugins. It advertises `mcpServerName()` →
 `"private-cluster"` (from `mcp.server.name`) so the MCP `initialize` handshake presents a
 meaningful identity to Claude Code and other MCP clients. **Late MCP servers** (fixed 2026-11-11): when a server that was unreachable at startup
-connects (git-agent after a network outage), `utils/McpToolRefresher` hears it from
+connects (git-agent after a network outage), `tools/McpToolRefresher` hears it from
 `ExternalMcpRegistry`, calls `ClusterMcpTools.refresh()` (keyword dispatch sees the tools) and
 `McpService.refreshTools()` (`/mcp` lists and serves them). Before, they stayed invisible until a
 restart. **Changed tools** (Ai-router#7, 2026-11-21): the registry's health check (every
@@ -1105,7 +1105,7 @@ or the built-in `skills/` directory (unchanged).
   `tools.properties`) means active unless named here. By convention a plugin's skill name equals
   its plugin name (don't override `name:` in a plugin `SKILL.md`'s front matter), so
   `disabled-plugins` and `disabled-names` are the same exclusion set, just organized two ways.
-- **`tools.properties`** (`com.lantz.airouter.config.ToolConfig`) — `disabled-names[*]`, checked
+- **`tools.properties`** (`com.lantz.airouter.tools.ToolConfig`) — `disabled-names[*]`, checked
   **universally** by `ClusterMcpTools` against the fully assembled tool list (internal router
   tools, `activate_skill`, external MCP servers, and plugins) — a tool can be turned off by name
   regardless of source. `ToolConfig.filterTools()` (narration flags + `TOOL_MODE_MAP` usage-mode
@@ -1147,7 +1147,7 @@ The retrieval pipeline has two stages:
 Qdrant that exceed `minScore`. `QdrantDirectRetriever` (`rag/`) reads Qdrant's own scores and
 the payload over the gRPC client (rag-common's `QdrantSearcher`) instead of LangChain4j's
 `QdrantEmbeddingStore`, whose search needed the vectors back for its own scoring. The retrievers
-are built in `config/RagBeans`, which builds the reranker client once for all of them.
+are built in `wiring/RagBeans`, which builds the reranker client once for all of them.
 
 **Stage 2 — Cross-encoder reranker:** `TeiScoringModel` (`com.lantz.airouter.rag`) calls
 `POST /rerank` on the `reranker` service (`../reranker`, `bge-reranker-v2-m3`, TEI-compatible API)
@@ -1406,7 +1406,7 @@ tail -f ~/ai-env/router/logs/ai-router-access.$(date +%Y-%m-%d).log
 ```
 src/main/java/com/lantz/airouter/
 ├── AiRouterApplication.java
-├── agents/                        AI service interfaces, built in config/AgentBeans
+├── agents/                        AI service interfaces, built in wiring/AgentBeans
 │   ├── PlannerAgent.java          plannerModel (role=plan), plannerRetriever
 │   ├── CoderAgent.java            coderModel (role=code), coderRetriever
 │   ├── Critic1Agent.java          critic1Model (role=review) — correctness/bugs
@@ -1422,6 +1422,7 @@ src/main/java/com/lantz/airouter/
 │   ├── CloudGate.java             privacy switch, daily budget, JSONL call log, LAN check, guard()
 │   ├── GatedChatProvider.java     CloudChatProvider wrapper: check, call, record
 │   ├── CloudBlockedException.java / CloudProperties.java (cluster.cloud.*)
+│   ├── CloudMetrics.java          router.cloud.budget.remaining.usd gauge
 │   └── CloudStatusController.java GET /api/cloud/status
 ├── code/                          Code search (see "Code search")
 │   ├── CodeIndexer.java           git ls-files → chunk → embed → code_v3; timer + POST /api/code/index
@@ -1437,31 +1438,20 @@ src/main/java/com/lantz/airouter/
 │   ├── ProjectScope.java          per-session repo from metadata.project (Spock projects)
 │   ├── CodeSearchController.java  /api/code/search, /status, /index
 │   └── CodeSearchProperties.java  cluster.code-search.*
-├── config/
-│   ├── OllamaModelFactory.java    per-role option table (Role); builds each chat bean and its
-│   │                              streaming twin from one OllamaChatRequestParameters
-│   ├── AgentBeans.java            the six specialist agents (AiServices.builder, Ai-router#34)
-│   ├── ClusterConfig.java         StrongAgent (tools, fenced RAG template), request logging;
-│   │                              implements LocalConfig
-│   ├── ModelBeans.java            the agents' chat models and streaming twins, per role
-│   │                              (FailoverChatModel over a role's backends, Ai-router#17)
-│   ├── RagBeans.java              embedding model, Qdrant client, retrievers, one reranker client
-│   ├── FailoverChatModel.java / FailoverStreamingChatModel.java  a role over several hosts
+├── config/                        settings the other packages read (no bean wiring: see wiring/)
 │   ├── SessionScope.java          per-session value held while a request runs (ProjectScope, RagScope)
 │   ├── LocalConfig.java           router-side config interface (moved out of frontend-protocols)
-│   ├── BackendConfig.java         @ConfigurationProperties binding of backends[*]
 │   ├── QdrantConfig / RerankerConfig / RetrieverConfig / DashboardProperties
 │   ├── SpockWebConfig.java        Spock CORS origin + /chat redirect
 │   ├── MealieHelperWebConfig.java /mealie redirect
 │   ├── TomcatDirectoriesConfig.java  fixed Tomcat base/docbase dirs
 │   ├── RequestLoggingFilter.java  inbound request logging filter
-│   ├── ListToolsRunner.java
-│   ├── SkillsConfig.java          @ConfigurationProperties("skills") — disabled-names/-plugins
-│   └── ToolConfig.java            @ConfigurationProperties("tools") — narration/usage-mode
-│                                  overrides (filterTools) + universal disabled-names
+│   ├── RequestTokens.java / TokenUsageMetrics.java  per-request and per-model token counts
+│   └── SkillsConfig.java          @ConfigurationProperties("skills") — disabled-names/-plugins
 ├── controller/
 │   ├── AdminController.java            POST /api/admin/refresh, GET /api/admin/health
 │   ├── DashboardStatusController.java  GET /api/status health proxy
+│   ├── FeedbackController.java         thumbs up/down on a traced request
 │   └── ImageController.java            GET /images/{filename}; image.dir + eviction
 ├── jobs/                          Scheduled jobs (see "Scheduled jobs"): JobScheduler, JobFile,
 │                                  JobSpec, PromptJobRunner, IssueClient, JobsConfig, JobsController;
@@ -1470,6 +1460,7 @@ src/main/java/com/lantz/airouter/
 ├── gate/                          Node gates (see "Node gates")
 │   ├── NodeGate.java              one node: slots per model, priority line, max wait, starvation
 │   ├── NodeGates.java             all nodes (by id or URL), Micrometer gauges + wait timer
+│   ├── BackgroundChat.java        a gated background /api/chat call (summaries, rewrites, jobs)
 │   ├── GatedHttpClient.java       LangChain4j HttpClient decorator for the agents' Ollama models
 │   ├── OllamaGatewayController.java  /ollama/{node}/api/* pass-through
 │   ├── GateStatusController.java  GET /api/gates
@@ -1500,7 +1491,11 @@ src/main/java/com/lantz/airouter/
 ├── registry/                      dynamic backend topology (backends[*] props)
 │   ├── BackendEntry.java          immutable backend snapshot
 │   ├── BackendType.java           OLLAMA | OPENAI | ANTHROPIC | GEMINI
-│   └── BackendRegistry.java       live model index + health + periodic refresh
+│   ├── BackendConfig.java         @ConfigurationProperties binding of backends[*]
+│   ├── BackendRegistry.java       live model index + health + periodic refresh
+│   ├── BackendHealthMonitor.java / OllamaPsMetrics.java  health probes, loaded-model gauges
+│   ├── FailoverChatModel.java / FailoverStreamingChatModel.java  a role over several hosts
+│   └── ModelWarmupService.java    pre-loads all models at startup, sets keep_alive=-1
 ├── service/                       see "Routing classes"; plus Role, RouteHandler impls,
 │                                  GroqService / GeminiCloudService / AnthropicCloudService,
 │                                  CloudPrompts, StreamAwait
@@ -1509,15 +1504,30 @@ src/main/java/com/lantz/airouter/
 │   └── override/                  permanent divergence from dev.langchain4j.skills.*
 ├── tools/                         RouterTool beans (one class per tool)
 │   ├── GenerateImageTool.java / WebSearchTool.java / FetchPageTool.java / SearchCodeTool.java
-│   ├── RouterTool.java / ClusterToolDefinition.java
-│   └── MissingToolArgumentsException.java
-├── utils/
+│   ├── RouterTool.java / ClusterToolDefinition.java / ImageCaptions.java
+│   ├── MissingToolArgumentsException.java
 │   ├── ClusterMcpTools.java       implements McpToolProvider; internal + external tools
 │   ├── LlmToolAdapter.java        RouterTools → LangChain4j tool specs for StrongAgent
-│   ├── ProgressContext.java / ToolMode.java
+│   ├── McpToolRefresher.java / ListToolsRunner.java
+│   └── ToolConfig.java            @ConfigurationProperties("tools") — narration/usage-mode
+│                                  overrides (filterTools) + universal disabled-names
+├── utils/
+│   ├── ProgressContext.java / ToolMode.java / UrlGuard.java / OutboundGuard.java
 │   └── ToolUtils.java             streaming/collection helpers
-└── warmup/
-    └── ModelWarmupService.java    pre-loads all models at startup, sets keep_alive=-1
+└── wiring/                        top-level bean wiring; may depend on every other package
+    ├── OllamaModelFactory.java    per-role option table (Role); builds each chat bean and its
+    │                              streaming twin from one OllamaChatRequestParameters
+    ├── AgentBeans.java            the six specialist agents (AiServices.builder, Ai-router#34)
+    ├── ClusterConfig.java         StrongAgent (tools, fenced RAG template), request logging;
+    │                              implements LocalConfig
+    ├── ModelBeans.java            the agents' chat models and streaming twins, per role
+    │                              (FailoverChatModel over a role's backends, Ai-router#17)
+    └── RagBeans.java              embedding model, Qdrant client, retrievers, one reranker client
+
+No package cycles (ArchUnit's noCycles rule, build-logic): a lower package never imports a higher
+one. Roughly, bottom to top: utils, feedback, metrics, config, gate, cloud, registry, rag, code,
+memory, tools, service, controller, wiring. Need a higher package's behaviour lower down? Add a
+small interface in the lower package (tools.ImageCaptions is implemented in service).
 
 src/main/resources/
 ├── application.properties         main config; imports the files below
@@ -1550,7 +1560,7 @@ the private cluster and no LLM calls — the one seam is `ChatBackend` (implemen
 ## Agent wiring
 
 Every agent is built with `AiServices.builder` from beans named by `@Qualifier` (there are
-several `ChatModel` beans): the six specialists in `config/AgentBeans`, StrongAgent in
+several `ChatModel` beans): the six specialists in `wiring/AgentBeans`, StrongAgent in
 `ClusterConfig`. Until Ai-router#34 the specialists were `@AiService` interfaces wired by
 `langchain4j-spring-boot4-starter` in EXPLICIT mode; that was the starter's only use, so it was
 dropped.
@@ -1641,7 +1651,7 @@ const client = new OpenAI({
 - **LangChain4j BOM `1.24.1`** — imported in `build.gradle` (`dev.langchain4j:langchain4j-bom`):
   `langchain4j` (AiServices), `langchain4j-ollama` and `langchain4j-embeddings-all-minilm-l6-v2`
   (beta line, `1.24.1-beta34`). Not declared (Ai-router#34): the Spring starter (the agents are
-  built in `config/AgentBeans`), `langchain4j-qdrant` (unused; the Qdrant client, `1.20.0`, comes
+  built in `wiring/AgentBeans`), `langchain4j-qdrant` (unused; the Qdrant client, `1.20.0`, comes
   from rag-common) and `langchain4j-mcp` (mcpclient exports it as `api`, with
   `langchain4j-http-client-jdk`).
 - **gRPC `1.84.1`** (Qdrant client): Boot 4.2.0 manages grpc-java, so the old force to

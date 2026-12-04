@@ -2,7 +2,6 @@ package com.lantz.airouter.registry;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.lantz.airouter.config.BackendConfig;
 import jakarta.annotation.PostConstruct;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -341,7 +340,7 @@ public class BackendRegistry {
 
   /**
    * Returns all configured backends of type {@code OLLAMA}, in declaration order. Used by {@link
-   * com.lantz.airouter.warmup.ModelWarmupService} to build the warmup task list.
+   * com.lantz.airouter.registry.ModelWarmupService} to build the warmup task list.
    *
    * @return ordered list of Ollama backends
    */

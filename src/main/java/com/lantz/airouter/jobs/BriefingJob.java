@@ -1,12 +1,12 @@
 package com.lantz.airouter.jobs;
 
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.gate.BackgroundChat;
 import com.lantz.airouter.gate.NodeGates;
 import com.lantz.airouter.jobs.BriefingRenderer.Shown;
 import com.lantz.airouter.jobs.BriefingSelector.Section;
 import com.lantz.airouter.jobs.BriefingSelector.Story;
 import com.lantz.airouter.jobs.FeedItems.Item;
-import com.lantz.airouter.service.BackgroundChat;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

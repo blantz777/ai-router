@@ -12,7 +12,7 @@ import static org.mockito.Mockito.when;
 import com.lantz.airouter.TestTokenStream;
 import com.lantz.airouter.agents.RagAgent;
 import com.lantz.airouter.classifier.PromptClassifier;
-import com.lantz.airouter.config.RagBeans;
+import com.lantz.airouter.rag.RagSources;
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.rag.content.Content;
@@ -54,7 +54,7 @@ class RagRouteHandlerTest {
   }
 
   private static List<Content> noMatch() {
-    return List.of(Content.from(RagBeans.NO_MATCHING_DOCUMENTS));
+    return List.of(Content.from(RagSources.NO_MATCHING_DOCUMENTS));
   }
 
   @Test

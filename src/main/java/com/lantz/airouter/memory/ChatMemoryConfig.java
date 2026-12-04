@@ -19,7 +19,7 @@ import org.springframework.context.annotation.Configuration;
  * <p>Each provider is a lambda that, given a session ID, constructs a per-session chat memory
  * window backed by the shared {@link SessionMemoryStore}. The agents use the bean by name (e.g.
  * {@code "plannerMemoryProvider"}) through {@code @Qualifier} in {@link
- * com.lantz.airouter.config.AgentBeans} and {@code ClusterConfig}.
+ * com.lantz.airouter.wiring.AgentBeans} and {@code ClusterConfig}.
  *
  * <p>Memory strategy by agent:
  *
@@ -94,7 +94,7 @@ public class ChatMemoryConfig {
    * Per-session memory provider for {@link com.lantz.airouter.agents.PlannerAgent}.
    *
    * <p>Uses a {@code TokenWindowChatMemory} bounded by {@code memory.token-limit.planner} (default:
-   * 8 192 tokens). {@link com.lantz.airouter.config.AgentBeans#plannerAgent} takes it by the name
+   * 8 192 tokens). {@link com.lantz.airouter.wiring.AgentBeans#plannerAgent} takes it by the name
    * {@code "plannerMemoryProvider"}.
    *
    * @param store the shared backing store for all session memories

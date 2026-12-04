@@ -16,6 +16,13 @@ import java.util.Map;
  */
 public final class RagSources {
 
+  /**
+   * What RagAgent is given when no knowledge-base chunk survived retrieval and reranking; the RAG
+   * route then hands the question on instead ({@code RagRouteHandler.NoDocuments}).
+   */
+  public static final String NO_MATCHING_DOCUMENTS =
+      "No document in the knowledge base matched this question.";
+
   /** Most documents listed. */
   static final int MAX = 5;
 

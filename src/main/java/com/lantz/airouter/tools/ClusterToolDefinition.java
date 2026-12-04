@@ -201,7 +201,7 @@ public final class ClusterToolDefinition extends ToolDefinition {
    * {@code AiServices.tools(...)} — unless overridden per tool name via {@code
    * ToolConfig#TOOL_MODE_MAP}. {@code source} is preserved from the base definition. {@code
    * requiresConfirmation} defaults to {@code false} — {@link
-   * com.lantz.airouter.config.ToolConfig#filterTools(List)} is what actually turns it on for
+   * com.lantz.airouter.tools.ToolConfig#filterTools(List)} is what actually turns it on for
    * external tools that need it.
    *
    * @param base the source definition; must not be {@code null}

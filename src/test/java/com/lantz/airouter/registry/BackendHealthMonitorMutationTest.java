@@ -20,8 +20,6 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import com.lantz.airouter.config.BackendConfig;
-import com.lantz.airouter.warmup.ModelWarmupService;
 import java.net.http.HttpClient;
 import java.time.Clock;
 import java.util.List;

@@ -1,0 +1,81 @@
+package com.lantz.airouter.gate;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.lantz.airouter.TestNet.LOOPBACK;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.config.LocalConfig;
+import java.io.IOException;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+@DisplayName("BackgroundChat")
+class BackgroundChatTest {
+
+  private static WireMockServer ollama;
+
+  @BeforeAll
+  static void start() {
+    ollama =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
+    ollama.start();
+  }
+
+  @AfterAll
+  static void stop() {
+    ollama.stop();
+  }
+
+  @Test
+  @DisplayName("sends both messages unstreamed with the fast options, and reads the answer")
+  void chats() throws Exception {
+    final LocalConfig cfg = mock(LocalConfig.class);
+    when(cfg.getDefaultModelUrl()).thenReturn("http://" + LOOPBACK + ":" + ollama.port());
+    when(cfg.getDefaultModelName()).thenReturn("qwen-fast");
+    final BackgroundChat chat = new BackgroundChat(cfg, 4096);
+    chat.setNodeGates(NodeGates.ungated());
+    ollama.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(aResponse().withBody("{\"message\":{\"content\":\"Hi.\"}}")));
+    assertEquals("Hi.", chat.chat("sys", "user", 99));
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(matchingJsonPath("$.messages[0].content", equalTo("sys")))
+            .withRequestBody(matchingJsonPath("$.messages[1].content", equalTo("user")))
+            .withRequestBody(matchingJsonPath("$.options.num_predict", equalTo("99")))
+            .withRequestBody(matchingJsonPath("$.options.num_ctx", equalTo("4096"))));
+    ollama.stubFor(post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(503)));
+    assertThrows(IOException.class, () -> chat.chat("s", "u", 1));
+  }
+
+  @Test
+  @DisplayName("can target another node and model")
+  void otherModel() throws Exception {
+    ollama.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(aResponse().withBody("{\"message\":{\"content\":\"Ok.\"}}")));
+    final BackgroundChat chat =
+        new BackgroundChat(
+            "http://" + LOOPBACK + ":" + ollama.port(),
+            "big",
+            32768,
+            java.time.Duration.ofSeconds(30));
+    assertEquals("Ok.", chat.chat("s", "u", 5));
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("big")))
+            .withRequestBody(matchingJsonPath("$.options.num_ctx", equalTo("32768"))));
+  }
+}

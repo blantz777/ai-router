@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import com.lantz.airouter.config.BackendConfig;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;

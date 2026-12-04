@@ -1,7 +1,7 @@
 package com.lantz.airouter.tools;
 
-import static com.lantz.airouter.utils.ClusterMcpTools.arg;
-import static com.lantz.airouter.utils.ClusterMcpTools.textContent;
+import static com.lantz.airouter.tools.ClusterMcpTools.arg;
+import static com.lantz.airouter.tools.ClusterMcpTools.textContent;
 
 import com.lantz.airouter.utils.ToolMode;
 import com.lantz.airouter.utils.UrlGuard;

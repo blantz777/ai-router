@@ -22,10 +22,10 @@ import io.micrometer.core.instrument.Metrics;
  * reports only the prompt tokens it had to evaluate, so a follow-up turn of thousands of tokens can
  * report a few dozen. The window keeps its 4-characters-a-token estimate.
  */
-final class TokenUsageMetrics implements ChatModelListener {
+public final class TokenUsageMetrics implements ChatModelListener {
 
   /** The one listener every agent model shares. */
-  static final TokenUsageMetrics INSTANCE = new TokenUsageMetrics();
+  public static final TokenUsageMetrics INSTANCE = new TokenUsageMetrics();
 
   private TokenUsageMetrics() {}
 

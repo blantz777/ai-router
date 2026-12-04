@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * Immutable runtime descriptor for one configured backend.
  *
- * <p>Produced by {@link com.lantz.airouter.config.BackendConfig.Entry#toEntry()} during Spring
+ * <p>Produced by {@link com.lantz.airouter.registry.BackendConfig.Entry#toEntry()} during Spring
  * context initialization. All fields are non-null after construction.
  *
  * @param id unique backend identifier used as the key in the health map

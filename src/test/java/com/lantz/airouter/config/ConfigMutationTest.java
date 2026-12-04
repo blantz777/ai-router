@@ -10,7 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.lantz.airouter.feedback.RequestTrace;
-import com.lantz.airouter.utils.ClusterMcpTools;
+import com.lantz.airouter.tools.ToolConfig;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.ModelProvider;
@@ -20,8 +20,6 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.TokenUsage;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
-import java.io.ByteArrayOutputStream;
-import java.io.PrintStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
@@ -38,7 +36,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.context.ApplicationContext;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -303,34 +300,6 @@ class ConfigMutationTest {
       final ToolConfig config = new ToolConfig();
       config.setDisabledNames(new ArrayList<>(List.of("generate_image")));
       assertEquals(List.of("generate_image"), config.getDisabledNames());
-    }
-  }
-
-  @Nested
-  @DisplayName("ListToolsRunner")
-  class ListTools {
-
-    @Test
-    @DisplayName("each source's tools end with a blank line")
-    void layout() {
-      final ClusterMcpTools tools = mock(ClusterMcpTools.class);
-      when(tools.toolDefinitions())
-          .thenReturn(
-              List.of(
-                  com.lantz.mcp.api.ToolDefinition.of(
-                      "t", "d", List.of(), s -> true, (args, key) -> null, "src")));
-      final ByteArrayOutputStream captured = new ByteArrayOutputStream();
-      new ListToolsRunner(
-          tools,
-          mock(ApplicationContext.class),
-          new PrintStream(captured, false, StandardCharsets.UTF_8)) {
-        @Override
-        protected void exit() {}
-      }.run(new String[0]);
-      final String nl = System.lineSeparator();
-      assertEquals(
-          "Source: src" + nl + String.format("    %-30s [%-4s]%n  %s%n%n", "t", "MCP", "d") + nl,
-          captured.toString(StandardCharsets.UTF_8));
     }
   }
 }

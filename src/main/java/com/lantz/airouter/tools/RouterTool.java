@@ -12,7 +12,7 @@ import java.util.function.Predicate;
  *
  * <p>Each implementation declares its name, description, parameters, matcher predicate, and
  * executor. Spring discovers all {@code RouterTool} beans and registers them via {@link
- * com.lantz.airouter.utils.ClusterMcpTools}.
+ * com.lantz.airouter.tools.ClusterMcpTools}.
  */
 public interface RouterTool {
   /**

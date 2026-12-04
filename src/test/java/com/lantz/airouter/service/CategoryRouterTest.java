@@ -237,7 +237,7 @@ class CategoryRouterTest {
     private List<dev.langchain4j.rag.content.Content> noMatch() {
       return List.of(
           dev.langchain4j.rag.content.Content.from(
-              com.lantz.airouter.config.RagBeans.NO_MATCHING_DOCUMENTS));
+              com.lantz.airouter.rag.RagSources.NO_MATCHING_DOCUMENTS));
     }
 
     @Test

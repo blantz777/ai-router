@@ -1,7 +1,7 @@
 package com.lantz.airouter.jobs;
 
+import com.lantz.airouter.gate.BackgroundChat;
 import com.lantz.airouter.jobs.FeedItems.Item;
-import com.lantz.airouter.service.BackgroundChat;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;

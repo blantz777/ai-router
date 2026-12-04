@@ -3,6 +3,7 @@ package com.lantz.airouter.service;
 import com.lantz.airouter.classifier.FollowUp;
 import com.lantz.airouter.classifier.SearchAliases;
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.gate.BackgroundChat;
 import com.lantz.airouter.gate.NodeGates;
 import com.lantz.airouter.gate.Priority;
 import dev.langchain4j.data.message.AiMessage;

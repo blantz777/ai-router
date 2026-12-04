@@ -6,9 +6,6 @@ import static org.mockito.Mockito.*;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import com.lantz.airouter.config.BackendConfig;
-import com.lantz.airouter.metrics.OllamaPsMetrics;
-import com.lantz.airouter.warmup.ModelWarmupService;
 import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;

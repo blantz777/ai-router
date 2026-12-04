@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * (the category router, the agents' model listener, the retriever, the keyword tools, the node
  * gates), and kept for the newest {@link #KEEP} requests that carried a client request id. Every
  * request is traced while it runs, id or not, so its chat metrics ({@code
- * com.lantz.airouter.metrics.ChatMetrics}) can read what it did ({@link #seen()}).
+ * com.lantz.airouter.service.ChatMetrics}) can read what it did ({@link #seen()}).
  *
  * <p>An agent's model call may end on another thread: a streamed answer finishes on the HTTP
  * client's, and a stream that fails over starts its next attempt there (Ai-router#32). So the
@@ -336,7 +336,7 @@ public final class RequestTrace {
   }
 
   /** Forgets every trace (tests). */
-  static void clear() {
+  public static void clear() {
     synchronized (BY_ID) {
       BY_ID.clear();
     }

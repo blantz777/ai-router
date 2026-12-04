@@ -1,6 +1,6 @@
 package com.lantz.airouter.tools;
 
-import static com.lantz.airouter.utils.ClusterMcpTools.arg;
+import static com.lantz.airouter.tools.ClusterMcpTools.arg;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,7 +10,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.gate.NodeGate;
 import com.lantz.airouter.gate.NodeGates;
 import com.lantz.airouter.gate.Priority;
-import com.lantz.airouter.service.ImageCaptioner;
 import com.lantz.airouter.utils.UrlGuard;
 import com.lantz.mcp.api.ToolExecutor;
 import com.lantz.mcp.api.ToolParameter;
@@ -72,7 +71,7 @@ public class GenerateImageTool implements RouterTool {
   public GenerateImageTool() {}
 
   /** Describes each generated image for its alt text; none when not set. */
-  private ImageCaptioner captioner;
+  private ImageCaptions captioner;
 
   /**
    * Sets the captioner whose sentence goes on the result's {@code Caption:} line.
@@ -80,7 +79,7 @@ public class GenerateImageTool implements RouterTool {
    * @param captioner the captioner
    */
   @Autowired(required = false)
-  public void setCaptioner(final ImageCaptioner captioner) {
+  public void setCaptioner(final ImageCaptions captioner) {
     this.captioner = captioner;
   }
 

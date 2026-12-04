@@ -1,8 +1,8 @@
 package com.lantz.airouter.memory;
 
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.gate.BackgroundChat;
 import com.lantz.airouter.gate.NodeGates;
-import com.lantz.airouter.service.BackgroundChat;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.TextContent;

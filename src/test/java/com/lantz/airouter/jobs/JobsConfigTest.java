@@ -6,9 +6,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.lantz.airouter.tools.ClusterMcpTools;
 import com.lantz.airouter.tools.FetchPageTool;
 import com.lantz.airouter.tools.WebSearchTool;
-import com.lantz.airouter.utils.ClusterMcpTools;
 import dev.langchain4j.model.chat.ChatModel;
 import java.lang.reflect.Field;
 import org.junit.jupiter.api.DisplayName;

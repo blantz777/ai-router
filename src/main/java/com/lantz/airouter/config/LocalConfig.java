@@ -10,7 +10,7 @@ import java.util.List;
  * <p>Implement this interface and register the implementation as a Spring bean to configure the
  * model catalogue, external MCP tool list, and any other deployment-specific behaviour.
  *
- * <p>The private-cluster implementation is {@code com.lantz.airouter.config.ClusterConfig}.
+ * <p>The private-cluster implementation is {@code com.lantz.airouter.wiring.ClusterConfig}.
  */
 public interface LocalConfig {
 

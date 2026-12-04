@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.gate.BackgroundChat;
 import com.lantz.airouter.gate.NodeGates;
 import com.lantz.airouter.gate.Priority;
 import com.lantz.airouter.registry.BackendEntry;

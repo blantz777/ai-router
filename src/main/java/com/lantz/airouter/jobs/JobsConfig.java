@@ -1,8 +1,8 @@
 package com.lantz.airouter.jobs;
 
+import com.lantz.airouter.tools.ClusterMcpTools;
 import com.lantz.airouter.tools.FetchPageTool;
 import com.lantz.airouter.tools.WebSearchTool;
-import com.lantz.airouter.utils.ClusterMcpTools;
 import dev.langchain4j.model.chat.ChatModel;
 import java.net.http.HttpClient;
 import java.nio.file.Path;

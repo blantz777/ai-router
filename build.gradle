@@ -130,9 +130,6 @@ tasks.named('test') {
 // out of coverage.
 appConventions {
     coverageExcludes = ['**/AiRouterApplication.class', '**/agents/**']
-    // Hundreds of package cycles (842 in Ai-router): frozen they'd be a 13 MB store that changes
-    // with most commits. The other architecture rules still apply.
-    archRulesSkipped = ['noCycles']
 }
 
 // ── Javadoc expansion ─────────────────────────────────────────────────────────

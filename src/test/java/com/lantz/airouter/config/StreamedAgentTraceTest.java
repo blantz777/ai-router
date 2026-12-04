@@ -3,6 +3,8 @@ package com.lantz.airouter.config;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.lantz.airouter.feedback.RequestTrace;
+import com.lantz.airouter.registry.FailoverChatModel;
+import com.lantz.airouter.registry.FailoverStreamingChatModel;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.listener.ChatModelListener;

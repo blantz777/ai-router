@@ -154,7 +154,7 @@ public class ClusterService implements ChatBackend {
           // Ai-router#1: router.chat.* for every request, read inside the trace (route, model,
           // node).
           () ->
-              com.lantz.airouter.metrics.ChatMetrics.run(
+              com.lantz.airouter.service.ChatMetrics.run(
                   request,
                   sink,
                   // Ai-router#5: the client's reasoning effort reaches the gpt-oss calls this

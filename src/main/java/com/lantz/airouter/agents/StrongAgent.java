@@ -17,7 +17,7 @@ import dev.langchain4j.service.UserMessage;
  * from {@code cluster.ollama.*} / {@code cluster.model.brainiac} in {@code cluster.properties}).
  *
  * <p>Wired programmatically in {@code ClusterConfig} so that the set of LangChain4j-callable tools
- * can be derived dynamically from {@link com.lantz.airouter.utils.ClusterMcpTools#llmTools()}.
+ * can be derived dynamically from {@link com.lantz.airouter.tools.ClusterMcpTools#llmTools()}.
  */
 @SystemMessage(
     """

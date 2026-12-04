@@ -1,7 +1,6 @@
 package com.lantz.airouter.service;
 
 import com.lantz.airouter.agents.RagAgent;
-import com.lantz.airouter.config.RagBeans;
 import com.lantz.airouter.rag.RagSources;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.Result;
@@ -50,7 +49,7 @@ public class RagRouteHandler implements RouteHandler {
 
   /**
    * Whether retrieval found nothing: the RAG retriever's "no matching documents" note is all it
-   * gave ({@link RagBeans#NO_MATCHING_DOCUMENTS}; it never gives an empty list).
+   * gave ({@link RagSources#NO_MATCHING_DOCUMENTS}; it never gives an empty list).
    */
   static boolean nothingFound(final List<Content> contents) {
     if (contents == null || contents.isEmpty()) return false;
@@ -58,7 +57,7 @@ public class RagRouteHandler implements RouteHandler {
         .allMatch(
             c ->
                 c.textSegment() == null
-                    || RagBeans.NO_MATCHING_DOCUMENTS.equals(c.textSegment().text()));
+                    || RagSources.NO_MATCHING_DOCUMENTS.equals(c.textSegment().text()));
   }
 
   /**
