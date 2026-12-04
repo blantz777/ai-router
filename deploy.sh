@@ -15,7 +15,6 @@ export PATH=$JAVA_HOME/bin:$PATH
 
 GIT="$(cd "$(dirname "$0")/.." && pwd)"
 ROUTER_HOME=/Users/brian/ai-env/router
-HEALTH_URL=http://localhost:8080/api/status
 
 # Builds through the composite build in ../cluster-build: the libraries come straight from the
 # sibling repos' source, so there's no publishToMavenLocal step and no build order to get wrong.

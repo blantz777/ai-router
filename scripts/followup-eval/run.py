@@ -12,7 +12,13 @@ Exits 1 when fewer than --min cases pass, so it can gate a change (rules alone p
 2026-11-26). Run it on the router's host: it reads the router's log. Known limit: "copilot" can't
 be answered from its history. (Brainiac answers from the documents cite them too since 2026-11-29.)
 """
-import argparse, json, os, re, sys, time, urllib.request
+import argparse
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KEEP = re.compile(r"Dispatch|Reranker|follow-up|RagProbe|SemanticRouter|Rewrite|rewrite|tool=")

@@ -1,7 +1,12 @@
 # A "standalone query" rewrite step, measured offline: one small-model call per case turns history +
 # latest message into a search query (or NONE); the query goes to the router's /api/rag/search, and a
 # case passes when a gold document reranks >= 0.7 in the top 5 (or, for no-lookup cases, on NONE).
-import json, re, sys, time, urllib.request, urllib.parse
+import json
+import re
+import sys
+import time
+import urllib.request
+import urllib.parse
 SYSTEM = """You turn the user's latest chat message into one standalone search query for a document search.
 Rules:
 - Use the earlier conversation only to resolve what the latest message refers to (pronouns like it/he/they, "the course", "and 27?"). If the latest message starts a new subject, ignore the earlier conversation.

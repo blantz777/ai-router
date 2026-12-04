@@ -97,7 +97,7 @@ then
 	if ps -p $pid >/dev/null
 	then
 		echo Killing running process....
-		kill -KILL `cat $SCRIPT_DIR/pid` 2>/dev/null
+		kill -KILL "$(cat "$SCRIPT_DIR/pid")" 2>/dev/null
 		sleep 2
 	fi
 	rm -f $SCRIPT_DIR/pid
