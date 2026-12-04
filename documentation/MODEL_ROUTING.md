@@ -151,7 +151,7 @@ The classifier uses zero-latency keyword matching. Evaluation order matters — 
 | 3 | review | Keywords: "review this code", "critique this", "find bugs", "code review", "security review", "analyze this code" |
 | 4 | rag | Keywords: "according to", "what does the document", "from the knowledge base", "based on the document" |
 | 5 | strong | Keywords: "explain the difference", "compare and contrast", "trade-off", "pros and cons", "analyse", "in detail", "deep dive", "which is better", "should i use" **or** prompt > 300 chars |
-| 6 | fast | Keywords: "what is ", "what are ", "who is ", "how do i ", image generation keywords |
+| 6 | probe | Keywords: "what is ", "what are ", "who is ", "how do i " — a factual question that may or may not be about the knowledge base; the RAG probe decides (`RagProbe`), and a miss goes to the fast model. Image generation keywords still go to fast |
 | 7 | strong | Default — unknown prompts get the more capable model |
 
 The classifier is consulted in two situations:

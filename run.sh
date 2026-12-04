@@ -29,12 +29,11 @@
 #     an unrecognized option would abort startup on JDK 21. This is a langchain4j-mcp issue
 #     (worth reporting/watching upstream), not something we can fix on our side.
 #
-# JAR discovery order (no argument given):
-#   1. ai-router-*.jar in the same directory as this script  ← deployed scenario
-#   2. build/libs/ai-router-*.jar next to this script        ← dev / gradle bootJar
+# The JAR: the newest ai-router-*.jar in this script's own directory (where activate.sh puts the
+# deployed copy); there is no build/libs fallback and no JAR-path argument.
 #
 # Usage:
-#   ./run.sh                          # auto-discovers JAR (see above)
+#   ./run.sh                          # runs that JAR
 #   ./run.sh -d                       # enable remote debugging on port 5005 (suspends until debugger attaches)
 #   ./run.sh --server.port=9090       # pass Spring Boot properties as extra args
 #   ./run.sh -d --server.port=9090    # combine debug and Spring Boot properties
@@ -69,13 +68,12 @@ if [[ "${1:-}" == "-d" ]]; then
     echo "Attach your debugger before the application starts."
 fi
 # ── JAR discovery ─────────────────────────────────────────────────────────────
-# Deployed scenario: JAR in same directory as script.
-# Dev scenario: JAR in build/libs/ next to this script (gradle bootJar).
+# The JAR in this script's directory (the deployed copy); no other location is tried.
 JAR="$(ls -1 $SCRIPT_DIR/ai-router-*.jar 2>/dev/null | tail -1)"
 if [[ -z "$JAR" ]]; then
     echo "ERROR: No JAR found." >&2
     echo "  Looked in: $SCRIPT_DIR" >&2
-    echo "  Run './gradlew bootJar' first, or pass the JAR path as the first argument." >&2
+    echo "  Deploy first (./deploy.sh puts the JAR here)." >&2
     exit 1
 fi
 

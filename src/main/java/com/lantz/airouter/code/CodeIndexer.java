@@ -42,9 +42,9 @@ import org.springframework.stereotype.Component;
 /**
  * Keeps the code collection in step with the repos: on a timer ({@code
  * cluster.code-search.sweep-interval}) and on request ({@code POST /api/code/index}), it lists each
- * repo's files with git (tracked plus untracked-but-not-ignored, so uncommitted work is searchable
- * too), re-embeds only the files whose content (or knowledge graph) changed, and drops files and
- * repos that are gone.
+ * repo's tracked files with git (never untracked ones, which may be scratch or secrets:
+ * Ai-router#24), re-embeds only the files whose content (or knowledge graph) changed, and drops
+ * files and repos that are gone.
  *
  * <p>Each chunk is embedded as {@code repo/path — symbol}, the knowledge graph's summary (when the
  * repo has one), then the code: plain English summaries help MiniLM most, and still add a little
