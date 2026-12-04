@@ -91,6 +91,7 @@ public interface LocalConfig {
       try {
         return Long.parseLong(t.substring(0, t.length() - 1)) * 1000L;
       } catch (NumberFormatException ignored) {
+        // Not a number: fall through to the default timeout below.
       }
     }
     return 180_000L;

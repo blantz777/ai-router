@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import io.qdrant.client.PointIdFactory;
 import io.qdrant.client.grpc.Points.RetrievedPoint;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
@@ -28,7 +29,7 @@ class CodeKeywordIndexTest {
       final boolean test) {
     final RetrievedPoint.Builder p =
         RetrievedPoint.newBuilder()
-            .setId(PointIdFactory.id(UUID.nameUUIDFromBytes(id.getBytes())))
+            .setId(PointIdFactory.id(UUID.nameUUIDFromBytes(id.getBytes(StandardCharsets.UTF_8))))
             .putPayload("repo", value(repo))
             .putPayload("path", value("src/" + symbol + ".java"))
             .putPayload("symbol", value(symbol))
@@ -38,7 +39,7 @@ class CodeKeywordIndexTest {
   }
 
   static String uuid(final String id) {
-    return UUID.nameUUIDFromBytes(id.getBytes()).toString();
+    return UUID.nameUUIDFromBytes(id.getBytes(StandardCharsets.UTF_8)).toString();
   }
 
   @Test

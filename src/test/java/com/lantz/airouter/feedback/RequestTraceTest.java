@@ -169,7 +169,12 @@ class RequestTraceTest {
                     RequestTrace.node("ultra64");
                     return "ok";
                   });
-          final Thread t = Thread.ofPlatform().start(work::get);
+          final Thread t =
+              Thread.ofPlatform()
+                  .start(
+                      () -> {
+                        final String unused = work.get(); // only its side effect matters here
+                      });
           try {
             t.join();
           } catch (InterruptedException e) {
@@ -192,7 +197,7 @@ class RequestTraceTest {
                                     "OPENAI",
                                     "fast",
                                     () -> {
-                                      work.get();
+                                      final String unused = work.get();
                                       RequestTrace.route("own");
                                       assertEquals("own", RequestTrace.seen().route());
                                     }));

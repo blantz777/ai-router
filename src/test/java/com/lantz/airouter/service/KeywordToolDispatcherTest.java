@@ -17,6 +17,7 @@ import com.lantz.protocol.backend.ChatTurn;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -200,7 +201,7 @@ class KeywordToolDispatcherTest {
 
       assertAll(
           () -> assertTrue(result.contains("add_comment_to_pending_review")),
-          () -> assertTrue(result.toLowerCase().contains("yes")),
+          () -> assertTrue(result.toLowerCase(Locale.ROOT).contains("yes")),
           () -> assertTrue(pending.hasPending("sc")),
           () -> verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any()));
     }

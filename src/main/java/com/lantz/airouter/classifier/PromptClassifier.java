@@ -1,5 +1,6 @@
 package com.lantz.airouter.classifier;
 
+import java.util.Locale;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -307,7 +308,7 @@ public class PromptClassifier {
   public Decision decide(final String prompt) {
     if (prompt == null || prompt.isBlank()) return new Decision("fast", "blank prompt");
 
-    final String lower = prompt.toLowerCase();
+    final String lower = prompt.toLowerCase(Locale.ROOT);
     final int len = prompt.length();
 
     // ── Very short prompts: conversational, or a quick factual question ───

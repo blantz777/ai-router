@@ -48,6 +48,8 @@ class ClusterMcpToolsTest {
   private ClusterMcpTools mcpTools;
 
   @BeforeEach
+  // The executor lambdas delegate to the mocks when a tool runs; they are not stubbing calls.
+  @SuppressWarnings("DirectInvocationOnMock")
   void setUp() {
     when(localConfig.allToolDefinitions()).thenReturn(List.of());
 

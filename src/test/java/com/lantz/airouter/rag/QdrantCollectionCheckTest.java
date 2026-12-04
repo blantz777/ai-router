@@ -3,12 +3,11 @@ package com.lantz.airouter.rag;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.google.common.util.concurrent.Futures;
-import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.SettableFuture;
 import com.lantz.airouter.config.QdrantConfig;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
 import io.qdrant.client.QdrantClient;
@@ -19,7 +18,6 @@ import io.qdrant.client.grpc.Collections.Distance;
 import io.qdrant.client.grpc.Collections.VectorParams;
 import io.qdrant.client.grpc.Collections.VectorsConfig;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -111,11 +109,12 @@ class QdrantCollectionCheckTest {
 
   @Test
   @DisplayName("verify restores the interrupt flag when interrupted")
-  @SuppressWarnings("unchecked")
   void verifyInterrupted() throws Exception {
-    final ListenableFuture<CollectionInfo> future = mock(ListenableFuture.class);
-    when(future.get(10, TimeUnit.SECONDS)).thenThrow(new InterruptedException());
-    when(qdrantClient.getCollectionInfoAsync("documents_v2")).thenReturn(future);
+    // A pending future's get() throws InterruptedException at once on an interrupted thread
+    // (and clears the flag), so verify must set it again.
+    when(qdrantClient.getCollectionInfoAsync("documents_v2"))
+        .thenReturn(SettableFuture.<CollectionInfo>create());
+    Thread.currentThread().interrupt();
 
     check.verify();
 

@@ -11,6 +11,7 @@ import com.lantz.mcp.api.ToolExecutor;
 import com.lantz.mcp.api.ToolParameter;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,7 +32,7 @@ class ListToolsRunnerTest {
     clusterMcpTools = mock(ClusterMcpTools.class);
     applicationContext = mock(ApplicationContext.class);
     captured = new ByteArrayOutputStream();
-    out = new PrintStream(captured);
+    out = new PrintStream(captured, false, StandardCharsets.UTF_8);
     exitCalled = false;
   }
 
@@ -75,7 +76,7 @@ class ListToolsRunnerTest {
 
     runner().run(new String[0]);
 
-    final String output = captured.toString();
+    final String output = captured.toString(StandardCharsets.UTF_8);
     assertTrue(output.contains("Source: internal"), "expected internal source header");
     assertTrue(output.contains("Source: mcpsample"), "expected mcpsample source header");
     assertTrue(output.contains("web_search"), "expected web_search tool");
@@ -96,7 +97,7 @@ class ListToolsRunnerTest {
 
     runner().run(new String[0]);
 
-    final String output = captured.toString();
+    final String output = captured.toString(StandardCharsets.UTF_8);
     final int aIdx = output.indexOf("Source: aaa-source");
     final int zIdx = output.indexOf("Source: zzz-source");
     assertTrue(aIdx >= 0 && zIdx >= 0 && aIdx < zIdx, "aaa-source should appear before zzz-source");
@@ -110,7 +111,7 @@ class ListToolsRunnerTest {
 
     runner().run(new String[0]);
 
-    final String output = captured.toString();
+    final String output = captured.toString(StandardCharsets.UTF_8);
     assertTrue(output.contains("MCP"), "plain ToolDefinition should show MCP usage");
     assertTrue(output.contains("plain_tool"));
   }
@@ -132,7 +133,7 @@ class ListToolsRunnerTest {
 
     runner().run(new String[0]);
 
-    assertEquals("", captured.toString());
+    assertEquals("", captured.toString(StandardCharsets.UTF_8));
     assertTrue(exitCalled);
   }
 }

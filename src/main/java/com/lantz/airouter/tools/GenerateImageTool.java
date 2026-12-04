@@ -366,7 +366,7 @@ public class GenerateImageTool implements RouterTool {
     final String sourceImageUrl = isEdit ? editImageUrl : referenceImageUrl;
     final String key =
         (sourceImageUrl == null ? "" : (isEdit ? "edit:" : "ref:") + sourceImageUrl + "|")
-            + prompt.toLowerCase().strip();
+            + prompt.toLowerCase(Locale.ROOT).strip();
 
     CompletableFuture<String> existing = inProgressImages.get(key);
     if (existing != null) {

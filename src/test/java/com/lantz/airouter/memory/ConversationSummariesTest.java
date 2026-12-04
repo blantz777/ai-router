@@ -269,7 +269,7 @@ class ConversationSummariesTest {
     final String body =
         ollama.findAll(postRequestedFor(urlEqualTo("/api/chat"))).get(0).getBodyAsString();
     assertTrue(body.contains("User: 12345678901234567890"), body);
-    assertTrue(!body.contains("\u2026") && !body.contains("…"), body);
+    assertTrue(!body.contains("\u2026"), body);
     assertTrue(!body.contains("Assistant:"), body);
   }
 

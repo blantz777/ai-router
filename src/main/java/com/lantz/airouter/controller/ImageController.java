@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
@@ -65,7 +66,9 @@ public class ImageController {
               thread.setDaemon(true);
               return thread;
             });
-    scheduler.scheduleAtFixedRate(this::evictOldImages, 1, 1, TimeUnit.DAYS);
+    // Fire-and-forget: runs until the daemon scheduler stops.
+    final ScheduledFuture<?> unused =
+        scheduler.scheduleAtFixedRate(this::evictOldImages, 1, 1, TimeUnit.DAYS);
   }
 
   /**

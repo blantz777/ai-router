@@ -48,8 +48,6 @@ public class ToolConfig {
   /** Tool names excluded regardless of source, bound from {@code tools.disabled-names[*]}. */
   private List<String> disabledNames = new ArrayList<>();
 
-  private List<ClusterToolDefinition> externalTools;
-
   /**
    * Returns the individually disabled tool names.
    *
@@ -104,7 +102,6 @@ public class ToolConfig {
    * @return the processed list
    */
   public List<ClusterToolDefinition> filterTools(final List<ClusterToolDefinition> tools) {
-    externalTools = tools;
     final List<ClusterToolDefinition> result = new ArrayList<>();
     for (ClusterToolDefinition tool : tools) {
       ClusterToolDefinition current = tool;

@@ -27,6 +27,7 @@ import dev.langchain4j.model.output.Response;
 import io.qdrant.client.PointIdFactory;
 import io.qdrant.client.grpc.JsonWithInt.Value;
 import io.qdrant.client.grpc.Points.ScoredPoint;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -52,7 +53,9 @@ class CodeSearchServiceTest {
 
   static ScoredPoint point(final float score, final String symbol, final String id) {
     return ScoredPoint.newBuilder()
-        .setId(PointIdFactory.id(java.util.UUID.nameUUIDFromBytes(id.getBytes())))
+        .setId(
+            PointIdFactory.id(
+                java.util.UUID.nameUUIDFromBytes(id.getBytes(StandardCharsets.UTF_8))))
         .setScore(score)
         .putAllPayload(payload(symbol))
         .build();
@@ -72,7 +75,7 @@ class CodeSearchServiceTest {
   }
 
   static String uuid(final String id) {
-    return java.util.UUID.nameUUIDFromBytes(id.getBytes()).toString();
+    return java.util.UUID.nameUUIDFromBytes(id.getBytes(StandardCharsets.UTF_8)).toString();
   }
 
   private CodeSearchService service(final TeiScoringModel reranker, final int candidates) {
@@ -117,7 +120,9 @@ class CodeSearchServiceTest {
     final Map<String, Value> payload = new java.util.HashMap<>(payload(symbol));
     payload.put("language", value(CodeSearchService.DOC_LANGUAGE));
     return ScoredPoint.newBuilder()
-        .setId(PointIdFactory.id(java.util.UUID.nameUUIDFromBytes(symbol.getBytes())))
+        .setId(
+            PointIdFactory.id(
+                java.util.UUID.nameUUIDFromBytes(symbol.getBytes(StandardCharsets.UTF_8))))
         .setScore(score)
         .putAllPayload(payload)
         .build();

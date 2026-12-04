@@ -21,9 +21,11 @@ import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
@@ -122,7 +124,7 @@ public class CloudGate {
    */
   @Autowired
   public CloudGate(final CloudProperties props, final ObjectMapper mapper) {
-    this(props, mapper, Clock.systemDefaultZone());
+    this(props, mapper, Clock.system(ZoneId.systemDefault()));
   }
 
   CloudGate(final CloudProperties props, final ObjectMapper mapper, final Clock clock) {
@@ -210,7 +212,7 @@ public class CloudGate {
    */
   public String escalateTo() {
     final String to = props.getEscalateTo();
-    return to == null ? "none" : to.strip().toLowerCase();
+    return to == null ? "none" : to.strip().toLowerCase(Locale.ROOT);
   }
 
   /** Refuses a call that may not go out. */

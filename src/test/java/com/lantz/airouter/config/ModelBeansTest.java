@@ -3,9 +3,7 @@ package com.lantz.airouter.config;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.lantz.airouter.plugins.PluginRegistry;
 import com.lantz.airouter.registry.BackendRegistry;
-import com.lantz.mcpclient.ExternalMcpRegistry;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -23,8 +21,6 @@ class ModelBeansTest {
 
   @Mock private BackendConfig backendConfig;
   @Mock private BackendRegistry backendRegistry;
-  @Mock private ExternalMcpRegistry externalMcpRegistry;
-  @Mock private PluginRegistry pluginRegistry;
 
   private ModelBeans models;
 

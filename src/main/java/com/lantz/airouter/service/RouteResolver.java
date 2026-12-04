@@ -4,6 +4,7 @@ import com.lantz.airouter.classifier.FollowUp;
 import com.lantz.airouter.classifier.PromptClassifier;
 import com.lantz.airouter.classifier.SemanticRouter;
 import com.lantz.airouter.rag.RagProbe;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
@@ -140,7 +141,7 @@ public class RouteResolver {
    * @return the alias's role, or {@code null}
    */
   public static Role aliasRole(final String modelHint) {
-    return modelHint == null ? null : SHORT_ALIASES.get(modelHint.toLowerCase());
+    return modelHint == null ? null : SHORT_ALIASES.get(modelHint.toLowerCase(Locale.ROOT));
   }
 
   /**

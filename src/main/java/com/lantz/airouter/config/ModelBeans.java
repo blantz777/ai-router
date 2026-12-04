@@ -7,8 +7,6 @@ import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import dev.langchain4j.model.ollama.OllamaStreamingChatModel;
 import java.util.List;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -21,8 +19,6 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration
 public class ModelBeans {
-
-  private static final Logger log = LoggerFactory.getLogger(ModelBeans.class);
 
   private static final String REVIEW = "review";
   private static final String BRAINIAC = "brainiac";

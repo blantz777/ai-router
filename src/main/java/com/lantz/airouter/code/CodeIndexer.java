@@ -29,6 +29,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -204,7 +205,9 @@ public class CodeIndexer {
   public void start() {
     final long delay = properties.getInitialDelay().toMillis();
     final long interval = Math.max(60_000, properties.getSweepInterval().toMillis());
-    executor.scheduleWithFixedDelay(this::runQuietly, delay, interval, TimeUnit.MILLISECONDS);
+    // Fire-and-forget: runQuietly catches its own failures; runs until the executor stops.
+    final ScheduledFuture<?> unused =
+        executor.scheduleWithFixedDelay(this::runQuietly, delay, interval, TimeUnit.MILLISECONDS);
     log.info(
         "Code search: indexing {} into '{}' every {} min (first run in {} s)",
         properties.getRoots(),

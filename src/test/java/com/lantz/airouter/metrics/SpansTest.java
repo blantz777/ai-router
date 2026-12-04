@@ -95,7 +95,12 @@ class SpansTest {
       assertThat(java.util.concurrent.CompletableFuture.supplyAsync(work, Runnable::run).get())
           .isEqualTo("done");
       parentSeen.set(null);
-      final Thread t = Thread.ofPlatform().start(work::get);
+      final Thread t =
+          Thread.ofPlatform()
+              .start(
+                  () -> {
+                    final String unused = work.get(); // only its side effect matters here
+                  });
       t.join();
       assertThat(parentSeen.get()).isEqualTo(parentId);
     }

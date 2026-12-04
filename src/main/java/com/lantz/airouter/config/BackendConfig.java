@@ -4,6 +4,7 @@ import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendType;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import lombok.Getter;
 import lombok.Setter;
@@ -145,7 +146,7 @@ public class BackendConfig {
       return new BackendEntry(
           id,
           url,
-          BackendType.valueOf(type.toUpperCase()),
+          BackendType.valueOf(type.toUpperCase(Locale.ROOT)),
           role != null ? role : "fast",
           apiKey != null ? apiKey : "",
           getLabel(),

@@ -8,6 +8,7 @@ import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.tool.ToolExecution;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
@@ -71,8 +72,9 @@ public class StrongAnswerService {
     this.geminiService = geminiService;
     this.anthropicCloudService = anthropicCloudService;
     this.verifier = verifier;
-    this.brainiacProvider = brainiacProvider != null ? brainiacProvider.toLowerCase() : "groq";
-    this.escalateTo = escalateTo != null ? escalateTo.strip().toLowerCase() : NONE;
+    this.brainiacProvider =
+        brainiacProvider != null ? brainiacProvider.toLowerCase(Locale.ROOT) : "groq";
+    this.escalateTo = escalateTo != null ? escalateTo.strip().toLowerCase(Locale.ROOT) : NONE;
   }
 
   /**

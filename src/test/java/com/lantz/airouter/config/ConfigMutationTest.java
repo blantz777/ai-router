@@ -25,6 +25,7 @@ import java.io.PrintStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -141,8 +142,11 @@ class ConfigMutationTest {
     @Test
     @DisplayName("the body is logged as read, a blank one as (empty)")
     void body() throws Exception {
-      assertEquals("REQUEST POST /v1/messages | body={\"a\":1}", logged("{\"a\":1}".getBytes()));
-      assertEquals("REQUEST POST /v1/messages | body=(empty)", logged(" ".getBytes()));
+      assertEquals(
+          "REQUEST POST /v1/messages | body={\"a\":1}",
+          logged("{\"a\":1}".getBytes(StandardCharsets.UTF_8)));
+      assertEquals(
+          "REQUEST POST /v1/messages | body=(empty)", logged(" ".getBytes(StandardCharsets.UTF_8)));
       assertEquals("REQUEST POST /v1/messages | body=(empty)", logged(new byte[0]));
     }
   }
@@ -316,14 +320,17 @@ class ConfigMutationTest {
                   com.lantz.mcp.api.ToolDefinition.of(
                       "t", "d", List.of(), s -> true, (args, key) -> null, "src")));
       final ByteArrayOutputStream captured = new ByteArrayOutputStream();
-      new ListToolsRunner(tools, mock(ApplicationContext.class), new PrintStream(captured)) {
+      new ListToolsRunner(
+          tools,
+          mock(ApplicationContext.class),
+          new PrintStream(captured, false, StandardCharsets.UTF_8)) {
         @Override
         protected void exit() {}
       }.run(new String[0]);
       final String nl = System.lineSeparator();
       assertEquals(
           "Source: src" + nl + String.format("    %-30s [%-4s]%n  %s%n%n", "t", "MCP", "d") + nl,
-          captured.toString());
+          captured.toString(StandardCharsets.UTF_8));
     }
   }
 }

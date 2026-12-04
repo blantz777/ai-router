@@ -134,7 +134,9 @@ public class JobScheduler {
     for (final JobSpec job : jobs) {
       if (job.enabled() && job.catchUp() && props.isEnabled() && missed(job)) {
         log.info("Jobs: {} missed its time while the router was down; running it now", job.name());
-        scheduler.schedule(() -> run(job.name(), "catch-up"), Instant.now());
+        // Fire-and-forget: a one-off catch-up run, not tracked in the scheduled map.
+        final ScheduledFuture<?> unused =
+            scheduler.schedule(() -> run(job.name(), "catch-up"), Instant.now());
       }
     }
   }

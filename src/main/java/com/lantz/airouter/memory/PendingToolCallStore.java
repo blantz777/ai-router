@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -56,7 +57,9 @@ public class PendingToolCallStore {
               t.setDaemon(true);
               return t;
             });
-    evictionScheduler.scheduleAtFixedRate(this::evictExpired, 1, 1, TimeUnit.MINUTES);
+    // Fire-and-forget: runs until the daemon scheduler stops; evictExpired never throws out.
+    final ScheduledFuture<?> unused =
+        evictionScheduler.scheduleAtFixedRate(this::evictExpired, 1, 1, TimeUnit.MINUTES);
   }
 
   /**

@@ -165,12 +165,15 @@ public class ModelWarmupService {
     all.add(imageFuture);
     all.addAll(modelFutures);
 
-    CompletableFuture.allOf(all.toArray(new CompletableFuture[0]))
-        .whenComplete(
-            (v, ex) -> {
-              log.info("ModelWarmup: all nodes ready in {}ms", System.currentTimeMillis() - start);
-              executor.shutdown();
-            });
+    // Fire-and-forget: the callback only logs and shuts the executor down.
+    final CompletableFuture<Void> unused =
+        CompletableFuture.allOf(all.toArray(new CompletableFuture[0]))
+            .whenComplete(
+                (v, ex) -> {
+                  log.info(
+                      "ModelWarmup: all nodes ready in {}ms", System.currentTimeMillis() - start);
+                  executor.shutdown();
+                });
   }
 
   /**
