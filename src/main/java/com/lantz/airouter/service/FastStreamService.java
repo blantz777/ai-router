@@ -22,6 +22,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -127,7 +128,7 @@ public class FastStreamService {
       final List<ChatTurn> history,
       final String prompt,
       final List<String> images,
-      final String model,
+      final @Nullable String model,
       final Consumer<String> onToken) {
     final List<ChatTurn> turns = new ArrayList<>(history);
     turns.add(new ChatTurn("user", prompt, images));
@@ -160,7 +161,12 @@ public class FastStreamService {
    * @param timeout the request timeout
    * @param think whether the model may reason first, or {@code null} to leave it
    */
-  public record Target(String url, String model, Integer numCtx, String timeout, Boolean think) {}
+  public record Target(
+      String url,
+      @Nullable String model,
+      @Nullable Integer numCtx,
+      String timeout,
+      @Nullable Boolean think) {}
 
   /**
    * Streams an answer from any Ollama node (Ai-router#20: a registry model asked for by name, which

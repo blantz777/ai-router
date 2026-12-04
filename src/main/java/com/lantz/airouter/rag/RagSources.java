@@ -6,6 +6,7 @@ import dev.langchain4j.rag.content.Content;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The "Sources:" line under a RAG answer (Ai-router#23): the documents the retrieved chunks came
@@ -34,7 +35,7 @@ public final class RagSources {
    * @param contents what the retriever gave the model, or {@code null}
    * @return {@code "\n\n**Sources:** …"}, or {@code ""} when no content has a path
    */
-  public static String line(final List<Content> contents) {
+  public static String line(final @Nullable List<Content> contents) {
     if (contents == null) return "";
     final Map<String, String> byPath = new LinkedHashMap<>();
     for (final Content c : contents) {

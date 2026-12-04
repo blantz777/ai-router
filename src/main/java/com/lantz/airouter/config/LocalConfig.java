@@ -3,6 +3,7 @@ package com.lantz.airouter.config;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lantz.mcp.api.ToolDefinition;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Supplies deployment-specific configuration to the generic router infrastructure.
@@ -48,7 +49,7 @@ public interface LocalConfig {
    * @param args the argument values supplied by the user
    * @return a prompt message string, or {@code null} to use the generic default
    */
-  String buildPromptMessage(ToolDefinition tool, JsonNode args);
+  @Nullable String buildPromptMessage(ToolDefinition tool, JsonNode args);
 
   /**
    * System prompt injected into every direct Ollama streaming call. Keep in sync with the

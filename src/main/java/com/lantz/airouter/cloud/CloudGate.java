@@ -26,8 +26,10 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -87,14 +89,14 @@ public class CloudGate {
   public record Call(
       Instant at,
       String provider,
-      String model,
+      @Nullable String model,
       String reason,
       int inputTokens,
       int outputTokens,
       boolean estimated,
       double costUsd,
       long millis,
-      String error) {}
+      @Nullable String error) {}
 
   /**
    * The gate's state, for {@code GET /api/cloud/status}.
@@ -109,7 +111,7 @@ public class CloudGate {
    */
   public record Status(
       boolean enabled,
-      String blocked,
+      @Nullable String blocked,
       double dailyBudgetUsd,
       double spentTodayUsd,
       int callsToday,
@@ -180,7 +182,7 @@ public class CloudGate {
    *
    * @return the reason, or {@code null} when cloud calls may go out
    */
-  public String blockReason() {
+  public @Nullable String blockReason() {
     if (!props.isEnabled()) return "cloud calls are off (cluster.cloud.enabled=false)";
     final double budget = props.getDailyBudgetUsd();
     final double today;
@@ -241,7 +243,7 @@ public class CloudGate {
   public JsonNode guard(
       final String name,
       final String url,
-      final String model,
+      final @Nullable String model,
       final int estimatedInput,
       final Supplier<JsonNode> call) {
     if (isLan(url)) return call.get();
@@ -267,7 +269,7 @@ public class CloudGate {
     return reply;
   }
 
-  private static Integer firstInt(final JsonNode a, final JsonNode b) {
+  private static @Nullable Integer firstInt(final JsonNode a, final JsonNode b) {
     if (a.isNumber()) return a.asInt();
     return b.isNumber() ? b.asInt() : null;
   }
@@ -276,9 +278,9 @@ public class CloudGate {
   void record(
       final String provider,
       final CloudChatRequest request,
-      final CloudChatResponse response,
+      final @Nullable CloudChatResponse response,
       final long startNanos,
-      final String error) {
+      final @Nullable String error) {
     record(
         provider,
         request.model(),
@@ -295,17 +297,17 @@ public class CloudGate {
    */
   void record(
       final String provider,
-      final String model,
-      final Integer inputTokens,
-      final Integer outputTokens,
+      final @Nullable String model,
+      final @Nullable Integer inputTokens,
+      final @Nullable Integer outputTokens,
       final int estimatedInput,
       final int estimatedOutput,
       final long startNanos,
-      final String error) {
+      final @Nullable String error) {
     final long millis = (System.nanoTime() - startNanos) / 1_000_000;
     final boolean reported = inputTokens != null && outputTokens != null;
-    final int in = reported ? inputTokens : estimatedInput;
-    final int out = reported ? outputTokens : estimatedOutput;
+    final int in = reported ? Objects.requireNonNull(inputTokens, "reported") : estimatedInput;
+    final int out = reported ? Objects.requireNonNull(outputTokens, "reported") : estimatedOutput;
     final double[] price = price(model);
     final double cost = (in * price[0] + out * price[1]) / PER_MILLION;
     final Call call =
@@ -402,7 +404,7 @@ public class CloudGate {
   }
 
   /** The price per million tokens, {input, output}, for a model. */
-  double[] price(final String model) {
+  double[] price(final @Nullable String model) {
     String best = null;
     for (final String key : props.getPrices().keySet()) {
       if (model != null
@@ -411,7 +413,10 @@ public class CloudGate {
         best = key;
       }
     }
-    final String spec = best == null ? props.getDefaultPrice() : props.getPrices().get(best);
+    final String spec =
+        best == null
+            ? props.getDefaultPrice()
+            : Objects.requireNonNull(props.getPrices().get(best), "a price key");
     try {
       final String[] parts = spec.split(",");
       return new double[] {
@@ -440,7 +445,7 @@ public class CloudGate {
    * @param text the text (may be {@code null})
    * @return the estimate
    */
-  public static int tokens(final String text) {
+  public static int tokens(final @Nullable String text) {
     return text == null ? 0 : (text.length() + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN;
   }
 

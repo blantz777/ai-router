@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -77,7 +78,8 @@ public class ChatRouting {
    * @param sid the session id
    * @return the decision
    */
-  public RouteDecision decide(final String prompt, final String modelHint, final String sid) {
+  public RouteDecision decide(
+      final String prompt, final @Nullable String modelHint, final String sid) {
     return resolver.resolve(prompt, modelHint, sid);
   }
 
@@ -130,7 +132,8 @@ public class ChatRouting {
    *     null}
    * @return the agent's or backend's text response
    */
-  public String dispatch(final String prompt, final String modelHint, final String sessionId) {
+  public String dispatch(
+      final String prompt, final @Nullable String modelHint, final String sessionId) {
     final String sid = (sessionId != null) ? sessionId : UUID.randomUUID().toString();
     final RouteDecision decision = resolver.resolve(prompt, modelHint, sid);
 
@@ -229,7 +232,7 @@ public class ChatRouting {
    * @return a specialist category, or {@code null} for the fast path
    * @see RouteResolver#specialistCategory
    */
-  public String resolveSpecialistCategory(final String modelHint) {
+  public @Nullable String resolveSpecialistCategory(final @Nullable String modelHint) {
     return resolver.specialistCategory(modelHint);
   }
 
@@ -248,8 +251,8 @@ public class ChatRouting {
    * @param sessionId the session id (may be {@code null})
    * @return the specialist category, or {@code null} for the live fast stream
    */
-  public String resolveStreamingCategory(
-      final String modelHint, final String prompt, final String sessionId) {
+  public @Nullable String resolveStreamingCategory(
+      final @Nullable String modelHint, final String prompt, final String sessionId) {
     return resolver.streamingCategory(modelHint, prompt, sessionId);
   }
 
@@ -274,7 +277,7 @@ public class ChatRouting {
    * @param modelHint the model name from the request (may be {@code null})
    * @return the model to stream from the fast node, or empty if it isn't served there
    */
-  public Optional<String> fastStreamModel(final String modelHint) {
+  public Optional<String> fastStreamModel(final @Nullable String modelHint) {
     if (modelHint == null || modelHint.isBlank()) return Optional.empty();
     final Role role = RouteResolver.aliasRole(modelHint);
     if (role == Role.FAST || role == Role.AUTO) {
@@ -294,7 +297,7 @@ public class ChatRouting {
    * @param modelHint the model name from the request (may be {@code null})
    * @return {@code true} for a known alias or registry model
    */
-  public boolean isKnownModel(final String modelHint) {
+  public boolean isKnownModel(final @Nullable String modelHint) {
     if (modelHint == null || modelHint.isBlank()) return false;
     return RouteResolver.aliasRole(modelHint) != null
         || !backendRegistry.resolve(modelHint).isEmpty();
@@ -317,7 +320,7 @@ public class ChatRouting {
    * @return the matching tool name, or {@code null} if no tool matches
    * @see McpToolProvider#findMcpTool(String)
    */
-  public String findMcpTool(final String prompt) {
+  public @Nullable String findMcpTool(final String prompt) {
     final String text = ToolMatchText.of(prompt);
     return text.isEmpty() ? null : mcpTools.findMcpTool(text);
   }

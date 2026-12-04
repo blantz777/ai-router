@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Recognises follow-ups that refer back to the previous question ("what does its symbol look
@@ -210,7 +211,8 @@ public final class FollowUp {
   }
 
   /** Returns the most recent user question in {@code history} other than {@code prompt}. */
-  private static String previousQuestion(final String prompt, final List<ChatMessage> history) {
+  private static @Nullable String previousQuestion(
+      final String prompt, final List<ChatMessage> history) {
     final int at = previousQuestionIndex(prompt, history);
     return at < 0 ? null : questionText(history.get(at));
   }
@@ -232,7 +234,7 @@ public final class FollowUp {
    * @param message a session message
    * @return the question, or {@code null} for anything but a single-text user message
    */
-  public static String questionText(final ChatMessage message) {
+  public static @Nullable String questionText(final ChatMessage message) {
     if (!(message instanceof UserMessage user) || !user.hasSingleText()) return null;
     String text = user.singleText();
     final int injected = text.indexOf(INJECTED);

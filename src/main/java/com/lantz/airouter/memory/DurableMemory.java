@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -163,7 +164,7 @@ public final class DurableMemory {
    * @return the stored fact
    * @throws IllegalArgumentException when it is blank
    */
-  public Fact add(final String text) {
+  public Fact add(final @Nullable String text) {
     synchronized (lock) {
       String t = text == null ? "" : text.strip().replaceAll("\\s+", " ");
       if (t.endsWith(".")) t = t.substring(0, t.length() - 1);

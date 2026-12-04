@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -104,7 +105,7 @@ public class FeedItems {
   }
 
   /** The item a first chunk is, or {@code null} when it has no publish time. */
-  static Item item(final RetrievedPoint p) {
+  static @Nullable Item item(final RetrievedPoint p) {
     final Map<String, Value> payload = p.getPayloadMap();
     final Instant published = instant(text(payload, RagContract.PUBLISHED_AT));
     if (published == null) return null;
@@ -128,7 +129,7 @@ public class FeedItems {
     return v == null || !v.hasStringValue() ? "" : v.getStringValue();
   }
 
-  private static Instant instant(final String text) {
+  private static @Nullable Instant instant(final String text) {
     if (text.isBlank()) return null;
     try {
       return Instant.parse(text);

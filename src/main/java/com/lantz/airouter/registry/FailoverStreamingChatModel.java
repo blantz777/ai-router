@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -67,7 +68,7 @@ public final class FailoverStreamingChatModel implements StreamingChatModel {
   @Override
   public void chat(
       final ChatRequest request,
-      final ChatRequestOptions options,
+      final @Nullable ChatRequestOptions options,
       final StreamingChatResponseHandler handler) {
     start(FailoverChatModel.order(registry, members), 0, request, withInvocation(options), handler);
   }
@@ -79,7 +80,8 @@ public final class FailoverStreamingChatModel implements StreamingChatModel {
    * @param options the caller's options, or {@code null}
    * @return options naming the invocation; {@code options} itself outside an invocation
    */
-  public static ChatRequestOptions withInvocation(final ChatRequestOptions options) {
+  public static @Nullable ChatRequestOptions withInvocation(
+      final @Nullable ChatRequestOptions options) {
     final UUID id =
         CurrentInvocation.invocationId(options == null ? ChatRequestOptions.EMPTY : options);
     if (id == null) return options;
@@ -98,7 +100,7 @@ public final class FailoverStreamingChatModel implements StreamingChatModel {
       final List<Member<StreamingChatModel>> order,
       final int index,
       final ChatRequest request,
-      final ChatRequestOptions options,
+      final @Nullable ChatRequestOptions options,
       final StreamingChatResponseHandler handler) {
     final Member<StreamingChatModel> m = order.get(index);
     final Attempt attempt =

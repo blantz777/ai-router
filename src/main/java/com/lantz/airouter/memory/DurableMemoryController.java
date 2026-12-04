@@ -4,6 +4,7 @@ import com.lantz.airouter.code.CodeSearchAccess;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -38,7 +39,7 @@ public class DurableMemoryController {
     this.access = access;
   }
 
-  private ResponseEntity<Object> guard(final HttpServletRequest request) {
+  private @Nullable ResponseEntity<Object> guard(final HttpServletRequest request) {
     if (!access.allowed(request.getRemoteAddr())) {
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
           .body(Map.of("error", "durable memory answers this host and Spock's only"));

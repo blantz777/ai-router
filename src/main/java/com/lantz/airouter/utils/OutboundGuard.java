@@ -14,6 +14,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Checks the arguments of a model's tool call that sends text off this network (Ai-router#33): a
@@ -61,7 +62,7 @@ public final class OutboundGuard {
    * @param conversation the session's messages when it runs; null or empty when unknown
    * @return the reason to hold it, or null
    */
-  public static String check(
+  public static @Nullable String check(
       final String tool, final JsonNode args, final List<ChatMessage> conversation) {
     return switch (tool) {
       case "fetch_page" -> fetch(args.path("url").asText(""), supplied(conversation));
@@ -71,13 +72,13 @@ public final class OutboundGuard {
     };
   }
 
-  private static String fetch(final String url, final Set<String> supplied) {
+  private static @Nullable String fetch(final String url, final Set<String> supplied) {
     return supplied.contains(normal(url))
         ? null
         : "its URL isn't one you or a tool result gave in this conversation";
   }
 
-  private static String search(final String query, final Set<String> supplied) {
+  private static @Nullable String search(final String query, final Set<String> supplied) {
     if (query.length() > MAX_QUERY) {
       return "its query is " + query.length() + " characters long";
     }
@@ -96,7 +97,7 @@ public final class OutboundGuard {
     return null;
   }
 
-  private static String place(final JsonNode args) {
+  private static @Nullable String place(final JsonNode args) {
     for (final JsonNode value : args) {
       if (value.asText("").length() > MAX_PLACE) {
         return "its place name is " + value.asText("").length() + " characters long";

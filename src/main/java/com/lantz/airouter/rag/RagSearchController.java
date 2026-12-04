@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -39,7 +40,7 @@ public class RagSearchController {
   record Hit(String path, String source, double score) {}
 
   private final QdrantSearcher searcher;
-  private final TeiScoringModel reranker;
+  private final @Nullable TeiScoringModel reranker;
 
   /**
    * Creates the controller.
@@ -64,7 +65,7 @@ public class RagSearchController {
             : null);
   }
 
-  RagSearchController(final QdrantSearcher searcher, final TeiScoringModel reranker) {
+  RagSearchController(final QdrantSearcher searcher, final @Nullable TeiScoringModel reranker) {
     this.searcher = searcher;
     this.reranker = reranker;
   }

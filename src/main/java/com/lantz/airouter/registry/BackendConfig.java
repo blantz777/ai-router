@@ -6,6 +6,7 @@ import java.util.Locale;
 import java.util.Optional;
 import lombok.Getter;
 import lombok.Setter;
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
@@ -88,12 +89,12 @@ public class BackendConfig {
      */
     public Entry() {}
 
-    private String id;
-    private String url;
+    private String id = "";
+    private String url = "";
     private String type = "ollama";
     private String role = "fast";
     private String apiKey = "";
-    private String label;
+    private @Nullable String label;
     private String defaultModel = "";
     private String timeout = "120s";
 

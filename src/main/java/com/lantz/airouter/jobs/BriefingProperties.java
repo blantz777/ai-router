@@ -39,10 +39,10 @@ public class BriefingProperties {
     }
 
     /** The heading. */
-    private String name;
+    private String name = "";
 
     /** What it covers, in words like the articles' own. */
-    private String description;
+    private String description = "";
   }
 
   /**

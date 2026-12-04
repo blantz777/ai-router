@@ -18,7 +18,9 @@ import com.lantz.protocol.backend.ChatTurn;
 import com.lantz.protocol.backend.Protocol;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Objects;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -111,7 +113,11 @@ public class StructuredOutputService {
         format.isTextual() ? format.asText() : "schema");
     try {
       final BackgroundChat.Reply reply =
-          chat.call(messages(request), format, maxTokens(request.rawBody()), Priority.INTERACTIVE);
+          chat.call(
+              messages(request),
+              format,
+              maxTokens(Objects.requireNonNull(request.rawBody(), "format() saw a body")),
+              Priority.INTERACTIVE);
       sink.text(reply.text());
       sink.accept(new ChatEvent.Done(reply.outputTokens(), reply.inputTokens()));
     } catch (IOException e) {
@@ -154,7 +160,7 @@ public class StructuredOutputService {
   }
 
   /** The local model a request names, else the fast model; empty for a cloud or pass-through. */
-  Optional<Target> target(final String modelHint) {
+  Optional<Target> target(final @Nullable String modelHint) {
     final String hint = modelHint == null ? "" : modelHint.strip();
     final Role alias = RouteResolver.SHORT_ALIASES.get(hint.toLowerCase(java.util.Locale.ROOT));
     if (alias != null) {
@@ -210,7 +216,7 @@ public class StructuredOutputService {
 
   /** The client's own system text: Anthropic {@code system}, else its system messages. */
   static String system(final ChatRequest request) {
-    final JsonNode body = request.rawBody();
+    final JsonNode body = Objects.requireNonNull(request.rawBody(), "format() saw a body");
     final StringBuilder sb = new StringBuilder();
     if (request.protocol() == Protocol.ANTHROPIC) {
       final JsonNode sys = body.path("system");

@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import org.jspecify.annotations.Nullable;
 
 /**
  * What one chat request did, for feedback on its answer (spock#12): its route, the models that
@@ -54,11 +55,11 @@ public final class RequestTrace {
       String requestId,
       String session,
       String protocol,
-      String requestedModel,
-      String route,
+      @Nullable String requestedModel,
+      @Nullable String route,
       List<String> models,
       int retrievedChunks,
-      String tool,
+      @Nullable String tool,
       Instant startedAt,
       long millis) {}
 
@@ -69,16 +70,16 @@ public final class RequestTrace {
    * @param model the first model that answered, or {@code null}
    * @param node the first node it ran on, or {@code null}
    */
-  public record Seen(String route, String model, String node) {}
+  public record Seen(@Nullable String route, @Nullable String model, @Nullable String node) {}
 
   /** What a request has done so far. */
   private static final class InFlight {
-    private String route;
+    private @Nullable String route;
     // Guarded by itself: a model call's answer may add to it from another thread.
     private final List<String> models = new ArrayList<>();
     private int retrieved;
-    private String tool;
-    private String node;
+    private @Nullable String tool;
+    private @Nullable String node;
     private final Set<UUID> invocations = ConcurrentHashMap.newKeySet();
 
     void addModel(final String model) {
@@ -98,7 +99,7 @@ public final class RequestTrace {
   private static final Map<UUID, Bound> BY_INVOCATION = new ConcurrentHashMap<>();
 
   /** An invocation's request, and the span that was current when it started (or null). */
-  private record Bound(InFlight trace, Span span) {}
+  private record Bound(InFlight trace, @Nullable Span span) {}
 
   private static final Map<String, Trace> BY_ID =
       new LinkedHashMap<>(256, 0.75f, false) {
@@ -120,10 +121,10 @@ public final class RequestTrace {
    * @param call the request
    */
   public static void during(
-      final String requestId,
+      final @Nullable String requestId,
       final String session,
       final String protocol,
-      final String requestedModel,
+      final @Nullable String requestedModel,
       final Runnable call) {
     if (CURRENT.get() != null) {
       call.run();
@@ -146,7 +147,7 @@ public final class RequestTrace {
       final String requestId,
       final String session,
       final String protocol,
-      final String requestedModel,
+      final @Nullable String requestedModel,
       final InFlight open,
       final Instant start) {
     final Trace t =
@@ -171,7 +172,7 @@ public final class RequestTrace {
    *
    * @param route the route
    */
-  public static void route(final String route) {
+  public static void route(final @Nullable String route) {
     final InFlight o = active();
     if (o == null) return;
     synchronized (o) {
@@ -180,14 +181,14 @@ public final class RequestTrace {
   }
 
   /** The request on this thread, else the one this thread's LangChain4j invocation is tied to. */
-  private static InFlight active() {
+  private static @Nullable InFlight active() {
     final InFlight o = CURRENT.get();
     if (o != null) return o;
     final Bound b = bound(CurrentInvocation.invocationId());
     return b == null ? null : b.trace();
   }
 
-  private static Bound bound(final UUID invocation) {
+  private static @Nullable Bound bound(final UUID invocation) {
     return invocation == null ? null : BY_INVOCATION.get(invocation);
   }
 
@@ -196,7 +197,7 @@ public final class RequestTrace {
    *
    * @param model its name
    */
-  public static void model(final String model) {
+  public static void model(final @Nullable String model) {
     final InFlight o = active();
     if (o != null && model != null) o.addModel(model);
   }
@@ -209,7 +210,7 @@ public final class RequestTrace {
    * @param invocation the invocation id, or {@code null}
    * @param span the span current on this thread, or {@code null}
    */
-  public static void invocation(final UUID invocation, final Span span) {
+  public static void invocation(final @Nullable UUID invocation, final @Nullable Span span) {
     final InFlight o = CURRENT.get();
     if (o != null
         && invocation != null
@@ -224,7 +225,7 @@ public final class RequestTrace {
    *
    * @return that span; {@code null} on a request's own thread or outside any invocation
    */
-  public static Span invocationSpan() {
+  public static @Nullable Span invocationSpan() {
     if (CURRENT.get() != null) return null;
     final Bound b = bound(CurrentInvocation.invocationId());
     return b == null ? null : b.span();

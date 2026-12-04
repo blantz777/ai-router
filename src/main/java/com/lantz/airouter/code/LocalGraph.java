@@ -8,9 +8,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Builds a repo's {@link CodeGraph} from its files alone, with no model (cluster-build#26): the
@@ -94,7 +96,12 @@ final class LocalGraph {
       final Set<String> targets =
           switch (extension(path)) {
             case "java" ->
-                javaUses(path, text, javaPackage.get(path), bySimpleName, byQualifiedName);
+                javaUses(
+                    path,
+                    text,
+                    Objects.requireNonNull(javaPackage.get(path), "a java file"),
+                    bySimpleName,
+                    byQualifiedName);
             case "js", "jsx", "ts", "tsx", "mjs" -> jsUses(path, text, texts.keySet());
             case "py" -> pyUses(path, text, texts.keySet());
             default -> new HashSet<>();
@@ -121,8 +128,8 @@ final class LocalGraph {
       files.put(
           path,
           new CodeGraph.FileInfo(
-              summaries.get(path),
-              layers.get(path),
+              Objects.requireNonNullElse(summaries.get(path), ""),
+              Objects.requireNonNullElse(layers.get(path), ""),
               sorted(mainUses.get(path)),
               sorted(usedBy.get(path)),
               sorted(testedBy.get(path))));
@@ -130,7 +137,7 @@ final class LocalGraph {
     return CodeGraph.local(files);
   }
 
-  private static List<String> sorted(final Set<String> paths) {
+  private static List<String> sorted(final @Nullable Set<String> paths) {
     if (paths == null) return List.of();
     final List<String> list = new ArrayList<>(paths);
     list.sort(null);
@@ -204,7 +211,7 @@ final class LocalGraph {
    * @param prefix the repo's common package
    * @return the layer's name
    */
-  static String layer(final String path, final String pkg, final String prefix) {
+  static String layer(final String path, final @Nullable String pkg, final String prefix) {
     if (pkg != null && !pkg.isEmpty()) {
       if (pkg.equals(prefix)) return "(root package)";
       return prefix.isEmpty() ? pkg : pkg.substring(prefix.length() + 1);
@@ -279,12 +286,13 @@ final class LocalGraph {
     return out;
   }
 
-  private static void add(final Set<String> out, final String path) {
+  private static void add(final Set<String> out, final @Nullable String path) {
     if (path != null) out.add(path);
   }
 
   /** The repo file a Python module names: relative to the file's folder, else the repo's root. */
-  private static String pyModule(final String dir, final String module, final Set<String> files) {
+  private static @Nullable String pyModule(
+      final String dir, final String module, final Set<String> files) {
     int dots = 0;
     while (dots < module.length() && module.charAt(dots) == '.') dots++;
     String base = dir;

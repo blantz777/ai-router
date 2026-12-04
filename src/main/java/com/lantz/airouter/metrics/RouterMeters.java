@@ -4,6 +4,7 @@ import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Timer;
 import java.util.concurrent.TimeUnit;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The router's own meters (Ai-router#1 phase D; docs/Observability_Plan.md in cluster-build, groups
@@ -28,7 +29,7 @@ public final class RouterMeters {
    * @param nanos how long it took
    */
   public static void tool(
-      final String tool, final String server, final boolean ok, final long nanos) {
+      final String tool, final @Nullable String server, final boolean ok, final long nanos) {
     final String t = orUnknown(tool);
     final String s = orUnknown(server);
     Metrics.counter("router.tool.calls", "tool", t, "server", s, "outcome", ok ? "ok" : "error")
@@ -127,7 +128,10 @@ public final class RouterMeters {
    * @param costUsd what it cost
    */
   public static void cloudCall(
-      final String provider, final String model, final String outcome, final double costUsd) {
+      final String provider,
+      final @Nullable String model,
+      final String outcome,
+      final double costUsd) {
     final String p = orUnknown(provider);
     Metrics.counter(
             "router.cloud.calls", "provider", p, "model", orUnknown(model), "outcome", outcome)
@@ -141,7 +145,7 @@ public final class RouterMeters {
    * @param value the value
    * @return it, or {@value #UNKNOWN} when null or blank
    */
-  public static String orUnknown(final String value) {
+  public static String orUnknown(final @Nullable String value) {
     return value == null || value.isBlank() ? UNKNOWN : value;
   }
 }

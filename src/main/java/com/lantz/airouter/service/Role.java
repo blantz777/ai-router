@@ -1,5 +1,7 @@
 package com.lantz.airouter.service;
 
+import org.jspecify.annotations.Nullable;
+
 /** Routing roles that the cluster can dispatch to. */
 public enum Role {
   /** Routes to {@link com.lantz.airouter.agents.PlannerAgent}. */
@@ -66,7 +68,7 @@ public enum Role {
    * @param key a routing category (may be {@code null})
    * @return the matching role, or {@code null}
    */
-  public static Role fromKey(final String key) {
+  public static @Nullable Role fromKey(final @Nullable String key) {
     for (final Role role : values()) {
       if (role.key.equals(key)) return role;
     }

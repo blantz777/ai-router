@@ -29,6 +29,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -175,7 +176,7 @@ public class GenerateImageTool implements RouterTool {
             optionalArg(args, EDIT_IMAGE_URL));
   }
 
-  private static String optionalArg(final JsonNode args, final String name) {
+  private static @Nullable String optionalArg(final JsonNode args, final String name) {
     final String value = args.path(name).asText("").strip();
     return value.isEmpty() ? null : value;
   }
@@ -352,7 +353,9 @@ public class GenerateImageTool implements RouterTool {
    * @throws RuntimeException if the HTTP call fails or Ollama returns no image data
    */
   public String generateImage(
-      final String prompt, final String referenceImageUrl, final String editImageUrl) {
+      final String prompt,
+      final @Nullable String referenceImageUrl,
+      final @Nullable String editImageUrl) {
     if (prompt == null || prompt.isBlank()) {
       throw new IllegalArgumentException("A non-empty image description is required.");
     }
@@ -362,7 +365,7 @@ public class GenerateImageTool implements RouterTool {
     }
 
     final boolean isEdit = editImageUrl != null;
-    final String sourceImageUrl = isEdit ? editImageUrl : referenceImageUrl;
+    final @Nullable String sourceImageUrl = isEdit ? editImageUrl : referenceImageUrl;
     final String key =
         (sourceImageUrl == null ? "" : (isEdit ? "edit:" : "ref:") + sourceImageUrl + "|")
             + prompt.toLowerCase(Locale.ROOT).strip();
@@ -383,7 +386,7 @@ public class GenerateImageTool implements RouterTool {
     inProgressImages.put(key, future);
 
     try {
-      final String base64Source =
+      final @Nullable String base64Source =
           sourceImageUrl == null ? null : fetchImageAsBase64(sourceImageUrl);
       // Edit instructions are differential ("make the sky darker") — the enhancer is text-only
       // and has no view of the source image, so running an edit through it risks inventing
@@ -445,7 +448,8 @@ public class GenerateImageTool implements RouterTool {
     return enhanced;
   }
 
-  private ObjectNode buildImageRequestBody(final String prompt, final String base64Source) {
+  private ObjectNode buildImageRequestBody(
+      final String prompt, final @Nullable String base64Source) {
     final ObjectNode body = mapper.createObjectNode();
     body.put("model", imageModel);
     body.put(PROMPT, prompt);
@@ -663,7 +667,9 @@ public class GenerateImageTool implements RouterTool {
    * @throws Exception if generation or file I/O fails
    */
   public ArrayNode generateImageContent(
-      final String prompt, final String referenceImageUrl, final String editImageUrl)
+      final String prompt,
+      final @Nullable String referenceImageUrl,
+      final @Nullable String editImageUrl)
       throws Exception {
     final String result = generateImage(prompt, referenceImageUrl, editImageUrl);
 

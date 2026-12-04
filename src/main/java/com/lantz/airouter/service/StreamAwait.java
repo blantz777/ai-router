@@ -4,6 +4,7 @@ import dev.langchain4j.model.chat.response.PartialResponse;
 import dev.langchain4j.model.chat.response.PartialResponseContext;
 import dev.langchain4j.model.chat.response.StreamingHandle;
 import dev.langchain4j.service.TokenStream;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -59,7 +60,9 @@ final class StreamAwait {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("Interrupted while streaming the " + label + " answer", e);
     } catch (ExecutionException e) {
-      throw new IllegalStateException(label + " answer failed: " + e.getCause().getMessage(), e);
+      throw new IllegalStateException(
+          label + " answer failed: " + Objects.requireNonNull(e.getCause(), "a cause").getMessage(),
+          e);
     }
   }
 

@@ -18,7 +18,9 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Runs a prompt job: fetches its inputs, then asks its model, which may call only the tools the job
@@ -101,7 +103,7 @@ class PromptJobRunner {
    * @param job the job
    * @return the problem, or {@code null} when there is none
    */
-  String check(final JobSpec job) {
+  @Nullable String check(final JobSpec job) {
     final Map<String, ToolSpecification> byName = new LinkedHashMap<>();
     llmTools.get().keySet().forEach(s -> byName.put(s.name(), s));
     for (final String tool : job.tools()) {
@@ -156,7 +158,12 @@ class PromptJobRunner {
             });
     final String system = job.system().isBlank() ? DEFAULT_SYSTEM : job.system();
     final String answer =
-        agents.create(models.get(job.role()), system, tools).run(message.toString());
+        agents
+            .create(
+                Objects.requireNonNull(models.get(job.role()), "a model for the job role"),
+                system,
+                tools)
+            .run(message.toString());
     return answer == null ? "" : answer.strip();
   }
 

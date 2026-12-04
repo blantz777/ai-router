@@ -5,6 +5,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Adds the documents' own name for a subject to a knowledge-base query when the user's name for it
@@ -34,7 +35,7 @@ public final class SearchAliases {
    * @return the query plus {@code " (JDK n)"} for each Java release it names without that name; the
    *     query unchanged when it names none
    */
-  public static String expand(final String query) {
+  public static @Nullable String expand(final @Nullable String query) {
     if (query == null || query.isBlank()) return query;
     final String lower = query.toLowerCase(Locale.ROOT);
     final Set<String> aliases = new LinkedHashSet<>();

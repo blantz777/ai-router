@@ -3,6 +3,7 @@ package com.lantz.airouter.code;
 import com.lantz.airouter.config.SessionScope;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -27,7 +28,7 @@ public class ProjectScope extends SessionScope<String> {
    * @param repo the repo name from the request, or {@code null}
    * @return whether a scope was set (the caller clears it when the request ends)
    */
-  public boolean set(final String sessionId, final String repo) {
+  public boolean set(final String sessionId, final @Nullable String repo) {
     if (repo == null || !REPO.matcher(repo.strip()).matches()) return false;
     return hold(sessionId, repo.strip());
   }

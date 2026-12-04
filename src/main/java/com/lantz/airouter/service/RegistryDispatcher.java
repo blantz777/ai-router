@@ -7,6 +7,7 @@ import com.lantz.airouter.registry.BackendType;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -54,7 +55,7 @@ public class RegistryDispatcher {
    * @return the answer
    */
   public String dispatch(final RouteDecision decision, final String sid) {
-    final String modelHint = decision.modelHint();
+    final @Nullable String modelHint = decision.modelHint();
     final String prompt = decision.prompt();
     final List<BackendEntry> candidates = backendRegistry.resolve(modelHint);
     String imageOnlyNote = null;
@@ -145,7 +146,7 @@ public class RegistryDispatcher {
       final List<com.lantz.protocol.backend.ChatTurn> history,
       final List<String> images,
       final Consumer<String> onText) {
-    final String modelHint = decision.modelHint();
+    final @Nullable String modelHint = decision.modelHint();
     final String prompt = decision.prompt();
     final List<BackendEntry> candidates = backendRegistry.resolve(modelHint);
     String note = null;
@@ -215,7 +216,7 @@ public class RegistryDispatcher {
    * @param modelHint the model asked for
    * @return the note
    */
-  static String downgradeNote(final String modelHint) {
+  static String downgradeNote(final @Nullable String modelHint) {
     return "\n\n---\n_Note: `"
         + modelHint
         + "` didn't answer (every backend for it failed), so the router's fast model answered"
@@ -231,14 +232,15 @@ public class RegistryDispatcher {
    * cloud backend is forwarded directly, so it is not routed through an unrelated specialist agent.
    * A forwarded model never runs keyword MCP tools: the client asked for that real model by name.
    */
-  private static boolean isAgentBacked(final BackendEntry backend, final String modelHint) {
+  private static boolean isAgentBacked(
+      final BackendEntry backend, final @Nullable String modelHint) {
     return backend.type() == BackendType.OLLAMA
         && modelHint != null
         && modelHint.equals(backend.defaultModel());
   }
 
   /** The note appended to the fallback answer when the requested model only generates images. */
-  static String imageOnlyNote(final String modelHint) {
+  static String imageOnlyNote(final @Nullable String modelHint) {
     return "\n\n---\n_Note: `"
         + modelHint
         + "` is an image-generation model"

@@ -5,6 +5,7 @@ import com.lantz.rag.QdrantSearcher;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
 import io.qdrant.client.QdrantClient;
 import java.time.Instant;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -81,7 +82,7 @@ public class RagProbe {
     return matches(prompt, since, recentMinScore);
   }
 
-  private boolean matches(final String prompt, final Instant since, final double bar) {
+  private boolean matches(final String prompt, final @Nullable Instant since, final double bar) {
     if (bar <= 0 || prompt == null || prompt.isBlank()) return false;
     final String what = since == null ? "" : " since " + since;
     final long t = System.currentTimeMillis();

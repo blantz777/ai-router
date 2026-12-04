@@ -12,6 +12,7 @@ import dev.langchain4j.http.client.sse.ServerSentEventListener;
 import dev.langchain4j.http.client.sse.ServerSentEventParser;
 import java.io.IOException;
 import java.time.Duration;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A LangChain4j {@link HttpClient} that waits for a slot in the node's gate before each call, so
@@ -88,7 +89,7 @@ public final class GatedHttpClient implements HttpClient {
    * @param body the body, or {@code null}
    * @return the model, or {@code null} when there is none
    */
-  static String model(final String body) {
+  static @Nullable String model(final String body) {
     if (body == null || body.isBlank()) return null;
     try {
       final String model = MAPPER.readTree(body).path("model").asText("");

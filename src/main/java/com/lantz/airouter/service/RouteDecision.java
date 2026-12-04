@@ -4,6 +4,7 @@ import com.lantz.airouter.classifier.FollowUp;
 import com.lantz.airouter.classifier.PromptClassifier;
 import dev.langchain4j.invocation.InvocationParameters;
 import java.time.Instant;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Everything routing works out about one request, computed once by {@link RouteResolver} and handed
@@ -44,20 +45,20 @@ import java.time.Instant;
 public record RouteDecision(
     String prompt,
     String sessionId,
-    String modelHint,
-    Role role,
+    @Nullable String modelHint,
+    @Nullable Role role,
     String routingText,
     String searchText,
     PromptClassifier.Decision promptVerdict,
-    String directTool,
-    String contextTool,
+    @Nullable String directTool,
+    @Nullable String contextTool,
     boolean confirmationReply,
-    String category,
-    PromptClassifier.Decision verdict,
+    @Nullable String category,
+    PromptClassifier.@Nullable Decision verdict,
     boolean toolStepDone,
     boolean knowledgeBaseSearched,
     SearchRewrite rewrite,
-    Instant publishedSince) {
+    @Nullable Instant publishedSince) {
 
   /** A missing rewrite is {@link SearchRewrite#NONE}. */
   public RouteDecision {
@@ -69,16 +70,16 @@ public record RouteDecision(
   public RouteDecision(
       final String prompt,
       final String sessionId,
-      final String modelHint,
-      final Role role,
+      final @Nullable String modelHint,
+      final @Nullable Role role,
       final String routingText,
       final String searchText,
       final PromptClassifier.Decision promptVerdict,
-      final String directTool,
-      final String contextTool,
+      final @Nullable String directTool,
+      final @Nullable String contextTool,
       final boolean confirmationReply,
-      final String category,
-      final PromptClassifier.Decision verdict,
+      final @Nullable String category,
+      final PromptClassifier.@Nullable Decision verdict,
       final boolean toolStepDone,
       final boolean knowledgeBaseSearched,
       final SearchRewrite rewrite) {
@@ -107,16 +108,16 @@ public record RouteDecision(
   public RouteDecision(
       final String prompt,
       final String sessionId,
-      final String modelHint,
-      final Role role,
+      final @Nullable String modelHint,
+      final @Nullable Role role,
       final String routingText,
       final String searchText,
       final PromptClassifier.Decision promptVerdict,
-      final String directTool,
-      final String contextTool,
+      final @Nullable String directTool,
+      final @Nullable String contextTool,
       final boolean confirmationReply,
-      final String category,
-      final PromptClassifier.Decision verdict,
+      final @Nullable String category,
+      final PromptClassifier.@Nullable Decision verdict,
       final boolean toolStepDone) {
     this(
         prompt,
@@ -232,7 +233,7 @@ public record RouteDecision(
    *
    * @return the query, or {@code null}: none, or the same as {@link #searchText}
    */
-  public String searchRewrite() {
+  public @Nullable String searchRewrite() {
     final String query = rewrite.query();
     return query == null || query.equalsIgnoreCase(searchText.strip()) ? null : query;
   }

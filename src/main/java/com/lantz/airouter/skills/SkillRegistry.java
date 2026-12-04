@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -102,7 +103,7 @@ public class SkillRegistry {
   @Autowired
   public SkillRegistry(
       @Value("${skills.base-path:skills}") final String basePath,
-      @Value("${skills.plugins-base-path:plugins}") final String pluginsBasePath,
+      @Value("${skills.plugins-base-path:plugins}") final @Nullable String pluginsBasePath,
       final PluginProperties pluginProperties,
       final SkillsConfig skillsConfig) {
     final List<Skill> merged = new ArrayList<>(ClassPathSkillLoader.loadSkills(basePath));

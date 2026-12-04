@@ -4,6 +4,7 @@ import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.net.UnknownHostException;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Whether a caller is on the router's own host: loopback or one of this machine's addresses. Used
@@ -31,7 +32,7 @@ public final class ThisHost {
    * @param address the text
    * @return the address, or {@code null} when it isn't an IP literal
    */
-  public static InetAddress literal(final String address) {
+  public static @Nullable InetAddress literal(final String address) {
     if (address == null || address.isBlank() || !address.matches("[0-9a-fA-F:.%\\[\\]]+")) {
       return null;
     }

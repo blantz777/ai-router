@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,11 +24,11 @@ public final class SearchRewrite {
   /** No rewrite: no history, rewriting off, or a route that doesn't search. */
   public static final SearchRewrite NONE = new SearchRewrite(null, 0, System::currentTimeMillis);
 
-  private final Supplier<CompletableFuture<String>> starter;
+  private final @Nullable Supplier<CompletableFuture<String>> starter;
   private final long timeoutMs;
   private final LongSupplier clock;
   private final Object lock = new Object();
-  private CompletableFuture<String> future;
+  private @Nullable CompletableFuture<String> future;
   private long deadline;
 
   /**
@@ -38,7 +39,7 @@ public final class SearchRewrite {
    * @param clock milliseconds
    */
   SearchRewrite(
-      final Supplier<CompletableFuture<String>> starter,
+      final @Nullable Supplier<CompletableFuture<String>> starter,
       final long timeoutMs,
       final LongSupplier clock) {
     this.starter = starter;
@@ -61,7 +62,7 @@ public final class SearchRewrite {
    *
    * @return the query, or {@code null}: none, rejected, failed or too slow
    */
-  public String query() {
+  public @Nullable String query() {
     final CompletableFuture<String> started;
     final long waitMs;
     synchronized (lock) {

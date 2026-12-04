@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -55,7 +56,7 @@ public class CodeKeywordIndex {
   private record Snapshot(List<Doc> docs, Map<String, Double> idf, double averageLength) {}
 
   private final CodeIndexStore store;
-  private volatile Snapshot snapshot;
+  private volatile @Nullable Snapshot snapshot;
 
   /**
    * Creates the index.
@@ -136,7 +137,10 @@ public class CodeKeywordIndex {
    * @return matches with a positive score, best first
    */
   public List<Match> search(
-      final String question, final int limit, final String repo, final boolean includeTests) {
+      final String question,
+      final int limit,
+      final @Nullable String repo,
+      final boolean includeTests) {
     final Snapshot s = snapshot;
     if (s == null || limit <= 0) return List.of();
     final List<String> terms = new ArrayList<>();
@@ -153,7 +157,7 @@ public class CodeKeywordIndex {
         final Integer tf = doc.tf().get(w);
         if (tf == null) continue;
         score +=
-            s.idf().get(w)
+            s.idf().getOrDefault(w, 0.0)
                 * tf
                 * (K1 + 1)
                 / (tf + K1 * (1 - B + B * doc.length() / s.averageLength()));

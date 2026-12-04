@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -37,7 +38,7 @@ public class RagBeans {
   private final QdrantConfig qdrantConfig;
   private final RerankerConfig rerankerConfig;
   private final RetrieverConfig retrieverConfig;
-  private final com.lantz.airouter.rag.RagScope ragScope;
+  private final com.lantz.airouter.rag.@Nullable RagScope ragScope;
 
   /**
    * Creates the knowledge-base beans' configuration.
@@ -202,7 +203,7 @@ public class RagBeans {
    *
    * @return the client, or {@code null}
    */
-  TeiScoringModel scoringModel() {
+  @Nullable TeiScoringModel scoringModel() {
     return scoring
         .updateAndGet(
             held -> held != null ? held : java.util.Optional.ofNullable(buildScoringModel()))
@@ -213,7 +214,7 @@ public class RagBeans {
       scoring = new java.util.concurrent.atomic.AtomicReference<>();
 
   /** Returns a {@link TeiScoringModel} when reranking is enabled, or {@code null} otherwise. */
-  private TeiScoringModel buildScoringModel() {
+  private @Nullable TeiScoringModel buildScoringModel() {
     final String baseUrl = rerankerConfig.getBaseUrl();
     if (rerankerConfig.isEnabled() && baseUrl != null && !baseUrl.isBlank()) {
       log.info(
@@ -231,7 +232,7 @@ public class RagBeans {
       final int maxResults,
       final double minScore,
       final double gateMinScore,
-      final TeiScoringModel scoringModel) {
+      final @Nullable TeiScoringModel scoringModel) {
     return new QdrantDirectRetriever(
         qdrantClient,
         embeddingModel,

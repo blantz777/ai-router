@@ -7,6 +7,7 @@ import dev.langchain4j.service.Result;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -42,7 +43,7 @@ public class RagRouteHandler implements RouteHandler {
      *
      * @param cause the stream's failure (may be {@code null})
      */
-    public NoDocuments(final Throwable cause) {
+    public NoDocuments(final @Nullable Throwable cause) {
       super("No document in the knowledge base matched", cause, false, false);
     }
   }
@@ -51,7 +52,7 @@ public class RagRouteHandler implements RouteHandler {
    * Whether retrieval found nothing: the RAG retriever's "no matching documents" note is all it
    * gave ({@link RagSources#NO_MATCHING_DOCUMENTS}; it never gives an empty list).
    */
-  static boolean nothingFound(final List<Content> contents) {
+  static boolean nothingFound(final @Nullable List<Content> contents) {
     if (contents == null || contents.isEmpty()) return false;
     return contents.stream()
         .allMatch(

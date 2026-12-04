@@ -34,30 +34,30 @@ public class DashboardProperties {
     /** Creates an empty card; Spring binds {@code dashboard.services[N].*} into it. */
     public Service() {}
 
-    private String key;
-    private String name;
+    private String key = "";
+    private String name = "";
     private String desc = "";
-    private String probe;
-    private String link;
-    private String dashboard;
+    private String probe = "";
+    private String link = "";
+    private String dashboard = "";
 
     /**
      * The service's HTTPS address through the NAS's reverse proxy ({@code public-url}), shown on
      * its card beside the LAN link; blank for services without one.
      */
-    private String publicUrl;
+    private String publicUrl = "";
 
     /**
      * The service's {@code /actuator/info} URL, for the commit and build time shown on its card
      * ({@code /api/versions}); blank for services we don't build.
      */
-    private String info;
+    private String info = "";
 
     /**
      * The node id of the Ollama gate shown on this card ({@code GET /api/gates}); blank for cards
      * that aren't Ollama nodes.
      */
-    private String gate;
+    private String gate = "";
 
     /**
      * The URL shown on the card: {@code link} when set, else the probe URL.

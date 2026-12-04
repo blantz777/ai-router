@@ -13,11 +13,13 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -153,11 +155,12 @@ public class ConversationSummaries {
    *
    * @param system the system message ({@code null} or blank when there is none)
    * @param id the session
-   * @return the message with the summary; {@code system} unchanged when there is no summary
+   * @return the message with the summary; {@code system} unchanged (blank for none) when there is
+   *     no summary
    */
-  public String withSummary(final String system, final Object id) {
+  public String withSummary(final @Nullable String system, final Object id) {
     final String summary = summary(id);
-    if (summary.isEmpty()) return system;
+    if (summary.isEmpty()) return Objects.requireNonNullElse(system, "");
     return system == null || system.isBlank()
         ? MARKER + summary
         : system + SEPARATOR + MARKER + summary;
@@ -169,7 +172,7 @@ public class ConversationSummaries {
    * @param system a system message
    * @return it without the summary, {@code null} when it was only the summary
    */
-  public static String withoutSummary(final String system) {
+  public static @Nullable String withoutSummary(final String system) {
     if (system == null) return null;
     if (system.startsWith(MARKER)) return null;
     final int at = system.indexOf(SEPARATOR + MARKER);
@@ -264,7 +267,7 @@ public class ConversationSummaries {
   }
 
   /** "User: …" or "Assistant: …", cut to {@code max-turn-chars}; {@code null} for other turns. */
-  private String line(final ChatMessage m) {
+  private @Nullable String line(final ChatMessage m) {
     final String who;
     final String text;
     switch (m) {

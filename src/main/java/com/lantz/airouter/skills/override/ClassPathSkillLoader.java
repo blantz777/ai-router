@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.io.Resource;
@@ -52,7 +54,11 @@ public final class ClassPathSkillLoader {
         final String rel = relativePath(resource, base);
         final int slash = rel == null ? -1 : rel.indexOf('/');
         if (slash > 0) {
-          byDir.computeIfAbsent(rel.substring(0, slash), k -> new ArrayList<>()).add(resource);
+          byDir
+              .computeIfAbsent(
+                  Objects.requireNonNull(rel, "slash > 0").substring(0, slash),
+                  k -> new ArrayList<>())
+              .add(resource);
         }
       }
     } catch (IOException e) {
@@ -72,12 +78,14 @@ public final class ClassPathSkillLoader {
 
   // ── Helpers ─────────────────────────────────────────────────────────────────
 
-  private static Skill buildSkill(
+  private static @Nullable Skill buildSkill(
       final String dir, final List<Resource> resources, final String base) {
     String manifest = null;
     final List<SkillResource> bundled = new ArrayList<>();
     for (final Resource resource : resources) {
-      final String inDir = relativePath(resource, base).substring(dir.length() + 1);
+      final String inDir =
+          Objects.requireNonNull(relativePath(resource, base), "grouped by it")
+              .substring(dir.length() + 1);
       if (MANIFEST.equals(inDir)) {
         manifest = read(resource);
       } else if (!inDir.startsWith("scripts/")) {
@@ -167,7 +175,7 @@ public final class ClassPathSkillLoader {
   }
 
   /** Returns the resource path relative to {@code /<base>/}, or {@code null} if not under it. */
-  private static String relativePath(final Resource resource, final String base) {
+  private static @Nullable String relativePath(final Resource resource, final String base) {
     String result = null;
     try {
       final String uri = resource.getURI().toString();
@@ -182,7 +190,7 @@ public final class ClassPathSkillLoader {
     return result;
   }
 
-  private static String read(final Resource resource) {
+  private static @Nullable String read(final Resource resource) {
     String result = null;
     try (InputStream in = resource.getInputStream()) {
       result = new String(in.readAllBytes(), StandardCharsets.UTF_8);
@@ -199,5 +207,5 @@ public final class ClassPathSkillLoader {
    * @param description the front-matter description, or empty
    * @param content the instruction body
    */
-  record Parsed(String name, String description, String content) {}
+  record Parsed(@Nullable String name, @Nullable String description, String content) {}
 }

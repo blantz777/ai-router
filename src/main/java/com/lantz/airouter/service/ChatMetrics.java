@@ -17,6 +17,7 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Chat metrics, one set per {@code ClusterService.chat} (group 2 of the observability plan):
@@ -95,7 +96,7 @@ public final class ChatMetrics {
   }
 
   /** Spock's {@code metadata.request_id}, or {@code null}. */
-  static String requestId(final ChatRequest request) {
+  static @Nullable String requestId(final ChatRequest request) {
     if (request.rawBody() == null) return null;
     final var id = request.rawBody().path("metadata").path("request_id");
     return id.isTextual() && !id.asText().isBlank() ? id.asText() : null;
@@ -168,8 +169,8 @@ public final class ChatMetrics {
     private final Spans.OpenSpan span;
     private final long start;
     private long firstText = -1;
-    private Integer tokensIn;
-    private Integer tokensOut;
+    private @Nullable Integer tokensIn;
+    private @Nullable Integer tokensOut;
     private boolean failed;
 
     Metered(final ChatSink sink, final LongSupplier clock, final Spans.OpenSpan span) {

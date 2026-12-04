@@ -9,6 +9,7 @@ import dev.langchain4j.model.ollama.OllamaChatModel;
 import dev.langchain4j.model.ollama.OllamaChatRequestParameters;
 import dev.langchain4j.model.ollama.OllamaStreamingChatModel;
 import java.time.Duration;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -42,7 +43,11 @@ public final class OllamaModelFactory {
    * @param logRequests whether LangChain4j logs each request
    */
   public record ModelOptions(
-      Double temperature, Double topP, Integer numPredict, Boolean think, boolean logRequests)
+      @Nullable Double temperature,
+      @Nullable Double topP,
+      @Nullable Integer numPredict,
+      @Nullable Boolean think,
+      boolean logRequests)
       implements java.io.Serializable {}
 
   /**
@@ -104,7 +109,7 @@ public final class OllamaModelFactory {
       final String beanName,
       final BackendConfig.Entry backend,
       final Role role,
-      final NodeGates gates) {
+      final @Nullable NodeGates gates) {
     return chat(beanName, backend, role, gates, Priority.INTERACTIVE);
   }
 
@@ -123,7 +128,7 @@ public final class OllamaModelFactory {
       final String beanName,
       final BackendConfig.Entry backend,
       final Role role,
-      final NodeGates gates,
+      final @Nullable NodeGates gates,
       final Priority priority) {
     logBean(beanName, backend);
     return OllamaChatModel.builder()
@@ -149,7 +154,7 @@ public final class OllamaModelFactory {
       final String beanName,
       final BackendConfig.Entry backend,
       final Role role,
-      final NodeGates gates) {
+      final @Nullable NodeGates gates) {
     logBean(beanName, backend);
     return OllamaStreamingChatModel.builder()
         .baseUrl(backend.getUrl())
@@ -192,12 +197,12 @@ public final class OllamaModelFactory {
    * @return the builder the models use
    */
   static dev.langchain4j.http.client.HttpClientBuilder httpClientBuilder(
-      final NodeGates gates, final BackendConfig.Entry backend) {
+      final @Nullable NodeGates gates, final BackendConfig.Entry backend) {
     return httpClientBuilder(gates, backend, Priority.INTERACTIVE);
   }
 
   private static dev.langchain4j.http.client.HttpClientBuilder httpClientBuilder(
-      final NodeGates gates, final BackendConfig.Entry backend, final Priority priority) {
+      final @Nullable NodeGates gates, final BackendConfig.Entry backend, final Priority priority) {
     return com.lantz.airouter.effort.ThinkEffortHttpClient.builder(
         GatedHttpClient.builder(gates == null ? NodeGates.ungated() : gates, priority),
         backend.getEffort());
@@ -215,7 +220,7 @@ public final class OllamaModelFactory {
    * @param backend the backend entry
    * @return its {@code num_ctx}, or {@code null} when unset
    */
-  static Integer numCtx(final BackendConfig.Entry backend) {
+  static @Nullable Integer numCtx(final BackendConfig.Entry backend) {
     return backend.getNumCtx() > 0 ? backend.getNumCtx() : null;
   }
 

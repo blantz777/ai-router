@@ -11,6 +11,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import org.jspecify.annotations.Nullable;
 
 /**
  * One non-streamed call to a model (the fast one unless told otherwise) at {@link
@@ -74,7 +75,7 @@ public final class BackgroundChat {
    * @param inputTokens {@code prompt_eval_count}, or {@code null}
    * @param outputTokens {@code eval_count}, or {@code null}
    */
-  public record Reply(String text, Integer inputTokens, Integer outputTokens) {}
+  public record Reply(String text, @Nullable Integer inputTokens, @Nullable Integer outputTokens) {}
 
   /**
    * Asks the model, at {@code background} priority.
@@ -133,7 +134,7 @@ public final class BackgroundChat {
    */
   public Reply call(
       final ArrayNode messages,
-      final JsonNode format,
+      final @Nullable JsonNode format,
       final int numPredict,
       final Priority priority)
       throws IOException, InterruptedException {
@@ -142,10 +143,10 @@ public final class BackgroundChat {
 
   private Reply call(
       final ArrayNode messages,
-      final JsonNode format,
+      final @Nullable JsonNode format,
       final int numPredict,
       final Priority priority,
-      final Double temperature)
+      final @Nullable Double temperature)
       throws IOException, InterruptedException {
     final String url = this.url.get();
     final String model = this.model.get();

@@ -11,7 +11,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -95,7 +97,10 @@ public class AppleRouteHandler implements RouteHandler, PassthroughRoute {
   public String answer(final RouteDecision decision, final String sid, final String prompt) {
     final ObjectNode body = MAPPER.createObjectNode();
     body.putArray("messages").addObject().put("role", "user").put("content", prompt);
-    final JsonNode choice = send(body, decision.modelHint()).path("choices").path(0);
+    final JsonNode choice =
+        send(body, Objects.requireNonNull(decision.modelHint(), "the apple route names an alias"))
+            .path("choices")
+            .path(0);
     if ("content_filter".equals(choice.path("finish_reason").asText())) {
       return REFUSAL_NOTE;
     }
@@ -103,9 +108,10 @@ public class AppleRouteHandler implements RouteHandler, PassthroughRoute {
   }
 
   @Override
-  public Optional<JsonNode> passthrough(final JsonNode requestBody, final String modelHint) {
+  public Optional<JsonNode> passthrough(
+      final JsonNode requestBody, final @Nullable String modelHint) {
     if (RouteResolver.aliasRole(modelHint) != Role.APPLE) return Optional.empty();
-    return Optional.of(send(requestBody, modelHint));
+    return Optional.of(send(requestBody, Objects.requireNonNull(modelHint, "an apple alias")));
   }
 
   // Tries each backend the request fits, in order, until one answers.

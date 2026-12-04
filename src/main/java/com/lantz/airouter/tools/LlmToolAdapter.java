@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -102,7 +103,7 @@ public final class LlmToolAdapter {
    * @return a map from tool specification to executor, one entry per input tool
    */
   public static Map<ToolSpecification, ToolExecutor> toLangChain4jTools(
-      final List<ClusterToolDefinition> tools, final ConfirmationHold hold) {
+      final List<ClusterToolDefinition> tools, final @Nullable ConfirmationHold hold) {
     return toLangChain4jTools(tools, hold, sid -> List.of());
   }
 
@@ -117,7 +118,7 @@ public final class LlmToolAdapter {
    */
   public static Map<ToolSpecification, ToolExecutor> toLangChain4jTools(
       final List<ClusterToolDefinition> tools,
-      final ConfirmationHold hold,
+      final @Nullable ConfirmationHold hold,
       final Conversation conversation) {
     final Map<ToolSpecification, ToolExecutor> result = new LinkedHashMap<>();
     for (final ClusterToolDefinition tool : tools) {
@@ -148,7 +149,7 @@ public final class LlmToolAdapter {
 
   private static ToolExecutor toExecutor(
       final ClusterToolDefinition tool,
-      final ConfirmationHold hold,
+      final @Nullable ConfirmationHold hold,
       final Conversation conversation) {
     return (final ToolExecutionRequest request, final Object memoryId) -> {
       try {
@@ -187,7 +188,10 @@ public final class LlmToolAdapter {
 
   // Parks the call for the user's "yes", or refuses it when there's nowhere to park it.
   private static String held(
-      final String name, final JsonNode args, final String sid, final ConfirmationHold hold) {
+      final String name,
+      final JsonNode args,
+      final @Nullable String sid,
+      final @Nullable ConfirmationHold hold) {
     if (hold == null || sid == null || !(args instanceof ObjectNode objectArgs)) {
       log.info("LlmToolAdapter: tool '{}' needs confirmation and can't wait for it; not run", name);
       return "Tool '"
@@ -211,8 +215,8 @@ public final class LlmToolAdapter {
   private static String heldOutbound(
       final String name,
       final JsonNode args,
-      final String sid,
-      final ConfirmationHold hold,
+      final @Nullable String sid,
+      final @Nullable ConfirmationHold hold,
       final String reason) {
     if (hold == null || sid == null || !(args instanceof ObjectNode objectArgs)) {
       log.info("LlmToolAdapter: tool '{}' stopped ({}); nowhere to hold it, not run", name, reason);

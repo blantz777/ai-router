@@ -17,6 +17,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Splits a source file at its own structure, so a search hit is a whole method or section rather
@@ -117,7 +118,7 @@ public final class CodeChunker {
    * @param path a file path
    * @return the language name, e.g. {@code java} or {@code markdown}
    */
-  public static String language(final String path) {
+  public static @Nullable String language(final String path) {
     final int dot = path.lastIndexOf('.');
     final int slash = path.lastIndexOf('/');
     if (dot < 0 || dot < slash) return null;
@@ -215,7 +216,7 @@ public final class CodeChunker {
    * #MAX_LINES} on its own is split into windows.
    */
   private static List<CodeChunk> lineChunks(
-      final String[] lines, final Pattern boundary, final String fileName) {
+      final String[] lines, final @Nullable Pattern boundary, final String fileName) {
     final List<Integer> cuts = new ArrayList<>();
     cuts.add(0);
     for (int i = 1; i < lines.length; i++) {
@@ -250,7 +251,7 @@ public final class CodeChunker {
   private static void emitSection(
       final List<CodeChunk> out,
       final String[] lines,
-      final Pattern boundary,
+      final @Nullable Pattern boundary,
       final String fileName,
       final int from,
       final int to) {

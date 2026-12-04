@@ -16,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -90,7 +91,7 @@ public class SearchRewriter {
   private final Model model;
   private final long timeoutMs;
   private final ExecutorService executor;
-  private final BackgroundChat chat;
+  private final @Nullable BackgroundChat chat;
 
   /**
    * Creates the rewriter on the fast model.
@@ -164,7 +165,7 @@ public class SearchRewriter {
         System::currentTimeMillis);
   }
 
-  private String call(final String typed, final String user) {
+  private @Nullable String call(final String typed, final String user) {
     final long start = System.nanoTime();
     try {
       final String raw = model.ask(SYSTEM, user);
@@ -220,7 +221,7 @@ public class SearchRewriter {
    * @param typed the message
    * @return the query, or {@code null}
    */
-  static String accept(final String raw, final String typed) {
+  static @Nullable String accept(final String raw, final String typed) {
     final String unmarked = MARKER.matcher(firstLine(raw)).replaceFirst("");
     final String line = QUOTES.matcher(unmarked).replaceAll("").strip();
     if (line.isEmpty() || "NONE".equals(line.toUpperCase(Locale.ROOT).replaceAll("[.!]+$", ""))) {

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.lantz.airouter.provider.ProxyService;
 import com.lantz.airouter.registry.BackendRegistry;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -63,7 +64,8 @@ public class VisionRouteHandler implements RouteHandler, PassthroughRoute {
    *     vision role or no healthy vision backend is configured
    */
   @Override
-  public Optional<JsonNode> passthrough(final JsonNode requestBody, final String modelHint) {
+  public Optional<JsonNode> passthrough(
+      final JsonNode requestBody, final @Nullable String modelHint) {
     if (RouteResolver.aliasRole(modelHint) != Role.VISION) return Optional.empty();
     return backendRegistry
         .findByRole(Role.VISION.key())

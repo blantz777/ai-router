@@ -14,7 +14,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -108,7 +110,8 @@ public class SemanticRouter {
    * @param runnerUp the best other route
    * @param runnerUpScore its score
    */
-  public record Match(String route, double score, String runnerUp, double runnerUpScore) {
+  public record Match(
+      @Nullable String route, double score, @Nullable String runnerUp, double runnerUpScore) {
 
     /**
      * How far the best route leads the runner-up.
@@ -125,7 +128,7 @@ public class SemanticRouter {
      * @return {@code true} for a {@code tool:} route
      */
     public boolean isTool() {
-      return route.startsWith(TOOL_PREFIX);
+      return String.valueOf(route).startsWith(TOOL_PREFIX);
     }
 
     private String describe() {
@@ -146,7 +149,7 @@ public class SemanticRouter {
    * @param confidentNonTool whether the router is confident the prompt is not a tool request (then
    *     no tool should be matched through the conversation's context either)
    */
-  public record ToolChoice(String tool, boolean confidentNonTool) {}
+  public record ToolChoice(@Nullable String tool, boolean confidentNonTool) {}
 
   /**
    * A confidence bar: the leader's minimum score and its minimum lead over the runner-up.
@@ -308,7 +311,10 @@ public class SemanticRouter {
     final Match m = match(text, false);
     final PromptClassifier.Decision decision;
     if (confident(m)) {
-      decision = new PromptClassifier.Decision(m.route(), "semantic " + m.describe());
+      decision =
+          new PromptClassifier.Decision(
+              Objects.requireNonNull(m.route(), "a confident match has a route"),
+              "semantic " + m.describe());
     } else if (m.score() >= minScore
         && KNOWLEDGE.contains(m.route())
         && KNOWLEDGE.contains(m.runnerUp())) {
@@ -318,7 +324,8 @@ public class SemanticRouter {
     } else if (keyword.fallback() && m.score() >= minScore && !ACTIONS.contains(m.route())) {
       decision =
           new PromptClassifier.Decision(
-              m.route(), "semantic leader over keyword default " + m.describe());
+              Objects.requireNonNull(m.route(), "a scored match has a route"),
+              "semantic leader over keyword default " + m.describe());
     } else {
       decision =
           new PromptClassifier.Decision(
@@ -338,13 +345,16 @@ public class SemanticRouter {
    * @param keywordTool the tool the keyword predicates matched, or {@code null}
    * @return the tool to run (or none) and whether the prompt is confidently not a tool request
    */
-  public ToolChoice tool(final String prompt, final String keywordTool) {
+  public ToolChoice tool(final String prompt, final @Nullable String keywordTool) {
     if (prompt == null || prompt.isBlank()) return new ToolChoice(keywordTool, false);
     final Match m = match(prompt, true);
     final ToolChoice choice;
     final String why;
     if (m.isTool() && toolBar.passes(m)) {
-      choice = new ToolChoice(m.route().substring(TOOL_PREFIX.length()), false);
+      choice =
+          new ToolChoice(
+              Objects.requireNonNull(m.route(), "a tool route").substring(TOOL_PREFIX.length()),
+              false);
       why = "tool route";
     } else if (m.isTool() || !confident(m)) {
       choice = new ToolChoice(keywordTool, false);

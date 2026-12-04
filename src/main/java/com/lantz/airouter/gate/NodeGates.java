@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,7 +45,7 @@ public class NodeGates {
 
   private final Map<String, NodeGate> byId = new LinkedHashMap<>();
   private final Map<String, NodeGate> byAddress = new LinkedHashMap<>();
-  private final MeterRegistry meters;
+  private final @Nullable MeterRegistry meters;
   private final Set<String> metered = ConcurrentHashMap.newKeySet();
 
   /** Models metered per node at most: the names come from clients (Ai-router#22). */
@@ -58,11 +59,14 @@ public class NodeGates {
    * @param meters where the metrics go
    */
   @Autowired
-  public NodeGates(final GateProperties properties, final MeterRegistry meters) {
+  public NodeGates(final GateProperties properties, final @Nullable MeterRegistry meters) {
     this(properties, meters, System::nanoTime);
   }
 
-  NodeGates(final GateProperties properties, final MeterRegistry meters, final LongSupplier clock) {
+  NodeGates(
+      final GateProperties properties,
+      final @Nullable MeterRegistry meters,
+      final LongSupplier clock) {
     this.meters = meters;
     properties
         .getOllama()
@@ -142,7 +146,8 @@ public class NodeGates {
    * @throws NodeBusyException when no slot came free in time
    * @throws InterruptedException when the waiting thread is interrupted
    */
-  public NodeGate.Permit acquire(final String url, final String model, final Priority priority)
+  public NodeGate.Permit acquire(
+      final String url, final @Nullable String model, final Priority priority)
       throws InterruptedException {
     final Optional<NodeGate> gate = forUrl(url);
     if (gate.isEmpty()) return NodeGate.NONE;
@@ -159,7 +164,8 @@ public class NodeGates {
    * @throws NodeBusyException when no slot came free in time
    * @throws InterruptedException when the waiting thread is interrupted
    */
-  public NodeGate.Permit acquire(final NodeGate gate, final String model, final Priority priority)
+  public NodeGate.Permit acquire(
+      final NodeGate gate, final @Nullable String model, final Priority priority)
       throws InterruptedException {
     meter(gate, model);
     // The chat metrics' node tag (router.chat.*): the request this thread answers ran here.
@@ -195,7 +201,7 @@ public class NodeGates {
   }
 
   // Registers a (node, model)'s gauges the first time the model is seen there.
-  private void meter(final NodeGate gate, final String model) {
+  private void meter(final NodeGate gate, final @Nullable String model) {
     final String key = NodeGate.modelKey(model);
     final String prefix = gate.node() + '\u0000';
     if (meters == null || metered.contains(prefix + key)) return;
@@ -241,7 +247,7 @@ public class NodeGates {
    * @param url the URL
    * @return its address
    */
-  static String address(final String url) {
+  static @Nullable String address(final @Nullable String url) {
     if (url == null || url.isBlank()) return null;
     try {
       final URI uri = URI.create(url.strip());

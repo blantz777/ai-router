@@ -11,9 +11,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -32,7 +32,7 @@ public class ConversationMemoryService {
   /** Most recent client messages {@link #useClientHistory} keeps (20 exchanges). */
   static final int CLIENT_HISTORY_LIMIT = 40;
 
-  private final SessionMemoryStore sessionMemoryStore;
+  private final @Nullable SessionMemoryStore sessionMemoryStore;
 
   /** The rolling summary of lost turns; none until Spring sets it (or when it is off). */
   private org.springframework.beans.factory.ObjectProvider<

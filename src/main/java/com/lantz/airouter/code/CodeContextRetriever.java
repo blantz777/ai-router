@@ -5,6 +5,7 @@ import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.rag.query.Query;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,7 +51,7 @@ public class CodeContextRetriever implements ContentRetriever {
   }
 
   /** The repo the query's session is scoped to, or {@code null} for all repos. */
-  private String repoFor(final Query query) {
+  private @Nullable String repoFor(final Query query) {
     if (projects == null || query.metadata() == null) return null;
     return projects.repoFor(query.metadata().chatMemoryId()).orElse(null);
   }

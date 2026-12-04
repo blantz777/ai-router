@@ -2,6 +2,7 @@ package com.lantz.airouter.effort;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.Locale;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Reasoning effort for gpt-oss (Ai-router#5): {@code low}, {@code medium} or {@code high}, what
@@ -32,7 +33,7 @@ public final class ReasoningEffort {
    * @param value the client's value, or {@code null}
    * @return the level, or {@code null} when it isn't one
    */
-  public static String normalize(final String value) {
+  public static @Nullable String normalize(final @Nullable String value) {
     if (value == null) {
       return null;
     }
@@ -51,7 +52,7 @@ public final class ReasoningEffort {
    * @param tokens the budget
    * @return the level, or {@code null}
    */
-  static String ofBudget(final long tokens) {
+  static @Nullable String ofBudget(final long tokens) {
     if (tokens < 0) {
       return null;
     }
@@ -68,7 +69,7 @@ public final class ReasoningEffort {
    * @param body the request body, or {@code null}
    * @return the level, or {@code null} when it asks for none
    */
-  public static String fromRequest(final JsonNode body) {
+  public static @Nullable String fromRequest(final @Nullable JsonNode body) {
     if (body == null || !body.isObject()) {
       return null;
     }
@@ -91,7 +92,7 @@ public final class ReasoningEffort {
     return level;
   }
 
-  private static String anthropicThinking(final JsonNode thinking) {
+  private static @Nullable String anthropicThinking(final JsonNode thinking) {
     final String type = text(thinking.path("type"));
     if ("disabled".equals(type)) {
       return LOW;
@@ -101,7 +102,7 @@ public final class ReasoningEffort {
         : null;
   }
 
-  private static String geminiThinking(final JsonNode config) {
+  private static @Nullable String geminiThinking(final JsonNode config) {
     final String level = normalize(text(config.path("thinkingLevel")));
     if (level != null) {
       return level;
@@ -111,14 +112,14 @@ public final class ReasoningEffort {
         : null;
   }
 
-  private static String ollamaThink(final JsonNode think) {
+  private static @Nullable String ollamaThink(final JsonNode think) {
     if (think.isBoolean()) {
       return think.asBoolean() ? null : LOW;
     }
     return normalize(text(think));
   }
 
-  private static String text(final JsonNode node) {
+  private static @Nullable String text(final JsonNode node) {
     return node.isTextual() ? node.asText() : null;
   }
 
@@ -128,7 +129,7 @@ public final class ReasoningEffort {
    * @param effort the level, or {@code null} for the roles' own
    * @param work what runs
    */
-  public static void during(final String effort, final Runnable work) {
+  public static void during(final @Nullable String effort, final Runnable work) {
     final String before = CURRENT.get();
     CURRENT.set(effort);
     try {

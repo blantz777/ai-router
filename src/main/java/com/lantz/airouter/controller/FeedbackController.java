@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -122,7 +123,7 @@ public class FeedbackController {
   }
 
   /** The node serving a model (its backend's URL), or {@code null} when none is known. */
-  private String node(final String model) {
+  private @Nullable String node(final String model) {
     for (final BackendEntry b : registry.allBackends()) {
       if (model.equals(b.defaultModel()) || b.models().contains(model)) return b.url();
     }

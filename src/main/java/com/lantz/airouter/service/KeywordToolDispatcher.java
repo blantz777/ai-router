@@ -14,9 +14,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -82,7 +82,7 @@ public class KeywordToolDispatcher {
   private final ObjectMapper objectMapper;
   private final FastAgent fastAgent;
   private final ConversationMemoryService memory;
-  private final PendingToolCallStore pendingToolCallStore;
+  private final @Nullable PendingToolCallStore pendingToolCallStore;
 
   /**
    * Creates the dispatcher.
@@ -119,7 +119,7 @@ public class KeywordToolDispatcher {
    * @param prompt the user prompt
    * @return the tool name, or {@code null}
    */
-  public String findTool(final String prompt) {
+  public @Nullable String findTool(final String prompt) {
     final String text = ToolMatchText.of(prompt);
     return text.isEmpty() ? null : mcpTools.findMcpTool(text);
   }
@@ -134,7 +134,7 @@ public class KeywordToolDispatcher {
    * @param sid the session id
    * @return the tool name, or {@code null}
    */
-  public String findToolInContext(final String prompt, final String sid) {
+  public @Nullable String findToolInContext(final String prompt, final String sid) {
     final String text = ToolMatchText.of(prompt);
     if (text.isEmpty()) return null;
     final List<ChatMessage> history = memory.history(sid);
@@ -273,7 +273,10 @@ public class KeywordToolDispatcher {
    *     {@code null} on the confirm-later path, where the current prompt is just "yes"
    */
   private String executeMcpTool(
-      final String toolName, final ObjectNode args, final String sid, final String question)
+      final String toolName,
+      final ObjectNode args,
+      final String sid,
+      final @Nullable String question)
       throws Exception {
     com.lantz.airouter.feedback.RequestTrace.tool(toolName);
     final var result = mcpTools.dispatchToolCall(toolName, args, sid);

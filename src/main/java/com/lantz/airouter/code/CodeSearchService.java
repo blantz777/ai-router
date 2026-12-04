@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -81,7 +82,7 @@ public class CodeSearchService {
   private final CodeIndexStore store;
   private final CodeRepos repos;
   private final CodeEmbedder embedder;
-  private final TeiScoringModel reranker;
+  private final @Nullable TeiScoringModel reranker;
   private final int candidates;
   private final int maxDocHits;
   private CodeKeywordIndex keywords;
@@ -125,7 +126,7 @@ public class CodeSearchService {
       final CodeIndexStore store,
       final CodeRepos repos,
       final CodeEmbedder embedder,
-      final TeiScoringModel reranker,
+      final @Nullable TeiScoringModel reranker,
       final int candidates,
       final int maxDocHits) {
     this.store = store;
@@ -146,7 +147,7 @@ public class CodeSearchService {
     this.keywords = keywords;
   }
 
-  static TeiScoringModel reranker(final RerankerConfig config) {
+  static @Nullable TeiScoringModel reranker(final RerankerConfig config) {
     final String url = config.getBaseUrl();
     return config.isEnabled() && url != null && !url.isBlank()
         ? new TeiScoringModel(url, config.getTimeout())
@@ -219,7 +220,7 @@ public class CodeSearchService {
    */
   public List<CodeHit> contextSearch(
       final String query,
-      final String repo,
+      final @Nullable String repo,
       final int limit,
       final double candidateMinScore,
       final double minVectorScore,
@@ -232,7 +233,7 @@ public class CodeSearchService {
 
   private Ranked ranked(
       final String query,
-      final String repo,
+      final @Nullable String repo,
       final boolean includeTests,
       final int limit,
       final double minScore,
@@ -290,7 +291,7 @@ public class CodeSearchService {
       final String text,
       final int fetch,
       final double minScore,
-      final String repo,
+      final @Nullable String repo,
       final boolean includeTests)
       throws ExecutionException, InterruptedException {
     final float[] vector;

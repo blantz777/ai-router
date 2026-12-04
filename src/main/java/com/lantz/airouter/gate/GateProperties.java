@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import lombok.Data;
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -27,10 +28,10 @@ public class GateProperties {
   @Data
   public static class OllamaNode {
     /** The node's Ollama URL, e.g. {@code http://10.0.1.247:11434}. */
-    private String url;
+    private @Nullable String url;
 
     /** The pass-through URL clients such as git-agent use; not read by the router. */
-    private String gatewayUrl;
+    private @Nullable String gatewayUrl;
   }
 
   /** A node's limits. */

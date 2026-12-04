@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
@@ -95,7 +96,7 @@ public class CodeSearchMcpFilter extends OncePerRequestFilter {
   }
 
   /** The {@code tools/call} of {@code search_code} in a body (one message or a batch), or null. */
-  private JsonNode searchCall(final byte[] body) {
+  private @Nullable JsonNode searchCall(final byte[] body) {
     final JsonNode root;
     try {
       root = mapper.readTree(body);

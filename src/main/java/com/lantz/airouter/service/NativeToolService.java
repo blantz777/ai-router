@@ -31,9 +31,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -196,17 +198,16 @@ public class NativeToolService {
    * @return the target
    * @throws IllegalStateException when no healthy backend has the role
    */
-  Target target(final String requested) {
+  Target target(final @Nullable String requested) {
     final String name = requested == null ? "" : requested.toLowerCase(Locale.ROOT);
     final String aliasRole = ROLE_ALIASES.get(name);
     if (aliasRole == null && !name.isBlank()) {
+      final String model = Objects.requireNonNull(requested, "a name");
       final Optional<BackendEntry> serving =
-          registry.resolve(requested).stream()
-              .filter(b -> b.type() == BackendType.OLLAMA)
-              .findFirst();
+          registry.resolve(model).stream().filter(b -> b.type() == BackendType.OLLAMA).findFirst();
       if (serving.isPresent()) {
         final BackendEntry backend = serving.get();
-        return new Target(backend, requested, numCtxOf(requested, backend));
+        return new Target(backend, model, numCtxOf(model, backend));
       }
     }
     final String role = aliasRole != null ? aliasRole : defaultRole;

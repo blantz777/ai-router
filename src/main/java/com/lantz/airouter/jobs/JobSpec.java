@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.springframework.scheduling.support.CronExpression;
 
 /**
@@ -40,7 +41,7 @@ public record JobSpec(
     String prompt,
     List<Input> inputs,
     List<String> tools,
-    IssueRef issue,
+    @Nullable IssueRef issue,
     Comment comment,
     String attention) {
 

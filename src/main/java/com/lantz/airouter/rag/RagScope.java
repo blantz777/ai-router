@@ -5,6 +5,7 @@ import com.lantz.airouter.config.SessionScope;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -33,7 +34,7 @@ public class RagScope extends SessionScope<Set<String>> {
    * @param value an array of strings, a comma-separated string, or {@code null}
    * @return the names, in order, at most {@link #MAX_SOURCES}
    */
-  public static Set<String> sourcesOf(final JsonNode value) {
+  public static Set<String> sourcesOf(final @Nullable JsonNode value) {
     final Set<String> out = new LinkedHashSet<>();
     if (value == null) return out;
     if (value.isTextual()) {
@@ -60,7 +61,7 @@ public class RagScope extends SessionScope<Set<String>> {
    * @param value the request's {@code metadata.rag_sources}, or {@code null}
    * @return whether a scope was set (the caller clears it when the request ends)
    */
-  public boolean set(final String sessionId, final JsonNode value) {
+  public boolean set(final String sessionId, final @Nullable JsonNode value) {
     final Set<String> sources = sourcesOf(value);
     return !sources.isEmpty() && hold(sessionId, Set.copyOf(sources));
   }

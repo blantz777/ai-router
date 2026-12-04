@@ -26,6 +26,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.TaskScheduler;
@@ -94,9 +95,9 @@ public class JobScheduler {
       String schedule,
       String zone,
       boolean enabled,
-      String issue,
-      Instant next,
-      Run last) {}
+      @Nullable String issue,
+      @Nullable Instant next,
+      @Nullable Run last) {}
 
   private final JobsProperties props;
   private final JobFile file;

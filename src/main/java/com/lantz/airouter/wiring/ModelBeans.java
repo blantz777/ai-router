@@ -10,6 +10,7 @@ import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import dev.langchain4j.model.ollama.OllamaStreamingChatModel;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -28,7 +29,7 @@ public class ModelBeans {
 
   private final BackendConfig backendConfig;
   private final BackendRegistry backendRegistry;
-  private final com.lantz.airouter.gate.NodeGates nodeGates;
+  private final com.lantz.airouter.gate.@Nullable NodeGates nodeGates;
 
   /**
    * Creates the model beans' configuration.

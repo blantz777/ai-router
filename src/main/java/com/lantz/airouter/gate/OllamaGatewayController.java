@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -251,8 +252,8 @@ public class OllamaGatewayController {
   private void error(
       final HttpServletResponse response,
       final int status,
-      final String message,
-      final NodeBusyException busy)
+      final @Nullable String message,
+      final @Nullable NodeBusyException busy)
       throws IOException {
     final ObjectNode json = mapper.createObjectNode().put(ERROR, message);
     if (busy != null) {

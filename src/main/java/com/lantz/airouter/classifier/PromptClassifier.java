@@ -2,6 +2,7 @@ package com.lantz.airouter.classifier;
 
 import java.util.Locale;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -151,7 +152,7 @@ public class PromptClassifier {
    * @param prompt the user prompt
    * @return the topic, or {@code null}
    */
-  public static String sourceTopic(final String prompt) {
+  public static @Nullable String sourceTopic(final String prompt) {
     if (prompt == null) return null;
     final java.util.regex.Matcher m = SOURCE_SAYS.matcher(prompt);
     if (!m.find()) return null;

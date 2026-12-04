@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -152,14 +153,14 @@ public class BackendRegistry {
         for (String model : models) {
           newIndex.computeIfAbsent(model, k -> new ArrayList<>()).add(backend.id());
         }
-        healthMap.get(backend.id()).set(true);
+        health(backend.id()).set(true);
         log.debug(
             "BackendRegistry: {} ({}) — {} models discovered",
             backend.id(),
             backend.url(),
             models.size());
       } catch (Exception e) {
-        healthMap.get(backend.id()).set(false);
+        health(backend.id()).set(false);
         lastFailure.put(backend.id(), Instant.now());
         log.warn(
             "BackendRegistry: {} unreachable during refresh — {}", backend.id(), e.getMessage());
@@ -196,7 +197,7 @@ public class BackendRegistry {
    * @return ordered list of healthy backends; empty if model is unknown or all backends that have
    *     it are currently unhealthy
    */
-  public List<BackendEntry> resolve(String modelName) {
+  public List<BackendEntry> resolve(@Nullable String modelName) {
     // One volatile read — consistent snapshot for this entire call.
     Map<String, List<String>> idx = modelIndex;
     List<String> ids = idx.get(modelName);
@@ -215,8 +216,8 @@ public class BackendRegistry {
         // their original configured priority order among themselves.
         .sorted(
             (a, b) -> {
-              boolean aIsPrimary = modelName.equals(a.defaultModel());
-              boolean bIsPrimary = modelName.equals(b.defaultModel());
+              boolean aIsPrimary = Objects.equals(modelName, a.defaultModel());
+              boolean bIsPrimary = Objects.equals(modelName, b.defaultModel());
               if (aIsPrimary == bIsPrimary) return 0;
               return aIsPrimary ? -1 : 1;
             })
@@ -409,6 +410,10 @@ public class BackendRegistry {
   }
 
   // ── Model discovery ───────────────────────────────────────────────────────
+
+  private AtomicBoolean health(final String id) {
+    return Objects.requireNonNull(healthMap.get(id), "every backend has a health flag");
+  }
 
   private List<String> discoverModels(BackendEntry backend) throws Exception {
     List<String> found = discoverAllModels(backend);

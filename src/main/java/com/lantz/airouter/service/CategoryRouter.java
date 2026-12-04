@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,8 +58,9 @@ public class CategoryRouter {
         throw new IllegalArgumentException("Two route handlers for role " + handler.role());
       }
     }
-    this.fast = this.handlers.get(Role.FAST);
-    if (fast == null) throw new IllegalArgumentException("No route handler for role FAST");
+    final RouteHandler fastHandler = this.handlers.get(Role.FAST);
+    if (fastHandler == null) throw new IllegalArgumentException("No route handler for role FAST");
+    this.fast = fastHandler;
     this.tools = tools;
     this.resolver = resolver;
     this.strong = strong;
@@ -108,7 +110,7 @@ public class CategoryRouter {
    * @param category a routing category (may be {@code null})
    * @return the handler
    */
-  public RouteHandler handler(final String category) {
+  public RouteHandler handler(final @Nullable String category) {
     final Role role = Role.fromKey(category);
     return role == null ? fast : handlers.getOrDefault(role, fast);
   }
@@ -124,7 +126,10 @@ public class CategoryRouter {
    * @return the answer
    */
   public String route(
-      final RouteDecision decision, final String category, final String sid, final String prompt) {
+      final RouteDecision decision,
+      final @Nullable String category,
+      final String sid,
+      final String prompt) {
     final Optional<String> handled = tools.toolStep(decision, sid, prompt);
     if (handled.isPresent()) return handled.get();
     final RouteHandler handler = handler(category);

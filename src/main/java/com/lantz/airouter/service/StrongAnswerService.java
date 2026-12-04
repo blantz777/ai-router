@@ -14,6 +14,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -248,7 +249,7 @@ public class StrongAnswerService {
    * has a key and the cloud gate lets calls out; else {@code null}. It answers the question afresh,
    * without the session's history (the session already holds this turn with the local answer).
    */
-  private Escalation escalation(final String prompt) {
+  private @Nullable Escalation escalation(final String prompt) {
     switch (escalateTo) {
       case "anthropic":
         if (anthropicCloudService != null

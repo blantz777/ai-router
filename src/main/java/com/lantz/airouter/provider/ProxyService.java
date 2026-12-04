@@ -17,7 +17,9 @@ import com.lantz.cloudchat.OpenAiCompatibleChatProvider;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -85,7 +87,7 @@ public class ProxyService {
   // Runs a call to a node inside its gate; a URL that is no node's passes at once.
   private JsonNode throughGate(
       final String url,
-      final String model,
+      final @Nullable String model,
       final Priority priority,
       final Supplier<JsonNode> call) {
     try (NodeGate.Permit ignored = nodeGates.acquire(url, model, priority)) {
@@ -103,7 +105,7 @@ public class ProxyService {
   private JsonNode guarded(
       final String name,
       final String url,
-      final String model,
+      final @Nullable String model,
       final JsonNode body,
       final Supplier<JsonNode> call) {
     return cloudGate == null
@@ -123,7 +125,8 @@ public class ProxyService {
    * @throws RuntimeException if the backend returns a non-200 response or the response cannot be
    *     parsed
    */
-  public String forward(String prompt, BackendEntry backend, String modelName, String sessionId) {
+  public String forward(
+      String prompt, BackendEntry backend, @Nullable String modelName, String sessionId) {
     log.info(
         "ProxyService: forwarding to backend='{}' model='{}' session={}",
         backend.id(),
@@ -136,8 +139,12 @@ public class ProxyService {
             "registry-model",
             () ->
                 switch (backend.type()) {
-                  case OPENAI -> forwardOpenAi(prompt, backend, modelName);
-                  case ANTHROPIC -> forwardAnthropic(prompt, backend, modelName);
+                  case OPENAI ->
+                      forwardOpenAi(
+                          prompt, backend, Objects.requireNonNull(modelName, "a cloud model"));
+                  case ANTHROPIC ->
+                      forwardAnthropic(
+                          prompt, backend, Objects.requireNonNull(modelName, "a cloud model"));
                   case GEMINI ->
                       throw new UnsupportedOperationException(
                           "Gemini backend proxy is not yet implemented; use type=openai with"
@@ -189,7 +196,7 @@ public class ProxyService {
 
   // ── Ollama ────────────────────────────────────────────────────────────────
 
-  private String forwardOllama(String prompt, BackendEntry backend, String modelName) {
+  private String forwardOllama(String prompt, BackendEntry backend, @Nullable String modelName) {
     final ObjectNode body = http.mapper().createObjectNode();
     body.put(MODEL, modelName);
     body.putArray("messages").addObject().put("role", "user").put("content", prompt);

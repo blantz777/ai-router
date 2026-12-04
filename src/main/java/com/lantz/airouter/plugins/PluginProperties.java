@@ -2,6 +2,7 @@ package com.lantz.airouter.plugins;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
@@ -67,7 +68,7 @@ public class PluginProperties {
     private boolean enabled = true;
     private String mcpUrl = "";
     private String stdioJar = "";
-    private Integer timeoutSeconds;
+    private @Nullable Integer timeoutSeconds;
     private List<String> headers = new ArrayList<>();
 
     /**
@@ -151,7 +152,7 @@ public class PluginProperties {
      *
      * @return the timeout in seconds, or {@code null}
      */
-    public Integer getTimeoutSeconds() {
+    public @Nullable Integer getTimeoutSeconds() {
       return timeoutSeconds;
     }
 
@@ -160,7 +161,7 @@ public class PluginProperties {
      *
      * @param timeoutSeconds the timeout in seconds, or {@code null} to inherit the global default
      */
-    public void setTimeoutSeconds(final Integer timeoutSeconds) {
+    public void setTimeoutSeconds(final @Nullable Integer timeoutSeconds) {
       this.timeoutSeconds = timeoutSeconds;
     }
 

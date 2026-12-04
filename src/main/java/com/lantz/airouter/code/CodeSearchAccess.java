@@ -5,6 +5,7 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -19,7 +20,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class CodeSearchAccess {
 
-  private final String spockHost;
+  private final @Nullable String spockHost;
   private final Function<String, InetAddress[]> resolver;
 
   /**
@@ -53,7 +54,7 @@ public class CodeSearchAccess {
     return false;
   }
 
-  private static String host(final String url) {
+  private static @Nullable String host(final String url) {
     if (url == null || url.isBlank()) return null;
     try {
       return URI.create(url.strip()).getHost();

@@ -25,6 +25,7 @@ import dev.langchain4j.service.tool.ToolExecutor;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -115,7 +116,7 @@ public class ClusterConfig implements LocalConfig {
 
   /** {@inheritDoc} */
   @Override
-  public String buildPromptMessage(final ToolDefinition tool, final JsonNode args) {
+  public @Nullable String buildPromptMessage(final ToolDefinition tool, final JsonNode args) {
     return externalMcpRegistry.buildPromptMessage(tool, args);
   }
 

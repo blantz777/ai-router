@@ -18,6 +18,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -171,19 +172,19 @@ public class ClusterService implements ChatBackend {
   }
 
   /** {@code metadata.<key>} from the request body, or {@code null}. */
-  private static JsonNode metadata(final ChatRequest request, final String key) {
+  private static @Nullable JsonNode metadata(final ChatRequest request, final String key) {
     return request.rawBody() == null ? null : request.rawBody().path("metadata").get(key);
   }
 
   /** {@code metadata.request_id} from the request body (Spock sends one), or {@code null}. */
-  private static String requestIdOf(final ChatRequest request) {
+  private static @Nullable String requestIdOf(final ChatRequest request) {
     final JsonNode id =
         request.rawBody() == null ? null : request.rawBody().path("metadata").path("request_id");
     return id != null && id.isTextual() ? id.asText() : null;
   }
 
   /** {@code metadata.project} from the request body, or {@code null}. */
-  private static String projectOf(final ChatRequest request) {
+  private static @Nullable String projectOf(final ChatRequest request) {
     final JsonNode project =
         request.rawBody() == null ? null : request.rawBody().path("metadata").path("project");
     return project != null && project.isTextual() ? project.asText() : null;

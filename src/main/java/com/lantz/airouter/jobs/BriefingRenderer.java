@@ -4,6 +4,7 @@ import com.lantz.airouter.jobs.BriefingSelector.Story;
 import com.lantz.airouter.jobs.FeedItems.Item;
 import com.lantz.airouter.jobs.MoreReading.Link;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The briefing as an email: HTML with inline styles (mail clients drop style sheets) and a plain
@@ -20,7 +21,7 @@ final class BriefingRenderer {
    * @param more the more-reading link, or {@code null}
    * @param stories the stories, best first
    */
-  record Shown(String topic, String overview, Link more, List<Story> stories) {}
+  record Shown(String topic, String overview, @Nullable Link more, List<Story> stories) {}
 
   private BriefingRenderer() {}
 

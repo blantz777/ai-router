@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import lombok.Getter;
 import lombok.Setter;
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
@@ -48,9 +49,9 @@ public class SpeechProperties {
     public Voice() {}
 
     /** Path of the reference clip (WAV), read by the TTS server. */
-    private String refAudio;
+    private @Nullable String refAudio;
 
     /** The clip's transcript. */
-    private String refText;
+    private @Nullable String refText;
   }
 }

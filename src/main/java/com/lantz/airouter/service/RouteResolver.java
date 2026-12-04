@@ -6,12 +6,13 @@ import com.lantz.airouter.classifier.SemanticRouter;
 import com.lantz.airouter.rag.RagProbe;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -74,10 +75,10 @@ public class RouteResolver {
   private record Remembered(RouteDecision decision, long at) {}
 
   private final PromptClassifier promptClassifier;
-  private final RagProbe ragProbe;
+  private final @Nullable RagProbe ragProbe;
   private final ConversationMemoryService memory;
   private final KeywordToolDispatcher tools;
-  private final SemanticRouter semantic;
+  private final @Nullable SemanticRouter semantic;
   private final Map<String, Remembered> remembered = new ConcurrentHashMap<>();
   private LongSupplier clock = System::currentTimeMillis;
   private SearchRewriter rewriter;
@@ -140,7 +141,7 @@ public class RouteResolver {
    * @param modelHint the model name from the request (may be {@code null})
    * @return the alias's role, or {@code null}
    */
-  public static Role aliasRole(final String modelHint) {
+  public static @Nullable Role aliasRole(final @Nullable String modelHint) {
     return modelHint == null ? null : SHORT_ALIASES.get(modelHint.toLowerCase(Locale.ROOT));
   }
 
@@ -153,7 +154,7 @@ public class RouteResolver {
    * @return the decision; {@link RouteDecision#category} is set for a non-{@code auto} alias
    */
   public RouteDecision resolve(
-      final String prompt, final String modelHint, final String sessionId) {
+      final String prompt, final @Nullable String modelHint, final String sessionId) {
     final Role role = aliasRole(modelHint);
     // Route on what the user typed: an attached file (a fenced block) would otherwise decide the
     // route — a README makes "add a line to this file" look like a knowledge-base question.
@@ -162,8 +163,10 @@ public class RouteResolver {
     final String routingText = memory.routingText(typed, sessionId, promptVerdict.fallback());
     // The documents' names for what the prompt names ("Java 28" → also "JDK 28").
     final String searchText =
-        com.lantz.airouter.classifier.SearchAliases.expand(
-            memory.searchText(typed, sessionId, routingText));
+        Objects.requireNonNull(
+            com.lantz.airouter.classifier.SearchAliases.expand(
+                memory.searchText(typed, sessionId, routingText)),
+            "text in, text out");
     final boolean scorer = sessionId != null && sessionId.endsWith(RouteDecision.SCORER_SUFFIX);
     String directTool = null;
     String contextTool = null;
@@ -231,8 +234,11 @@ public class RouteResolver {
    *
    * @return the earliest publish time, or {@code null} to keep the web search
    */
-  private java.time.Instant recentNewsSince(
-      final String typed, final String searchText, final Role role, final String directTool) {
+  private java.time.@Nullable Instant recentNewsSince(
+      final String typed,
+      final String searchText,
+      final @Nullable Role role,
+      final @Nullable String directTool) {
     if (ragProbe == null
         || role != Role.AUTO
         || !WEB_SEARCH.equals(directTool)
@@ -298,7 +304,9 @@ public class RouteResolver {
     final String search =
         joined
             ? decision.searchText()
-            : com.lantz.airouter.classifier.SearchAliases.expand(typedText(decision.prompt()));
+            : Objects.requireNonNull(
+                com.lantz.airouter.classifier.SearchAliases.expand(typedText(decision.prompt())),
+                "text in, text out");
     String category = verdict.category();
     if (SEARCHING_CATEGORIES.contains(category)) {
       // In parallel with the probe: the rewrite is ready, or nearly, when the probe or the
@@ -379,7 +387,7 @@ public class RouteResolver {
    * @param modelHint the model name from the request (may be {@code null})
    * @return a specialist category, or {@code null} for the fast path
    */
-  public String specialistCategory(final String modelHint) {
+  public @Nullable String specialistCategory(final @Nullable String modelHint) {
     final Role role = aliasRole(modelHint);
     if (role == null || role == Role.FAST || role == Role.AUTO) return null;
     return role.key();
@@ -397,8 +405,8 @@ public class RouteResolver {
    * @param sessionId the session id (may be {@code null})
    * @return the specialist category, or {@code null} for the live fast stream
    */
-  public String streamingCategory(
-      final String modelHint, final String prompt, final String sessionId) {
+  public @Nullable String streamingCategory(
+      final @Nullable String modelHint, final String prompt, final String sessionId) {
     if (aliasRole(modelHint) != Role.AUTO) return specialistCategory(modelHint);
     final RouteDecision decision = classified(resolve(prompt, modelHint, sessionId));
     remember(decision);

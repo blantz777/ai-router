@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The few Forgejo calls a job tied to an issue needs: is it open, comment on it, add a label. The
@@ -88,7 +89,7 @@ class IssueClient {
     return "/api/v1/repos/" + issue.owner() + "/" + issue.repo() + "/issues/" + issue.number();
   }
 
-  private String send(final String method, final String path, final Object body)
+  private String send(final String method, final String path, final @Nullable Object body)
       throws IOException, InterruptedException {
     if (!Files.isReadable(tokenFile)) throw new IOException("no Forgejo token at " + tokenFile);
     final String token = Files.readString(tokenFile, StandardCharsets.UTF_8).strip();

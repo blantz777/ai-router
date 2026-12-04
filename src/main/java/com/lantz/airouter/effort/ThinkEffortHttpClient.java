@@ -11,6 +11,7 @@ import dev.langchain4j.http.client.sse.ServerSentEventListener;
 import dev.langchain4j.http.client.sse.ServerSentEventParser;
 import java.io.IOException;
 import java.time.Duration;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A LangChain4j {@link HttpClient} that sets {@code think} to an effort level on gpt-oss chat
@@ -24,7 +25,7 @@ public final class ThinkEffortHttpClient implements HttpClient {
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   private final HttpClient delegate;
-  private final String roleEffort;
+  private final @Nullable String roleEffort;
 
   /**
    * Wraps a client.
@@ -32,7 +33,7 @@ public final class ThinkEffortHttpClient implements HttpClient {
    * @param delegate the client that makes the calls
    * @param roleEffort the role's level, or {@code null}/blank for none
    */
-  public ThinkEffortHttpClient(final HttpClient delegate, final String roleEffort) {
+  public ThinkEffortHttpClient(final HttpClient delegate, final @Nullable String roleEffort) {
     this.delegate = delegate;
     this.roleEffort = ReasoningEffort.normalize(roleEffort);
   }
@@ -46,7 +47,7 @@ public final class ThinkEffortHttpClient implements HttpClient {
    * @return the builder
    */
   public static HttpClientBuilder builder(
-      final HttpClientBuilder builder, final String roleEffort) {
+      final HttpClientBuilder builder, final @Nullable String roleEffort) {
     return new Builder(builder, roleEffort);
   }
 
@@ -70,7 +71,7 @@ public final class ThinkEffortHttpClient implements HttpClient {
    * @return it, or a copy with the new body
    */
   HttpRequest withEffort(final HttpRequest request) {
-    final String effort =
+    final @Nullable String effort =
         ReasoningEffort.current() != null ? ReasoningEffort.current() : roleEffort;
     final String body = request.body();
     if (effort == null || body == null || body.isBlank()) {
@@ -98,9 +99,9 @@ public final class ThinkEffortHttpClient implements HttpClient {
   /** The wrapped builder, with the clients it builds setting the effort. */
   private static final class Builder implements HttpClientBuilder {
     private final HttpClientBuilder delegate;
-    private final String roleEffort;
+    private final @Nullable String roleEffort;
 
-    Builder(final HttpClientBuilder delegate, final String roleEffort) {
+    Builder(final HttpClientBuilder delegate, final @Nullable String roleEffort) {
       this.delegate = delegate;
       this.roleEffort = roleEffort;
     }

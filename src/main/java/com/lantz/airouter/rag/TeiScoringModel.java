@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -49,7 +50,7 @@ public class TeiScoringModel {
      * @param message what went wrong
      * @param cause the underlying error, or null
      */
-    public Unavailable(final String message, final Throwable cause) {
+    public Unavailable(final String message, final @Nullable Throwable cause) {
       super(message, cause);
     }
   }
@@ -159,7 +160,7 @@ public class TeiScoringModel {
     return result;
   }
 
-  private static Unavailable failed(final String why, final Throwable cause) {
+  private static Unavailable failed(final String why, final @Nullable Throwable cause) {
     io.micrometer.core.instrument.Metrics.counter("airouter.reranker.failures").increment();
     log.warn("TEI reranker failed, keeping the vector order: {}", why);
     return new Unavailable("reranker failed: " + why, cause);

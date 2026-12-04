@@ -2,7 +2,9 @@ package com.lantz.airouter.metrics;
 
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The router's own trace spans (Ai-router#1 phase G; cluster-build docs/Observability_Plan.md):
@@ -26,7 +28,7 @@ public final class Spans {
    *
    * @param t Spring's tracer, or {@code null} for none
    */
-  public static void use(final Tracer t) {
+  public static void use(final @Nullable Tracer t) {
     tracer = t == null ? Tracer.NOOP : t;
   }
 
@@ -38,7 +40,7 @@ public final class Spans {
    * @param tags key, value, key, value, … (a {@code null} value is left out)
    * @return the open span
    */
-  public static OpenSpan open(final String name, final String... tags) {
+  public static OpenSpan open(final String name, final @Nullable String... tags) {
     final Span span = started(name, tags);
     return new OpenSpan(span, tracer.withSpan(span));
   }
@@ -51,7 +53,7 @@ public final class Spans {
    * @param tags key, value, key, value, … (a {@code null} value is left out)
    * @return the started span
    */
-  public static OpenSpan start(final String name, final String... tags) {
+  public static OpenSpan start(final String name, final @Nullable String... tags) {
     return new OpenSpan(started(name, tags), null);
   }
 
@@ -61,7 +63,7 @@ public final class Spans {
    * @param key the tag
    * @param value its value ({@code null}: nothing)
    */
-  public static void tag(final String key, final String value) {
+  public static void tag(final String key, final @Nullable String value) {
     final Span span = tracer.currentSpan();
     if (span != null && value != null) span.tag(key, value);
   }
@@ -101,18 +103,20 @@ public final class Spans {
    *
    * @return it, or {@code null}
    */
-  public static Span current() {
+  public static @Nullable Span current() {
     return tracer.currentSpan();
   }
 
-  private static Span started(final String name, final String... tags) {
+  private static Span started(final String name, final @Nullable String... tags) {
     // A thread running part of a request's LangChain4j invocation (a streamed answer's tool call
     // or follow-up model call) has no current span; it opens its spans under the request's.
     final Span parent =
         tracer.currentSpan() == null
             ? com.lantz.airouter.feedback.RequestTrace.invocationSpan()
             : null;
-    final Span span = (parent == null ? tracer.nextSpan() : tracer.nextSpan(parent)).name(name);
+    final Span span =
+        Objects.requireNonNull(parent == null ? tracer.nextSpan() : tracer.nextSpan(parent))
+            .name(name);
     for (int i = 0; i + 1 < tags.length; i += 2) {
       if (tags[i + 1] != null) span.tag(tags[i], tags[i + 1]);
     }
@@ -122,10 +126,10 @@ public final class Spans {
   /** A started span; ended once, by the first {@link #close}. */
   public static final class OpenSpan implements AutoCloseable {
     private final Span span;
-    private final Tracer.SpanInScope scope;
+    private final Tracer.@Nullable SpanInScope scope;
     private final AtomicBoolean ended = new AtomicBoolean();
 
-    OpenSpan(final Span span, final Tracer.SpanInScope scope) {
+    OpenSpan(final Span span, final Tracer.@Nullable SpanInScope scope) {
       this.span = span;
       this.scope = scope;
     }
@@ -137,7 +141,7 @@ public final class Spans {
      * @param value its value ({@code null}: nothing)
      * @return this span
      */
-    public OpenSpan tag(final String key, final String value) {
+    public OpenSpan tag(final String key, final @Nullable String value) {
       if (value != null) span.tag(key, value);
       return this;
     }

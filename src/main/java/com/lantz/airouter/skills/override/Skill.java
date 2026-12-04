@@ -1,6 +1,8 @@
 package com.lantz.airouter.skills.override;
 
 import java.util.List;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A single agent skill: a name, an LLM-facing description, the instruction {@code content} that is
@@ -63,8 +65,8 @@ public record Skill(
   /** Fluent builder for {@link Skill}, matching the official {@code Skill.builder()} shape. */
   public static final class Builder {
 
-    private String name;
-    private String description;
+    private @Nullable String name;
+    private @Nullable String description;
     private String content = "";
     private List<SkillResource> resources = List.of();
     private List<Object> tools = List.of();
@@ -77,7 +79,7 @@ public record Skill(
      * @param name the unique skill identifier
      * @return this builder
      */
-    public Builder name(final String name) {
+    public Builder name(final @Nullable String name) {
       this.name = name;
       return this;
     }
@@ -88,7 +90,7 @@ public record Skill(
      * @param description the description
      * @return this builder
      */
-    public Builder description(final String description) {
+    public Builder description(final @Nullable String description) {
       this.description = description;
       return this;
     }
@@ -132,7 +134,12 @@ public record Skill(
      * @return the built skill
      */
     public Skill build() {
-      return new Skill(name, description, content, resources, tools);
+      return new Skill(
+          Objects.requireNonNullElse(name, ""),
+          Objects.requireNonNullElse(description, ""),
+          content,
+          resources,
+          tools);
     }
   }
 }

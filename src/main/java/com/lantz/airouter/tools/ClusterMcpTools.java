@@ -16,6 +16,7 @@ import dev.langchain4j.service.tool.ToolExecutor;
 import java.util.List;
 import java.util.Map;
 import lombok.Getter;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -245,7 +246,7 @@ public class ClusterMcpTools implements McpToolProvider {
    * null} to clear the sink after the tool call completes.
    */
   @Override
-  public void onToolCallProgress(final java.util.function.Consumer<String> sink) {
+  public void onToolCallProgress(final java.util.function.@Nullable Consumer<String> sink) {
     if (sink != null) ProgressContext.set(sink);
     else ProgressContext.clear();
   }
@@ -286,7 +287,7 @@ public class ClusterMcpTools implements McpToolProvider {
   }
 
   /** The MCP server a tool comes from ({@code internal} for the router's own), for its metrics. */
-  String serverOf(final String toolName) {
+  @Nullable String serverOf(final String toolName) {
     return toolDefinitions().stream()
         .filter(d -> d.name().equals(toolName))
         .map(ToolDefinition::source)

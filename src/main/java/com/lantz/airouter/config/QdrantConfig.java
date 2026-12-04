@@ -19,7 +19,7 @@ public class QdrantConfig {
   public QdrantConfig() {}
 
   /** Qdrant server hostname or IP address. */
-  @Getter @Setter private String host;
+  @Getter @Setter private String host = "";
 
   /** Qdrant gRPC port (typically 6334, not the REST port 6333). */
   @Getter @Setter private int port;
@@ -28,7 +28,7 @@ public class QdrantConfig {
   @Getter @Setter private String apiKey = "";
 
   /** Name of the Qdrant collection that holds the document embeddings. */
-  @Getter @Setter private String collection;
+  @Getter @Setter private String collection = "";
 
   /** gRPC call timeout in seconds. Defaults to 30 if not specified in properties. */
   @Getter @Setter private int timeoutSeconds = 30;

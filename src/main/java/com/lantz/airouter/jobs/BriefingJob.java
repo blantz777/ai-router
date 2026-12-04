@@ -24,6 +24,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -93,9 +94,9 @@ public class BriefingJob {
   private final EmbeddingModel embeddings;
   private final MoreReading moreReading;
   private final BackgroundChat chat;
-  private final BackgroundChat classifyChat;
+  private final @Nullable BackgroundChat classifyChat;
   private Mailer mailer;
-  private volatile Run last;
+  private volatile @Nullable Run last;
   private final Object lock = new Object();
 
   /**
@@ -152,7 +153,7 @@ public class BriefingJob {
    *
    * @return it, or {@code null} before the first
    */
-  public Run last() {
+  public @Nullable Run last() {
     return last;
   }
 
@@ -337,7 +338,7 @@ public class BriefingJob {
   }
 
   /** The topic's more-reading link, from its lead story, or {@code null}. */
-  private MoreReading.Link more(final Section s) {
+  private MoreReading.@Nullable Link more(final Section s) {
     if (!props.isMoreReading()) return null;
     final Story lead = s.stories().get(0);
     final Set<String> hosts = new HashSet<>();

@@ -10,6 +10,7 @@ import java.util.TreeMap;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -155,7 +156,7 @@ public final class NodeGate {
    * @param model a model name, or {@code null}
    * @return the key
    */
-  public static String modelKey(final String model) {
+  public static String modelKey(final @Nullable String model) {
     if (model == null || model.isBlank()) return UNKNOWN_MODEL;
     final String m = model.strip();
     return m.indexOf(':') < 0 ? m + ":latest" : m;
@@ -170,7 +171,8 @@ public final class NodeGate {
    * @throws NodeBusyException when no slot came free within {@code maxWait}
    * @throws InterruptedException when the waiting thread is interrupted (it leaves the line)
    */
-  public Permit acquire(final String model, final Priority priority) throws InterruptedException {
+  public Permit acquire(final @Nullable String model, final Priority priority)
+      throws InterruptedException {
     final String key = modelKey(model);
     lock.lock();
     try {
@@ -324,7 +326,7 @@ public final class NodeGate {
     order.sort(Comparator.comparingInt((Waiter w) -> rank(w, now)).thenComparingLong(w -> w.seq));
     for (final Waiter w : order) {
       if (settings.maxInFlight() > 0 && inFlight >= settings.maxInFlight()) return;
-      if (active.get(w.model) < settings.slotsPerModel()) {
+      if (active.getOrDefault(w.model, 0) < settings.slotsPerModel()) {
         waiters.remove(w);
         active.merge(w.model, 1, Integer::sum);
         inFlight++;
@@ -384,7 +386,7 @@ public final class NodeGate {
     final long seq; // package-private: read by the sort comparator
     private final long enqueued;
     private final Condition ready;
-    private Lease lease;
+    private @Nullable Lease lease;
 
     Waiter(
         final String model,

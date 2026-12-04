@@ -10,6 +10,7 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -78,7 +79,7 @@ public final class FailoverChatModel implements ChatModel {
   }
 
   @Override
-  public ChatResponse chat(final ChatRequest request, final ChatRequestOptions options) {
+  public ChatResponse chat(final ChatRequest request, final @Nullable ChatRequestOptions options) {
     RuntimeException last = null;
     for (final Member<ChatModel> m : order(registry, members)) {
       try {

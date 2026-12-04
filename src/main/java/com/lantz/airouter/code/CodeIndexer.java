@@ -32,6 +32,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -106,7 +107,7 @@ public class CodeIndexer {
   public record Status(
       String collection,
       boolean running,
-      Instant lastStart,
+      @Nullable Instant lastStart,
       long lastMillis,
       String lastError,
       Map<String, RepoStatus> repos) {}
@@ -128,7 +129,7 @@ public class CodeIndexer {
 
   private volatile boolean collectionReady;
   private volatile boolean running;
-  private volatile Instant lastStart;
+  private volatile @Nullable Instant lastStart;
   private volatile long lastMillis;
   private volatile String lastError = "";
   private volatile Map<String, RepoStatus> lastRepos = Map.of();
@@ -312,7 +313,8 @@ public class CodeIndexer {
   }
 
   // The repo's files indexed; null when they can't be listed.
-  private RepoStatus indexFiles(final String repo, final Path dir, final Map<String, String> stored)
+  private @Nullable RepoStatus indexFiles(
+      final String repo, final Path dir, final Map<String, String> stored)
       throws ExecutionException, InterruptedException {
     List<String> files;
     try {
@@ -361,7 +363,7 @@ public class CodeIndexer {
   }
 
   /** The file's text, or {@code null} when it is missing, too big, binary or unreadable. */
-  private String read(final Path file) {
+  private @Nullable String read(final Path file) {
     try {
       if (!Files.isRegularFile(file) || Files.size(file) > properties.getMaxFileBytes()) {
         return null;
@@ -379,7 +381,7 @@ public class CodeIndexer {
   private List<PointStruct> points(
       final String repo,
       final String path,
-      final String language,
+      final @Nullable String language,
       final String hash,
       final CodeGraph graph,
       final String text) {

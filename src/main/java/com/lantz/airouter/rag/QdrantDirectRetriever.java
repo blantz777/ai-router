@@ -17,6 +17,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,7 +36,7 @@ public class QdrantDirectRetriever implements ContentRetriever {
   private final String collectionName;
   private final int maxResults;
   private final float minScore;
-  private final TeiScoringModel scoringModel;
+  private final @Nullable TeiScoringModel scoringModel;
   private final double rerankerMinScore;
   private final int maxSurvivors;
   private final double gateMinScore;
@@ -47,7 +48,7 @@ public class QdrantDirectRetriever implements ContentRetriever {
       final String collectionName,
       final int maxResults,
       final float minScore,
-      final TeiScoringModel scoringModel,
+      final @Nullable TeiScoringModel scoringModel,
       final double rerankerMinScore,
       final int maxSurvivors) {
     this(
@@ -76,7 +77,7 @@ public class QdrantDirectRetriever implements ContentRetriever {
       final String collectionName,
       final int maxResults,
       final float minScore,
-      final TeiScoringModel scoringModel,
+      final @Nullable TeiScoringModel scoringModel,
       final double rerankerMinScore,
       final int maxSurvivors,
       final double gateMinScore,
@@ -114,7 +115,7 @@ public class QdrantDirectRetriever implements ContentRetriever {
    *
    * @return the query, or {@code null}
    */
-  static String rewriteText(final Query query) {
+  static @Nullable String rewriteText(final Query query) {
     final dev.langchain4j.rag.query.Metadata meta = query.metadata();
     if (meta == null || meta.invocationParameters() == null) return null;
     final Object rewrite = meta.invocationParameters().get(FollowUp.SEARCH_REWRITE);
@@ -127,7 +128,7 @@ public class QdrantDirectRetriever implements ContentRetriever {
    *
    * @return the time, or {@code null} for no date limit
    */
-  static java.time.Instant publishedSince(final Query query) {
+  static java.time.@Nullable Instant publishedSince(final Query query) {
     final dev.langchain4j.rag.query.Metadata meta = query.metadata();
     if (meta == null || meta.invocationParameters() == null) return null;
     return meta.invocationParameters().get(FollowUp.PUBLISHED_SINCE)
@@ -210,7 +211,7 @@ public class QdrantDirectRetriever implements ContentRetriever {
                   contents,
                   searchText,
                   second.stream().map(h -> Content.from(h.segment())).toList(),
-                  rewrite);
+                  java.util.Objects.requireNonNull(rewrite, "a second lane has a rewrite"));
       com.lantz.airouter.feedback.RequestTrace.retrieved(kept.size());
       span.tag("kept", kept.size());
       // Ai-router#1: a retrieval past the gate (one the gate stops isn't about the documents).
@@ -291,7 +292,9 @@ public class QdrantDirectRetriever implements ContentRetriever {
         Spans.open("rag.rerank", "collection", collectionName).tag("candidates", segments.size())) {
       final List<Double> scores;
       try {
-        scores = scoringModel.scoreAll(segments, queryText);
+        scores =
+            java.util.Objects.requireNonNull(scoringModel, "reranking needs a scoring model")
+                .scoreAll(segments, queryText);
       } catch (TeiScoringModel.Unavailable e) {
         span.error(e);
         throw e;
@@ -320,7 +323,9 @@ public class QdrantDirectRetriever implements ContentRetriever {
     try (Spans.OpenSpan span =
         Spans.open("rag.rerank", "collection", collectionName).tag("candidates", segments.size())) {
       try {
-        scores = scoringModel.scoreAll(segments, queryText);
+        scores =
+            java.util.Objects.requireNonNull(scoringModel, "reranking needs a scoring model")
+                .scoreAll(segments, queryText);
       } catch (TeiScoringModel.Unavailable e) {
         span.error(e);
         throw e;

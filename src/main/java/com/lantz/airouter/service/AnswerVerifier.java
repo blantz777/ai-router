@@ -3,6 +3,7 @@ package com.lantz.airouter.service;
 import com.lantz.airouter.agents.Critic1Agent;
 import com.lantz.airouter.cloud.CloudGate;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -61,7 +62,7 @@ public class AnswerVerifier {
    * @return the flagged claims, or {@code null} when it verified, verification is off, or the check
    *     failed
    */
-  public String flags(final String sid, final String prompt, final String response) {
+  public @Nullable String flags(final String sid, final String prompt, final String response) {
     if (!verifyStrong) return null;
     final boolean useGroq = useGroq();
     log.info("Verification: starting {} pass session={}", useGroq ? "Groq" : "critic1", sid);
@@ -109,7 +110,7 @@ public class AnswerVerifier {
       final String sid,
       final String prompt,
       final String response,
-      final Function<String, String> escalate) {
+      final @Nullable Function<String, String> escalate) {
     if (!verifyStrong) {
       return response;
     }
@@ -134,8 +135,8 @@ public class AnswerVerifier {
     }
   }
 
-  private static String escalate(
-      final String sid, final String flagged, final Function<String, String> escalate) {
+  private static @Nullable String escalate(
+      final String sid, final String flagged, final @Nullable Function<String, String> escalate) {
     if (escalate == null) return null;
     try {
       final String answer = escalate.apply(flagged);

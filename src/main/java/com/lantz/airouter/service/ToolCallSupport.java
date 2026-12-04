@@ -12,6 +12,7 @@ import com.lantz.protocol.backend.ChatTurn;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -55,7 +56,7 @@ public class ToolCallSupport {
    * @param toolText the tool's text result
    * @return the narration prompt
    */
-  public static String narrationPrompt(String question, String toolText) {
+  public static String narrationPrompt(@Nullable String question, String toolText) {
     boolean hasQuestion = question != null && !question.isBlank();
     return (hasQuestion
             ? "Question: " + question + "\n\nInformation to answer it from:"
@@ -298,7 +299,7 @@ public class ToolCallSupport {
               + "(?::([A-Za-z0-9._/@+-]+))?");
 
   /** The first git-agent reference in the text, trailing punctuation dropped; or {@code null}. */
-  static String extractRef(String text) {
+  static @Nullable String extractRef(String text) {
     Matcher m = REF.matcher(text);
     while (m.find()) {
       if (m.group(1).chars().anyMatch(Character::isLetter)) {
@@ -321,7 +322,7 @@ public class ToolCallSupport {
           "(?i)\\b(?:called|named|base ?name)\\s*[:=]?\\s*[\"'`]?([A-Za-z0-9][A-Za-z0-9._-]*)");
 
   /** The repo name after "called" / "named" / "baseName", or {@code null}. */
-  static String extractBaseName(String text) {
+  static @Nullable String extractBaseName(String text) {
     Matcher m = BASE_NAME.matcher(text);
     return m.find() ? m.group(1).replaceAll("[.]+$", "") : null;
   }
@@ -333,7 +334,7 @@ public class ToolCallSupport {
    * The app {@code enhance_app} changes: the name after "called"/"named", else a repo name ending
    * in {@code -api}, {@code -web} or {@code -mobile}; or null.
    */
-  static String extractAppName(String text) {
+  static @Nullable String extractAppName(String text) {
     String named = extractBaseName(text);
     if (named != null) {
       return named;
@@ -346,7 +347,7 @@ public class ToolCallSupport {
       Pattern.compile("(?i)\\bport\\s*(?:[:=]|of)?\\s*(\\d{4,5})\\b");
 
   /** The number after "port" ({@code create_app}'s backend port); or null. */
-  static String extractPort(String text) {
+  static @Nullable String extractPort(String text) {
     Matcher m = PORT.matcher(text);
     return m.find() ? m.group(1) : null;
   }
@@ -355,7 +356,7 @@ public class ToolCallSupport {
       Pattern.compile("(?i)\\b(react[- ]?native|mobile|react|backend|api|server|spring)\\b");
 
   /** The app types the text mentions, in order, joined with "+" ({@code create_app}); or null. */
-  static String extractAppType(String text) {
+  static @Nullable String extractAppType(String text) {
     java.util.LinkedHashSet<String> types = new java.util.LinkedHashSet<>();
     Matcher m = APP_TYPE.matcher(text);
     while (m.find()) {
