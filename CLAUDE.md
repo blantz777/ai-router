@@ -1688,7 +1688,8 @@ const client = new OpenAI({
 - **Cloud "brainiac" providers** (`GroqService`, `GeminiCloudService`, `AnthropicCloudService`;
   `groq.*`, `gemini.*`, `anthropic-cloud.*` in `application.properties`). Every call goes through
   `CloudGate` and is refused while `cluster.cloud.enabled=false` (the default; see "Cloud gate").
-  Each is disabled while its API key is blank, and `cluster.brainiac.provider=local` keeps "brainiac" on StrongAgent.
+  Each is disabled while its API key is blank, and `cluster.brainiac.provider=local` keeps "brainiac" on StrongAgent (also the code default when the
+  property is missing or unrecognised, so a typo never sends brainiac answers to the cloud).
   Models are set there (`groq.verify-model`, `gemini.model`, `anthropic-cloud.model`). Current
   Gemini and Claude models reason before answering, so `max-tokens` (16000) covers reasoning plus
   the reply and an empty answer is an error, not a blank string. `AnthropicCloudService` reads only

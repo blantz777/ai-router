@@ -111,26 +111,42 @@ class StrongAnswerServiceTest {
     }
 
     @Test
-    @DisplayName("unrecognized provider value falls back to Groq behaviour (default case)")
-    void unrecognizedProviderFallsBackToGroq() {
-      f.groq().provider("Made-Up-Provider").build();
+    @DisplayName("unrecognized provider value falls back to the local StrongAgent")
+    void unrecognizedProviderFallsBackToLocal() {
+      f.groq().provider(" Made-Up-Provider ").build();
       when(f.groqMock.isEnabled()).thenReturn(true);
-      when(f.groqMock.generate("hi", "sid")).thenReturn("groq via default case");
+      when(f.strongAgent.chat(eq("sid"), eq("hi"), any()))
+          .thenReturn(strongResult("local via unknown provider"));
       assertAll(
-          () -> assertEquals("groq via default case", generate("sid")),
-          () -> assertEquals("made-up-provider", f.strong.provider()),
-          () -> assertFalse(f.strong.streams()));
+          () -> assertEquals("local via unknown provider", generate("sid")),
+          () -> assertEquals("local", f.strong.provider()),
+          () -> assertTrue(f.strong.streams()));
+      verifyNoInteractions(f.groqMock, f.gemini, f.anthropic);
     }
 
     @Test
-    @DisplayName("null provider value defaults to groq")
-    void nullProviderDefaultsToGroq() {
+    @DisplayName("null provider value defaults to local")
+    void nullProviderDefaultsToLocal() {
       f.groq().provider(null).build();
       when(f.groqMock.isEnabled()).thenReturn(true);
-      when(f.groqMock.generate("hi", "sid")).thenReturn("groq via null default");
+      when(f.strongAgent.chat(eq("sid"), eq("hi"), any()))
+          .thenReturn(strongResult("local via null default"));
       assertAll(
-          () -> assertEquals("groq via null default", generate("sid")),
-          () -> assertEquals("groq", f.strong.provider()));
+          () -> assertEquals("local via null default", generate("sid")),
+          () -> assertEquals("local", f.strong.provider()));
+      verifyNoInteractions(f.groqMock, f.gemini, f.anthropic);
+    }
+
+    @Test
+    @DisplayName("provider value is trimmed and lower-cased")
+    void providerIsNormalized() {
+      f.groq().provider(" GROQ ").build();
+      when(f.groqMock.isEnabled()).thenReturn(true);
+      when(f.groqMock.generate("hi", "sid")).thenReturn("groq answer");
+      assertAll(
+          () -> assertEquals("groq answer", generate("sid")),
+          () -> assertEquals("groq", f.strong.provider()),
+          () -> assertFalse(f.strong.streams()));
     }
 
     @Test

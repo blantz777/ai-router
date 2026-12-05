@@ -9,6 +9,7 @@ import dev.langchain4j.service.Result;
 import dev.langchain4j.service.tool.ToolExecution;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
@@ -22,7 +23,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Strong ("brainiac") answers from whichever provider {@code cluster.brainiac.provider} selects —
- * {@code "groq"} (default), {@code "gemini"}, {@code "anthropic"}, or {@code "local"}. A configured
+ * {@code "groq"}, {@code "gemini"}, {@code "anthropic"}, or {@code "local"} (default). A configured
  * cloud provider is used as a full replacement (no separate verification pass — Groq, Gemini and
  * Anthropic are already stronger or differently-grounded than the local model). The local {@link
  * StrongAgent} answers when {@code local} is selected, or when the selected provider is disabled or
@@ -35,6 +36,8 @@ public class StrongAnswerService {
 
   private static final String LOCAL = "local";
   private static final String NONE = "none";
+  private static final String GROQ = "groq";
+  private static final Set<String> PROVIDERS = Set.of(GROQ, "gemini", "anthropic", LOCAL);
 
   /** A cloud provider a flagged local answer can be escalated to. */
   private record Escalation(String label, Function<String, String> answer) {}
@@ -55,8 +58,9 @@ public class StrongAnswerService {
    * @param geminiService Gemini cloud provider (may be {@code null})
    * @param anthropicCloudService Anthropic cloud provider (may be {@code null})
    * @param verifier the verification pass on local answers
-   * @param brainiacProvider {@code cluster.brainiac.provider}: {@code groq} (default, also for
-   *     {@code null} or an unrecognised value), {@code gemini}, {@code anthropic} or {@code local}
+   * @param brainiacProvider {@code cluster.brainiac.provider}: {@code groq}, {@code gemini}, {@code
+   *     anthropic} or {@code local} (default, also for {@code null} or an unrecognised value, so a
+   *     missing or mistyped setting never sends answers off the LAN)
    * @param escalateTo {@code cluster.cloud.escalate-to}: the cloud provider a flagged local answer
    *     is escalated to ({@code anthropic}, {@code gemini}, {@code groq}), or {@code none}
    */
@@ -66,22 +70,33 @@ public class StrongAnswerService {
       final GeminiCloudService geminiService,
       final AnthropicCloudService anthropicCloudService,
       final AnswerVerifier verifier,
-      @Value("${cluster.brainiac.provider:groq}") final String brainiacProvider,
+      @Value("${cluster.brainiac.provider:local}") final String brainiacProvider,
       @Value("${cluster.cloud.escalate-to:anthropic}") final String escalateTo) {
     this.strongAgent = strongAgent;
     this.groqService = groqService;
     this.geminiService = geminiService;
     this.anthropicCloudService = anthropicCloudService;
     this.verifier = verifier;
-    this.brainiacProvider =
-        brainiacProvider != null ? brainiacProvider.toLowerCase(Locale.ROOT) : "groq";
+    this.brainiacProvider = normalizeProvider(brainiacProvider);
     this.escalateTo = escalateTo != null ? escalateTo.strip().toLowerCase(Locale.ROOT) : NONE;
   }
 
+  private static String normalizeProvider(final String configured) {
+    if (configured == null) {
+      return LOCAL;
+    }
+    final String provider = configured.strip().toLowerCase(Locale.ROOT);
+    if (!PROVIDERS.contains(provider)) {
+      log.warn("Unknown cluster.brainiac.provider '{}' — using the local StrongAgent", configured);
+      return LOCAL;
+    }
+    return provider;
+  }
+
   /**
-   * The configured provider, lower-cased.
+   * The configured provider, lower-cased; {@code local} when it was missing or unrecognised.
    *
-   * @return {@code cluster.brainiac.provider}
+   * @return the effective {@code cluster.brainiac.provider}
    */
   public String provider() {
     return brainiacProvider;
@@ -123,8 +138,7 @@ public class StrongAnswerService {
               decision,
               sid,
               prompt);
-      case LOCAL -> localStrong(decision, sid, prompt);
-      default ->
+      case GROQ ->
           generateViaCloud(
               "Groq",
               groqService != null && groqService.isEnabled(),
@@ -132,6 +146,7 @@ public class StrongAnswerService {
               decision,
               sid,
               prompt);
+      default -> localStrong(decision, sid, prompt);
     };
   }
 
