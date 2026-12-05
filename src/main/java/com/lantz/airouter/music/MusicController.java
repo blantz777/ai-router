@@ -3,6 +3,7 @@ package com.lantz.airouter.music;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.micrometer.core.instrument.Metrics;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -96,7 +97,7 @@ public class MusicController {
           "Music: {} s song, {} chars of lyrics, {} ms, {} bytes",
           seconds,
           lyrics.length(),
-          (System.nanoTime() - start) / 1_000_000,
+          Duration.ofNanos(System.nanoTime() - start).toMillis(),
           audio.length);
       return ResponseEntity.ok().contentType(MediaType.parseMediaType(type)).body(audio);
     } catch (MusicException e) {

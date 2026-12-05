@@ -5,8 +5,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -26,8 +29,20 @@ class MusicControllerTest {
   private final MusicSwap swap = mock(MusicSwap.class);
   private final MusicController controller = new MusicController(props, server, swap);
 
+  private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
+  @AfterEach
+  void tearDown() {
+    Metrics.removeRegistry(meters);
+  }
+
+  private double counted(final String result) {
+    return meters.counter("airouter.music", "result", result).count();
+  }
+
   @BeforeEach
   void setUp() throws Exception {
+    Metrics.addRegistry(meters);
     props.setUrl("http://music");
     when(server.awaitReady()).thenReturn(true);
     when(server.compose(any())).thenReturn(MP3);
@@ -63,6 +78,7 @@ class MusicControllerTest {
     order.verify(server).awaitReady();
     order.verify(server).compose(any());
     order.verify(swap).end();
+    assertEquals(1.0, counted("ok"));
   }
 
   @Test
@@ -162,5 +178,9 @@ class MusicControllerTest {
 
     verify(swap, times(4)).begin();
     verify(swap, times(4)).end();
+    assertEquals(2.0, counted("unreachable"));
+    assertEquals(1.0, counted("failed"));
+    assertEquals(1.0, counted("interrupted"));
+    assertEquals(0.0, counted("ok"));
   }
 }

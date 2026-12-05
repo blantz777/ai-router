@@ -213,7 +213,10 @@ public class BackendHealthMonitor {
                   .GET()
                   .build(),
               HttpResponse.BodyHandlers.ofString());
-      if (resp.statusCode() != 200) return missed(url);
+      if (resp.statusCode() != 200) {
+        missed(url);
+        return Optional.empty();
+      }
       final JsonNode root = mapper.readTree(resp.body());
       final List<String> names = new ArrayList<>();
       root.path("models").forEach(m -> names.add(m.path("name").asText()));
@@ -221,15 +224,16 @@ public class BackendHealthMonitor {
       return Optional.of(names);
     } catch (IOException | IllegalArgumentException e) {
       log.debug("Health: {}/api/ps failed — {}", url, e.toString());
-      return missed(url);
+      missed(url);
+      return Optional.empty();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      return missed(url);
+      missed(url);
+      return Optional.empty();
     }
   }
 
-  private Optional<List<String>> missed(final String url) {
+  private void missed(final String url) {
     if (psMetrics != null) psMetrics.missed(url);
-    return Optional.empty();
   }
 }

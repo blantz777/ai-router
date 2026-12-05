@@ -103,7 +103,10 @@ class MusicServerTest {
             .whenScenarioStateIs("up")
             .willReturn(okJson("{\"data\":{\"models_initialized\":false}}")));
 
+    props.setPollInterval(Duration.ofMillis(200));
+    final long start = System.nanoTime();
     assertTrue(server.awaitReady());
+    assertTrue(System.nanoTime() - start >= 150_000_000L, "waits a poll interval between tries");
     wireMock.verify(2, getRequestedFor(urlEqualTo("/health")));
   }
 
@@ -135,7 +138,10 @@ class MusicServerTest {
             .withQueryParam("path", equalTo("/tmp/a.mp3"))
             .willReturn(aResponse().withStatus(200).withBody(MP3)));
 
+    props.setPollInterval(Duration.ofMillis(100));
+    final long start = System.nanoTime();
     assertArrayEquals(MP3, server.compose(song(96)));
+    assertTrue(System.nanoTime() - start >= 150_000_000L, "waits a poll interval before each look");
 
     wireMock.verify(
         postRequestedFor(urlEqualTo("/release_task"))
@@ -191,6 +197,8 @@ class MusicServerTest {
     wireMock.stubFor(
         post("/query_result").willReturn(okJson("{\"data\":[{\"task_id\":\"t1\",\"status\":2}]}")));
     assertEquals("failed", reason(song(null)));
+    // Nothing is fetched for a job without a file, whatever the server would answer.
+    wireMock.stubFor(get(anyUrl()).willReturn(aResponse().withStatus(200).withBody(MP3)));
     wireMock.stubFor(
         post("/query_result")
             .willReturn(
@@ -207,6 +215,10 @@ class MusicServerTest {
     wireMock.stubFor(post("/release_task").willReturn(okJson(QUEUED)));
     wireMock.stubFor(post("/query_result").willReturn(okJson(DONE)));
     wireMock.stubFor(get(urlPathEqualTo("/v1/audio")).willReturn(aResponse().withStatus(404)));
+    assertEquals("no_audio", reason(song(null)));
+    wireMock.stubFor(
+        get(urlPathEqualTo("/v1/audio"))
+            .willReturn(aResponse().withStatus(404).withBody("no such file")));
     assertEquals("no_audio", reason(song(null)));
     wireMock.stubFor(get(urlPathEqualTo("/v1/audio")).willReturn(aResponse().withStatus(200)));
     assertEquals("no_audio", reason(song(null)));

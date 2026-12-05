@@ -174,6 +174,21 @@ class BackendHealthMonitorTest {
   }
 
   @Test
+  @DisplayName("a hold is for one model on one node: the others are still warmed")
+  void holdIsPerModel() {
+    tags("m1", "m2");
+    ps();
+    BackendRegistry registry = registry(ollama("a", url, "m1"), ollama("b", url, "m2"));
+    registry.refresh();
+    BackendHealthMonitor monitor = monitor(registry);
+    monitor.hold(url, "m2");
+    monitor.hold(url + "/other", "m1");
+    monitor.probe();
+    verify(warmup, times(1)).rewarm(argThat(e -> e.id().equals("a")));
+    verify(warmup, never()).rewarm(argThat(e -> e.id().equals("b")));
+  }
+
+  @Test
   @DisplayName(
       "no rewarm for a model the node doesn't have, a backend without a model, or when off")
   void noRewarm() {

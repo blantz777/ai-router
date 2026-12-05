@@ -149,10 +149,10 @@ public class MusicSwap {
       final boolean overdue = !clock.instant().isBefore(lastSong.plus(props.getReleaseAfter()));
       if (!overdue && server.loaded().orElse(false)) return;
       log.info(
-          "Music: loading {} on {} again{}",
+          "Music: loading {} on {} again (music server past its release time: {})",
           b.defaultModel(),
           b.url(),
-          overdue ? " (the music server still holds its models)" : "");
+          overdue);
       held = Optional.empty();
       monitor.resume(b.url(), b.defaultModel());
       warmup.rewarm(b);
@@ -192,11 +192,11 @@ public class MusicSwap {
                   .POST(HttpRequest.BodyPublishers.ofString(json))
                   .build(),
               HttpResponse.BodyHandlers.ofString());
-      if (res.statusCode() == 200) {
-        log.info("Music: unloaded {} on {} to make room", b.defaultModel(), b.url());
-      } else {
-        log.warn("Music: HTTP {} unloading {} on {}", res.statusCode(), b.defaultModel(), b.url());
-      }
+      log.info(
+          "Music: asked {} to unload {} to make room: HTTP {}",
+          b.url(),
+          b.defaultModel(),
+          res.statusCode());
     } catch (IOException | IllegalArgumentException e) {
       log.warn("Music: couldn't unload {} on {} -- {}", b.defaultModel(), b.url(), e.toString());
     } catch (InterruptedException e) {
