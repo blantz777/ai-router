@@ -6,6 +6,15 @@
 > 3.0 replaced with the `ChatBackend` SPI. For the current configuration see
 > `src/main/resources/backends.properties` and `~/git/ai/cluster-build/config/cluster.properties`;
 > roles are `brainiac | plan | code | review | rag | fast | vision`.
+>
+> Two other differences from the code as it is now:
+>
+> - **Class names.** The runtime record is `BackendEntry`, not `BackendConfig`. `BackendConfig`
+>   is now the `@ConfigurationProperties` holder for the `backends[*]` entries (the role this
+>   document gives `BackendProperties` and `BackendsConfiguration`).
+> - **`resolve` ordering.** `BackendRegistry.resolve` puts a backend whose `default-model` is the
+>   requested model first, because it has that model warm. The other healthy backends follow in
+>   configured order. The sketch in section 3.4 shows the configured order only.
 
 *Replaces the static `modelAliasRegistry` bean with a dynamic, backend-aware model
 index that discovers available models at runtime, supports multiple backend types

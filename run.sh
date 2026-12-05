@@ -35,6 +35,7 @@
 # Usage:
 #   ./run.sh                          # runs that JAR
 #   ./run.sh -d                       # enable remote debugging on port 5005 (suspends until debugger attaches)
+#   ./run.sh -d 5006                  # remote debugging on a custom port
 #   ./run.sh --server.port=9090       # pass Spring Boot properties as extra args
 #   ./run.sh -d --server.port=9090    # combine debug and Spring Boot properties
 #
@@ -56,11 +57,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # -d enables JDWP remote debugging.  The JVM suspends at startup and waits for
 # a debugger to attach before running any application code — useful for catching
 # issues that occur during Spring context initialization.
-# Default port: 5005 (the IntelliJ / VS Code default).
+# Default port: 5005 (the IntelliJ / VS Code default); a number right after -d replaces it.
 DEBUG_FLAGS=()
 if [[ "${1:-}" == "-d" ]]; then
     shift
     DEBUG_PORT=5005
+    if [[ "${1:-}" =~ ^[0-9]+$ ]]; then
+        DEBUG_PORT="$1"
+        shift
+    fi
     DEBUG_FLAGS=(
         "-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=*:${DEBUG_PORT}"
     )

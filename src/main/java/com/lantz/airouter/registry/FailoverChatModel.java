@@ -21,8 +21,8 @@ import org.slf4j.LoggerFactory;
  * options) and listeners, so a second host really answers with its own model. A failure of the
  * request itself (a prompt over the window, a bad answer) is not retried elsewhere.
  *
- * <p>{@link ClusterConfig} uses it only for a role with more than one backend; with one, the role's
- * bean is the plain model.
+ * <p>{@code ModelBeans} (in {@code wiring}) uses it only for a role with more than one backend;
+ * with one, the role's bean is the plain model.
  */
 public final class FailoverChatModel implements ChatModel {
 

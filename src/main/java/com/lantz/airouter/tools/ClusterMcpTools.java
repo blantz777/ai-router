@@ -122,15 +122,20 @@ public class ClusterMcpTools implements McpToolProvider {
     final List<ClusterToolDefinition> all = new java.util.ArrayList<>(internal);
     // ── Agent Skills ───────────────────────────────────────────────────────
     // When skills are bundled under src/main/resources/skills/, expose an activate_skill tool so
-    // the model can load a skill's full instructions on demand (the catalogue of available skills
-    // is injected into the system prompt by ClusterConfig.getSystemMessage()).
+    // the model can load a skill's full instructions on demand. The system prompt no longer lists
+    // the skills, so the tool description names them.
     if (!skillRegistry.isEmpty()) {
+      final String skillNames =
+          skillRegistry.skills().stream()
+              .map(com.lantz.airouter.skills.override.Skill::name)
+              .collect(java.util.stream.Collectors.joining(", "));
       all.add(
           new ClusterToolDefinition(
               "activate_skill",
-              "Loads the full step-by-step instructions for one of the available skills listed in "
-                  + "the system prompt. Call this with the skill's name BEFORE attempting a task "
-                  + "that matches a skill, then follow the returned instructions.",
+              "Loads the full step-by-step instructions for one of the available skills ("
+                  + skillNames
+                  + "). Call this with the skill's name BEFORE attempting a task that matches a "
+                  + "skill, then follow the returned instructions.",
               List.of(
                   new ToolParameter(
                       "skill_name", "The exact name of the skill to activate (as listed).")),

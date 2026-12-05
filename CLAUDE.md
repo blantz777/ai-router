@@ -33,7 +33,7 @@ library after a passing push to its master.
 ```bash
 ./run.sh               # launch with the required JVM flags (see below)
 ./run.sh -d            # enable remote debugging on port 5005 (suspends until debugger attaches)
-./run.sh -d 5006       # remote debugging on a custom port
+./run.sh -d 5006       # remote debugging on a custom port (a number right after -d)
 ```
 
 **Always use `run.sh` instead of a bare `java -jar`.** Two embedded native libraries
