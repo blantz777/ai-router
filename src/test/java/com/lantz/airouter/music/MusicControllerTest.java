@@ -1,0 +1,166 @@
+package com.lantz.airouter.music;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+import org.springframework.http.ResponseEntity;
+
+@DisplayName("MusicController")
+class MusicControllerTest {
+
+  private static final byte[] MP3 = {'I', 'D', '3', 1, 2, 3};
+  private static final String BODY = "{\"prompt\":\" country \",\"lyrics\":\" [Verse 1]\\nHello \"";
+
+  private final ObjectMapper mapper = new ObjectMapper();
+  private final MusicProperties props = new MusicProperties();
+  private final MusicServer server = mock(MusicServer.class);
+  private final MusicSwap swap = mock(MusicSwap.class);
+  private final MusicController controller = new MusicController(props, server, swap);
+
+  @BeforeEach
+  void setUp() throws Exception {
+    props.setUrl("http://music");
+    when(server.awaitReady()).thenReturn(true);
+    when(server.compose(any())).thenReturn(MP3);
+  }
+
+  private ResponseEntity<?> make(final String json) throws IOException {
+    return controller.music(mapper.readTree(json));
+  }
+
+  private Song sent() throws Exception {
+    final ArgumentCaptor<Song> song = ArgumentCaptor.forClass(Song.class);
+    verify(server).compose(song.capture());
+    return song.getValue();
+  }
+
+  private static void assertError(
+      final int status, final String message, final ResponseEntity<?> res) {
+    assertEquals(status, res.getStatusCode().value());
+    assertEquals(Map.of("error", message), res.getBody());
+  }
+
+  @Test
+  @DisplayName("makes the song between begin and end, and answers its audio")
+  void makesASong() throws Exception {
+    final ResponseEntity<?> res = make(BODY + ",\"duration\":45,\"bpm\":96,\"format\":\" WAV \"}");
+
+    assertEquals(200, res.getStatusCode().value());
+    assertEquals("audio/wav", res.getHeaders().getContentType().toString());
+    assertArrayEquals(MP3, (byte[]) res.getBody());
+    assertEquals(new Song("country", "[Verse 1]\nHello", 45, 96, "wav"), sent());
+    final InOrder order = inOrder(swap, server);
+    order.verify(swap).begin();
+    order.verify(server).awaitReady();
+    order.verify(server).compose(any());
+    order.verify(swap).end();
+  }
+
+  @Test
+  @DisplayName("defaults: the configured format and length, no tempo")
+  void defaults() throws Exception {
+    final ResponseEntity<?> res = make(BODY + "}");
+
+    assertEquals("audio/mpeg", res.getHeaders().getContentType().toString());
+    assertEquals(new Song("country", "[Verse 1]\nHello", 60, null, "mp3"), sent());
+  }
+
+  @Test
+  @DisplayName("flac is answered as audio/flac")
+  void flac() throws Exception {
+    assertEquals(
+        "audio/flac",
+        make(BODY + ",\"format\":\"flac\"}").getHeaders().getContentType().toString());
+  }
+
+  @Test
+  @DisplayName("the length is kept between ten seconds and the maximum")
+  void clampsLength() throws Exception {
+    make(BODY + ",\"duration\":3}");
+    assertEquals(10, sent().seconds());
+    clearInvocations(server);
+    make(BODY + ",\"duration\":10}");
+    assertEquals(10, sent().seconds());
+    clearInvocations(server);
+    make(BODY + ",\"duration\":9000}");
+    assertEquals(300, sent().seconds());
+  }
+
+  @Test
+  @DisplayName("a tempo outside 30 to 300 is left to the model")
+  void tempoRange() throws Exception {
+    make(BODY + ",\"bpm\":29}");
+    assertNull(sent().bpm());
+    clearInvocations(server);
+    make(BODY + ",\"bpm\":30}");
+    assertEquals(30, sent().bpm());
+    clearInvocations(server);
+    make(BODY + ",\"bpm\":300}");
+    assertEquals(300, sent().bpm());
+    clearInvocations(server);
+    make(BODY + ",\"bpm\":301}");
+    assertNull(sent().bpm());
+  }
+
+  @Test
+  @DisplayName("400 without a prompt or lyrics, or with too much of either, or an unknown format")
+  void badRequests() throws Exception {
+    props.setMaxPromptChars(7);
+    props.setMaxLyricsChars(15);
+    assertEquals(200, make(BODY + "}").getStatusCode().value());
+    assertError(400, "prompt is required", make("{\"lyrics\":\"la\"}"));
+    assertError(400, "lyrics is required", make("{\"prompt\":\"pop\",\"lyrics\":\"  \"}"));
+    assertError(
+        400,
+        "prompt is longer than 7 characters",
+        make("{\"prompt\":\"country!\",\"lyrics\":\"la\"}"));
+    assertError(
+        400,
+        "lyrics is longer than 15 characters",
+        make("{\"prompt\":\"pop\",\"lyrics\":\"[Verse 1]\\nHello!\"}"));
+    assertError(400, "format is mp3, wav or flac", make(BODY + ",\"format\":\"ogg\"}"));
+    verify(swap, times(1)).begin();
+  }
+
+  @Test
+  @DisplayName("503 when music is off, without touching the swap")
+  void off() throws Exception {
+    props.setUrl(" ");
+    assertError(503, "music is off", make(BODY + "}"));
+    verifyNoInteractions(swap, server);
+  }
+
+  @Test
+  @DisplayName("503 when the server isn't ready, fails, is unreachable or the wait is interrupted")
+  void failures() throws Exception {
+    when(server.awaitReady()).thenReturn(false);
+    assertError(503, "music failed", make(BODY + "}"));
+    verify(server, never()).compose(any());
+
+    when(server.awaitReady()).thenReturn(true);
+    when(server.compose(any())).thenThrow(new MusicException("failed"));
+    assertError(503, "music failed", make(BODY + "}"));
+
+    reset(server);
+    when(server.awaitReady()).thenReturn(true);
+    when(server.compose(any())).thenThrow(new IOException("refused"));
+    assertError(503, "music failed", make(BODY + "}"));
+
+    reset(server);
+    when(server.awaitReady()).thenThrow(new InterruptedException());
+    assertError(503, "music failed", make(BODY + "}"));
+    assertTrue(Thread.interrupted());
+
+    verify(swap, times(4)).begin();
+    verify(swap, times(4)).end();
+  }
+}

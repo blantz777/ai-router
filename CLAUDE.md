@@ -243,6 +243,7 @@ this way. Text-only protocols (Ollama, Anthropic) reach it through `answer()` as
 | `/memory`, `/api/memory/facts` | GET/POST/DELETE | HTML / JSON | Durable memory: remembered facts, this host and Spock's only — see "Durable memory" |
 | `/v1/feedback`         | POST   | JSON                | A thumbs up/down (and note) on an answer, logged with its request's route and models — see "Feedback on answers" |
 | `/v1/audio/speech`     | POST   | JSON → `audio/wav`  | OpenAI text to speech in a configured voice (Spock's 🔊) — see "Text to speech" |
+| `/v1/audio/music`      | POST   | JSON → `audio/mpeg` | A song from a style prompt and lyrics (Music Maker) — see "Song generation" |
 | `/api/jobs`            | GET    | JSON                | Scheduled jobs (`jobs.yaml`): next and last run, the file's problems — see "Scheduled jobs" |
 | `/api/jobs/{name}/runs` | GET   | JSON                | A job's run history, newest first |
 | `/api/jobs/{name}/run`, `/api/jobs/reload` | POST | JSON | Run a job now; read `jobs.yaml` again; this host only |
@@ -388,6 +389,29 @@ The router adds the model (Qwen3-TTS Base) and the voice's reference clip and tr
 is always WAV. 400 for no input or more than `tts.max-input-chars` (1500); 503 when
 `cluster.tts.url` is blank or the server fails. Counts `airouter_tts_total{result}`. No node gate:
 the server queues its own requests.
+
+## Song generation
+
+`POST /v1/audio/music` `{"prompt", "lyrics", "duration"?, "bpm"?, "format"?}`
+(`music/MusicController`, settings in `music.properties` as `music.*`) answers the song's audio
+(`audio/mpeg`; `format` wav or flac for those) once it is made, a minute or two later. `prompt` is
+the style (genre, instruments, voice, mood), `lyrics` the words with `[Verse 1]`-style tags,
+`duration` seconds (10 to `music.max-seconds`, default 60), `bpm` 30–300 or left to the model.
+Music Maker is the caller. The song is made by ACE-Step 1.5 on the 64 GB Studio (`cluster.music.url`,
+launchd agent `com.lantz.music`, set up by `cluster-build/ops/music/install.sh`) through its job API
+(`music/MusicServer`: `/release_task`, `/query_result`, `/v1/audio`). 400 for a missing or too long
+prompt or lyrics or an unknown format; 503 when `cluster.music.url` is blank, the server doesn't
+answer `/health` within `music.ready-timeout`, or the job fails or outlasts `music.timeout`. Counts
+`airouter_music_total{result}`.
+
+ACE-Step's models take about 23 GB while a song is made, which doesn't fit beside both of that
+Studio's chat models, so `music/MusicSwap` unloads the model of `music.swap-backend` (`ultra-code`)
+before the first song (`keep_alive` 0, about 3 s) and tells `BackendHealthMonitor` to leave it
+unloaded (`hold`). ACE-Step can't unload its models, so its wrapper on the Studio restarts it after
+two idle minutes; `MusicSwap.release` (every `music.release-check-ms`) loads the chat model again
+once no song is in flight and `/health` reports no models loaded or doesn't answer, or
+`music.release-after` (10 min) after the last song regardless. A request for the unloaded model
+meanwhile isn't refused: Ollama loads it on demand and the Studio swaps until the song is done.
 
 ## Structured output (Ai-router#14)
 

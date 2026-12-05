@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,7 +35,8 @@ import org.springframework.stereotype.Component;
  *   <li>a reachable node that no longer has a backend's model loaded (Ollama or the machine
  *       restarted; the startup warmup keeps every model loaded with {@code keep_alive -1}) gets the
  *       model warmed again ({@link ModelWarmupService#rewarm}), at most once per {@code
- *       backends.health.rewarm-after} (10 min) per backend, and only when the node has the model.
+ *       backends.health.rewarm-after} (10 min) per backend, and only when the node has the model. A
+ *       model someone unloaded on purpose ({@link #hold}) is left alone until {@link #resume}.
  * </ul>
  *
  * <p>What each node had loaded is in {@code /api/admin/health}. {@code
@@ -54,6 +56,9 @@ public class BackendHealthMonitor {
   private final ObjectMapper mapper = new ObjectMapper();
   private final Map<String, Instant> lastRewarm = new ConcurrentHashMap<>();
   private final Map<String, Integer> missed = new ConcurrentHashMap<>();
+
+  /** Node URL and model of each model unloaded on purpose ({@link #hold}); not warmed again. */
+  private final Set<String> held = ConcurrentHashMap.newKeySet();
 
   /** Probes in a row a node must miss before it is marked unhealthy. */
   static final int MISSES = 2;
@@ -145,6 +150,7 @@ public class BackendHealthMonitor {
       if (rewarm
           && !b.defaultModel().isBlank()
           && !loaded.get().contains(b.defaultModel())
+          && !held.contains(key(b.url(), b.defaultModel()))
           && toWarm.stream()
               .noneMatch(
                   w -> w.url().equals(b.url()) && w.defaultModel().equals(b.defaultModel()))) {
@@ -155,6 +161,31 @@ public class BackendHealthMonitor {
     for (final BackendEntry b : toWarm) {
       maybeRewarm(b);
     }
+  }
+
+  /**
+   * Leaves a model unloaded: the caller took it out of a node's memory on purpose (the music
+   * endpoint makes room for a song), so the probes don't warm it again until {@link #resume}.
+   *
+   * @param url the node's base URL
+   * @param model the model's name
+   */
+  public void hold(final String url, final String model) {
+    held.add(key(url, model));
+  }
+
+  /**
+   * Ends a {@link #hold}: the probes warm the model again when it isn't loaded.
+   *
+   * @param url the node's base URL
+   * @param model the model's name
+   */
+  public void resume(final String url, final String model) {
+    held.remove(key(url, model));
+  }
+
+  private static String key(final String url, final String model) {
+    return url + '|' + model;
   }
 
   private void maybeRewarm(final BackendEntry b) {

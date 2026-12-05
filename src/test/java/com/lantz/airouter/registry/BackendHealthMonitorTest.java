@@ -156,6 +156,24 @@ class BackendHealthMonitorTest {
   }
 
   @Test
+  @DisplayName("a held model is left unloaded until it is resumed")
+  void holdsAModel() {
+    tags("m1", "m2");
+    ps("m2");
+    BackendRegistry registry = registry(ollama("a", url, "m1"), ollama("b", url, "m2"));
+    registry.refresh();
+    BackendHealthMonitor monitor = monitor(registry);
+    monitor.hold(url, "m1");
+    monitor.hold(url + "/other", "m1");
+    monitor.hold(url, "m2");
+    monitor.probe();
+    verify(warmup, never()).rewarm(any());
+    monitor.resume(url, "m1");
+    monitor.probe();
+    verify(warmup, times(1)).rewarm(argThat(e -> e.id().equals("a")));
+  }
+
+  @Test
   @DisplayName(
       "no rewarm for a model the node doesn't have, a backend without a model, or when off")
   void noRewarm() {

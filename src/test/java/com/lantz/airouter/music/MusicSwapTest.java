@@ -1,0 +1,213 @@
+package com.lantz.airouter.music;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static com.lantz.airouter.TestNet.LOOPBACK;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.registry.BackendEntry;
+import com.lantz.airouter.registry.BackendHealthMonitor;
+import com.lantz.airouter.registry.BackendRegistry;
+import com.lantz.airouter.registry.BackendType;
+import com.lantz.airouter.registry.ModelWarmupService;
+import java.net.http.HttpClient;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+@DisplayName("MusicSwap")
+class MusicSwapTest {
+
+  private final MusicProperties props = new MusicProperties();
+  private final MusicServer server = mock(MusicServer.class);
+  private final BackendRegistry registry = mock(BackendRegistry.class);
+  private final BackendHealthMonitor monitor = mock(BackendHealthMonitor.class);
+  private final ModelWarmupService warmup = mock(ModelWarmupService.class);
+  private final AtomicReference<Instant> now =
+      new AtomicReference<>(Instant.parse("2026-12-04T00:00:00Z"));
+  private WireMockServer ollama;
+  private String url;
+  private BackendEntry code;
+  private MusicSwap swap;
+
+  @BeforeEach
+  void setUp() {
+    ollama =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
+    ollama.start();
+    url = "http://" + LOOPBACK + ":" + ollama.port();
+    ollama.stubFor(post("/api/generate").willReturn(okJson("{\"done\":true}")));
+    code = backend("ultra-code", "coder");
+    when(registry.allBackends())
+        .thenReturn(List.of(backend("ultra-plan", "planner"), backend("empty", ""), code));
+    props.setSwapBackend("ultra-code");
+    props.setReleaseAfter(Duration.ofMinutes(10));
+    final Clock clock =
+        new Clock() {
+          @Override
+          public java.time.ZoneId getZone() {
+            return ZoneOffset.UTC;
+          }
+
+          @Override
+          public Clock withZone(final java.time.ZoneId zone) {
+            return this;
+          }
+
+          @Override
+          public Instant instant() {
+            return now.get();
+          }
+        };
+    swap =
+        new MusicSwap(props, server, registry, monitor, warmup, HttpClient.newHttpClient(), clock);
+  }
+
+  @AfterEach
+  void tearDown() {
+    ollama.stop();
+  }
+
+  private BackendEntry backend(final String id, final String model) {
+    return new BackendEntry(id, url, BackendType.OLLAMA, "role", "", id, model, "60s");
+  }
+
+  @Test
+  @DisplayName("the first song unloads the swap model and holds it; later ones don't again")
+  void unloadsOnce() {
+    assertFalse(swap.holding());
+
+    swap.begin();
+    swap.begin();
+
+    assertTrue(swap.holding());
+    verify(monitor, times(1)).hold(url, "coder");
+    ollama.verify(
+        1,
+        postRequestedFor(urlEqualTo("/api/generate"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("coder")))
+            .withRequestBody(matchingJsonPath("$.keep_alive", equalTo("0"))));
+  }
+
+  @Test
+  @DisplayName("the model comes back once no song is in flight and the music server is unloaded")
+  void releases() {
+    when(server.loaded()).thenReturn(Optional.of(true));
+    swap.begin();
+    swap.begin();
+    swap.end();
+    swap.release();
+    verify(server, never()).loaded();
+    swap.end();
+    swap.release();
+    assertTrue(swap.holding());
+    verify(warmup, never()).rewarm(any());
+
+    when(server.loaded()).thenReturn(Optional.of(false));
+    swap.release();
+
+    assertFalse(swap.holding());
+    verify(monitor).resume(url, "coder");
+    verify(warmup).rewarm(code);
+    swap.release();
+    verify(warmup, times(1)).rewarm(any());
+  }
+
+  @Test
+  @DisplayName("a music server that doesn't answer counts as unloaded")
+  void releasesWhenTheServerIsDown() {
+    when(server.loaded()).thenReturn(Optional.empty());
+    swap.begin();
+    swap.end();
+    swap.release();
+    assertFalse(swap.holding());
+    verify(warmup).rewarm(code);
+  }
+
+  @Test
+  @DisplayName("the model comes back after release-after even if the music server stays loaded")
+  void releasesWhenOverdue() {
+    when(server.loaded()).thenReturn(Optional.of(true));
+    swap.begin();
+    swap.end();
+    now.set(now.get().plus(Duration.ofMinutes(10)).minusSeconds(1));
+    swap.release();
+    assertTrue(swap.holding());
+    now.set(now.get().plusSeconds(1));
+    swap.release();
+    assertFalse(swap.holding());
+    verify(warmup).rewarm(code);
+  }
+
+  @Test
+  @DisplayName("a song after a release unloads the model again")
+  void unloadsAgain() {
+    when(server.loaded()).thenReturn(Optional.of(false));
+    swap.begin();
+    swap.end();
+    swap.release();
+    swap.begin();
+    assertTrue(swap.holding());
+    ollama.verify(2, postRequestedFor(urlEqualTo("/api/generate")));
+  }
+
+  @Test
+  @DisplayName("nothing is unloaded without a swap backend, or with one that isn't configured")
+  void noSwapBackend() {
+    props.setSwapBackend(" ");
+    swap.begin();
+    props.setSwapBackend("nobody");
+    swap.begin();
+    props.setSwapBackend("empty");
+    swap.begin();
+    swap.end();
+    swap.release();
+
+    assertFalse(swap.holding());
+    verifyNoInteractions(monitor, warmup, server);
+    ollama.verify(0, postRequestedFor(urlEqualTo("/api/generate")));
+  }
+
+  @Test
+  @DisplayName("an Ollama that refuses or is down still leaves the model held")
+  void unloadFails() {
+    ollama.stubFor(post("/api/generate").willReturn(aResponse().withStatus(500)));
+    swap.begin();
+    assertTrue(swap.holding());
+    when(server.loaded()).thenReturn(Optional.of(false));
+    swap.end();
+    swap.release();
+    ollama.stop();
+    swap.begin();
+    assertTrue(swap.holding());
+    verify(monitor, times(2)).hold(url, "coder");
+  }
+
+  @Test
+  @DisplayName("an interrupted unload keeps the interrupt")
+  void unloadInterrupted() {
+    Thread.currentThread().interrupt();
+    swap.begin();
+    assertTrue(Thread.interrupted());
+    assertTrue(swap.holding());
+  }
+
+  @Test
+  @DisplayName("the Spring constructor builds a working swap")
+  void springConstructor() {
+    final MusicSwap built = new MusicSwap(props, server, registry, monitor, warmup);
+    built.begin();
+    assertTrue(built.holding());
+    ollama.verify(postRequestedFor(urlEqualTo("/api/generate")).withoutHeader("Upgrade"));
+  }
+}
