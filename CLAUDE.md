@@ -244,6 +244,7 @@ this way. Text-only protocols (Ollama, Anthropic) reach it through `answer()` as
 | `/v1/feedback`         | POST   | JSON                | A thumbs up/down (and note) on an answer, logged with its request's route and models — see "Feedback on answers" |
 | `/v1/audio/speech`     | POST   | JSON → `audio/wav`  | OpenAI text to speech in a configured voice (Spock's 🔊) — see "Text to speech" |
 | `/v1/audio/music`      | POST   | JSON → `audio/mpeg` | A song from a style prompt and lyrics (Music Maker) — see "Song generation" |
+| `/v1/images/art`       | POST   | JSON → `image/png`  | A slide or a cover picture from a prompt (Music Maker) — see "Picture generation" |
 | `/api/jobs`            | GET    | JSON                | Scheduled jobs (`jobs.yaml`): next and last run, the file's problems — see "Scheduled jobs" |
 | `/api/jobs/{name}/runs` | GET   | JSON                | A job's run history, newest first |
 | `/api/jobs/{name}/run`, `/api/jobs/reload` | POST | JSON | Run a job now; read `jobs.yaml` again; this host only |
@@ -412,6 +413,22 @@ two idle minutes; `MusicSwap.release` (every `music.release-check-ms`) loads the
 once no song is in flight and `/health` reports no models loaded or doesn't answer, or
 `music.release-after` (10 min) after the last song regardless. A request for the unloaded model
 meanwhile isn't refused: Ollama loads it on demand and the Studio swaps until the song is done.
+
+## Picture generation
+
+`POST /v1/images/art` `{"kind", "prompt", "width"?, "height"?, "seed"?}` (`art/ArtController`,
+settings in `art.properties` as `art.*`) answers the picture as `image/png` once it is made: under a
+minute for a slide, four to five minutes for a cover, longer when other pictures are queued or a
+model has to load. `kind` is `slide` (Z-Image Turbo, default 1280x720) or `cover` (Qwen-Image 2512,
+default 1024x1024); `width` and `height` are multiples of 16 from 256 to 1536; without a `seed` the
+router picks a random one. Music Maker is the caller. The picture is made by the art server on
+defiant's loopback (`cluster.art.url`, launchd agent `com.lantz.art`, set up by
+`cluster-build/ops/art/install.sh`) through its `POST /generate` (`art/ArtServer`); it keeps one
+model in memory, makes one picture at a time and ends itself after five idle minutes to free the
+memory. 400 for an unknown kind, a missing or too long prompt (`art.max-prompt-chars`, 2000) or a
+size it can't make; 503 when `cluster.art.url` is blank, the server can't be reached, fails or
+outlasts `art.timeout` (15 minutes). Counts `airouter_art_total{result}`. No model is swapped out
+and no node gate is taken: the server queues its own requests.
 
 ## Structured output (Ai-router#14)
 

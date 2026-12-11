@@ -1,0 +1,119 @@
+package com.lantz.airouter.art;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static com.lantz.airouter.TestNet.LOOPBACK;
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import java.io.IOException;
+import java.net.http.HttpTimeoutException;
+import java.time.Duration;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+@DisplayName("ArtServer")
+class ArtServerTest {
+
+  private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', 1, 2, 3};
+
+  private WireMockServer wireMock;
+  private ArtProperties props;
+  private ArtServer server;
+
+  @BeforeEach
+  void setUp() {
+    wireMock =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
+    wireMock.start();
+    props = new ArtProperties();
+    props.setUrl("http://" + LOOPBACK + ":" + wireMock.port());
+    props.setTimeout(Duration.ofSeconds(5));
+    server = new ArtServer(props);
+  }
+
+  @AfterEach
+  void tearDown() {
+    wireMock.stop();
+  }
+
+  private byte[] paint() throws Exception {
+    return server.paint("cover", "a red barn at dawn", 1024, 768, 7);
+  }
+
+  private String reason() {
+    return assertThrows(ArtException.class, this::paint).reason();
+  }
+
+  @Test
+  @DisplayName("posts the picture's kind, prompt, size and seed, and answers the PNG")
+  void paints() throws Exception {
+    wireMock.stubFor(post("/generate").willReturn(aResponse().withStatus(200).withBody(PNG)));
+
+    assertArrayEquals(PNG, paint());
+
+    wireMock.verify(
+        postRequestedFor(urlEqualTo("/generate"))
+            .withHeader("Content-Type", equalTo("application/json"))
+            .withRequestBody(
+                equalToJson(
+                    "{\"kind\":\"cover\",\"prompt\":\"a red barn at dawn\","
+                        + "\"width\":1024,\"height\":768,\"seed\":7}"))
+            // No h2c upgrade: the server speaks HTTP/1.1 only.
+            .withoutHeader("Upgrade"));
+  }
+
+  @Test
+  @DisplayName("an erroring server is an ArtException with its status")
+  void errors() {
+    wireMock.stubFor(
+        post("/generate")
+            .willReturn(
+                aResponse().withStatus(500).withBody("{\"error\":\"the picture failed\"}")));
+    assertEquals("http_500", reason());
+    wireMock.stubFor(
+        post("/generate")
+            .willReturn(aResponse().withStatus(400).withBody("{\"error\":\"kind is unknown\"}")));
+    assertEquals("http_400", reason());
+    // A status other than 200 is no picture, whatever comes with it.
+    wireMock.stubFor(post("/generate").willReturn(aResponse().withStatus(201).withBody(PNG)));
+    assertEquals("http_201", reason());
+  }
+
+  @Test
+  @DisplayName("an empty answer is an ArtException")
+  void noImage() {
+    wireMock.stubFor(post("/generate").willReturn(aResponse().withStatus(200)));
+    assertEquals("no_image", reason());
+  }
+
+  @Test
+  @DisplayName("a picture that takes longer than the timeout is an IOException")
+  void timesOut() {
+    wireMock.stubFor(
+        post("/generate")
+            .willReturn(aResponse().withStatus(200).withBody(PNG).withFixedDelay(3000)));
+    props.setTimeout(Duration.ofMillis(200));
+    final long start = System.nanoTime();
+    assertThrows(HttpTimeoutException.class, this::paint);
+    assertTrue(System.nanoTime() - start < 2_500_000_000L, "gives up at the timeout");
+  }
+
+  @Test
+  @DisplayName("a server that is down is an IOException")
+  void down() {
+    wireMock.stop();
+    assertThrows(IOException.class, this::paint);
+  }
+
+  @Test
+  @DisplayName("an interrupted wait is an InterruptedException")
+  void interrupted() {
+    wireMock.stubFor(post("/generate").willReturn(aResponse().withStatus(200).withBody(PNG)));
+    Thread.currentThread().interrupt();
+    assertThrows(InterruptedException.class, this::paint);
+    Thread.interrupted();
+  }
+}

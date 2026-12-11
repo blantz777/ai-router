@@ -1,0 +1,122 @@
+package com.lantz.airouter.art;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import io.micrometer.core.instrument.Metrics;
+import java.io.IOException;
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * {@code POST /v1/images/art}: {@code {"kind", "prompt", "width"?, "height"?, "seed"?}} answered
+ * with the picture as a PNG once it is made: under a minute for a slide, four to five minutes for a
+ * cover, longer when the art server ({@code art.url}) has other pictures to make first. Music Maker
+ * is the caller: covers for its songs, slides for its slideshows.
+ */
+@RestController
+public class ArtController {
+
+  private static final Logger log = LoggerFactory.getLogger(ArtController.class);
+
+  private static final String SLIDE = "slide";
+  private static final String COVER = "cover";
+
+  private static final int MIN_SIDE = 256;
+  private static final int MAX_SIDE = 1536;
+  private static final int SIDE_STEP = 16;
+
+  private final ArtProperties props;
+  private final ArtServer server;
+
+  /**
+   * Creates the controller.
+   *
+   * @param props the {@code art.*} settings
+   * @param server the art server
+   */
+  public ArtController(final ArtProperties props, final ArtServer server) {
+    this.props = props;
+    this.server = server;
+  }
+
+  /**
+   * Makes a picture.
+   *
+   * @param body {@code {"kind", "prompt", "width"?, "height"?, "seed"?}}
+   * @return 200 with the PNG; 400 for a request that can't be made; 503 when art is off, down or
+   *     fails
+   */
+  @PostMapping("/v1/images/art")
+  public ResponseEntity<?> art(@RequestBody final JsonNode body) {
+    final String kind = body.path("kind").asText("");
+    final boolean slide = SLIDE.equals(kind);
+    if (!slide && !COVER.equals(kind)) {
+      return error(HttpStatus.BAD_REQUEST, "kind is slide or cover");
+    }
+    final String prompt = body.path("prompt").asText("").strip();
+    if (prompt.isEmpty()) return error(HttpStatus.BAD_REQUEST, "prompt is required");
+    if (prompt.length() > props.getMaxPromptChars()) {
+      return error(
+          HttpStatus.BAD_REQUEST,
+          "prompt is longer than " + props.getMaxPromptChars() + " characters");
+    }
+    final int width =
+        body.path("width").asInt(slide ? props.getSlideWidth() : props.getCoverWidth());
+    final int height =
+        body.path("height").asInt(slide ? props.getSlideHeight() : props.getCoverHeight());
+    if (!sized(width)) return error(HttpStatus.BAD_REQUEST, side("width"));
+    if (!sized(height)) return error(HttpStatus.BAD_REQUEST, side("height"));
+    if (props.getUrl().isBlank()) return error(HttpStatus.SERVICE_UNAVAILABLE, "art is off");
+    final int seed =
+        body.path("seed").asInt(ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE));
+    final long start = System.nanoTime();
+    try {
+      final byte[] png = server.paint(kind, prompt, width, height, seed);
+      Metrics.counter("airouter.art", "result", "ok").increment();
+      log.info(
+          "Art: {} {}x{}, {} ms, {} bytes",
+          kind,
+          width,
+          height,
+          Duration.ofNanos(System.nanoTime() - start).toMillis(),
+          png.length);
+      return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).body(png);
+    } catch (ArtException e) {
+      log.warn("Art: no picture -- {}", e.reason());
+      return failed(e.reason());
+    } catch (IOException e) {
+      log.warn("Art: {} unreachable -- {}", props.getUrl(), e.toString());
+      return failed("unreachable");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return failed("interrupted");
+    }
+  }
+
+  /** Whether the art server takes a side of this many pixels. */
+  private static boolean sized(final int side) {
+    return side >= MIN_SIDE && side <= MAX_SIDE && side % SIDE_STEP == 0;
+  }
+
+  private static String side(final String name) {
+    return name + " is a multiple of " + SIDE_STEP + " from " + MIN_SIDE + " to " + MAX_SIDE;
+  }
+
+  private ResponseEntity<Map<String, String>> failed(final String why) {
+    Metrics.counter("airouter.art", "result", why).increment();
+    return error(HttpStatus.SERVICE_UNAVAILABLE, "art failed");
+  }
+
+  private static ResponseEntity<Map<String, String>> error(
+      final HttpStatus status, final String message) {
+    return ResponseEntity.status(status).body(Map.of("error", message));
+  }
+}

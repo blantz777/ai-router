@@ -1,0 +1,313 @@
+package com.lantz.airouter.art;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static com.lantz.airouter.TestNet.LOOPBACK;
+import static org.junit.jupiter.api.Assertions.*;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.io.IOException;
+import java.time.Duration;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.ResponseEntity;
+
+@DisplayName("ArtController")
+class ArtControllerTest {
+
+  private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', 1, 2, 3};
+  private static final String SLIDE = "{\"kind\":\"slide\",\"prompt\":\" a red barn \"";
+  private static final String COVER = "{\"kind\":\"cover\",\"prompt\":\"a red barn\"";
+
+  private final ObjectMapper mapper = new ObjectMapper();
+  private final ArtProperties props = new ArtProperties();
+  private final ArtController controller = new ArtController(props, new ArtServer(props));
+
+  private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+  private final Logger logger = (Logger) LoggerFactory.getLogger(ArtController.class);
+  private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+  private Level level;
+  private WireMockServer wireMock;
+
+  @BeforeEach
+  void setUp() {
+    Metrics.addRegistry(meters);
+    level = logger.getLevel();
+    logger.setLevel(Level.INFO);
+    logs.start();
+    logger.addAppender(logs);
+    wireMock =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
+    wireMock.start();
+    wireMock.stubFor(post("/generate").willReturn(aResponse().withStatus(200).withBody(PNG)));
+    props.setUrl("http://" + LOOPBACK + ":" + wireMock.port());
+    props.setTimeout(Duration.ofSeconds(5));
+  }
+
+  @AfterEach
+  void tearDown() {
+    wireMock.stop();
+    logger.detachAppender(logs);
+    logger.setLevel(level);
+    Metrics.removeRegistry(meters);
+  }
+
+  private double counted(final String result) {
+    return meters.counter("airouter.art", "result", result).count();
+  }
+
+  private ResponseEntity<?> make(final String json) throws IOException {
+    return controller.art(mapper.readTree(json));
+  }
+
+  /** What the art server was asked for, once. */
+  private JsonNode sent() throws IOException {
+    final var requests = wireMock.findAll(postRequestedFor(urlEqualTo("/generate")));
+    assertEquals(1, requests.size());
+    wireMock.resetRequests();
+    return mapper.readTree(requests.get(0).getBodyAsString());
+  }
+
+  private void assertNothingSent() {
+    wireMock.verify(0, anyRequestedFor(anyUrl()));
+  }
+
+  private static void assertError(
+      final int status, final String message, final ResponseEntity<?> res) {
+    assertEquals(status, res.getStatusCode().value());
+    assertEquals(Map.of("error", message), res.getBody());
+  }
+
+  @Test
+  @DisplayName("makes the picture as asked and answers its PNG")
+  void makesAPicture() throws Exception {
+    final ResponseEntity<?> res = make(COVER + ",\"width\":768,\"height\":512,\"seed\":7}");
+
+    assertEquals(200, res.getStatusCode().value());
+    assertEquals("image/png", res.getHeaders().getContentType().toString());
+    assertArrayEquals(PNG, (byte[]) res.getBody());
+    assertEquals(
+        mapper.readTree(
+            "{\"kind\":\"cover\",\"prompt\":\"a red barn\","
+                + "\"width\":768,\"height\":512,\"seed\":7}"),
+        sent());
+    assertEquals(1.0, counted("ok"));
+  }
+
+  @Test
+  @DisplayName("logs the picture's kind, size, time in ms and bytes")
+  void logsThePicture() throws Exception {
+    make(SLIDE + ",\"width\":640,\"height\":368}");
+
+    final ILoggingEvent made =
+        logs.list.stream()
+            .filter(e -> e.getMessage().startsWith("Art: {} {}x{}"))
+            .findFirst()
+            .orElseThrow();
+    assertEquals("slide", made.getArgumentArray()[0]);
+    assertEquals(640, made.getArgumentArray()[1]);
+    assertEquals(368, made.getArgumentArray()[2]);
+    final long ms = (Long) made.getArgumentArray()[3];
+    assertTrue(ms >= 0 && ms <= 10_000, "elapsed ms, was " + ms);
+    assertEquals(PNG.length, made.getArgumentArray()[4]);
+  }
+
+  @Test
+  @DisplayName("a slide without a size is 1280x720, with the prompt stripped")
+  void slideDefaults() throws Exception {
+    assertEquals(200, make(SLIDE + ",\"seed\":3}").getStatusCode().value());
+    assertEquals(
+        mapper.readTree(
+            "{\"kind\":\"slide\",\"prompt\":\"a red barn\","
+                + "\"width\":1280,\"height\":720,\"seed\":3}"),
+        sent());
+  }
+
+  @Test
+  @DisplayName("a cover without a size is 1024x1024")
+  void coverDefaults() throws Exception {
+    assertEquals(200, make(COVER + ",\"seed\":3}").getStatusCode().value());
+    final JsonNode cover = sent();
+    assertEquals("cover", cover.path("kind").asText());
+    assertEquals(1024, cover.path("width").asInt());
+    assertEquals(1024, cover.path("height").asInt());
+  }
+
+  @Test
+  @DisplayName("the default sizes are the configured ones, each side by kind")
+  void configuredDefaults() throws Exception {
+    props.setSlideWidth(640);
+    props.setSlideHeight(368);
+    props.setCoverWidth(512);
+    props.setCoverHeight(768);
+
+    make(SLIDE + "}");
+    final JsonNode slide = sent();
+    assertEquals(640, slide.path("width").asInt());
+    assertEquals(368, slide.path("height").asInt());
+
+    make(COVER + "}");
+    final JsonNode cover = sent();
+    assertEquals(512, cover.path("width").asInt());
+    assertEquals(768, cover.path("height").asInt());
+
+    // One side given: the other one is still the kind's default.
+    make(COVER + ",\"width\":256}");
+    final JsonNode narrow = sent();
+    assertEquals(256, narrow.path("width").asInt());
+    assertEquals(768, narrow.path("height").asInt());
+    make(SLIDE + ",\"height\":256}");
+    final JsonNode low = sent();
+    assertEquals(640, low.path("width").asInt());
+    assertEquals(256, low.path("height").asInt());
+  }
+
+  @Test
+  @DisplayName("the seed is passed on, zero included; without one it is random and not negative")
+  void seeds() throws Exception {
+    make(SLIDE + ",\"seed\":0}");
+    assertEquals(0, sent().path("seed").asInt(-1));
+    make(SLIDE + ",\"seed\":2147483647}");
+    assertEquals(Integer.MAX_VALUE, sent().path("seed").asInt(-1));
+
+    final java.util.Set<Integer> random = new java.util.HashSet<>();
+    for (int i = 0; i < 4; i++) {
+      make(SLIDE + "}");
+      final JsonNode seed = sent().path("seed");
+      assertTrue(seed.isInt(), "an int seed is sent");
+      assertTrue(seed.asInt() >= 0, "not negative: " + seed);
+      random.add(seed.asInt());
+    }
+    assertTrue(random.size() > 1, "seeds differ: " + random);
+  }
+
+  @Test
+  @DisplayName("400 for a kind that isn't slide or cover")
+  void badKind() throws Exception {
+    assertError(400, "kind is slide or cover", make("{\"prompt\":\"a red barn\"}"));
+    assertError(
+        400, "kind is slide or cover", make("{\"kind\":\"poster\",\"prompt\":\"a red barn\"}"));
+    assertError(
+        400, "kind is slide or cover", make("{\"kind\":\"Slide\",\"prompt\":\"a red barn\"}"));
+    assertNothingSent();
+  }
+
+  @Test
+  @DisplayName("400 without a prompt, or with one over the limit; one at the limit is made")
+  void badPrompt() throws Exception {
+    props.setMaxPromptChars(10);
+    assertError(400, "prompt is required", make("{\"kind\":\"slide\"}"));
+    assertError(400, "prompt is required", make("{\"kind\":\"cover\",\"prompt\":\"  \"}"));
+    assertError(
+        400,
+        "prompt is longer than 10 characters",
+        make("{\"kind\":\"slide\",\"prompt\":\"a red barn!\"}"));
+    assertNothingSent();
+
+    // " a red barn " is ten characters once stripped.
+    assertEquals(200, make(SLIDE + "}").getStatusCode().value());
+    assertEquals("a red barn", sent().path("prompt").asText());
+  }
+
+  @Test
+  @DisplayName("the prompt limit is 2000 characters unless configured")
+  void promptLimit() throws Exception {
+    final String atLimit = "x".repeat(2000);
+    assertEquals(
+        200, make("{\"kind\":\"slide\",\"prompt\":\"" + atLimit + "\"}").getStatusCode().value());
+    assertError(
+        400,
+        "prompt is longer than 2000 characters",
+        make("{\"kind\":\"slide\",\"prompt\":\"" + atLimit + "x\"}"));
+    wireMock.verify(1, postRequestedFor(urlEqualTo("/generate")));
+  }
+
+  @Test
+  @DisplayName("400 for a width or height that isn't a multiple of 16 from 256 to 1536")
+  void badSizes() throws Exception {
+    final String width = "width is a multiple of 16 from 256 to 1536";
+    final String height = "height is a multiple of 16 from 256 to 1536";
+    for (final int bad : new int[] {0, -256, 240, 255, 257, 1000, 1537, 1552, 4096}) {
+      assertError(400, width, make(SLIDE + ",\"width\":" + bad + "}"));
+      assertError(400, height, make(COVER + ",\"height\":" + bad + "}"));
+    }
+    // Both wrong: the width is named.
+    assertError(400, width, make(SLIDE + ",\"width\":100,\"height\":100}"));
+    assertNothingSent();
+
+    for (final int good : new int[] {256, 272, 1536}) {
+      assertEquals(200, make(SLIDE + ",\"width\":" + good + "}").getStatusCode().value());
+      assertEquals(good, sent().path("width").asInt());
+      assertEquals(200, make(COVER + ",\"height\":" + good + "}").getStatusCode().value());
+      assertEquals(good, sent().path("height").asInt());
+    }
+  }
+
+  @Test
+  @DisplayName("400 for a configured default size the server wouldn't take")
+  void badDefaultSize() throws Exception {
+    props.setCoverHeight(2048);
+    assertError(400, "height is a multiple of 16 from 256 to 1536", make(COVER + "}"));
+    assertNothingSent();
+  }
+
+  @Test
+  @DisplayName("503 when art is off, without calling the server; a bad request is still a 400")
+  void off() throws Exception {
+    props.setUrl(" ");
+    assertError(503, "art is off", make(SLIDE + "}"));
+    assertError(400, "prompt is required", make("{\"kind\":\"slide\"}"));
+    assertNothingSent();
+    assertEquals(0.0, counted("ok"));
+  }
+
+  @Test
+  @DisplayName("503 when the server fails, answers nothing, is unreachable or the wait is cut")
+  void failures() throws Exception {
+    wireMock.stubFor(post("/generate").willReturn(aResponse().withStatus(500)));
+    assertError(503, "art failed", make(SLIDE + "}"));
+    assertEquals(1.0, counted("http_500"));
+
+    wireMock.stubFor(post("/generate").willReturn(aResponse().withStatus(200)));
+    assertError(503, "art failed", make(SLIDE + "}"));
+    assertEquals(1.0, counted("no_image"));
+
+    wireMock.stubFor(post("/generate").willReturn(aResponse().withStatus(200).withBody(PNG)));
+    Thread.currentThread().interrupt();
+    assertError(503, "art failed", make(SLIDE + "}"));
+    assertTrue(Thread.interrupted(), "the interrupt is kept");
+    assertEquals(1.0, counted("interrupted"));
+
+    wireMock.stop();
+    assertError(503, "art failed", make(SLIDE + "}"));
+    assertEquals(1.0, counted("unreachable"));
+
+    assertEquals(1.0, counted("http_500"));
+    assertEquals(1.0, counted("no_image"));
+    assertEquals(1.0, counted("interrupted"));
+    assertEquals(0.0, counted("ok"));
+  }
+
+  @Test
+  @DisplayName("503, counted unreachable, when the picture outlasts the timeout")
+  void timeout() throws Exception {
+    wireMock.stubFor(
+        post("/generate")
+            .willReturn(aResponse().withStatus(200).withBody(PNG).withFixedDelay(3000)));
+    props.setTimeout(Duration.ofMillis(200));
+    assertError(503, "art failed", make(SLIDE + "}"));
+    assertEquals(1.0, counted("unreachable"));
+  }
+}
