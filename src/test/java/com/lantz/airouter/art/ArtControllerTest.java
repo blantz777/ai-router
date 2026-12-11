@@ -3,6 +3,7 @@ package com.lantz.airouter.art;
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -33,7 +34,8 @@ class ArtControllerTest {
 
   private final ObjectMapper mapper = new ObjectMapper();
   private final ArtProperties props = new ArtProperties();
-  private final ArtController controller = new ArtController(props, new ArtServer(props));
+  private final ArtSwap swap = mock(ArtSwap.class);
+  private final ArtController controller = new ArtController(props, new ArtServer(props), swap);
 
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
   private final Logger logger = (Logger) LoggerFactory.getLogger(ArtController.class);
@@ -309,5 +311,29 @@ class ArtControllerTest {
     props.setTimeout(Duration.ofMillis(200));
     assertError(503, "art failed", make(SLIDE + "}"));
     assertEquals(1.0, counted("unreachable"));
+  }
+
+  @Test
+  @DisplayName("room is made before a picture and given back after it, painted or not")
+  void makesRoom() throws Exception {
+    make(SLIDE + "}");
+    final org.mockito.InOrder order = inOrder(swap);
+    order.verify(swap).begin();
+    order.verify(swap).end();
+    wireMock.verify(1, postRequestedFor(urlEqualTo("/generate")));
+
+    wireMock.stubFor(post("/generate").willReturn(aResponse().withStatus(500)));
+    make(COVER + "}");
+    verify(swap, times(2)).begin();
+    verify(swap, times(2)).end();
+  }
+
+  @Test
+  @DisplayName("no room is made for a request that isn't painted")
+  void noRoomForABadRequest() throws Exception {
+    make("{\"kind\":\"poster\",\"prompt\":\"x\"}");
+    props.setUrl("");
+    make(SLIDE + "}");
+    verifyNoInteractions(swap);
   }
 }

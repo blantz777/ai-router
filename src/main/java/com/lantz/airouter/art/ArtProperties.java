@@ -1,6 +1,7 @@
 package com.lantz.airouter.art;
 
 import java.time.Duration;
+import java.util.List;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -39,4 +40,16 @@ public class ArtProperties {
 
   /** A cover's height when a request gives none, in pixels. */
   private int coverHeight = 1024;
+
+  /** Ids of the backends whose model leaves memory while pictures are painted; none: nothing. */
+  private List<String> swapBackends = List.of();
+
+  /** An Ollama server with one more model to unload meanwhile (the image model); blank: none. */
+  private String unloadUrl = "";
+
+  /** That model's name; blank: none. */
+  private String unloadModel = "";
+
+  /** How long after the last picture the backends' models are loaded again at the latest. */
+  private Duration releaseAfter = Duration.ofMinutes(10);
 }

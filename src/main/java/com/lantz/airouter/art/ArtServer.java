@@ -8,6 +8,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,6 +53,30 @@ public class ArtServer {
   ArtServer(final ArtProperties props, final HttpClient http) {
     this.props = props;
     this.http = http;
+  }
+
+  /**
+   * Whether the server holds a model in memory now.
+   *
+   * @return true or false as {@code /health} says; empty when the server doesn't answer
+   */
+  public Optional<Boolean> loaded() {
+    try {
+      final HttpResponse<String> res =
+          http.send(
+              HttpRequest.newBuilder(URI.create(props.getUrl() + "/health"))
+                  .timeout(Duration.ofSeconds(5))
+                  .GET()
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      if (res.statusCode() != 200) return Optional.empty();
+      return Optional.of(mapper.readTree(res.body()).path("loaded").isTextual());
+    } catch (IOException | IllegalArgumentException e) {
+      return Optional.empty();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return Optional.empty();
+    }
   }
 
   /**

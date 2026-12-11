@@ -427,8 +427,19 @@ defiant's loopback (`cluster.art.url`, launchd agent `com.lantz.art`, set up by
 model in memory, makes one picture at a time and ends itself after five idle minutes to free the
 memory. 400 for an unknown kind, a missing or too long prompt (`art.max-prompt-chars`, 2000) or a
 size it can't make; 503 when `cluster.art.url` is blank, the server can't be reached, fails or
-outlasts `art.timeout` (15 minutes). Counts `airouter_art_total{result}`. No model is swapped out
-and no node gate is taken: the server queues its own requests.
+outlasts `art.timeout` (15 minutes). Counts `airouter_art_total{result}`. No node gate is taken:
+the server queues its own requests.
+
+A slide's model takes about 23 GB and a cover's about 29 GB, and beside the strong chat model
+(60 GB), the image model and everything else on defiant that ended in swap (2026-12-11). So
+`art/ArtSwap` makes room while pictures are painted, as `MusicSwap` does for songs (both are
+`registry/ModelSwap`): the first picture unloads the default model of each backend in
+`art.swap-backends` (`ultra-strong`) and the image model (`art.unload-url`, `art.unload-model`:
+Flux on the image Ollama). `ArtSwap.release` (every `art.release-check-ms`) loads the backends'
+models again once no picture is in flight and the art server holds no model (`/health`'s
+`loaded`), or `art.release-after` (10 minutes) after the last picture; Flux comes back when an
+image is next asked for. A chat on the strong model in between isn't refused: Ollama loads it on
+demand, and defiant swaps until the pictures are done. Blank settings: nothing is unloaded.
 
 ## Structured output (Ai-router#14)
 

@@ -9,6 +9,7 @@ import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import java.io.IOException;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -115,5 +116,35 @@ class ArtServerTest {
     Thread.currentThread().interrupt();
     assertThrows(InterruptedException.class, this::paint);
     Thread.interrupted();
+  }
+
+  @Test
+  @DisplayName("loaded: true with a model in memory, false with none, empty when it doesn't answer")
+  void loaded() {
+    wireMock.stubFor(get("/health").willReturn(okJson("{\"status\":\"ok\",\"loaded\":\"slide\"}")));
+    assertEquals(Optional.of(true), server.loaded());
+    wireMock.verify(getRequestedFor(urlEqualTo("/health")).withoutHeader("Upgrade"));
+    wireMock.stubFor(get("/health").willReturn(okJson("{\"status\":\"ok\",\"loaded\":null}")));
+    assertEquals(Optional.of(false), server.loaded());
+    wireMock.stubFor(get("/health").willReturn(okJson("{}")));
+    assertEquals(Optional.of(false), server.loaded());
+    wireMock.stubFor(
+        get("/health").willReturn(aResponse().withStatus(503).withBody("{\"loaded\":\"slide\"}")));
+    assertEquals(Optional.empty(), server.loaded());
+    wireMock.stubFor(get("/health").willReturn(okJson("not json")));
+    assertEquals(Optional.empty(), server.loaded());
+    props.setUrl("not a url");
+    assertEquals(Optional.empty(), server.loaded());
+  }
+
+  @Test
+  @DisplayName("loaded: empty when the server is down, and an interrupt is kept")
+  void loadedDownOrInterrupted() {
+    wireMock.stubFor(get("/health").willReturn(okJson("{\"loaded\":\"cover\"}")));
+    Thread.currentThread().interrupt();
+    assertEquals(Optional.empty(), server.loaded());
+    assertTrue(Thread.interrupted());
+    wireMock.stop();
+    assertEquals(Optional.empty(), server.loaded());
   }
 }

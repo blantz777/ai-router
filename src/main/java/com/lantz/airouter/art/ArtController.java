@@ -35,16 +35,19 @@ public class ArtController {
 
   private final ArtProperties props;
   private final ArtServer server;
+  private final ArtSwap swap;
 
   /**
    * Creates the controller.
    *
    * @param props the {@code art.*} settings
    * @param server the art server
+   * @param swap makes room for the art server's models
    */
-  public ArtController(final ArtProperties props, final ArtServer server) {
+  public ArtController(final ArtProperties props, final ArtServer server, final ArtSwap swap) {
     this.props = props;
     this.server = server;
+    this.swap = swap;
   }
 
   /**
@@ -78,6 +81,7 @@ public class ArtController {
     final int seed =
         body.path("seed").asInt(ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE));
     final long start = System.nanoTime();
+    swap.begin();
     try {
       final byte[] png = server.paint(kind, prompt, width, height, seed);
       Metrics.counter("airouter.art", "result", "ok").increment();
@@ -98,6 +102,8 @@ public class ArtController {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return failed("interrupted");
+    } finally {
+      swap.end();
     }
   }
 
