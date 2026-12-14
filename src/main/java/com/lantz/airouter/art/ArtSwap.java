@@ -12,15 +12,16 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Makes room for the art server on defiant, which it shares with the strong chat model and the
- * image model. A slide's model takes about 23 GB and a cover's about 29 GB while pictures are
- * painted; beside everything else on the machine that pushes it into swap. So for as long as
- * pictures are being painted, the models of {@code art.swap-backends} leave memory, and so does the
- * image model ({@code art.unload-url}, {@code art.unload-model}). The backends' models come back
- * once no picture is in flight and the art server has given its memory back (it ends itself after
- * five idle minutes, see {@code cluster-build/ops/art}), or {@code art.release-after} has passed
- * since the last picture; the image model comes back when an image is next asked for. See {@link
- * ModelSwap}.
+ * Makes room for the art server on the machine it shares with chat models: the 64 GB Studio, with
+ * the planning and coding models. A slide's model takes about 21 GB and a cover's up to 49 GB while
+ * pictures are painted; beside both chat models that pushes the machine deep into swap (measured
+ * 2026-12-13). So for as long as pictures are being painted, the models of {@code
+ * art.swap-backends} leave memory, and so does a model named by {@code art.unload-url} and {@code
+ * art.unload-model} (the image model, when the art server shares its machine; blank otherwise). The
+ * backends' models come back once no picture is in flight and the art server has given its memory
+ * back (it ends itself after five idle minutes, see {@code cluster-build/ops/art}), or {@code
+ * art.release-after} has passed since the last picture; a model the music swap still holds stays
+ * out until that is done too. See {@link ModelSwap}.
  */
 @Component
 public class ArtSwap {

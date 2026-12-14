@@ -168,6 +168,32 @@ class BackendHealthMonitorTest {
     monitor.hold(url, "m2");
     monitor.probe();
     verify(warmup, never()).rewarm(any());
+    assertTrue(monitor.held(url, "m1"));
+    monitor.resume(url, "m1");
+    assertFalse(monitor.held(url, "m1"));
+    monitor.probe();
+    verify(warmup, times(1)).rewarm(argThat(e -> e.id().equals("a")));
+  }
+
+  @Test
+  @DisplayName("a model held twice stays out until both holds are ended")
+  void holdsAreCounted() {
+    tags("m1");
+    ps();
+    BackendRegistry registry = registry(ollama("a", url, "m1"));
+    registry.refresh();
+    BackendHealthMonitor monitor = monitor(registry);
+    monitor.hold(url, "m1");
+    monitor.hold(url, "m1");
+    monitor.resume(url, "m1");
+    assertTrue(monitor.held(url, "m1"));
+    monitor.probe();
+    verify(warmup, never()).rewarm(any());
+    monitor.resume(url, "m1");
+    monitor.resume(url, "m1");
+    assertFalse(monitor.held(url, "m1"));
+    monitor.hold(url, "m1");
+    assertTrue(monitor.held(url, "m1"));
     monitor.resume(url, "m1");
     monitor.probe();
     verify(warmup, times(1)).rewarm(argThat(e -> e.id().equals("a")));

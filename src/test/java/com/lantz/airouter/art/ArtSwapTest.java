@@ -122,6 +122,21 @@ class ArtSwapTest {
   }
 
   @Test
+  @DisplayName("a model something else still holds (a song being made) is not loaded again")
+  void leavesAModelStillHeld() {
+    when(monitor.held(url, "big")).thenReturn(true);
+    when(server.loaded()).thenReturn(Optional.of(false));
+    swap.begin();
+    swap.end();
+    swap.release();
+
+    assertFalse(swap.holding());
+    verify(monitor).resume(url, "big");
+    verify(warmup, never()).rewarm(strong);
+    verify(warmup).rewarm(fast);
+  }
+
+  @Test
   @DisplayName("the models stay out while a picture is in flight")
   void heldWhileInFlight() {
     when(server.loaded()).thenReturn(Optional.of(false));

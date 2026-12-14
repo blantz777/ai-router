@@ -14,7 +14,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,8 +56,11 @@ public class BackendHealthMonitor {
   private final Map<String, Instant> lastRewarm = new ConcurrentHashMap<>();
   private final Map<String, Integer> missed = new ConcurrentHashMap<>();
 
-  /** Node URL and model of each model unloaded on purpose ({@link #hold}); not warmed again. */
-  private final Set<String> held = ConcurrentHashMap.newKeySet();
+  /**
+   * Node URL and model of each model unloaded on purpose, with how many holds are on it ({@link
+   * #hold}); not warmed again while one remains.
+   */
+  private final Map<String, Integer> held = new ConcurrentHashMap<>();
 
   /** Probes in a row a node must miss before it is marked unhealthy. */
   static final int MISSES = 2;
@@ -150,7 +152,7 @@ public class BackendHealthMonitor {
       if (rewarm
           && !b.defaultModel().isBlank()
           && !loaded.get().contains(b.defaultModel())
-          && !held.contains(key(b.url(), b.defaultModel()))
+          && !held(b.url(), b.defaultModel())
           && toWarm.stream()
               .noneMatch(
                   w -> w.url().equals(b.url()) && w.defaultModel().equals(b.defaultModel()))) {
@@ -171,17 +173,29 @@ public class BackendHealthMonitor {
    * @param model the model's name
    */
   public void hold(final String url, final String model) {
-    held.add(key(url, model));
+    held.merge(key(url, model), 1, Integer::sum);
   }
 
   /**
-   * Ends a {@link #hold}: the probes warm the model again when it isn't loaded.
+   * Ends one {@link #hold}. Once none is left on the model, the probes warm it again when it isn't
+   * loaded. Songs and pictures can each hold the same model: it stays out until both are done.
    *
    * @param url the node's base URL
    * @param model the model's name
    */
   public void resume(final String url, final String model) {
-    held.remove(key(url, model));
+    held.computeIfPresent(key(url, model), (k, n) -> n > 1 ? n - 1 : null);
+  }
+
+  /**
+   * Whether a {@link #hold} is on the model.
+   *
+   * @param url the node's base URL
+   * @param model the model's name
+   * @return true while at least one hold has not been ended
+   */
+  public boolean held(final String url, final String model) {
+    return held.containsKey(key(url, model));
   }
 
   private static String key(final String url, final String model) {

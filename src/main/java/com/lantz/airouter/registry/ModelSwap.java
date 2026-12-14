@@ -16,9 +16,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Makes room on a node for a model server that shares it with Ollama's models (the music server on
- * the 64 GB Studio, the art server on defiant). The models named leave memory for as long as the
- * server is at work:
+ * Makes room on a node for a model server that shares it with Ollama's models (the music server and
+ * the art server on the 64 GB Studio). The models named leave memory for as long as the server is
+ * at work:
  *
  * <ul>
  *   <li>{@link #begin} before a job: the first one unloads the models and tells the health monitor
@@ -152,12 +152,14 @@ public final class ModelSwap {
       if (!overdue && settings.loaded().get().orElse(false)) return;
       for (final BackendEntry b : held) {
         log.info(
-            "{}: loading {} on {} again (server past its release time: {})",
+            "{}: done with {} on {} (server past its release time: {})",
             settings.what(),
             b.defaultModel(),
             b.url(),
             overdue);
         monitor.resume(b.url(), b.defaultModel());
+        // Another swap may still need the model out (a song and a picture share a machine).
+        if (monitor.held(b.url(), b.defaultModel())) continue;
         warmup.rewarm(b);
       }
       held = List.of();

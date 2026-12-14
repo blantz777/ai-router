@@ -418,28 +418,32 @@ meanwhile isn't refused: Ollama loads it on demand and the Studio swaps until th
 
 `POST /v1/images/art` `{"kind", "prompt", "width"?, "height"?, "seed"?}` (`art/ArtController`,
 settings in `art.properties` as `art.*`) answers the picture as `image/png` once it is made: under a
-minute for a slide, four to five minutes for a cover, longer when other pictures are queued or a
+minute for a slide, five to six minutes for a cover, longer when other pictures are queued or a
 model has to load. `kind` is `slide` (Z-Image Turbo, default 1280x720) or `cover` (Qwen-Image 2512,
 default 1024x1024); `width` and `height` are multiples of 16 from 256 to 1536; without a `seed` the
 router picks a random one. Music Maker is the caller. The picture is made by the art server on
-defiant's loopback (`cluster.art.url`, launchd agent `com.lantz.art`, set up by
-`cluster-build/ops/art/install.sh`) through its `POST /generate` (`art/ArtServer`); it keeps one
+the 64 GB Studio (`cluster.art.url`, launchd agent `com.lantz.art`, set up over ssh by
+`cluster-build/ops/art/install.sh`; on defiant's loopback until 2026-12-13) through its `POST /generate` (`art/ArtServer`); it keeps one
 model in memory, makes one picture at a time and ends itself after five idle minutes to free the
 memory. 400 for an unknown kind, a missing or too long prompt (`art.max-prompt-chars`, 2000) or a
 size it can't make; 503 when `cluster.art.url` is blank, the server can't be reached, fails or
 outlasts `art.timeout` (15 minutes). Counts `airouter_art_total{result}`. No node gate is taken:
 the server queues its own requests.
 
-A slide's model takes about 23 GB and a cover's about 29 GB, and beside the strong chat model
-(60 GB), the image model and everything else on defiant that ended in swap (2026-12-11). So
-`art/ArtSwap` makes room while pictures are painted, as `MusicSwap` does for songs (both are
-`registry/ModelSwap`): the first picture unloads the default model of each backend in
-`art.swap-backends` (`ultra-strong`) and the image model (`art.unload-url`, `art.unload-model`:
-Flux on the image Ollama). `ArtSwap.release` (every `art.release-check-ms`) loads the backends'
-models again once no picture is in flight and the art server holds no model (`/health`'s
-`loaded`), or `art.release-after` (10 minutes) after the last picture; Flux comes back when an
-image is next asked for. A chat on the strong model in between isn't refused: Ollama loads it on
-demand, and defiant swaps until the pictures are done. Blank settings: nothing is unloaded.
+A slide's model takes about 21 GB and a cover's up to 49 GB at its end; beside the Studio's
+planning (20 GB) and coding (17 GB) models that ended in up to 49 GB of swap (measured
+2026-12-13, `cluster-build/ops/art/README.md`). So `art/ArtSwap` makes room while pictures are
+painted, as `MusicSwap` does for songs (both are `registry/ModelSwap`): the first picture unloads
+the default model of each backend in `art.swap-backends` (`ultra-plan`, `ultra-code`; the second
+critic uses the planning model there, so it waits too). `ArtSwap.release` (every
+`art.release-check-ms`) loads the backends' models again once no picture is in flight and the art
+server holds no model (`/health`'s `loaded`), or `art.release-after` (10 minutes) after the last
+picture. The coding model is also what songs unload: `BackendHealthMonitor` counts the holds, and
+a swap's release leaves a model out that the other still holds. A plan, code or review request in
+between isn't refused: Ollama loads the model on demand, and the Studio swaps until the pictures
+are done. `art.unload-url` and `art.unload-model` name one more model to unload (Flux, while the
+art server shared defiant with it; blank now). Blank settings: nothing is unloaded. Until
+2026-12-13 the pictures were painted on defiant, with the strong chat model unloaded meanwhile.
 
 ## Structured output (Ai-router#14)
 
