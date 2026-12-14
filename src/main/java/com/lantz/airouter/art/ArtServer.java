@@ -82,18 +82,24 @@ public class ArtServer {
   /**
    * Makes a picture and waits for it.
    *
-   * @param kind {@code slide} or {@code cover}: which model paints
+   * @param kind {@code slide}, {@code cover} or {@code poster}: which model paints
    * @param prompt what to paint
    * @param width the picture's width in pixels
    * @param height the picture's height in pixels
    * @param seed the seed; the same request with the same seed gives the same picture
+   * @param image a poster's photo, base64 of the image file; empty for the other kinds
    * @return the PNG file's bytes
    * @throws ArtException if the server refused, failed or answered no picture
    * @throws IOException if the server can't be reached or took longer than {@code art.timeout}
    * @throws InterruptedException if interrupted while waiting
    */
   byte[] paint(
-      final String kind, final String prompt, final int width, final int height, final int seed)
+      final String kind,
+      final String prompt,
+      final int width,
+      final int height,
+      final int seed,
+      final String image)
       throws ArtException, IOException, InterruptedException {
     final ObjectNode json =
         mapper
@@ -103,6 +109,7 @@ public class ArtServer {
             .put("width", width)
             .put("height", height)
             .put("seed", seed);
+    if (!image.isEmpty()) json.put("image", image);
     final HttpResponse<byte[]> res =
         http.send(
             HttpRequest.newBuilder(URI.create(props.getUrl() + "/generate"))

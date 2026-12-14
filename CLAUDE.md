@@ -244,7 +244,7 @@ this way. Text-only protocols (Ollama, Anthropic) reach it through `answer()` as
 | `/v1/feedback`         | POST   | JSON                | A thumbs up/down (and note) on an answer, logged with its request's route and models — see "Feedback on answers" |
 | `/v1/audio/speech`     | POST   | JSON → `audio/wav`  | OpenAI text to speech in a configured voice (Spock's 🔊) — see "Text to speech" |
 | `/v1/audio/music`      | POST   | JSON → `audio/mpeg` | A song from a style prompt and lyrics (Music Maker) — see "Song generation" |
-| `/v1/images/art`       | POST   | JSON → `image/png`  | A slide or a cover picture from a prompt (Music Maker) — see "Picture generation" |
+| `/v1/images/art`       | POST   | JSON → `image/png`  | A slide or a cover picture from a prompt (Music Maker), or a poster picture from a prompt and a photo (Poster Maker) — see "Picture generation" |
 | `/api/jobs`            | GET    | JSON                | Scheduled jobs (`jobs.yaml`): next and last run, the file's problems — see "Scheduled jobs" |
 | `/api/jobs/{name}/runs` | GET   | JSON                | A job's run history, newest first |
 | `/api/jobs/{name}/run`, `/api/jobs/reload` | POST | JSON | Run a job now; read `jobs.yaml` again; this host only |
@@ -416,7 +416,7 @@ meanwhile isn't refused: Ollama loads it on demand and the Studio swaps until th
 
 ## Picture generation
 
-`POST /v1/images/art` `{"kind", "prompt", "width"?, "height"?, "seed"?}` (`art/ArtController`,
+`POST /v1/images/art` `{"kind", "prompt", "width"?, "height"?, "seed"?, "image"?}` (kind `poster` needs `image`, a photo as base64, and is 832x1216 by default) (`art/ArtController`,
 settings in `art.properties` as `art.*`) answers the picture as `image/png` once it is made: under a
 minute for a slide, five to six minutes for a cover, longer when other pictures are queued or a
 model has to load. `kind` is `slide` (Z-Image Turbo, default 1280x720) or `cover` (Qwen-Image 2512,

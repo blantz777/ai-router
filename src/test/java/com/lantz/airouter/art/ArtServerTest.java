@@ -41,7 +41,7 @@ class ArtServerTest {
   }
 
   private byte[] paint() throws Exception {
-    return server.paint("cover", "a red barn at dawn", 1024, 768, 7);
+    return server.paint("cover", "a red barn at dawn", 1024, 768, 7, "");
   }
 
   private String reason() {
@@ -64,6 +64,21 @@ class ArtServerTest {
                         + "\"width\":1024,\"height\":768,\"seed\":7}"))
             // No h2c upgrade: the server speaks HTTP/1.1 only.
             .withoutHeader("Upgrade"));
+  }
+
+  @Test
+  @DisplayName("a poster's photo goes along as image")
+  void paintsFromAPhoto() throws Exception {
+    wireMock.stubFor(post("/generate").willReturn(aResponse().withStatus(200).withBody(PNG)));
+
+    assertArrayEquals(PNG, server.paint("poster", "a spy film poster", 832, 1216, 7, "QUJD"));
+
+    wireMock.verify(
+        postRequestedFor(urlEqualTo("/generate"))
+            .withRequestBody(
+                equalToJson(
+                    "{\"kind\":\"poster\",\"prompt\":\"a spy film poster\","
+                        + "\"width\":832,\"height\":1216,\"seed\":7,\"image\":\"QUJD\"}")));
   }
 
   @Test

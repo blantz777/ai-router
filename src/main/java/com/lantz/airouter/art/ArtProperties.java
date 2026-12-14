@@ -41,6 +41,14 @@ public class ArtProperties {
   /** A cover's height when a request gives none, in pixels. */
   private int coverHeight = 1024;
 
+  /** A poster's size when the request gives none: a portrait sheet. */
+  private int posterWidth = 832;
+
+  private int posterHeight = 1216;
+
+  /** The longest photo a poster request may carry, in base64 characters (about 12 MB of file). */
+  private int maxImageChars = 16_000_000;
+
   /** Ids of the backends whose model leaves memory while pictures are painted; none: nothing. */
   private List<String> swapBackends = List.of();
 

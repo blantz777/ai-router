@@ -28,6 +28,7 @@ public class ArtController {
 
   private static final String SLIDE = "slide";
   private static final String COVER = "cover";
+  private static final String POSTER = "poster";
 
   private static final int MIN_SIDE = 256;
   private static final int MAX_SIDE = 1536;
@@ -61,8 +62,17 @@ public class ArtController {
   public ResponseEntity<?> art(@RequestBody final JsonNode body) {
     final String kind = body.path("kind").asText("");
     final boolean slide = SLIDE.equals(kind);
-    if (!slide && !COVER.equals(kind)) {
-      return error(HttpStatus.BAD_REQUEST, "kind is slide or cover");
+    final boolean poster = POSTER.equals(kind);
+    if (!slide && !poster && !COVER.equals(kind)) {
+      return error(HttpStatus.BAD_REQUEST, "kind is slide, cover or poster");
+    }
+    // A poster is painted from a photo of the people in it (base64 of the image file).
+    final String image = poster ? body.path("image").asText("") : "";
+    if (poster && image.isEmpty()) {
+      return error(HttpStatus.BAD_REQUEST, "image is required for a poster");
+    }
+    if (image.length() > props.getMaxImageChars()) {
+      return error(HttpStatus.BAD_REQUEST, "image is too large");
     }
     final String prompt = body.path("prompt").asText("").strip();
     if (prompt.isEmpty()) return error(HttpStatus.BAD_REQUEST, "prompt is required");
@@ -72,9 +82,17 @@ public class ArtController {
           "prompt is longer than " + props.getMaxPromptChars() + " characters");
     }
     final int width =
-        body.path("width").asInt(slide ? props.getSlideWidth() : props.getCoverWidth());
+        body.path("width")
+            .asInt(
+                slide
+                    ? props.getSlideWidth()
+                    : poster ? props.getPosterWidth() : props.getCoverWidth());
     final int height =
-        body.path("height").asInt(slide ? props.getSlideHeight() : props.getCoverHeight());
+        body.path("height")
+            .asInt(
+                slide
+                    ? props.getSlideHeight()
+                    : poster ? props.getPosterHeight() : props.getCoverHeight());
     if (!sized(width)) return error(HttpStatus.BAD_REQUEST, side("width"));
     if (!sized(height)) return error(HttpStatus.BAD_REQUEST, side("height"));
     if (props.getUrl().isBlank()) return error(HttpStatus.SERVICE_UNAVAILABLE, "art is off");
@@ -83,7 +101,7 @@ public class ArtController {
     final long start = System.nanoTime();
     swap.begin();
     try {
-      final byte[] png = server.paint(kind, prompt, width, height, seed);
+      final byte[] png = server.paint(kind, prompt, width, height, seed, image);
       Metrics.counter("airouter.art", "result", "ok").increment();
       log.info(
           "Art: {} {}x{}, {} ms, {} bytes",

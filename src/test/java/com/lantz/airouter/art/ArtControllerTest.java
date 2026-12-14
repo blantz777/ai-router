@@ -196,14 +196,46 @@ class ArtControllerTest {
   }
 
   @Test
-  @DisplayName("400 for a kind that isn't slide or cover")
+  @DisplayName("400 for a kind that isn't slide, cover or poster")
   void badKind() throws Exception {
-    assertError(400, "kind is slide or cover", make("{\"prompt\":\"a red barn\"}"));
-    assertError(
-        400, "kind is slide or cover", make("{\"kind\":\"poster\",\"prompt\":\"a red barn\"}"));
-    assertError(
-        400, "kind is slide or cover", make("{\"kind\":\"Slide\",\"prompt\":\"a red barn\"}"));
+    final String why = "kind is slide, cover or poster";
+    assertError(400, why, make("{\"prompt\":\"a red barn\"}"));
+    assertError(400, why, make("{\"kind\":\"banner\",\"prompt\":\"a red barn\"}"));
+    assertError(400, why, make("{\"kind\":\"Slide\",\"prompt\":\"a red barn\"}"));
     assertNothingSent();
+  }
+
+  @Test
+  @DisplayName("a poster is painted from its photo, 832x1216 without a size")
+  void poster() throws Exception {
+    final String poster = "{\"kind\":\"poster\",\"prompt\":\"a spy film poster\"";
+    assertEquals(200, make(poster + ",\"image\":\"QUJD\",\"seed\":3}").getStatusCode().value());
+    assertEquals(
+        mapper.readTree(poster + ",\"width\":832,\"height\":1216,\"seed\":3,\"image\":\"QUJD\"}"),
+        sent());
+
+    props.setPosterWidth(512);
+    props.setPosterHeight(768);
+    assertEquals(200, make(poster + ",\"image\":\"QUJD\"}").getStatusCode().value());
+    final JsonNode sized = sent();
+    assertEquals(512, sized.path("width").asInt());
+    assertEquals(768, sized.path("height").asInt());
+  }
+
+  @Test
+  @DisplayName(
+      "400 for a poster without a photo or with one over the limit; one at the limit is made")
+  void posterPhoto() throws Exception {
+    final String poster = "{\"kind\":\"poster\",\"prompt\":\"a spy film poster\"";
+    assertError(400, "image is required for a poster", make(poster + "}"));
+    props.setMaxImageChars(4);
+    assertError(400, "image is too large", make(poster + ",\"image\":\"QUJDR\"}"));
+    assertNothingSent();
+    assertEquals(200, make(poster + ",\"image\":\"QUJD\"}").getStatusCode().value());
+    // A slide or cover takes no photo: one sent along is left out.
+    wireMock.resetRequests();
+    assertEquals(200, make(COVER + ",\"image\":\"QUJDRUZH\"}").getStatusCode().value());
+    assertEquals(false, sent().has("image"));
   }
 
   @Test
