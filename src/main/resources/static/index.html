@@ -175,6 +175,9 @@
 <h2 class="section-title">Cluster Services</h2>
 <div class="grid" id="grid"></div>
 
+<h2 class="section-title">Apps</h2>
+<div class="grid" id="grid-apps"></div>
+
 <h2 class="section-title">Ingestion Feeds &mdash; Last Run</h2>
 <table class="feed-table">
   <thead>
@@ -204,9 +207,11 @@
   async function loadServices() {
     const res = await fetch('/api/services');
     services = await res.json();
-    const grid = document.getElementById('grid');
-    grid.innerHTML = '';
+    // The cluster's own parts in one grid, the apps people use (section "apps") in another.
+    const grids = { '': document.getElementById('grid'), apps: document.getElementById('grid-apps') };
+    Object.values(grids).forEach(g => { g.innerHTML = ''; });
     services.forEach(svc => {
+      const grid = grids[svc.section] || grids[''];
       const card = document.createElement('div');
       card.className = 'card';
       card.innerHTML = `

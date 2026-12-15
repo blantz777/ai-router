@@ -88,6 +88,26 @@ class DashboardStatusControllerTest {
   }
 
   @Test
+  @DisplayName("an app's card names its section; a blank or missing one is left off")
+  void sectionOnCard() {
+    DashboardProperties.Service app = service("bible", "http://127.0.0.1:9/", null, null);
+    app.setSection("apps");
+    DashboardProperties.Service blank = service("blank", "http://127.0.0.1:9/", null, null);
+    blank.setSection(" ");
+    DashboardProperties.Service none = service("none", "http://127.0.0.1:9/", null, null);
+    none.setSection(null);
+    DashboardProperties props = new DashboardProperties();
+    props.setServices(
+        List.of(app, blank, none, service("plain", "http://127.0.0.1:9/", null, null)));
+    DashboardStatusController c = new DashboardStatusController(props, mcpRegistry, pluginRegistry);
+
+    assertEquals("apps", c.services().get(0).get("section"));
+    assertFalse(c.services().get(1).containsKey("section"));
+    assertFalse(c.services().get(2).containsKey("section"));
+    assertFalse(c.services().get(3).containsKey("section"));
+  }
+
+  @Test
   @DisplayName("a blank dashboard link is left off the card")
   void blankDashboardLinkOmitted() {
     DashboardProperties props = new DashboardProperties();

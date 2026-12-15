@@ -49,4 +49,34 @@ class PropertiesEncodingTest {
     assertThat(dashboard.getProperty("dashboard.services[1].name"))
         .isEqualTo("Ollama — Mac Studio M1 Ultra 128");
   }
+
+  @Test
+  void dashboardListsEachAppOnceInTheAppsSection() throws IOException {
+    Properties dashboard = new Properties();
+    try (InputStream in = Files.newInputStream(RESOURCES.resolve("dashboard.properties"))) {
+      dashboard.load(in);
+    }
+    List<String> apps = new ArrayList<>();
+    List<String> keys = new ArrayList<>();
+    for (String name : dashboard.stringPropertyNames()) {
+      if (name.endsWith(".key")) {
+        keys.add(dashboard.getProperty(name));
+        String section = dashboard.getProperty(name.replace(".key", ".section"), "");
+        if ("apps".equals(section)) {
+          apps.add(dashboard.getProperty(name));
+        }
+      }
+    }
+    assertThat(keys).doesNotHaveDuplicates();
+    assertThat(apps)
+        .containsExactlyInAnyOrder(
+            "spock",
+            "mealie_helper",
+            "music_maker",
+            "poster_maker",
+            "word_search",
+            "maze_maker",
+            "bible",
+            "spot_the_difference");
+  }
 }

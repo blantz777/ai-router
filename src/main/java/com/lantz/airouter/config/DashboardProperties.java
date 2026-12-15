@@ -60,6 +60,12 @@ public class DashboardProperties {
     private String gate = "";
 
     /**
+     * The page's section this card is drawn in: {@code apps} for an app people use, blank for the
+     * cluster's own parts.
+     */
+    private String section = "";
+
+    /**
      * The URL shown on the card: {@code link} when set, else the probe URL.
      *
      * @return the card's link
