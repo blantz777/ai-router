@@ -107,6 +107,12 @@ the M2 Max (10.0.1.247) runs critics + vision on `qwen3.6:35b-mlx` and Whisper; 
 runs ingest-watcher and SearXNG; Qdrant is on the NAS (10.0.0.254). Check `cluster.properties`
 rather than trusting this paragraph.
 
+**Outside access.** Apache on `www.blantz.net` (the user's own server, not managed from here) passes
+`/router/v1/` on to this router's `/v1/` behind Basic auth, for Spock's page at `/spock/`. Only the
+user signs in there, so the router still has one user. The public apps (`/music/`, `/posters/`,
+`/spot/`) reach the router from defiant itself, never through that address; `/v1/images/art` and
+`/v1/audio/music` are theirs to call. The workspace `CLAUDE.md` has the whole picture.
+
 Notes that still matter when changing models:
 
 - Backends sharing one host+model must send the same `num-ctx`: Ollama reloads a model whenever
@@ -478,7 +484,7 @@ closes the stream, which stops Ollama. `cluster.completion.enabled=false` remove
 
 `EmbeddingService` (an `EmbeddingBackend`) answers `POST /v1/embeddings`, `/api/embed` and
 `/api/embeddings` with the in-process `AllMiniLmL6V2EmbeddingModel` bean RAG uses (384-dim,
-cosine — the same space as `documents_v2`), whatever model the client names; responses name
+cosine — the same space as the `documents` collection), whatever model the client names; responses name
 `all-minilm-l6-v2`. At most `cluster.embeddings.max-inputs` (512) inputs per request; a blank
 input is a 400.
 
@@ -521,7 +527,7 @@ Semantic search over the user's own repos (package `com.lantz.airouter.code`, se
   Qwen3's instruction); blank embeds with the router's MiniLM (`CodeSearchBeans`). Another model
   needs another collection.
 - **Store** (`CodeIndexStore`): Qdrant collection `code_v3` (Qwen3's vectors with local-graph
-  summaries, cosine, created on first run; `code_v2` has the same vectors with Claude's `.ua`
+  summaries, cosine, created on first run; the earlier `code_v2` has the same vectors with Claude's `.ua`
   summaries, `code_v1` the old MiniLM ones; keyword indexes on `repo`/`path`, bool index on
   `test`). Payload: `text_segment` (code), `repo`, `path`, `language`, `kind`, `symbol`,
   `start_line`, `end_line`, `test`, `summary`, `doc_hash`, `ingested_at`.
@@ -605,7 +611,7 @@ channel (email).
   fetches on mini3; `cluster.briefing.zone` is only the zone of the dates it shows).
   `POST /api/jobs/briefing/run?send=false|true` builds one outside the schedule, from the
   router's own host only; `GET /api/jobs/briefing/latest` shows the newest briefing.
-- **What it reads** (`FeedItems`): the first chunk of every RSS item in `documents_v2` published
+- **What it reads** (`FeedItems`): the first chunk of every RSS item in `documents` published
   since the last briefing *sent* (`out-dir/briefing-last-sent.txt`; `first-lookback` 24 h
   before the first, never more than `max-lookback` 3 days), from ingest-watcher's per-item
   documents (`published_at`, `link`, Apple's `summary`).
@@ -789,7 +795,7 @@ returns `probe` for short questions (under 30 chars, ending in `?` or starting w
 not an image ask) and for longer questions that match no stronger signal and either contain "what
 is / who was / when did / how do I…" or start with what/who/when/where/which/how/define. Long
 "why…" and "explain…" prompts still go to brainiac. `RouteResolver.classified` then asks `RagProbe`
-(`com.lantz.airouter.rag`): one top-1 Qdrant search on `documents_v2`, no reranker, about a second.
+(`com.lantz.airouter.rag`): one top-1 Qdrant search on `documents`, no reranker, about a second.
 A best chunk at or above `cluster.routing.rag-probe-min-score` (0.60) routes to `rag`, anything
 else (or a Qdrant error) to `fast`; `0` disables the probe.
 
@@ -1267,7 +1273,7 @@ Tuned via `retriever.*` (`rag.properties`) and `cluster.reranker.*`
 Qdrant runs on the NAS (`cluster.qdrant.host`, gRPC port `cluster.qdrant.grpc-port` = 6334 —
 **not** 6333 which is REST). Connection settings and the API key are in `rag.properties`.
 The router searches the alias `documents` (`qdrant.collection`; rag-common#1, since 2026-11-22),
-which names the live collection, `documents_v2` (created and filled by ingest-watcher; 384-dim
+which names the live collection (ingest-watcher's `qdrant.collection`, which creates and fills it; 384-dim
 cosine vectors for AllMiniLmL6V2). A collection filled with another embedding model takes over by
 moving the alias (`cluster-build/ops/qdrant/alias.py`); the startup check logs which collection the
 alias names.
@@ -1387,7 +1393,7 @@ in RAM and goes after 30 idle minutes). `memory/DurableMemory`, settings `memory
   fast stream.
 - **Storage:** `~/ai-env/router/memory/facts.json` (id, text, created), written atomically, read
   at startup; at most `max-facts` (500, the oldest go), each at most `max-chars` (500). One store
-  for every client: the cluster has one user.
+  for every client: only the user signs in, on the LAN or from outside (see "Outside access").
 - **Page:** `/memory` (`static/memory.html`) lists, adds and deletes facts through
   `/api/memory/facts` (GET, POST `{"text"}`, DELETE `/{id}`), which answers the router's own host and
   Spock's (`CodeSearchAccess`'s rule) and 403 to others.
