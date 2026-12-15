@@ -96,6 +96,8 @@ class DashboardStatusControllerTest {
     blank.setSection(" ");
     DashboardProperties.Service none = service("none", "http://127.0.0.1:9/", null, null);
     none.setSection(null);
+    none.setGate(null);
+    none.setPublicUrl(null);
     DashboardProperties props = new DashboardProperties();
     props.setServices(
         List.of(app, blank, none, service("plain", "http://127.0.0.1:9/", null, null)));
@@ -104,6 +106,8 @@ class DashboardStatusControllerTest {
     assertEquals("apps", c.services().get(0).get("section"));
     assertFalse(c.services().get(1).containsKey("section"));
     assertFalse(c.services().get(2).containsKey("section"));
+    assertFalse(c.services().get(2).containsKey("gate"));
+    assertFalse(c.services().get(2).containsKey("publicUrl"));
     assertFalse(c.services().get(3).containsKey("section"));
   }
 

@@ -162,17 +162,16 @@ public class DashboardStatusController {
           http.send(
               HttpRequest.newBuilder(URI.create(url)).timeout(PROBE_TIMEOUT).GET().build(),
               HttpResponse.BodyHandlers.ofString());
-      if (res.statusCode() != 200) {
-        return v;
+      if (res.statusCode() == 200) {
+        final JsonNode info = JSON.readTree(res.body());
+        final JsonNode git = info.path("git");
+        final JsonNode id = git.path("commit").path("id");
+        put(v, "commit", id.isTextual() ? id.asText() : id.path("abbrev").asText(null));
+        put(v, "dirty", git.path("dirty").asText(null));
+        put(v, "commitTime", git.path("commit").path("time").asText(null));
+        put(v, "built", info.path("build").path("time").asText(null));
+        put(v, "version", info.path("build").path("version").asText(null));
       }
-      final JsonNode info = JSON.readTree(res.body());
-      final JsonNode git = info.path("git");
-      final JsonNode id = git.path("commit").path("id");
-      put(v, "commit", id.isTextual() ? id.asText() : id.path("abbrev").asText(null));
-      put(v, "dirty", git.path("dirty").asText(null));
-      put(v, "commitTime", git.path("commit").path("time").asText(null));
-      put(v, "built", info.path("build").path("time").asText(null));
-      put(v, "version", info.path("build").path("version").asText(null));
     } catch (final IOException e) {
       log.debug("Version of {} unavailable: {}", url, e.getMessage());
     } catch (final InterruptedException e) {
