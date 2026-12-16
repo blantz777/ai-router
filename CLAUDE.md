@@ -286,8 +286,7 @@ reports as `usage.input_tokens`, so Claude Code sees how full the window is and 
 (launcher and thresholds: `cluster-build/ops/claude-local`,
 `documentation/pending/Claude_Code_Frontend_Design.md`). Settings: `cluster.tools.native.{enabled,role,
 think,num-predict}` in `application.properties`; `enabled=false` sends such requests through
-routing and keyword tools like any other (the old synthetic `tool_use` flow, `ClientToolResponder`,
-was removed in Ai-router#25: every tool-offering client takes this path). One log line each way (`NativeTools →` / `←` with
+routing and keyword tools like any other (every tool-offering client takes this path). One log line each way (`NativeTools →` / `←` with
 tool-call names and prompt/output token counts).
 
 Claude Code's own request (2.1.x) is ~35K tokens before any conversation — a ~28K-character system
@@ -429,7 +428,7 @@ model has to load. `kind` is `slide` (Z-Image Turbo, default 1280x720) or `cover
 default 1024x1024); `width` and `height` are multiples of 16 from 256 to 1536; without a `seed` the
 router picks a random one. Music Maker is the caller. The picture is made by the art server on
 the 64 GB Studio (`cluster.art.url`, launchd agent `com.lantz.art`, set up over ssh by
-`cluster-build/ops/art/install.sh`; on defiant's loopback until 2026-12-13) through its `POST /generate` (`art/ArtServer`); it keeps one
+`cluster-build/ops/art/install.sh`) through its `POST /generate` (`art/ArtServer`); it keeps one
 model in memory, makes one picture at a time and ends itself after five idle minutes to free the
 memory. 400 for an unknown kind, a missing or too long prompt (`art.max-prompt-chars`, 2000) or a
 size it can't make; 503 when `cluster.art.url` is blank, the server can't be reached, fails or
@@ -448,8 +447,7 @@ picture. The coding model is also what songs unload: `BackendHealthMonitor` coun
 a swap's release leaves a model out that the other still holds. A plan, code or review request in
 between isn't refused: Ollama loads the model on demand, and the Studio swaps until the pictures
 are done. `art.unload-url` and `art.unload-model` name one more model to unload (Flux, while the
-art server shared defiant with it; blank now). Blank settings: nothing is unloaded. Until
-2026-12-13 the pictures were painted on defiant, with the strong chat model unloaded meanwhile.
+art server shared defiant with it; blank now). Blank settings: nothing is unloaded.
 
 ## Structured output (Ai-router#14)
 
@@ -641,8 +639,7 @@ channel (email).
   `keep` 14).
 - **Live check without the router:** `BriefingLiveTest` builds one from the real Qdrant, models
   and SearXNG when `BRIEFING_LIVE_DIR` is set (mails it with `BRIEFING_LIVE_SEND=1`); run it with
-  `./gradlew :ai-router:test --rerun --tests '*BriefingLiveTest'`. 2026-11-22: 45 items, 17
-  stories in 5 topics, 54 s, mailed.
+  `./gradlew :ai-router:test --rerun --tests '*BriefingLiveTest'`.
 
 ## Cloud gate: privacy switch, budget, escalation
 
@@ -727,17 +724,15 @@ the prompt has every word of the tool's name (`keyword-match=all` in `mcp.proper
 2026-11-10), so "plan a migration" reaches the planner and "a Spring Boot app" doesn't trigger
 `create_app`.
 Only the typed words are matched: fenced code blocks are left out first (`ToolMatchText`, used by
-the direct, context, semantic and Claude Code tool matches). An attached file's "Creates …" and
-"app" no longer trigger `create_app` (found 2026-11-11 testing Spock projects).
+the direct, context, semantic and Claude Code tool matches), so an attached file's "Creates …" and
+"app" don't trigger `create_app`.
 A matched tool's arguments are filled by parameter name from the typed words
 (`ToolCallSupport.fillByParameterName`): `ref` = the first `repo:branch[:path]` token (not
 inside a URL or path, repo name with a letter), `description` = the text without it, `baseName` =
 the word after "called"/"named", `name` (`enhance_app`) = the same or a `-api`/`-web`/`-mobile`
 repo name, `port` = the number after "port", `type` = react / react-native|mobile / backend|api|server|spring,
 `location` = the place asked about, any other first parameter = the whole prompt. A required one
-that can't be filled is asked for (`MissingToolArgumentsException`). This replaced per-tool cases
-left from the router's old built-in review tools, which sent `path`/`code` to git-agent tools that
-take `ref` (fixed 2026-11-11).
+that can't be filled is asked for (`MissingToolArgumentsException`).
 
 **Step 1 — Short role aliases.** A static map (`RouteResolver.SHORT_ALIASES`) —
 `planner`/`coder`/`critic`/`review`/`rag`/`documents`/`brainiac`/`fast`/`vision`/`apple`/
@@ -855,8 +850,8 @@ the `ChatEvent`s back (`Text`, `Progress`, `ToolUse`, `Error`, `Done`).
 
 1. Session: a side request (`AUXILIARY`: the Gemini scorer, or Claude Code's unstreamed background
    jobs such as its progress summary) runs on the `:scorer` twin of its session, so it stays out of
-   the conversation's memory and off keyword tools. Before frontend-protocols 3.3.1 the progress
-   summary ("Current state: …") matched `web_search` and sent the task text to SearXNG.
+   the conversation's memory and off keyword tools (a progress summary must never match
+   `web_search`).
 2. History: an authoritative client history (OpenAI and Ollama clients resend the conversation)
    replaces the session's memory via `useClientHistory`.
 3. An image-edit follow-up in the client history gets the `[[EDIT_IMAGE_URL:…]]` marker
@@ -936,8 +931,7 @@ events; the SSE keepalive (frontend-protocols) covers the silence before it.
 markdown report, loaded externally from the bundled `mcpsample` server;
 `ToolConfig.NARRATION_TOOLS_LIST`); internal router tools default to `false`
 (`RouterTool.needsNarration()`). Claude Code and other tool-offering clients run tools themselves
-(native tool calling, above); the router's synthetic `tool_use` / `tool_result` flow for them
-(`ClientToolResponder`) was removed in Ai-router#25.
+(native tool calling, above).
 
 On the keyword-dispatch path every client without its own tools hits (OpenAI/Ollama/Gemini, and `rag`/`auto` before RAG runs),
 `KeywordToolDispatcher.executeMcpTool` narrates every non-image tool result through FastAgent with
@@ -963,11 +957,10 @@ the official MCP Java SDK (`io.modelcontextprotocol.sdk`); `mcp.server.http=true
 with the internal cluster tools plus any tools discovered from external MCP servers
 (`com.lantz.mcpclient.ExternalMcpRegistry`) and plugins. It advertises `mcpServerName()` →
 `"private-cluster"` (from `mcp.server.name`) so the MCP `initialize` handshake presents a
-meaningful identity to Claude Code and other MCP clients. **Late MCP servers** (fixed 2026-11-11): when a server that was unreachable at startup
+meaningful identity to Claude Code and other MCP clients. **Late MCP servers:** when a server that was unreachable at startup
 connects (git-agent after a network outage), `tools/McpToolRefresher` hears it from
 `ExternalMcpRegistry`, calls `ClusterMcpTools.refresh()` (keyword dispatch sees the tools) and
-`McpService.refreshTools()` (`/mcp` lists and serves them). Before, they stayed invisible until a
-restart. **Changed tools** (Ai-router#7, 2026-11-21): the registry's health check (every
+`McpService.refreshTools()` (`/mcp` lists and serves them). **Changed tools** (Ai-router#7, 2026-11-21): the registry's health check (every
 `mcp.http.health-check-interval-seconds`, 30) also lists a connected server's tools again and
 replaces them when they differ, so a git-agent deploy that adds a tool reaches `/mcp` within about
 30 s (git-agent's restart keeps the router's session through session recovery, so it never looked
@@ -1102,8 +1095,7 @@ excluded); `src/main/resources/skills/README.md` documents the format and is its
 - `ClusterMcpTools` registers an `activate_skill` tool (only when at least one skill is present)
   that returns a named skill's full instructions on demand — for MCP clients such as Claude Code.
 
-The system prompt no longer lists the skills: the old catalogue told local models to call
-`activate_skill`, which they can't. When no skills are present the feature is fully dormant (no
+The system prompt doesn't list the skills (local models can't call `activate_skill`). When no skills are present the feature is fully dormant (no
 matching, no `activate_skill` tool). **Bundled today:** `increase-code-coverage` (copied 2026-11-13 from
 `~/.claude/skills/increase-code-coverage`; ~7.6k characters, under the 8,000 cap). Tests that need an
 empty registry use a base path with no skills (`NO_SKILLS`), not `skills`.
@@ -1716,8 +1708,8 @@ const client = new OpenAI({
   built in `wiring/AgentBeans`), `langchain4j-qdrant` (unused; the Qdrant client, `1.20.0`, comes
   from rag-common) and `langchain4j-mcp` (mcpclient exports it as `api`, with
   `langchain4j-http-client-jdk`).
-- **gRPC `1.84.1`** (Qdrant client): Boot 4.2.0 manages grpc-java, so the old force to
-  grpc-netty-shaded 1.73.0 is gone; any gRPC since 1.73.0 bundles a Netty that uses VarHandles.
+- **gRPC `1.84.1`** (Qdrant client): Boot 4.2.0 manages grpc-java; don't force a version (any
+  gRPC since 1.73.0 bundles a Netty that uses VarHandles).
 - **Logback pinned to `1.6.6`** (`dependencyManagement` in `build.gradle`, Spring Boot 4.2.0's
   version) so no transitive dependency can pair an older logback-classic with a newer logback-core
   (`AbstractMethodError` at startup).

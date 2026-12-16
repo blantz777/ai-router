@@ -159,3 +159,27 @@ for current hosts and models see `~/git/ai/cluster-build/config/cluster.properti
 - **Temp files.** `mcp-*.jar` (~24 MB each, extracted stdio MCP servers) and Tomcat's
   `tomcat.8080.*` / `tomcat-docbase.8080.*` dirs used to pile up in `java.io.tmpdir`, one set per
   restart; mcpclient's `StaleJars` and `TomcatDirectoriesConfig` now clean them up.
+
+## Moved from CLAUDE.md on 2026-12-16 (cluster-build#46)
+
+The last history sentences in `CLAUDE.md`, which now says only what the code does.
+
+- **Client tools.** The router's synthetic `tool_use` / `tool_result` flow for Claude Code and
+  other tool-offering clients (`ClientToolResponder`) was removed in Ai-router#25; every such
+  client takes the native tool calling path.
+- **Art server.** It ran on defiant's loopback until 2026-12-13, with the strong chat model
+  unloaded while pictures were painted; since then it is on the 64 GB Studio.
+- **Morning briefing.** `BriefingLiveTest` on 2026-11-22: 45 items, 17 stories in 5 topics, 54 s,
+  mailed.
+- **Tool matching.** An attached file's "Creates …" and "app" used to trigger `create_app`
+  (found 2026-11-11 testing Spock projects); fenced code is now left out of matching
+  (`ToolMatchText`). Filling arguments by parameter name replaced per-tool cases left from the
+  router's old built-in review tools, which sent `path`/`code` to git-agent tools that take `ref`
+  (fixed 2026-11-11).
+- **Side requests.** Before frontend-protocols 3.3.1, Claude Code's progress summary ("Current
+  state: …") matched `web_search` and sent the task text to SearXNG.
+- **Late MCP servers** (fixed 2026-11-11). A server unreachable at startup stayed invisible until
+  a restart.
+- **Skills.** The system prompt once listed the skills; that catalogue told local models to call
+  `activate_skill`, which they can't.
+- **gRPC.** Before Boot 4.2.0 managed grpc-java, the build forced grpc-netty-shaded 1.73.0.
