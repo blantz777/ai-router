@@ -175,6 +175,9 @@ class PromptJobRunner {
     };
   }
 
+  // An "http" input is not behind UrlGuard, on purpose (Ai-router#42): it is for services on this
+  // network (a version endpoint, say), and its URL is written by the owner in jobs.yaml, never by
+  // a model or by anything a model read. A page from outside is a "fetch" input, which is guarded.
   private String get(final String url) throws InterruptedException {
     try {
       final HttpResponse<String> res =

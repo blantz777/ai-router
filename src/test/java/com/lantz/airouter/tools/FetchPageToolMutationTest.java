@@ -85,7 +85,7 @@ class FetchPageToolMutationTest {
     wireMock.stubFor(
         get(urlPathEqualTo("/raw")).willReturn(aResponse().withStatus(200).withBody("<p>x</p>")));
     assertThat(local(6000, 5).fetch(baseUrl + "/raw"))
-        .isEqualTo("This URL does not appear to be a readable HTML page (content-type: null).");
+        .isEqualTo("This URL does not appear to be a readable HTML page (content-type: ).");
   }
 
   @Test
@@ -160,9 +160,9 @@ class FetchPageToolMutationTest {
   }
 
   @Test
-  void redirectStatusWithoutLocationIsReturned() {
+  void redirectStatusWithoutLocationIsAnError() {
     html("/nl", 399, "<p>No location.</p>");
-    assertThat(local(6000, 5).fetch(baseUrl + "/nl")).isEqualTo("No location.");
+    assertThat(local(6000, 5).fetch(baseUrl + "/nl")).contains("HTTP 399");
   }
 
   @Test
@@ -184,5 +184,22 @@ class FetchPageToolMutationTest {
     FetchPageTool tool = local(6000, 5);
     assertThat(tool.fetch(baseUrl + "/s0")).isEqualTo("Five hops.");
     assertThat(tool.fetch(baseUrl + "/r0")).contains("too many redirects");
+  }
+
+  @Test
+  void aPageIsReadInTheCharsetItsContentTypeNames() {
+    assertThat(FetchPageTool.charset("text/html; charset=ISO-8859-1")).isEqualTo("ISO-8859-1");
+    assertThat(FetchPageTool.charset("text/html; Charset=\"utf-8\"")).isEqualTo("utf-8");
+    assertThat(FetchPageTool.charset("text/html")).isNull();
+    assertThat(FetchPageTool.charset("text/html; charset=no-such-set")).isNull();
+    wireMock.stubFor(
+        get(urlPathEqualTo("/latin"))
+            .willReturn(
+                aResponse()
+                    .withHeader("Content-Type", "text/html; charset=ISO-8859-1")
+                    .withBody(
+                        "<html><body><p>caf\u00e9</p></body></html>"
+                            .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1))));
+    assertThat(local(6000, 5).fetch(baseUrl + "/latin")).isEqualTo("caf\u00e9");
   }
 }

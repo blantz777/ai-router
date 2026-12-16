@@ -1,21 +1,22 @@
 package com.lantz.airouter.utils;
 
+import com.lantz.appcommons.GuardedFetcher;
 import java.net.Inet6Address;
 import java.net.InetAddress;
-import java.net.URI;
-import java.net.UnknownHostException;
+import java.time.Duration;
 import java.util.List;
-import java.util.Locale;
+import java.util.function.Supplier;
 
 /**
  * Keeps model-chosen URLs off the router's own network (Ai-router#10): {@code fetch_page} and an
  * image tool's source URL are named by the model or by text it read, so without this they could
- * read the router's actuator, Qdrant's REST API or an Ollama node. A URL passes when it is http(s)
- * and its host resolves only to public addresses, or when it starts with an allowed prefix (the
- * router's own generated images, LAN pages someone listed).
+ * read the router's actuator, Qdrant's REST API or an Ollama node. A URL is fetched when it is
+ * http(s) and its host resolves only to public addresses, or when it starts with an allowed prefix
+ * (the router's own generated images, LAN pages someone listed).
  *
- * <p>The host is resolved here and again by the client that fetches, so a name that changes its
- * answer between the two (DNS rebinding) isn't caught; the LAN's own DNS is the guard there.
+ * <p>The fetching is app-commons' {@link GuardedFetcher} (Ai-router#42): the address check is made
+ * by the HTTP client's own name lookup, so a name that answers differently a moment later (DNS
+ * rebinding) has no second lookup to answer.
  */
 public final class UrlGuard {
 
@@ -24,6 +25,11 @@ public final class UrlGuard {
   /**
    * Whether an address is on this network or this machine: loopback, link-local, site-local (10/8,
    * 172.16/12, 192.168/16), the any-address, multicast, or an IPv6 unique local address.
+   *
+   * <p>This is the cloud gate's question (is a model host on the LAN, so its calls are free?), and
+   * it is narrow on purpose: there, taking a doubtful range for local would let a call out
+   * uncounted. What may be fetched for a model is {@link GuardedFetcher#internal}, which is wide
+   * for the same reason.
    *
    * @param address the address
    * @return whether it is local
@@ -40,40 +46,53 @@ public final class UrlGuard {
   }
 
   /**
-   * Refuses a URL the router must not fetch for a model.
+   * A fetcher for URLs a model chose.
+   *
+   * @param max the largest answer taken, in bytes
+   * @param timeout how long one request may wait
+   * @param allowed URL prefixes that may be fetched even though they are local, asked each time
+   * @return the fetcher
+   */
+  public static GuardedFetcher fetcher(
+      final long max, final Duration timeout, final Supplier<List<String>> allowed) {
+    return new GuardedFetcher(max, timeout).withOpen(uri -> allowed(uri.toString(), allowed.get()));
+  }
+
+  /**
+   * Whether a URL starts with one of the allowed prefixes.
    *
    * @param url the URL
-   * @param allowed URL prefixes that may be fetched even though they are local
-   * @throws IllegalArgumentException saying why, when the URL is malformed, not http(s), or local
+   * @param allowed the prefixes; blank ones allow nothing
+   * @return whether it does
    */
-  public static void check(final String url, final List<String> allowed) {
+  static boolean allowed(final String url, final List<String> allowed) {
     for (final String prefix : allowed) {
-      if (!prefix.isBlank() && url.startsWith(prefix)) return;
+      if (!prefix.isBlank() && url.startsWith(prefix)) return true;
     }
-    final URI uri;
-    try {
-      uri = URI.create(url);
-    } catch (IllegalArgumentException e) {
-      throw new IllegalArgumentException("not a URL: " + url, e);
-    }
-    final String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-    if (!"http".equals(scheme) && !"https".equals(scheme) || uri.getHost() == null) {
-      throw new IllegalArgumentException("only http(s) URLs with a host can be fetched: " + url);
-    }
-    final InetAddress[] addresses;
-    try {
-      addresses = InetAddress.getAllByName(uri.getHost());
-    } catch (UnknownHostException e) {
-      throw new IllegalArgumentException("unknown host: " + uri.getHost(), e);
-    }
-    for (final InetAddress address : addresses) {
-      if (isLocal(address)) {
-        throw new IllegalArgumentException(
-            "addresses on this network can't be fetched: "
-                + uri.getHost()
-                + " is "
-                + address.getHostAddress());
+    return false;
+  }
+
+  /**
+   * Why a URL wasn't fetched, worded for a model.
+   *
+   * @param refused the refusal
+   * @param url the URL that was asked for
+   * @return a short reason
+   */
+  public static String why(final GuardedFetcher.Refused refused, final String url) {
+    return switch (refused.reason()) {
+      case NOT_A_LINK -> "only http(s) URLs with a host can be fetched: " + url;
+      case NOT_PUBLIC -> "addresses on this network can't be fetched: " + url;
+      case UNKNOWN_HOST -> "unknown host: " + url;
+      case STATUS -> "HTTP " + refused.status() + " from " + url;
+      case TOO_LARGE -> "too large: " + url;
+      case TOO_MANY_REDIRECTS -> "too many redirects from " + url;
+      case FAILED -> {
+        final Throwable cause = refused.getCause();
+        yield cause == null || cause.getMessage() == null
+            ? "the download failed: " + url
+            : cause.getMessage();
       }
-    }
+    };
   }
 }

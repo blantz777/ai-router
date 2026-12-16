@@ -5,16 +5,19 @@ import static com.lantz.airouter.tools.ClusterMcpTools.textContent;
 
 import com.lantz.airouter.utils.ToolMode;
 import com.lantz.airouter.utils.UrlGuard;
+import com.lantz.appcommons.GuardedFetcher;
 import com.lantz.mcp.api.ToolExecutor;
 import com.lantz.mcp.api.ToolParameter;
+import java.io.ByteArrayInputStream;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
-import org.jsoup.Connection;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -39,9 +42,9 @@ public class FetchPageTool implements RouterTool {
       Pattern.compile("https?://\\S+", Pattern.CASE_INSENSITIVE);
 
   private final int maxChars;
-  private final int timeoutMillis;
+  private final GuardedFetcher fetcher;
 
-  private List<String> allowedUrls = List.of();
+  private volatile List<String> allowedUrls = List.of();
 
   /**
    * Creates the page-fetch tool.
@@ -55,7 +58,10 @@ public class FetchPageTool implements RouterTool {
       @Value("${fetch-page.max-chars:6000}") final int maxChars,
       @Value("${fetch-page.timeout-seconds:15}") final int timeoutSeconds) {
     this.maxChars = maxChars;
-    this.timeoutMillis = timeoutSeconds * 1000;
+    this.fetcher =
+        UrlGuard.fetcher(MAX_PAGE_BYTES, Duration.ofSeconds(timeoutSeconds), () -> allowedUrls)
+            .withHops(MAX_REDIRECTS)
+            .withAgent("Mozilla/5.0 (compatible; ai-router/1.0)");
   }
 
   @Override
@@ -106,17 +112,19 @@ public class FetchPageTool implements RouterTool {
   public String fetch(final String url) {
     log.info("FetchPageTool: model requested page — url='{}'", url);
     try {
-      final Connection.Response response = follow(url);
+      final GuardedFetcher.Got got = fetcher.get(url);
 
-      final String contentType = response.contentType();
-      if (contentType == null || !contentType.toLowerCase(Locale.ROOT).contains("html")) {
+      final String contentType = got.type();
+      if (!contentType.toLowerCase(Locale.ROOT).contains("html")) {
         log.info("FetchPageTool: '{}' -> non-HTML content-type '{}'", url, contentType);
         return "This URL does not appear to be a readable HTML page (content-type: "
             + contentType
             + ").";
       }
 
-      final Document doc = response.parse();
+      final Document doc =
+          Jsoup.parse(
+              new ByteArrayInputStream(got.body()), charset(contentType), got.from().toString());
       doc.select("script, style, nav, header, footer, aside, noscript, iframe, svg, form").remove();
       final Element main = doc.selectFirst("article, main");
       String text = (main != null ? main : doc.body()).text();
@@ -129,42 +137,33 @@ public class FetchPageTool implements RouterTool {
       }
       log.info("FetchPageTool: '{}' -> {} chars extracted", url, text.length());
       return text;
-    } catch (final Exception e) {
+    } catch (final GuardedFetcher.Refused e) {
+      final String why = UrlGuard.why(e, url);
+      log.warn("FetchPageTool: fetch failed for '{}' -- {}", url, why);
+      return "Unable to fetch this page: " + why;
+    } catch (final java.io.IOException | RuntimeException e) {
       log.warn("FetchPageTool: fetch failed for '{}' -- {}", url, e.getMessage());
       return "Unable to fetch this page: " + e.getMessage();
     }
   }
 
-  /** Redirects followed at most, each one checked like the first URL. */
+  private static final Pattern CHARSET =
+      Pattern.compile("charset=\\s*\"?([\\w.:-]+)", Pattern.CASE_INSENSITIVE);
+
+  // The charset a Content-Type names when Java knows it; else null, and Jsoup reads the page's own
+  // <meta> or takes UTF-8.
+  static @Nullable String charset(final String contentType) {
+    final java.util.regex.Matcher named = CHARSET.matcher(contentType);
+    return named.find() && java.nio.charset.Charset.isSupported(named.group(1))
+        ? named.group(1)
+        : null;
+  }
+
+  /** Redirects followed at most, each one checked like the first URL (Ai-router#10). */
   static final int MAX_REDIRECTS = 5;
 
-  // Fetches url, following redirects by hand so each hop is checked against the LAN (Ai-router#10).
-  private Connection.Response follow(final String url) throws java.io.IOException {
-    String current = url;
-    for (int hop = 0; ; hop++) {
-      UrlGuard.check(current, allowedUrls);
-      final Connection.Response response =
-          Jsoup.connect(current)
-              .userAgent("Mozilla/5.0 (compatible; ai-router/1.0)")
-              .timeout(timeoutMillis)
-              .followRedirects(false)
-              .ignoreHttpErrors(true)
-              .ignoreContentType(true)
-              .execute();
-      final int status = response.statusCode();
-      final boolean redirect = status >= 300 && status < 400 && response.hasHeader("Location");
-      if (!redirect) {
-        if (status >= 400) {
-          throw new java.io.IOException("HTTP " + status + " from " + current);
-        }
-        return response;
-      }
-      if (hop >= MAX_REDIRECTS) {
-        throw new java.io.IOException("too many redirects from " + url);
-      }
-      current = java.net.URI.create(current).resolve(response.header("Location")).toString();
-    }
-  }
+  /** The largest page read. */
+  static final long MAX_PAGE_BYTES = 8L * 1024 * 1024;
 
   /**
    * LAN pages fetch_page may read even though they are local ({@code fetch-page.allowed-urls}, URL

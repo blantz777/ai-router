@@ -21,7 +21,7 @@ ROUTER_HOME=/Users/brian/ai-env/router
 cd "$GIT/cluster-build"
 if [[ "${SKIP_CHECKS:-0}" != 1 ]]; then
   # Spotless, PMD, tests and coverage for the router and everything it is built from.
-  ./check-all.sh mcp-api mcpclient frontend-protocols rag-common cloud-chat mcpsample ai-router
+  ./check-all.sh mcp-api mcpclient frontend-protocols rag-common cloud-chat app-commons mcpsample ai-router
 fi
 # mcpsample's jar is a resource of the router: build and copy it in before building the router.
 ./gradlew :mcpsample:clean :mcpsample:bootJar

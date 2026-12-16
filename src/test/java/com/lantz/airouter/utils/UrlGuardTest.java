@@ -2,7 +2,9 @@ package com.lantz.airouter.utils;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.lantz.appcommons.GuardedFetcher;
 import java.net.InetAddress;
+import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,6 +30,19 @@ class UrlGuardTest {
     assertFalse(UrlGuard.isLocal(InetAddress.getByName(ip)));
   }
 
+  @ParameterizedTest(name = "{0} is not local for the cloud gate, but is never fetched")
+  @ValueSource(strings = {"100.64.0.1", "64:ff9b::a00:f7", "2002:a00:f7::1", "198.18.0.1"})
+  void doubtfulRanges(final String ip) throws Exception {
+    assertFalse(UrlGuard.isLocal(InetAddress.getByName(ip)));
+    assertTrue(GuardedFetcher.internal(InetAddress.getByName(ip)));
+  }
+
+  private static GuardedFetcher.Refused refused(final String url, final List<String> allowed) {
+    return assertThrows(
+        GuardedFetcher.Refused.class,
+        () -> UrlGuard.fetcher(1024, Duration.ofSeconds(2), () -> allowed).get(url));
+  }
+
   @ParameterizedTest(name = "refuses {0}")
   @ValueSource(
       strings = {
@@ -38,46 +53,59 @@ class UrlGuardTest {
         "http://169.254.169.254/latest/meta-data"
       })
   void refusesLocal(final String url) {
-    final var e =
-        assertThrows(IllegalArgumentException.class, () -> UrlGuard.check(url, List.of()));
-    assertTrue(e.getMessage().startsWith("addresses on this network can't be fetched"));
+    assertEquals(
+        "addresses on this network can't be fetched: " + url,
+        UrlGuard.why(refused(url, List.of()), url));
   }
 
   @Test
-  void publicIpPasses() {
-    assertDoesNotThrow(() -> UrlGuard.check("https://8.8.8.8/x", List.of()));
+  void allowedPrefixIsFetchedThoughLocal() {
+    // Nothing listens on port 1: past the guard, the connection itself fails.
+    final String url = "http://127.0.0.1:1/images/a.png";
+    final var e = refused(url, List.of("", "http://127.0.0.1:1/images/"));
+    assertEquals(GuardedFetcher.Reason.FAILED, e.reason());
+    assertFalse(UrlGuard.why(e, url).contains("this network"));
+    assertEquals(GuardedFetcher.Reason.NOT_PUBLIC, refused(url, List.of("")).reason());
   }
 
   @Test
-  void allowedPrefixPasses() {
-    assertDoesNotThrow(
-        () ->
-            UrlGuard.check(
-                "http://127.0.0.1:8080/images/a.png",
-                List.of("", "http://127.0.0.1:8080/images/")));
+  void allowedIsAPrefixMatch() {
+    assertTrue(UrlGuard.allowed("http://a/b/c", List.of("http://x/", "http://a/b/")));
+    assertFalse(UrlGuard.allowed("http://a/b/c", List.of("", " ", "http://a/c/")));
+    assertFalse(UrlGuard.allowed("http://a/b/c", List.of()));
   }
 
   @ParameterizedTest(name = "refuses {0} as not http(s)")
-  @ValueSource(strings = {"file:///etc/passwd", "ftp://example.com/x", "/relative", "http:///x"})
+  @ValueSource(
+      strings = {
+        "file:///etc/passwd",
+        "ftp://example.com/x",
+        "/relative",
+        "http:///x",
+        "http://a b"
+      })
   void refusesScheme(final String url) {
-    final var e =
-        assertThrows(IllegalArgumentException.class, () -> UrlGuard.check(url, List.of()));
-    assertTrue(e.getMessage().startsWith("only http(s)"));
-  }
-
-  @Test
-  void malformed() {
-    final var e =
-        assertThrows(IllegalArgumentException.class, () -> UrlGuard.check("http://a b", List.of()));
-    assertTrue(e.getMessage().startsWith("not a URL"));
+    assertEquals(
+        "only http(s) URLs with a host can be fetched: " + url,
+        UrlGuard.why(refused(url, List.of()), url));
   }
 
   @Test
   void unknownHost() {
-    final var e =
-        assertThrows(
-            IllegalArgumentException.class,
-            () -> UrlGuard.check("http://no-such-host.invalid/x", List.of()));
-    assertTrue(e.getMessage().startsWith("unknown host"));
+    final String url = "http://no-such-host.invalid/x";
+    assertEquals("unknown host: " + url, UrlGuard.why(refused(url, List.of()), url));
+  }
+
+  @Test
+  void theOtherReasonsAreWorded() {
+    final String url = "http://example.com/x";
+    assertEquals(
+        "the download failed: " + url, UrlGuard.why(new GuardedFetcher.Refused("no"), url));
+    assertEquals(
+        "the download failed: " + url,
+        UrlGuard.why(new GuardedFetcher.Refused("no", new java.io.IOException()), url));
+    assertEquals(
+        "reset",
+        UrlGuard.why(new GuardedFetcher.Refused("no", new java.io.IOException("reset")), url));
   }
 }

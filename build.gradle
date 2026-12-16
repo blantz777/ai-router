@@ -70,6 +70,7 @@ dependencies {
     implementation 'com.lantz:frontend-protocols:3.3.2-SNAPSHOT'
     implementation 'com.lantz:rag-common:1.0.1-SNAPSHOT'    // Qdrant contract shared with ingest-watcher
     implementation 'com.lantz:cloud-chat:1.0.1-SNAPSHOT'    // OpenAI-compatible + Anthropic Messages clients
+    implementation 'com.lantz:app-commons:1.0.0-SNAPSHOT'   // GuardedFetcher: model-chosen URLs (Ai-router#42)
     // langchain4j-mcp (and with it langchain4j-http-client-jdk, the one HttpClientBuilderFactory
     // langchain4j-ollama needs) comes through mcpclient, which exports it as api (Ai-router#34).
     implementation 'org.jsoup:jsoup:1.20.1'

@@ -572,7 +572,8 @@ startup and on `POST /api/jobs/reload`, and runs each enabled job on its Spring 
 two-thread scheduler (`JobsConfig`; not a bean, so Boot's `@Scheduled` scheduler is untouched).
 
 - **Kinds:** `briefing` (the morning briefing below) and `prompt`: its `inputs` are fetched first
-  (`http` a plain GET, e.g. a service's `/api/version` on this network; `fetch` through
+  (`http` a plain GET, e.g. a service's `/api/version` on this network, so not behind the URL
+  guard: the owner writes its URL in `jobs.yaml`, no model does; `fetch` through
   `fetch_page`; `search` through `web_search`), each cut to 12,000 characters and fenced as data,
   then the prompt goes to `brainiac` or `fast` (`jobStrongModel` / `jobFastModel` in `ModelBeans`:
   the role's first backend at `background` priority in the node gates). The model may call only
@@ -648,7 +649,9 @@ Every chat call that would leave the LAN goes through `cloud/CloudGate` (setting
 each service's `CloudChatProvider` in a `GatedChatProvider`) and `ProxyService` (cloud-type
 `backends[*]`, plus an Ollama backend or vision passthrough whose host is off the LAN, via
 `CloudGate.guard`). A URL whose host resolves only to loopback, link-local, site-local or IPv6 ULA
-addresses is never gated; one that doesn't resolve is treated as cloud.
+addresses is never gated; one that doesn't resolve is treated as cloud. (`UrlGuard.isLocal`,
+narrow on purpose: a doubtful range taken for local would let a call out uncounted. What may be
+fetched for a model is the wider `GuardedFetcher.internal`.)
 
 - **Privacy switch** — `cluster.cloud.enabled=false` (the default): nothing leaves the LAN. A
   refused call throws `CloudBlockedException` before any connection: the brainiac provider falls
@@ -973,9 +976,9 @@ dispatch), `LLM` (callable by StrongAgent through LangChain4j tool-use, via `Llm
 
 | Tool | Mode | Input | Pipeline |
 |------|------|-------|----------|
-| `generate_image` | MCP | `prompt` | SCS enhancement → Ollama `/api/generate` on the image node → saves PNG → returns URL + inline base64; a reference/edit image URL on this network is refused unless it is the router's own `/images/` or a `fetch-page.allowed-urls` prefix |
+| `generate_image` | MCP | `prompt` | SCS enhancement → Ollama `/api/generate` on the image node → saves PNG → returns URL + inline base64; a reference/edit image URL on this network is refused unless it is the router's own `/images/` or a `fetch-page.allowed-urls` prefix (fetched like `fetch_page`, no redirect followed) |
 | `web_search` | BOTH | `query` | SearXNG (`searxng.url`) → top-5 results as Markdown |
-| `fetch_page` | BOTH | `url` | Fetches a web page and returns its main readable text; refuses addresses on this network (loopback, 10/8, 172.16/12, 192.168/16, link-local, IPv6 ULA), checking every redirect hop, unless the URL starts with a `fetch-page.allowed-urls` prefix (Ai-router#10) |
+| `fetch_page` | BOTH | `url` | Fetches a web page and returns its main readable text; refuses addresses on this network (loopback, 10/8, 172.16/12, 192.168/16, link-local, IPv6 ULA, carrier NAT 100.64/10, reserved IPv4, and IPv6 that carries an IPv4 address: NAT64, 6to4, Teredo), checking every redirect hop (5 at most, 8 MB), unless the URL starts with a `fetch-page.allowed-urls` prefix (Ai-router#10). The fetch is app-commons' `GuardedFetcher` (`utils/UrlGuard.fetcher`): the check is the HTTP client's own name lookup, so the address checked is the one connected to and DNS rebinding has no second lookup (Ai-router#42) |
 | `search_code` | MCP | `query` (+ `repo`, `include_tests`, `limit`) | Code search over `~/git/ai` (`code_v3`) — see "Code search" |
 
 When any Agent Skills are bundled, an `activate_skill` tool (input `skill_name`) is also
@@ -1760,6 +1763,8 @@ const client = new OpenAI({
   (see `../cloud-chat`) used by `ProxyService`, `GroqService`, `GeminiCloudService` and
   `AnthropicCloudService`; also used by mealie-helper. History is passed as `ChatTurn`s
   (`provider/ChatTurns.of` maps LangChain4j messages).
+- **`com.lantz:app-commons:1.0.0-SNAPSHOT`** — only for `GuardedFetcher` (`fetch_page`, image source
+  URLs; Ai-router#42), which brings Apache HttpClient 5 (Boot's managed version).
 - **`com.lantz:frontend-protocols:3.3.2-SNAPSHOT`** — the wire-format protocol layer (see
   `../frontend-protocols`). **`com.lantz:rag-common:1.0.1-SNAPSHOT`** — the Qdrant contract shared with
   ingest-watcher. All four libraries come from source when built through `~/git/ai/cluster-build`.

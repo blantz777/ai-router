@@ -11,6 +11,7 @@ import com.lantz.airouter.gate.NodeGate;
 import com.lantz.airouter.gate.NodeGates;
 import com.lantz.airouter.gate.Priority;
 import com.lantz.airouter.utils.UrlGuard;
+import com.lantz.appcommons.GuardedFetcher;
 import com.lantz.mcp.api.ToolExecutor;
 import com.lantz.mcp.api.ToolParameter;
 import java.io.IOException;
@@ -256,7 +257,18 @@ public class GenerateImageTool implements RouterTool {
   private String routerBaseUrl;
 
   /** LAN URL prefixes a source image may come from, shared with fetch_page (Ai-router#10). */
-  private List<String> allowedUrls = List.of();
+  private volatile List<String> allowedUrls = List.of();
+
+  /** Fetches a source image: public addresses, the router's own images and the listed pages. */
+  private final GuardedFetcher sources =
+      UrlGuard.fetcher(MAX_SOURCE_IMAGE_BYTES, Duration.ofSeconds(30), this::allowedSources)
+          .withHops(0);
+
+  private List<String> allowedSources() {
+    final List<String> allowed = new java.util.ArrayList<>(allowedUrls);
+    allowed.add(routerBaseUrl.strip().replaceAll("/+$", "") + "/images/");
+    return allowed;
+  }
 
   /**
    * Sets the LAN URL prefixes a source image may come from.
@@ -503,49 +515,20 @@ public class GenerateImageTool implements RouterTool {
     if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
       throw new IllegalArgumentException("Image URL must be http or https: " + url);
     }
-    // Ai-router#10: nothing on this network but the router's own generated images. The client
-    // doesn't follow redirects, so only this URL needs checking.
-    final List<String> allowed = new java.util.ArrayList<>(allowedUrls);
-    allowed.add(routerBaseUrl.strip().replaceAll("/+$", "") + "/images/");
-    UrlGuard.check(url, allowed);
-
-    final HttpClient client =
-        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-    final HttpRequest request =
-        HttpRequest.newBuilder().uri(uri).timeout(Duration.ofSeconds(30)).GET().build();
-
-    final HttpResponse<byte[]> response;
+    // Ai-router#10: nothing on this network but the router's own generated images, and no
+    // redirect is followed.
+    final GuardedFetcher.Got got;
     try {
-      response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
-    } catch (IOException e) {
+      got = sources.get(url);
+    } catch (GuardedFetcher.Refused e) {
       throw new IllegalArgumentException(
-          "Could not fetch image URL: " + url + " (" + e.getMessage() + ")", e);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new IllegalArgumentException(
-          "Could not fetch image URL: " + url + " (" + e.getMessage() + ")", e);
+          "Could not fetch image URL: " + url + " (" + UrlGuard.why(e, url) + ")", e);
     }
-
-    if (response.statusCode() != 200) {
+    if (!got.type().toLowerCase(Locale.ROOT).startsWith("image/")) {
       throw new IllegalArgumentException(
-          "Fetching image URL returned HTTP " + response.statusCode() + ": " + url);
+          "URL did not return an image (Content-Type: '" + got.type() + "'): " + url);
     }
-    final String contentType = response.headers().firstValue("Content-Type").orElse("");
-    if (!contentType.toLowerCase(Locale.ROOT).startsWith("image/")) {
-      throw new IllegalArgumentException(
-          "URL did not return an image (Content-Type: '" + contentType + "'): " + url);
-    }
-    final byte[] bytes = response.body();
-    if (bytes.length > MAX_SOURCE_IMAGE_BYTES) {
-      throw new IllegalArgumentException(
-          "Image at "
-              + url
-              + " is too large ("
-              + bytes.length
-              + " bytes, max "
-              + MAX_SOURCE_IMAGE_BYTES
-              + ")");
-    }
+    final byte[] bytes = got.body();
     return Base64.getEncoder().encodeToString(bytes);
   }
 
