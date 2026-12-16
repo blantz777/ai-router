@@ -18,9 +18,9 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * {@code POST /v1/images/art}: {@code {"kind", "prompt", "width"?, "height"?, "seed"?}} answered
  * with the picture as a PNG once it is made: under a minute for a slide, four to five minutes for a
- * cover, longer when the art server ({@code art.url}) has other pictures to make first. The
- * callers are Music Maker (covers for its songs, slides for its slideshows), Poster Maker (posters
- * and its other pictures, painted from a photo) and Spot the Difference (a scene and its changes).
+ * cover, longer when the art server ({@code art.url}) has other pictures to make first. The callers
+ * are Music Maker (covers for its songs, slides for its slideshows), Poster Maker (posters and its
+ * other pictures, painted from a photo) and Spot the Difference (a scene and its changes).
  */
 @RestController
 public class ArtController {

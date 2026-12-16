@@ -77,6 +77,7 @@ class PropertiesEncodingTest {
             "word_search",
             "maze_maker",
             "bible",
-            "spot_the_difference");
+            "spot_the_difference",
+            "trivia_quiz");
   }
 }
