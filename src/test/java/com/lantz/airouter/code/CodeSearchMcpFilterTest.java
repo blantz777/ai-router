@@ -1,10 +1,9 @@
 package com.lantz.airouter.code;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -20,7 +19,12 @@ import org.springframework.mock.web.MockHttpServletResponse;
 @DisplayName("CodeSearchMcpFilter")
 class CodeSearchMcpFilterTest {
 
-  private final CodeSearchAccess access = mock(CodeSearchAccess.class);
+  /** A caller that is neither this host nor Spock's (TEST-NET-1, on no machine). */
+  private static final String OTHER_HOST = "192.0.2.50";
+
+  /** The real rule with no Spock host: only this host may search. */
+  private final CodeSearchAccess access = new CodeSearchAccess("");
+
   private final CodeSearchMcpFilter filter = new CodeSearchMcpFilter(access);
   private final List<String> passed = new ArrayList<>();
 
@@ -28,7 +32,9 @@ class CodeSearchMcpFilterTest {
     final MockHttpServletRequest request = new MockHttpServletRequest("POST", "/mcp");
     request.setRemoteAddr(from);
     request.setContent(body.getBytes(StandardCharsets.UTF_8));
+    // Not the 200 a fresh response has, so an answer's own status shows.
     final MockHttpServletResponse response = new MockHttpServletResponse();
+    response.setStatus(500);
     filter.doFilter(request, response, (req, res) -> passed.add(read(req)));
     return response;
   }
@@ -48,7 +54,11 @@ class CodeSearchMcpFilterTest {
   @Test
   @DisplayName("refuses search_code from another host with a JSON-RPC error")
   void refuses() throws Exception {
-    final MockHttpServletResponse response = post("10.0.1.50", call("search_code"));
+    final MockHttpServletResponse response = post(OTHER_HOST, call("search_code"));
+    // JSON-RPC carries the refusal in the body: the HTTP answer itself is a plain 200.
+    assertEquals(200, response.getStatus());
+    assertEquals("application/json;charset=UTF-8", response.getContentType());
+    assertEquals("UTF-8", response.getCharacterEncoding());
     final JsonNode error = new ObjectMapper().readTree(response.getContentAsString());
     assertEquals(7, error.path("id").asInt());
     assertEquals(CodeSearchMcpFilter.REFUSED, error.path("error").path("code").asInt());
@@ -59,7 +69,7 @@ class CodeSearchMcpFilterTest {
         new ObjectMapper()
             .readTree(
                 post(
-                        "10.0.1.50",
+                        OTHER_HOST,
                         "["
                             + call("web_search")
                             + ",{\"method\":\"tools/call\",\"params\":{\"name\":\"search_code\"}}]")
@@ -70,18 +80,21 @@ class CodeSearchMcpFilterTest {
   @Test
   @DisplayName("passes other tools, other messages and anything unreadable on, body intact")
   void passesOthers() throws Exception {
-    post("10.0.1.50", call("web_search"));
-    post("10.0.1.50", "{\"method\":\"tools/list\"}");
-    post("10.0.1.50", "not json");
-    post("10.0.1.50", "");
+    post(OTHER_HOST, call("web_search"));
+    post(OTHER_HOST, "{\"method\":\"tools/list\"}");
+    post(OTHER_HOST, "not json");
+    post(OTHER_HOST, "");
+    // Naming the tool is not calling it.
+    final String describe = "{\"method\":\"tools/describe\",\"params\":{\"name\":\"search_code\"}}";
+    post(OTHER_HOST, describe);
     assertEquals(
-        List.of(call("web_search"), "{\"method\":\"tools/list\"}", "not json", ""), passed);
+        List.of(call("web_search"), "{\"method\":\"tools/list\"}", "not json", "", describe),
+        passed);
   }
 
   @Test
   @DisplayName("an allowed caller isn't read; GETs and other paths aren't filtered")
   void allowedAndSkipped() throws Exception {
-    when(access.allowed("127.0.0.1")).thenReturn(true);
     post("127.0.0.1", call("search_code"));
     assertEquals(List.of(call("search_code")), passed);
     assertTrue(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/mcp")));
@@ -92,7 +105,7 @@ class CodeSearchMcpFilterTest {
   @DisplayName("the replayed body reads as a stream, a reader and its length; async is refused")
   void replayed() throws Exception {
     final MockHttpServletRequest request = new MockHttpServletRequest("POST", "/mcp");
-    request.setRemoteAddr("10.0.1.50");
+    request.setRemoteAddr(OTHER_HOST);
     request.setContent("{\"a\":1}".getBytes(StandardCharsets.UTF_8));
     filter.doFilter(
         request,
@@ -103,6 +116,7 @@ class CodeSearchMcpFilterTest {
           assertEquals(
               "{\"a\":1}", ((jakarta.servlet.http.HttpServletRequest) req).getReader().readLine());
           final var in = req.getInputStream();
+          assertFalse(in.isFinished(), "not finished before it is read");
           assertEquals("{\"a\":1}", new String(in.readAllBytes(), StandardCharsets.UTF_8));
           assertTrue(in.isFinished());
           assertTrue(in.isReady());

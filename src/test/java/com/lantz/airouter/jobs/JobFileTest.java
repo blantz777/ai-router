@@ -21,6 +21,20 @@ class JobFileTest {
 
   @TempDir Path dir;
 
+  private JobFile jobs(final String yaml) throws Exception {
+    return new JobFile(Files.writeString(dir.resolve("jobs.yaml"), yaml));
+  }
+
+  private static String kept(final JobFile f) throws Exception {
+    return Files.readString(f.path());
+  }
+
+  /** The retired file after its heading line. */
+  private static String retired(final JobFile f) throws Exception {
+    final String all = Files.readString(f.retiredPath());
+    return all.substring(all.indexOf('\n') + 1);
+  }
+
   @Test
   @DisplayName("copies the bundled jobs when the file is missing, and reads them")
   void bundled() throws Exception {
@@ -61,6 +75,8 @@ class JobFileTest {
     final JobFile.Loaded loaded = new JobFile(p).load(SAME, UTC);
     assertEquals(1, loaded.jobs().size());
     assertEquals(3, loaded.errors().size());
+    assertEquals("a: name used twice", loaded.errors().get(0));
+    assertEquals("not a map: just text", loaded.errors().get(2));
   }
 
   @Test
@@ -135,5 +151,77 @@ class JobFileTest {
     assertTrue(f.retire("b", "gone"));
     assertEquals(
         "jobs:\n  - name: a\n    schedule: \"0 0 8 * * *\"\n    prompt: p\n", Files.readString(p));
+  }
+
+  @Test
+  @DisplayName("blank and comment lines inside an entry go with it; those after it stay")
+  void blankAndCommentLinesInsideAnEntryGoWithItAndThoseAfterItStay() throws Exception {
+    final JobFile f =
+        jobs(
+            """
+            jobs:
+              - name: first
+                prompt: |
+                  one
+
+                  two
+            # inner comment
+                  three
+
+              # next
+              - name: second
+                prompt: p
+            """);
+    assertTrue(f.retire("first", "why"));
+    assertEquals("jobs:\n\n  # next\n  - name: second\n    prompt: p\n", kept(f));
+    assertEquals(
+        "\n# why\n  - name: first\n    prompt: |\n      one\n\n      two\n# inner comment\n"
+            + "      three\n",
+        retired(f));
+  }
+
+  @Test
+  @DisplayName("each retired job is added to the retired file under its reason")
+  void eachRetiredJobIsAddedToTheRetiredFile() throws Exception {
+    final JobFile f = jobs("jobs:\n  - name: a\n    x: 1\n  - name: b\n    x: 2\n");
+    assertTrue(f.retire("a", "one"));
+    assertTrue(f.retire("b", "two"));
+    assertEquals("jobs:\n", kept(f));
+    assertEquals("\n# one\n  - name: a\n    x: 1\n\n# two\n  - name: b\n    x: 2\n", retired(f));
+  }
+
+  @Test
+  @DisplayName("an unindented entry goes with the comment on the file's first line, up to a key")
+  void anUnindentedEntryGoesWithTheCommentAboveItUpToTheNextKey() throws Exception {
+    final JobFile f = jobs("# top\n- name: a\n  x: 1\ntail: 1\n");
+    assertTrue(f.retire("a", "w"));
+    assertEquals("tail: 1\n", kept(f));
+    assertEquals("\n# w\n# top\n- name: a\n  x: 1\n", retired(f));
+  }
+
+  @Test
+  @DisplayName("an entry on the file's first line ends where the next entry starts")
+  void anEntryOnTheFirstLineEndsAtTheNextEntry() throws Exception {
+    final JobFile f = jobs("- name: b\n  x: 1\n- name: c\n");
+    assertTrue(f.retire("b", "w"));
+    assertEquals("- name: c\n", kept(f));
+    assertEquals("\n# w\n- name: b\n  x: 1\n", retired(f));
+  }
+
+  @Test
+  @DisplayName("the file's last entry takes the comment after it, there being nothing to own it")
+  void theLastEntryTakesTheCommentAtTheEndOfTheFile() throws Exception {
+    final JobFile f = jobs("jobs:\n  - name: a\n    x: 1\n  - name: b\n    x: 2\n  # end\n");
+    assertTrue(f.retire("b", "w"));
+    assertEquals("jobs:\n  - name: a\n    x: 1\n", kept(f));
+    assertEquals("\n# w\n  - name: b\n    x: 2\n  # end\n", retired(f));
+  }
+
+  @Test
+  @DisplayName("a line indented deeper with tabs is still part of the entry")
+  void aLineIndentedDeeperWithTabsStaysInTheEntry() throws Exception {
+    final JobFile f = jobs("jobs:\n  - name: a\n\t\t\tx: 1\n  - name: b\n");
+    assertTrue(f.retire("a", "w"));
+    assertEquals("jobs:\n  - name: b\n", kept(f));
   }
 }

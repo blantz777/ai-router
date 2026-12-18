@@ -8,6 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.gate.GateProperties;
+import com.lantz.airouter.gate.NodeGate;
+import com.lantz.airouter.gate.NodeGates;
+import com.lantz.airouter.gate.Priority;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendType;
 import org.junit.jupiter.api.AfterEach;
@@ -205,15 +209,21 @@ class ProxyServiceTest {
   @Test
   @DisplayName("forward succeeds with a non-'s' timeout (falls back to default duration)")
   void timeoutNoSuffixFallsBack() {
+    // The answer takes longer than a second: "12" is not read as 1 second with a unit after it.
     wireMock.stubFor(
         post(urlEqualTo("/v1/chat/completions"))
             .willReturn(
-                aResponse()
-                    .withStatus(200)
-                    .withBody("{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}")));
+                okJson("{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}").withFixedDelay(1500)));
 
-    String result = service.forward("hi", backend(BackendType.OPENAI, "120"), "gpt-4", "s");
+    String result = service.forward("hi", backend(BackendType.OPENAI, "12"), "gpt-4", "s");
     assertEquals("ok", result);
+
+    com.fasterxml.jackson.databind.JsonNode raw =
+        service.forwardRawChat(
+            new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode(),
+            backend(BackendType.OPENAI, "12"),
+            "m");
+    assertEquals("ok", raw.path("choices").path(0).path("message").path("content").asText());
   }
 
   @Test
@@ -468,5 +478,47 @@ class ProxyServiceTest {
             .withRequestBody(notMatching(".*reasoning_effort.*")));
     // The caller's body is left as it was.
     assertEquals("apple", body.path("model").asText());
+  }
+
+  // ── the node's line ───────────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("the vision passthrough waits in the node's line as vision, a raw chat as a chat")
+  void passthroughsWaitAtTheirPriority() throws Exception {
+    wireMock.stubFor(post(urlEqualTo("/v1/chat/completions")).willReturn(okJson("{}")));
+    final GateProperties properties = new GateProperties();
+    final GateProperties.OllamaNode node = new GateProperties.OllamaNode();
+    node.setUrl(baseUrl);
+    properties.getOllama().put("test", node);
+    final NodeGates gates = new NodeGates(properties, null);
+    service.setNodeGates(gates);
+    final NodeGate gate = gates.gate("test").orElseThrow();
+    final BackendEntry backend = backend(BackendType.OPENAI, "30s");
+    final com.fasterxml.jackson.databind.node.ObjectNode body =
+        new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();
+
+    assertEquals(
+        Priority.VISION,
+        priorityWaitedAt(gate, "default-model", () -> service.forwardRawOpenAi(body, backend)));
+    assertEquals(
+        Priority.INTERACTIVE,
+        priorityWaitedAt(gate, "chat", () -> service.forwardRawChat(body, backend, "chat")));
+  }
+
+  /** Holds the model's slot, starts the call, and says at which priority it waits for the slot. */
+  private static Priority priorityWaitedAt(
+      final NodeGate gate, final String model, final Runnable call) throws Exception {
+    final Thread caller = new Thread(call);
+    Priority waited = null;
+    try (NodeGate.Permit held = gate.acquire(model, Priority.INTERACTIVE)) {
+      caller.start();
+      final long deadline = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
+      while (gate.queued(model) == 0 && System.nanoTime() < deadline) Thread.sleep(10);
+      for (final Priority priority : Priority.values()) {
+        if (gate.waiting(model, priority) == 1) waited = priority;
+      }
+    }
+    caller.join(10_000);
+    return waited;
   }
 }

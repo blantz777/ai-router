@@ -9,21 +9,32 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.airouter.skills.SkillRegistry;
 import com.lantz.airouter.utils.ProgressContext;
+import com.lantz.airouter.utils.ToolMode;
 import com.lantz.mcp.api.ToolDefinition;
 import com.lantz.mcp.api.ToolExecutor;
 import com.lantz.mcp.api.ToolParameter;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.UserMessage;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -41,13 +52,79 @@ class ClusterMcpToolsTest {
 
   private final SkillRegistry emptyRegistry = new SkillRegistry(NO_SKILLS);
   private final ToolConfig toolConfig = new ToolConfig();
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
   private ClusterMcpTools mcpTools;
+
+  @AfterEach
+  void tearDown() {
+    Metrics.removeRegistry(registry);
+    ProgressContext.clear();
+  }
+
+  /** A router tool of the given usage that answers "<name> ran" unless told what to do. */
+  private static RouterTool tool(final String name, final ToolMode mode) {
+    return tool(name, mode, (args, key) -> textContent(name + " ran"));
+  }
+
+  private static RouterTool tool(final String name, final ToolMode mode, final ToolExecutor run) {
+    return new RouterTool() {
+      @Override
+      public String name() {
+        return name;
+      }
+
+      @Override
+      public String description() {
+        return name + " description";
+      }
+
+      @Override
+      public Predicate<String> matcher() {
+        return p -> false;
+      }
+
+      @Override
+      public List<ToolParameter> parameters() {
+        return List.of(new ToolParameter("url", "a URL"));
+      }
+
+      @Override
+      public ToolExecutor executor() {
+        return run;
+      }
+
+      @Override
+      public ToolMode usage() {
+        return mode;
+      }
+    };
+  }
+
+  /** A configuration that gives every external tool one usage. */
+  private static ToolConfig externalToolsAre(final ToolMode mode) {
+    return new ToolConfig() {
+      @Override
+      public List<ClusterToolDefinition> filterTools(final List<ClusterToolDefinition> tools) {
+        return tools.stream().map(t -> t.withUsage(mode)).toList();
+      }
+    };
+  }
+
+  private static List<String> mcpNames(final ClusterMcpTools tools) {
+    return tools.toolDefinitions().stream().map(ToolDefinition::name).toList();
+  }
+
+  private static List<String> llmNames(final ClusterMcpTools tools) {
+    return tools.llmTools().keySet().stream().map(ToolSpecification::name).sorted().toList();
+  }
 
   @BeforeEach
   // The executor lambdas delegate to the mocks when a tool runs; they are not stubbing calls.
   @SuppressWarnings("DirectInvocationOnMock")
   void setUp() {
+    Metrics.globalRegistry.clear();
+    Metrics.addRegistry(registry);
     when(localConfig.allToolDefinitions()).thenReturn(List.of());
 
     stubRouterTool(
@@ -161,8 +238,7 @@ class ClusterMcpToolsTest {
     ReflectionTestUtils.setField(mcpTools, "mcpServerName", "private-cluster");
     ReflectionTestUtils.setField(mcpTools, "mcpServerVersion", "1.0.0");
     when(localConfig.buildPromptMessage(any(), any())).thenReturn(null);
-    assertDoesNotThrow(
-        () -> mcpTools.buildPromptMessage(extTool, new ObjectMapper().createObjectNode()));
+    assertNotNull(mcpTools.buildPromptMessage(extTool, new ObjectMapper().createObjectNode()));
   }
 
   @Test
@@ -317,61 +393,52 @@ class ClusterMcpToolsTest {
   }
 
   @Test
-  @DisplayName("external tool with ToolMode.LLM appears in llmTools, not in toolDefinitions")
-  void externalLlmToolAppearsInLlmTools() {
-    ToolDefinition extTool =
-        ToolDefinition.of("external_llm", "llm ext", List.of(), p -> false, (args, key) -> null);
-    when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
-    ToolConfig llmConfig =
-        new ToolConfig() {
-          @Override
-          public List<com.lantz.airouter.tools.ClusterToolDefinition> filterTools(
-              List<com.lantz.airouter.tools.ClusterToolDefinition> tools) {
-            return tools.stream()
-                .map(t -> t.withUsage(com.lantz.airouter.utils.ToolMode.LLM))
-                .collect(java.util.stream.Collectors.toList());
-          }
-        };
+  @DisplayName("the router's own tools go where their usage says: MCP clients, the model, both")
+  void routerToolsGoWhereTheirUsageSays() {
     ClusterMcpTools tools =
         new ClusterMcpTools(
-            List.of(generateImageTool, webSearchTool), emptyRegistry, localConfig, llmConfig);
-    assertAll(
-        () ->
-            assertTrue(
-                tools.llmTools().keySet().stream().anyMatch(t -> t.name().equals("external_llm"))),
-        () ->
-            assertFalse(
-                tools.toolDefinitions().stream().anyMatch(t -> t.name().equals("external_llm"))));
+            List.of(
+                tool("t_mcp", ToolMode.MCP),
+                tool("t_llm", ToolMode.LLM),
+                tool("t_both", ToolMode.BOTH),
+                tool("t_none", ToolMode.NONE)),
+            emptyRegistry,
+            localConfig,
+            toolConfig);
+
+    assertEquals(List.of("t_mcp", "t_both"), mcpNames(tools));
+    assertEquals(List.of("t_both", "t_llm"), llmNames(tools));
+  }
+
+  @ParameterizedTest(name = "an external tool of usage {0}: for MCP clients {1}, for the model {2}")
+  @CsvSource({"MCP, true, false", "LLM, false, true", "BOTH, true, true", "NONE, false, false"})
+  void anExternalToolGoesWhereItsUsageSays(
+      final ToolMode usage, final boolean forMcp, final boolean forTheModel) {
+    when(localConfig.allToolDefinitions())
+        .thenReturn(List.of(ToolDefinition.of("ext", "d", List.of(), p -> false, (a, k) -> null)));
+
+    ClusterMcpTools tools =
+        new ClusterMcpTools(List.of(), emptyRegistry, localConfig, externalToolsAre(usage));
+
+    assertEquals(forMcp ? List.of("ext") : List.of(), mcpNames(tools));
+    assertEquals(forTheModel ? List.of("ext") : List.of(), llmNames(tools));
   }
 
   @Test
-  @DisplayName("external tool with ToolMode.BOTH appears in both toolDefinitions and llmTools")
-  void externalBothModeToolAppearsInBoth() {
-    ToolDefinition extTool =
-        ToolDefinition.of("ext_both", "both ext", List.of(), p -> false, (args, key) -> null);
-    when(localConfig.allToolDefinitions()).thenReturn(List.of(extTool));
-    ToolConfig bothConfig =
-        new ToolConfig() {
-          @Override
-          public List<com.lantz.airouter.tools.ClusterToolDefinition> filterTools(
-              List<com.lantz.airouter.tools.ClusterToolDefinition> tools) {
-            return tools.stream()
-                .map(t -> t.withUsage(com.lantz.airouter.utils.ToolMode.BOTH))
-                .collect(java.util.stream.Collectors.toList());
-          }
-        };
+  @DisplayName("a tool's server is internal for the router's own, else the server it came from")
+  void aToolsServerIsWhereItCameFrom() {
+    when(localConfig.allToolDefinitions())
+        .thenReturn(
+            List.of(
+                ToolDefinition.of("ext", "d", List.of(), p -> false, (a, k) -> null, "remote")));
+
     ClusterMcpTools tools =
         new ClusterMcpTools(
-            List.of(generateImageTool, webSearchTool), emptyRegistry, localConfig, bothConfig);
-    assertAll(
-        () ->
-            assertTrue(
-                tools.toolDefinitions().stream().anyMatch(t -> t.name().equals("ext_both")),
-                "BOTH tool must appear in toolDefinitions"),
-        () ->
-            assertTrue(
-                tools.llmTools().keySet().stream().anyMatch(t -> t.name().equals("ext_both")),
-                "BOTH tool must appear in llmTools"));
+            List.of(tool("mine", ToolMode.MCP)), emptyRegistry, localConfig, toolConfig);
+
+    assertEquals("internal", tools.serverOf("mine"));
+    assertEquals("remote", tools.serverOf("ext"));
+    assertNull(tools.serverOf("nope"));
   }
 
   // ── Agent Skills: activate_skill tool ─────────────────────────────────────
@@ -404,6 +471,8 @@ class ClusterMcpToolsTest {
     assertAll(
         () -> assertTrue(activate.hasTool("please use the greeting skill"), "predicate matches"),
         () -> assertFalse(activate.hasTool("just chatting"), "predicate rejects unrelated prompt"),
+        () -> assertTrue(activate.matcher().test("a SKILL please"), "in any case"),
+        () -> assertFalse(activate.matcher().test(null), "no prompt, no match"),
         () -> assertNotNull(result),
         () -> assertTrue(result.get(0).path("text").asText().startsWith("# Skill: greeting")),
         () -> assertTrue(result.get(0).path("text").asText().contains("warm, friendly greeting")));
@@ -506,20 +575,46 @@ class ClusterMcpToolsTest {
   // ── dispatchToolCall / onToolCallProgress ────────────────────────────────
 
   @Test
-  @DisplayName("dispatchToolCall installs a log sink when no progress context is set")
+  @DisplayName(
+      "dispatchToolCall gives the tool a log sink for its progress while it runs, when none is"
+          + " set, and counts and times the call")
   void dispatchToolCallInstallsLogSink() throws Exception {
     ProgressContext.clear();
     ArrayNode fakeContent =
         new ObjectMapper()
             .createArrayNode()
             .add(new ObjectMapper().createObjectNode().put("type", "text").put("text", "done"));
-    when(generateImageTool.generateImageContent(any(), any(), any())).thenReturn(fakeContent);
+    AtomicBoolean sinkWhileRunning = new AtomicBoolean();
+    when(generateImageTool.generateImageContent(any(), any(), any()))
+        .thenAnswer(
+            call -> {
+              sinkWhileRunning.set(ProgressContext.isSet());
+              return fakeContent;
+            });
     ObjectNode args = new ObjectMapper().createObjectNode().put("prompt", "a sunset");
     ArrayNode result = mcpTools.dispatchToolCall("generate_image", args, "memkey");
     assertAll(
         () -> assertNotNull(result),
         () -> verify(generateImageTool).generateImageContent("a sunset", null, null),
-        () -> assertFalse(ProgressContext.isSet()));
+        () -> assertTrue(sinkWhileRunning.get()),
+        () -> assertFalse(ProgressContext.isSet()),
+        () ->
+            assertEquals(
+                1,
+                registry
+                    .find("router.tool.calls")
+                    .tags("tool", "generate_image", "server", "internal", "outcome", "ok")
+                    .counter()
+                    .count()),
+        // the call's own time, not the time since the JVM's clock began
+        () ->
+            assertTrue(
+                registry
+                        .find("router.tool.duration")
+                        .tag("tool", "generate_image")
+                        .timer()
+                        .totalTime(TimeUnit.SECONDS)
+                    < 60));
   }
 
   @Test
@@ -640,5 +735,46 @@ class ClusterMcpToolsTest {
     assertEquals("git_apply_files", held.toolName());
     assertEquals("A.java", held.args().path("files").asText());
     assertFalse(ran.get());
+  }
+
+  @Test
+  @DisplayName("the model's fetch is checked against the session's own conversation (Ai-router#33)")
+  void theModelsFetchIsCheckedAgainstTheSessionsConversation() {
+    final AtomicBoolean ran = new AtomicBoolean();
+    final ClusterMcpTools tools =
+        new ClusterMcpTools(
+            List.of(
+                tool(
+                    "fetch_page",
+                    ToolMode.LLM,
+                    (args, key) -> {
+                      ran.set(true);
+                      return textContent("page");
+                    })),
+            emptyRegistry,
+            localConfig,
+            toolConfig);
+    final ToolExecutionRequest request =
+        ToolExecutionRequest.builder()
+            .name("fetch_page")
+            .arguments("{\"url\":\"https://x.example/page\"}")
+            .build();
+
+    // With no session memory to read, nobody is known to have given the URL: the call is held.
+    assertTrue(
+        tools
+            .llmTools()
+            .values()
+            .iterator()
+            .next()
+            .execute(request, "s1")
+            .contains("nowhere to hold"));
+    assertFalse(ran.get());
+
+    final SessionMemoryStore memory = new SessionMemoryStore(30);
+    memory.updateMessages("s1", List.of(UserMessage.from("read https://x.example/page")));
+    tools.setSessionMemory(memory);
+    assertTrue(tools.llmTools().values().iterator().next().execute(request, "s1").contains("page"));
+    assertTrue(ran.get());
   }
 }

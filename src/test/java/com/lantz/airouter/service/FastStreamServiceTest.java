@@ -141,6 +141,44 @@ class FastStreamServiceTest {
   }
 
   @Test
+  @DisplayName("an eval_count of 0 is still Ollama's count, not the number of pieces")
+  void anEvalCountOfZeroIsReported() {
+    respond(
+        200,
+        line("a", false)
+            + line("b", false)
+            + "{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,"
+            + "\"eval_count\":0}\n");
+    assertEquals(0, stream(List.of(), null));
+    assertEquals(List.of("a", "b"), tokens);
+  }
+
+  /** Four turns of four characters: 1 token of text plus 4 of overhead each, 20 in all. */
+  private static List<ChatTurn> fourShortTurns() {
+    return List.of(
+        new ChatTurn("user", "aaaa"),
+        new ChatTurn("assistant", "bbbb"),
+        new ChatTurn("user", "cccc"),
+        new ChatTurn("assistant", "dddd"));
+  }
+
+  private int keptOfFour(final int maxTurns, final int numCtx, final int numPredict) {
+    return new FastStreamService(localConfig, maxTurns, numCtx, numPredict)
+        .trim(fourShortTurns())
+        .size();
+  }
+
+  @Test
+  @DisplayName("the history's budget is num_ctx less num_predict less the system message, exactly")
+  void theHistoryBudgetIsExact() {
+    // "SYS" is 1 token, so the budget is numCtx - numPredict - 1; the four turns need 20.
+    assertAll(
+        () -> assertEquals(2, keptOfFour(100, 30, 10), "budget 19 < 20: oldest pair dropped"),
+        () -> assertEquals(4, keptOfFour(100, 31, 10), "budget 20 = 20: all kept"),
+        () -> assertEquals(2, keptOfFour(100, 15, 10), "budget 4: the last pair always stays"));
+  }
+
+  @Test
   @DisplayName("history that would crowd out the answer loses its oldest pairs, never the prompt")
   void trimsHistoryToTheTokenBudget() {
     // num_ctx 8192 - num_predict 2048 - "SYS" (1) leaves ~6143 tokens; each turn is ~1000.
@@ -228,6 +266,50 @@ class FastStreamServiceTest {
   }
 
   @Test
+  @DisplayName("a stream from another node carries the session's summary too")
+  void streamFromJoinsTheSummary() {
+    final com.lantz.airouter.memory.ConversationSummaries summaries =
+        mock(com.lantz.airouter.memory.ConversationSummaries.class);
+    when(summaries.withSummary("SYS", "s")).thenReturn("SYS + summary");
+    service.setSummaries(summaries);
+    respond(200, line("a", false) + line("", true));
+    service.streamFrom(
+        new FastStreamService.Target(
+            "http://" + LOOPBACK + ":" + ollama.port(), "m", null, "5s", null),
+        "s",
+        List.of(),
+        "hi",
+        List.of(),
+        tokens::add);
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(matchingJsonPath("$.messages[0].content", equalTo("SYS + summary"))));
+  }
+
+  @Test
+  @DisplayName("a left-out user turn without text has nothing to fold into the summary")
+  void aUserTurnWithoutTextIsNotFolded() {
+    final com.lantz.airouter.memory.ConversationSummaries summaries =
+        mock(com.lantz.airouter.memory.ConversationSummaries.class);
+    when(summaries.withSummary("SYS", "s")).thenReturn("SYS");
+    service = new FastStreamService(localConfig, 1, 8192, 100);
+    service.setSummaries(summaries);
+    respond(200, line("", true));
+    service.stream(
+        "s",
+        List.of(new ChatTurn("user", null), new ChatTurn("assistant", "x")),
+        "now",
+        List.of(),
+        null,
+        tokens::add);
+    org.mockito.Mockito.verify(summaries)
+        .fold(
+            org.mockito.ArgumentMatchers.eq("s"),
+            org.mockito.ArgumentMatchers.eq(
+                List.of(dev.langchain4j.data.message.AiMessage.from("x"))));
+  }
+
+  @Test
   @DisplayName("a model override replaces the default; a blank one does not")
   void modelOverride() {
     respond(200, line("", true));
@@ -255,6 +337,24 @@ class FastStreamServiceTest {
         postRequestedFor(urlEqualTo("/api/chat"))
             .withRequestBody(matchingJsonPath("$.messages[1].content", equalTo("h6")))
             .withRequestBody(notMatching("(?s).*\"content\":\"h0\".*")));
+  }
+
+  @Test
+  @DisplayName("max-turns drops whole pairs; with no room for history the prompt alone is sent")
+  void maxTurnsDropsWholePairs() {
+    assertAll(
+        () -> assertEquals(2, keptOfFour(2, 10_000, 10)),
+        () -> assertEquals(1, keptOfFour(0, 10_000, 10)),
+        () ->
+            assertEquals(
+                1,
+                new FastStreamService(localConfig, 0, 10_000, 10)
+                    .trim(
+                        List.of(
+                            new ChatTurn("user", "a"),
+                            new ChatTurn("assistant", "b"),
+                            new ChatTurn("user", "c")))
+                    .size()));
   }
 
   @Test

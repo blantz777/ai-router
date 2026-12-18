@@ -6,6 +6,8 @@ import static org.mockito.Mockito.*;
 
 import com.lantz.airouter.TestTokenStream;
 import com.lantz.airouter.classifier.FollowUp;
+import com.lantz.airouter.classifier.PromptClassifier;
+import com.lantz.airouter.memory.PendingToolCallStore;
 import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.protocol.backend.ChatTurn;
 import java.util.ArrayList;
@@ -39,6 +41,36 @@ class RouteResolverTest {
     return f;
   }
 
+  private static PromptClassifier.Decision verdict(final String category, final boolean fallback) {
+    return new PromptClassifier.Decision(category, "test", fallback);
+  }
+
+  /**
+   * An unclassified {@code auto} decision for session {@code s} as {@code resolve} hands it over,
+   * written out so a test can choose texts and a keyword verdict the session's memory wouldn't
+   * give.
+   */
+  private static RouteDecision resolved(
+      final String prompt,
+      final String routingText,
+      final String searchText,
+      final PromptClassifier.Decision keyword) {
+    return new RouteDecision(
+        prompt,
+        "s",
+        "auto",
+        Role.AUTO,
+        routingText,
+        searchText,
+        keyword,
+        null,
+        null,
+        false,
+        null,
+        null,
+        false);
+  }
+
   @Nested
   @DisplayName("news questions (Ai-router#31)")
   class RecentNews {
@@ -48,9 +80,12 @@ class RouteResolverTest {
     @Test
     @DisplayName("recent items in the knowledge base turn a web_search match into rag, dated")
     void recentItemsGoToRag() {
-      f.probe().build();
+      f.store(new SessionMemoryStore(30)).probe().build();
+      f.memory.useClientHistory("s", List.of(new ChatTurn("user", "weather in Boston")));
       when(f.mcpTools.findMcpTool(NEWS)).thenReturn("web_search");
-      when(f.ragProbe.hasRecentDocuments(eq(NEWS), any())).thenReturn(true);
+      // The previous turn would match a tool too: a question answered from recent items runs none.
+      when(f.mcpTools.findMcpTool("weather in Boston\n" + NEWS)).thenReturn("web_search");
+      when(f.ragProbe.hasRecentDocuments(anyString(), any())).thenReturn(true);
 
       final java.time.Instant before = java.time.Instant.now().minus(java.time.Duration.ofDays(8));
       final RouteDecision d = f.resolver.resolve(NEWS, "auto", "s");
@@ -86,6 +121,35 @@ class RouteResolverTest {
           () -> assertEquals("web_search", f.resolver.resolve(NEWS, "fast", "s").directTool()),
           () -> assertNull(f.resolver.resolve(NEWS, "auto", "s").publishedSince()));
       verify(f.ragProbe, times(2)).hasRecentDocuments(eq(NEWS), any());
+    }
+
+    @Test
+    @DisplayName("recent items change nothing for another alias, tool, a web ask or no time words")
+    void recentItemsDontMatterOtherwise() {
+      f.probe().build();
+      when(f.mcpTools.findMcpTool(anyString())).thenReturn("web_search");
+      when(f.ragProbe.hasRecentDocuments(anyString(), any())).thenReturn(true);
+      final String noTimeWords = "Who is the current CEO of Intel?";
+
+      assertAll(
+          () -> assertEquals("web_search", f.resolver.resolve(NEWS, "fast", "s").directTool()),
+          () -> assertEquals("web_search", f.resolver.resolve(NEWS, null, "s").directTool()),
+          () ->
+              assertEquals(
+                  "web_search",
+                  f.resolver
+                      .resolve("Search the web for this week's Java news", "auto", "s")
+                      .directTool()),
+          () ->
+              assertEquals(
+                  "web_search", f.resolver.resolve(noTimeWords, "auto", "s").directTool()));
+      verify(f.ragProbe, never()).hasRecentDocuments(eq(noTimeWords), any());
+
+      when(f.mcpTools.findMcpTool(NEWS)).thenReturn("get_weather_forecast");
+      final RouteDecision otherTool = f.resolver.resolve(NEWS, "auto", "s");
+      assertAll(
+          () -> assertNull(otherTool.publishedSince()),
+          () -> assertEquals("get_weather_forecast", otherTool.directTool()));
     }
 
     @Test
@@ -147,6 +211,50 @@ class RouteResolverTest {
           () -> assertNull(d.contextTool()),
           () -> assertFalse(d.confirmationReply()),
           () -> assertFalse(d.isScorer()));
+    }
+
+    @Test
+    @DisplayName("with a session, the previous turn's tool and a reply to a held call are found")
+    void sessionFindsContextToolAndConfirmation() {
+      PendingToolCallStore pending = new PendingToolCallStore(10);
+      f.store(new SessionMemoryStore(30)).pending(pending).build();
+      f.memory.useClientHistory("s", List.of(new ChatTurn("user", "make that image darker")));
+      pending.put(
+          "s", "image_edit", new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode());
+      when(f.mcpTools.findMcpTool("yes")).thenReturn(null);
+      when(f.mcpTools.findMcpTool("make that image darker\nyes")).thenReturn("image_edit");
+
+      RouteDecision d = f.resolver.resolve("yes", "auto", "s");
+      assertAll(
+          () -> assertEquals("image_edit", d.contextTool()),
+          () -> assertTrue(d.confirmationReply()));
+
+      // Without a session there is no conversation to look in, so nothing is asked about one.
+      KeywordToolDispatcher tools = spy(f.tools);
+      new RouteResolver(f.classifier, null, f.memory, tools).resolve("yes", "auto", null);
+      verify(tools, never()).findToolInContext(anyString(), isNull());
+      verify(tools, never()).isConfirmationReply(anyString(), isNull());
+    }
+
+    @Test
+    @DisplayName("a prompt that names a tool itself isn't matched through the previous turn")
+    void aDirectToolMatchSkipsTheContextMatch() {
+      f.store(new SessionMemoryStore(30)).build();
+      f.memory.useClientHistory("s", List.of(new ChatTurn("user", "make that image darker")));
+      when(f.mcpTools.findMcpTool(anyString())).thenReturn("image_edit");
+      when(f.mcpTools.findMcpTool("weather in Paris")).thenReturn("get_weather_forecast");
+
+      RouteDecision d = f.resolver.resolve("weather in Paris", "auto", "s");
+      assertAll(
+          () -> assertEquals("get_weather_forecast", d.directTool()),
+          () -> assertNull(d.contextTool()));
+    }
+
+    @Test
+    @DisplayName("without a search rewriter a decision has no rewrite")
+    void noRewriterNoRewrite() {
+      f.build();
+      assertSame(SearchRewrite.NONE, f.resolver.resolve("q", "auto", "s").rewrite());
     }
 
     @Test
@@ -309,8 +417,9 @@ class RouteResolverTest {
       f.memory.useClientHistory(
           "sess-np",
           List.of(new ChatTurn("user", "Tell me something"), new ChatTurn("assistant", "Sure.")));
+      // The previous question's own guess at a route counts for nothing when it matched no signal.
       f.decides("Tell me something\nand another?", "brainiac", true)
-          .decides("Tell me something", "brainiac", true);
+          .decides("Tell me something", "code", true);
       assertEquals("brainiac", f.resolver.streamingCategory("auto", "and another?", "sess-np"));
     }
 
@@ -344,6 +453,136 @@ class RouteResolverTest {
       RouteDecision once = f.resolver.classified(f.resolver.resolve("q", "auto", "s"));
       assertSame(once, f.resolver.classified(once));
       verify(f.classifier, times(1)).announce(any());
+    }
+  }
+
+  @Nested
+  @DisplayName("classified: follow-ups and the probe")
+  class ClassifiedFollowUps {
+
+    @Test
+    @DisplayName("a follow-up whose joined text has a signal keeps that route, even when short")
+    void aJoinedSignalIsKept() {
+      f.decides("prev question\nand go?", "code").decides("prev question", "plan").build();
+      final RouteDecision d =
+          resolved("and go?", "prev question\nand go?", "and go?", verdict("fast", true));
+      assertEquals("code", f.resolver.classified(d).category());
+    }
+
+    @Test
+    @DisplayName("a short unmatched follow-up takes its previous question's route")
+    void aShortFollowUpTakesItsQuestionsRoute() {
+      f.decides("Is Java fast?\nHow about Python?", "brainiac", true)
+          .decides("Is Java fast?", "code")
+          .build();
+      final RouteDecision d =
+          resolved(
+              "How about Python?",
+              "Is Java fast?\nHow about Python?",
+              "How about Python?",
+              verdict("brainiac", true));
+      assertEquals("code", f.resolver.classified(d).category());
+    }
+
+    @Test
+    @DisplayName("six words, or a joined text that doesn't end in the message: the default stays")
+    void aLongOrOddFollowUpKeepsTheDefault() {
+      final String six = "one two three four five six";
+      f.decides("Is Java fast?\n" + six, "brainiac", true)
+          .decides("Is Java fast?\nfive words or so", "brainiac", true)
+          .decides("Is Java fast?", "code")
+          .build();
+      assertAll(
+          () ->
+              assertEquals(
+                  "brainiac",
+                  f.resolver
+                      .classified(
+                          resolved(six, "Is Java fast?\n" + six, six, verdict("brainiac", true)))
+                      .category()),
+          () ->
+              assertEquals(
+                  "brainiac",
+                  f.resolver
+                      .classified(
+                          resolved(
+                              "or so",
+                              "Is Java fast?\nfive words or so",
+                              "or so",
+                              verdict("brainiac", true)))
+                      .category()));
+    }
+
+    @Test
+    @DisplayName("a joined probe searches the follow-up's search text; a fresh one the prompt")
+    void whatTheProbeSearches() {
+      f.probe().decides("prev\nwhat about it", "probe").build();
+      when(f.ragProbe.hasRelevantDocuments("FOLLOW UP SEARCH")).thenReturn(true);
+      when(f.ragProbe.hasRelevantDocuments("typed prompt")).thenReturn(true);
+      assertAll(
+          () ->
+              assertEquals(
+                  "rag",
+                  f.resolver
+                      .classified(
+                          resolved(
+                              "what about it",
+                              "prev\nwhat about it",
+                              "FOLLOW UP SEARCH",
+                              verdict("fast", true)))
+                      .category()),
+          () ->
+              assertEquals(
+                  "rag",
+                  f.resolver
+                      .classified(
+                          resolved(
+                              "typed prompt", "typed prompt", "OTHER", verdict("probe", false)))
+                      .category()));
+      verify(f.ragProbe, never()).hasRelevantDocuments("OTHER");
+    }
+
+    @Test
+    @DisplayName("only a joined brainiac default with no signal is probed")
+    void onlyAJoinedUnmatchedDefaultIsProbed() {
+      f.probe()
+          .decides("prev words here\nmore please now go", "brainiac")
+          .decides("prev words here\nand this other thing right now", "code", true)
+          .build();
+      when(f.ragProbe.hasRelevantDocuments(anyString())).thenReturn(true);
+      assertAll(
+          () ->
+              assertEquals(
+                  "brainiac",
+                  f.resolver
+                      .classified(resolved("deep q", "deep q", "deep q", verdict("brainiac", true)))
+                      .category(),
+                  "a fresh prompt on the default"),
+          () ->
+              assertEquals(
+                  "brainiac",
+                  f.resolver
+                      .classified(
+                          resolved(
+                              "more please now go",
+                              "prev words here\nmore please now go",
+                              "s",
+                              verdict("brainiac", false)))
+                      .category(),
+                  "a follow-up with a brainiac signal"),
+          () ->
+              assertEquals(
+                  "code",
+                  f.resolver
+                      .classified(
+                          resolved(
+                              "and this other thing right now",
+                              "prev words here\nand this other thing right now",
+                              "s",
+                              verdict("code", true)))
+                      .category(),
+                  "a follow-up on another route"));
+      verify(f.ragProbe, never()).hasRelevantDocuments(anyString());
     }
   }
 
@@ -480,6 +719,36 @@ class RouteResolverTest {
           () -> assertFalse(f.resolver.decisionFor("s", "different").isClassified()),
           () -> assertFalse(f.resolver.decisionFor(null, "q").isClassified()),
           () -> assertEquals(1, f.resolver.rememberedCount()));
+    }
+
+    @Test
+    @DisplayName("a session named \"null\" is a session like any other, not a missing one")
+    void aSessionNamedNull() {
+      f.decides("q", "fast").build();
+      f.resolver.streamingCategory("auto", "q", "null");
+      assertEquals(1, f.resolver.rememberedCount());
+      f.resolver.forget(null);
+      assertEquals(1, f.resolver.rememberedCount());
+      final RouteDecision sessionless = f.resolver.decisionFor(null, "q");
+      assertAll(
+          () -> assertNull(sessionless.sessionId()),
+          () -> assertFalse(sessionless.isClassified()),
+          () -> assertEquals(1, f.resolver.rememberedCount()));
+    }
+
+    @Test
+    @DisplayName("are still fresh exactly at the TTL, and taking one leaves other sessions' alone")
+    void freshAtTheTtl() {
+      AtomicLong now = new AtomicLong(1_000);
+      f.decides("q", "fast").build();
+      f.resolver.useClock(now::get);
+      f.resolver.streamingCategory("auto", "q", "a");
+      f.resolver.streamingCategory("auto", "q", "b");
+      assertEquals(2, f.resolver.rememberedCount());
+      now.addAndGet(RouteResolver.CACHE_TTL_MS);
+      assertTrue(f.resolver.decisionFor("a", "q").isClassified());
+      assertFalse(f.resolver.decisionFor("a", "q").isClassified());
+      assertEquals(1, f.resolver.rememberedCount());
     }
 
     @Test

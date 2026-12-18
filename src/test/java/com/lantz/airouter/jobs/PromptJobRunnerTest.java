@@ -1,6 +1,7 @@
 package com.lantz.airouter.jobs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -55,8 +56,10 @@ class PromptJobRunnerTest {
   @BeforeEach
   @SuppressWarnings("unchecked")
   void setUp() throws Exception {
-    llmTools.put(ToolSpecification.builder().name("web_search").build(), mock(ToolExecutor.class));
-    llmTools.put(ToolSpecification.builder().name("fix_issue").build(), mock(ToolExecutor.class));
+    llmTools.put(ToolSpecification.builder().name("web_search").build(), (req, mem) -> "found");
+    llmTools.put(ToolSpecification.builder().name("fix_issue").build(), (req, mem) -> "fixed");
+    allTools.add(
+        new ClusterToolDefinition("web_search", "d", List.of(), p -> false, (a, k) -> null));
     allTools.add(
         new ClusterToolDefinition("fix_issue", "d", List.of(), p -> false, (a, k) -> null)
             .withConfirmation(true));
@@ -130,6 +133,15 @@ class PromptJobRunnerTest {
   }
 
   @Test
+  @DisplayName("an input of exactly the most characters kept reaches the model whole")
+  void anInputOfExactlyTheLimitIsNotCut() throws Exception {
+    when(fetchPage.fetch("https://r")).thenReturn("x".repeat(PromptJobRunner.MAX_INPUT_CHARS));
+    runner.run(job(List.of(new Input("fetch", "https://r")), List.of(), ""));
+    assertFalse(seen.get(0).contains("[cut]"));
+    assertTrue(seen.get(0).contains("x".repeat(PromptJobRunner.MAX_INPUT_CHARS)));
+  }
+
+  @Test
   @DisplayName("a failed request becomes a note; the job's own system message is used")
   @SuppressWarnings("unchecked")
   void failedRequest() throws Exception {
@@ -149,6 +161,7 @@ class PromptJobRunnerTest {
   @Test
   @DisplayName("check refuses unknown tools and tools that need confirmation")
   void check() {
+    // web_search is a known read-only tool; that fix_issue beside it needs a person is no problem.
     assertNull(runner.check(job(List.of(), List.of("web_search"), "")));
     assertTrue(runner.check(job(List.of(), List.of("nope"), "")).contains("not a tool"));
     assertTrue(runner.check(job(List.of(), List.of("fix_issue"), "")).contains("read-only"));

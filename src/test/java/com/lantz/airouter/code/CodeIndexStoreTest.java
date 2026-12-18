@@ -93,27 +93,34 @@ class CodeIndexStoreTest {
   }
 
   @Test
-  @DisplayName("ensureCollection checks an existing collection (a mismatch is only logged)")
+  @DisplayName(
+      "ensureCollection checks an existing collection: a mismatch is logged as an error, no more")
   void existingCollection() throws Exception {
     when(client.collectionExistsAsync("code_v1")).thenReturn(Futures.immediateFuture(true));
     when(client.getCollectionInfoAsync("code_v1"))
         .thenReturn(Futures.immediateFuture(info(384)), Futures.immediateFuture(info(768)));
     stubIndexes();
-    store.ensureCollection(384);
-    store.ensureCollection(384);
+    try (CodeLogCapture logs = new CodeLogCapture(CodeIndexStore.class)) {
+      store.ensureCollection(384);
+      assertEquals(0, logs.events("Code search: collection").size(), "it matches the model");
+      store.ensureCollection(384);
+      assertEquals(1, logs.events("Code search: collection").size(), "768 dims, 384 wanted");
+    }
     verify(client, never()).createCollectionAsync(any(CreateCollection.class));
   }
 
   private static RetrievedPoint point(final String repo, final String path, final String hash) {
     final RetrievedPoint.Builder p = RetrievedPoint.newBuilder();
     if (repo != null) p.putPayload("repo", value(repo));
-    p.putPayload("path", value(path));
+    if (path != null) p.putPayload("path", value(path));
     if (hash != null) p.putPayload("doc_hash", value(hash));
     return p.build();
   }
 
   @Test
-  @DisplayName("fileHashes scrolls every page and groups hashes by repo")
+  @DisplayName(
+      "fileHashes scrolls every page and groups hashes by repo; a point missing its repo, path or"
+          + " hash is skipped")
   void fileHashes() throws Exception {
     final ScrollResponse page1 =
         ScrollResponse.newBuilder()
@@ -121,6 +128,7 @@ class CodeIndexStoreTest {
             .addResult(point("r1", "A.java", "h1"))
             .addResult(point(null, "X.java", "hx"))
             .addResult(point("r1", "Y.java", null))
+            .addResult(point("r1", null, "h"))
             .setNextPageOffset(PointIdFactory.id(UUID.randomUUID()))
             .build();
     final ScrollResponse page2 =

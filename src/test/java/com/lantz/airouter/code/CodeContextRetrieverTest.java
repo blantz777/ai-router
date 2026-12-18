@@ -41,6 +41,13 @@ class CodeContextRetrieverTest {
         CodeGraph.FileInfo.NONE);
   }
 
+  private static Query inSession(final String session) {
+    return Query.from(
+        "q",
+        dev.langchain4j.rag.query.Metadata.from(
+            dev.langchain4j.data.message.UserMessage.from("q"), session, List.of()));
+  }
+
   @AfterEach
   void clearInterrupt() {
     Thread.interrupted();
@@ -54,16 +61,19 @@ class CodeContextRetrieverTest {
     retriever.setProjectScope(scope);
     when(search.contextSearch(eq("q"), eq("Ai-router"), eq(4), eq(0.2), eq(0.45), eq(0.2)))
         .thenReturn(List.of(hit("x")));
-    final Query scoped =
-        Query.from(
-            "q",
-            dev.langchain4j.rag.query.Metadata.from(
-                dev.langchain4j.data.message.UserMessage.from("q"), "sess", List.of()));
-    assertEquals(1, retriever.retrieve(scoped).size());
-    // No metadata (or another session): every repo.
+    assertEquals(1, retriever.retrieve(inSession("sess")).size());
+    // A query that names no session can't be scoped: every repo.
     when(search.contextSearch(eq("q"), isNull(), eq(4), eq(0.2), eq(0.45), eq(0.2)))
-        .thenReturn(List.of());
-    assertTrue(retriever.retrieve(Query.from("q")).isEmpty());
+        .thenReturn(List.of(hit("x"), hit("y")));
+    assertEquals(2, retriever.retrieve(Query.from("q")).size());
+  }
+
+  @Test
+  @DisplayName("without a project scope, a session's query searches every repo")
+  void withoutAProjectScopeEveryRepoIsSearched() throws Exception {
+    when(search.contextSearch(eq("q"), isNull(), eq(4), eq(0.2), eq(0.45), eq(0.2)))
+        .thenReturn(List.of(hit("")));
+    assertEquals(1, retriever.retrieve(inSession("sess")).size());
   }
 
   @Test
@@ -71,7 +81,11 @@ class CodeContextRetrieverTest {
   void content() throws Exception {
     when(search.contextSearch(eq("how does run work"), isNull(), eq(4), eq(0.2), eq(0.45), eq(0.2)))
         .thenReturn(List.of(hit("Runs A."), hit("")));
-    final List<Content> found = retriever.retrieve(Query.from("how does run work"));
+    final List<Content> found;
+    try (CodeLogCapture logs = new CodeLogCapture(CodeContextRetriever.class)) {
+      found = retriever.retrieve(Query.from("how does run work"));
+      assertEquals(1, logs.events("Code context: {} chunk(s)").size(), "what was added is logged");
+    }
     assertEquals(
         "From the user's code: r/A.java:3-9 — A.run()\nRuns A.\n```java\nvoid run() {}\n```",
         found.get(0).textSegment().text());
@@ -87,9 +101,12 @@ class CodeContextRetrieverTest {
         .thenReturn(List.of())
         .thenThrow(new ExecutionException(new RuntimeException("down")))
         .thenThrow(new InterruptedException());
-    assertTrue(retriever.retrieve(Query.from("a")).isEmpty());
-    assertTrue(retriever.retrieve(Query.from("b")).isEmpty());
-    assertTrue(retriever.retrieve(Query.from("c")).isEmpty());
+    try (CodeLogCapture logs = new CodeLogCapture(CodeContextRetriever.class)) {
+      assertTrue(retriever.retrieve(Query.from("a")).isEmpty());
+      assertTrue(retriever.retrieve(Query.from("b")).isEmpty());
+      assertTrue(retriever.retrieve(Query.from("c")).isEmpty());
+      assertEquals(0, logs.events("Code context: {} chunk(s)").size(), "nothing added, no line");
+    }
     assertTrue(Thread.interrupted());
 
     final CodeSearchService unused = mock(CodeSearchService.class);

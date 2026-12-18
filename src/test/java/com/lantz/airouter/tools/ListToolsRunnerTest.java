@@ -102,16 +102,22 @@ class ListToolsRunnerTest {
   }
 
   @Test
-  @DisplayName("plain ToolDefinition (not ClusterToolDefinition) shows MCP as usage")
+  @DisplayName(
+      "plain ToolDefinition (not ClusterToolDefinition) shows MCP as usage; a source's tools end"
+          + " with a blank line")
   void baseToolDefinitionShowsMcpUsage() throws Exception {
     when(clusterMcpTools.toolDefinitions())
         .thenReturn(List.of(baseTool("plain_tool", "A plain tool", "external")));
 
     runner().run(new String[0]);
 
-    final String output = captured.toString(StandardCharsets.UTF_8);
-    assertTrue(output.contains("MCP"), "plain ToolDefinition should show MCP usage");
-    assertTrue(output.contains("plain_tool"));
+    final String nl = System.lineSeparator();
+    assertEquals(
+        "Source: external"
+            + nl
+            + String.format("    %-30s [%-4s]%n  %s%n%n", "plain_tool", "MCP", "A plain tool")
+            + nl,
+        captured.toString(StandardCharsets.UTF_8));
   }
 
   @Test

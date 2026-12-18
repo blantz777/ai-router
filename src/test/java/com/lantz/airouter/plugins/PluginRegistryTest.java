@@ -16,7 +16,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("PluginRegistry")
@@ -196,15 +195,20 @@ class PluginRegistryTest {
 
   @Test
   @DisplayName("http entry unavailable client is registered but contributes no tools")
-  void httpUnavailableClientNotAddedToTools() throws Exception {
-    McpClientSupport unavailable = makeUnavailable("github-tools");
+  void httpUnavailableClientNotAddedToTools() {
+    // A client that is down yet would still hand over tools: only a mock can be both.
+    McpClientSupport unavailable = mock(McpClientSupport.class);
+    when(unavailable.isAvailable()).thenReturn(false);
+    lenient()
+        .when(unavailable.buildToolDefinitions())
+        .thenReturn(List.of(ToolDefinition.of("t", "d", List.of(), p -> false, (a, k) -> null)));
     PluginRegistry reg = newRegistry(null, (name, url, timeout, headers) -> unavailable);
     reg.setPluginProperties(props(entryWithUrl("github-tools", "https://example.com")));
 
     reg.init();
 
     assertAll(
-        () -> assertEquals(1, reg.clients().size()),
+        () -> assertEquals(List.of(unavailable), reg.clients()),
         () -> assertTrue(reg.allToolDefinitions().isEmpty()));
   }
 
@@ -289,17 +293,42 @@ class PluginRegistryTest {
 
   @Test
   @DisplayName("closeAll closes each registered client")
-  void closeAllClosesEachClient() throws Exception {
-    McpClientSupport c1 = makeUnavailable("s1");
-    McpClientSupport c2 = makeUnavailable("s2");
+  void closeAllClosesEachClient() {
+    McpClientSupport c1 = mock(McpClientSupport.class);
+    McpClientSupport c2 = mock(McpClientSupport.class);
+    PluginRegistry reg =
+        newRegistry(null, (name, url, timeout, headers) -> "s1".equals(name) ? c1 : c2);
+    reg.setPluginProperties(
+        props(
+            entryWithUrl("s1", "http://example.test"), entryWithUrl("s2", "http://example.test")));
+    reg.init();
 
-    @SuppressWarnings("unchecked")
-    List<McpClientSupport> clients =
-        (List<McpClientSupport>) ReflectionTestUtils.getField(registry, "clients");
-    clients.add(c1);
-    clients.add(c2);
+    reg.closeAll();
 
-    assertDoesNotThrow(registry::closeAll);
+    verify(c1).close();
+    verify(c2).close();
+  }
+
+  // ── The real client factories ──────────────────────────────────────────────
+
+  @Test
+  @DisplayName("the real factories build clients under the names given, reachable or not")
+  void theRealFactoriesBuildClientsUnderTheNamesGiven() {
+    McpClientSupport http =
+        registry.createHttpClient("h", "http://127.0.0.1:1", Duration.ofSeconds(1), List.of());
+    McpClientSupport stdio =
+        registry.createStdioClient(
+            "s", List.of("/nonexistent/mcp-command"), Duration.ofSeconds(1), "1.0.0");
+    try {
+      assertAll(
+          () -> assertNotNull(http),
+          () -> assertEquals("h", http.name()),
+          () -> assertNotNull(stdio),
+          () -> assertEquals("s", stdio.name()));
+    } finally {
+      http.close();
+      stdio.close();
+    }
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────────
@@ -375,8 +404,8 @@ class PluginRegistryTest {
 
   /**
    * An McpClientSupport over {@code client} (available when it isn't null), through its private
-   * constructor: {@code (name, client)} since mcpclient's mutation-testing work (2026-12-02),
-   * {@code (name, client, available)} in the snapshot published before it.
+   * constructor: {@code (name, client)} since mcpclient's change of 2026-12-02, {@code (name,
+   * client, available)} in the snapshot published before it.
    */
   private static McpClientSupport support(final String name, final McpClient client)
       throws Exception {

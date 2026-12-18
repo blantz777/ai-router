@@ -270,6 +270,19 @@ class RegistryDispatcherTest {
   }
 
   @Test
+  @DisplayName("stream: a cloud model arrives in one piece even with the node streamer wired")
+  void streamCloudModelNeverUsesTheNodeStreamer() {
+    FastStreamService fast = mock(FastStreamService.class);
+    f.registry.setFastStream(fast);
+    BackendEntry cloud = cloudBackend("groq", BackendType.OPENAI);
+    when(f.backendRegistry.resolve("cloud-model")).thenReturn(List.of(cloud));
+    when(f.proxyService.forward("hi", cloud, "cloud-model", "s")).thenReturn("whole");
+    stream("hi", "cloud-model", "s");
+    assertEquals(List.of("whole"), pieces);
+    verifyNoInteractions(fast);
+  }
+
+  @Test
   @DisplayName("stream: an unreachable backend before the first piece fails over; after, it fails")
   void streamFailover() {
     BackendEntry a = cloudBackend("a", BackendType.OPENAI);
@@ -306,6 +319,8 @@ class RegistryDispatcherTest {
     fastFallback("s", "hi", "fast says");
     stream("hi", "m", "s");
     assertEquals("fast says" + RegistryDispatcher.downgradeNote("m"), pieces.get(0));
+    // The request's own failure says nothing about the backend's health.
+    verify(f.backendRegistry, never()).markUnhealthy(anyString());
 
     BackendEntry img = ollamaBackend("img", "qwen2.5:7b", "fast");
     when(f.backendRegistry.resolve("x/flux2-klein:4b")).thenReturn(List.of(img));

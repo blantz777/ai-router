@@ -2,9 +2,14 @@ package com.lantz.airouter.controller;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.lantz.airouter.config.LogCapture;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -37,6 +42,28 @@ class ImageControllerTest {
     return p;
   }
 
+  private static void evict(final ImageController c) throws Exception {
+    final Method m = ImageController.class.getDeclaredMethod("evictOldImages");
+    m.setAccessible(true);
+    m.invoke(c);
+  }
+
+  private static FileTime daysAgo(final int days) {
+    return FileTime.from(Instant.now().minus(Duration.ofDays(days)));
+  }
+
+  // A non-daemon thread here would keep the JVM from ever shutting down.
+  @Test
+  @DisplayName("the eviction runs on a daemon thread")
+  void evictionRunsOnADaemonThread() {
+    final List<Thread> eviction =
+        Thread.getAllStackTraces().keySet().stream()
+            .filter(t -> "image-eviction".equals(t.getName()))
+            .toList();
+    assertFalse(eviction.isEmpty());
+    assertTrue(eviction.stream().allMatch(Thread::isDaemon));
+  }
+
   @Nested
   @DisplayName("serveImage")
   class ServeImage {
@@ -56,11 +83,18 @@ class ImageControllerTest {
     }
 
     @Test
-    @DisplayName("returns 404 when file does not exist")
-    void returns404WhenMissing() throws Exception {
-      final ResponseEntity<byte[]> result =
-          controller.serveImage("nonexistent_xyz_" + UUID.randomUUID() + ".png");
-      assertEquals(HttpStatus.NOT_FOUND, result.getStatusCode());
+    @DisplayName("returns 404 when file does not exist, and logs the images that do")
+    void aMissingImageIsNotFoundAndTheFoldersImagesAreListed() throws Exception {
+      createTestFile("b.png", new byte[] {1});
+      try (LogCapture log = new LogCapture(ImageController.class)) {
+        final ResponseEntity<byte[]> result =
+            controller.serveImage("nonexistent_xyz_" + UUID.randomUUID() + ".png");
+
+        assertEquals(HttpStatus.NOT_FOUND, result.getStatusCode());
+        assertTrue(
+            log.lines().stream().anyMatch(l -> l.startsWith("Available images: [b.png]")),
+            log.lines().toString());
+      }
     }
 
     @Test
@@ -87,8 +121,7 @@ class ImageControllerTest {
     @Test
     @DisplayName("returns 400 for '..' without any slash (exercises the dotdot OR-branch)")
     void rejects400ForDotDotOnly() throws Exception {
-      // No '/' or '\\' so the first two OR-conditions are false and the contains("..") branch
-      // is the deciding one (L78).
+      // No '/' or '\\' here: the ".." alone is what gets the name refused.
       final ResponseEntity<byte[]> result = controller.serveImage("foo..bar.png");
       assertEquals(HttpStatus.BAD_REQUEST, result.getStatusCode());
     }
@@ -107,32 +140,12 @@ class ImageControllerTest {
     @Test
     @DisplayName("returns 404 and logs 'directory does not exist' when imageDir is absent")
     void returns404WhenDirMissing() throws Exception {
-      // Point the controller at a directory that does not exist so the else-branch (L92) runs.
+      // Point the controller at a directory that does not exist.
       final Path ghostDir = imageDir.resolve("ghost_dir_" + UUID.randomUUID());
       final ImageController missingDirController = new ImageController(60, ghostDir.toString());
 
       final ResponseEntity<byte[]> result = missingDirController.serveImage("ghost.png");
       assertEquals(HttpStatus.NOT_FOUND, result.getStatusCode());
-    }
-
-    @Test
-    @DisplayName("evictOldImages returns early when imageDir does not exist")
-    void evictEarlyWhenDirMissing() throws Exception {
-      // Controller pointed at a non-existent directory — evictOldImages must hit the isDirectory
-      // guard (L108) and return without throwing.
-      final Path ghostDir = imageDir.resolve("ghost_dir_" + UUID.randomUUID());
-      final ImageController missingDirController = new ImageController(60, ghostDir.toString());
-
-      final Method m = ImageController.class.getDeclaredMethod("evictOldImages");
-      m.setAccessible(true);
-      assertDoesNotThrow(
-          () -> {
-            try {
-              m.invoke(missingDirController);
-            } catch (Exception e) {
-              throw new RuntimeException(e);
-            }
-          });
     }
   }
 
@@ -141,29 +154,42 @@ class ImageControllerTest {
   class EvictOldImages {
 
     @Test
-    @DisplayName("deletes files older than eviction threshold")
-    void deletesOldFiles() throws Exception {
-      final String filename = "evict_old_" + UUID.randomUUID() + ".png";
-      final Path oldFile = createTestFile(filename, new byte[] {0x01});
-      // Set last-modified time to 2 days ago
-      final java.nio.file.attribute.FileTime oldTime =
-          java.nio.file.attribute.FileTime.from(
-              java.time.Instant.now().minus(java.time.Duration.ofDays(2)));
-      Files.setLastModifiedTime(oldFile, oldTime);
-
+    @DisplayName("deletes files older than the threshold and says how many; folders are left")
+    void oldFilesAreDeletedAndCountedButFoldersAreLeft() throws Exception {
+      final Path oldFolder = Files.createDirectory(imageDir.resolve("sub"));
+      Files.setLastModifiedTime(oldFolder, daysAgo(30));
       final ImageController shortEviction = new ImageController(1, imageDir.toString());
-      final Method m = ImageController.class.getDeclaredMethod("evictOldImages");
-      m.setAccessible(true);
-      m.invoke(shortEviction);
+      try (LogCapture log = new LogCapture(ImageController.class)) {
+        evict(shortEviction);
+        assertTrue(Files.isDirectory(oldFolder));
+        assertTrue(log.lines().isEmpty(), log.lines().toString());
 
-      assertFalse(Files.exists(oldFile), "Old file should have been evicted");
+        final Path oldFile = createTestFile("a.png", new byte[] {0x01});
+        Files.setLastModifiedTime(oldFile, daysAgo(30));
+        evict(shortEviction);
+        assertFalse(Files.exists(oldFile), "Old file should have been evicted");
+        assertTrue(
+            log.lines().stream().anyMatch(l -> l.startsWith("Image eviction: deleted 1")),
+            log.lines().toString());
+      }
+    }
+
+    @Test
+    @DisplayName("a missing folder is left alone: nothing is scanned, nothing is logged")
+    void aMissingFolderIsLeftAlone() throws Exception {
+      final ImageController missingDirController =
+          new ImageController(1, imageDir.resolve("absent").toString());
+      try (LogCapture log = new LogCapture(ImageController.class)) {
+        evict(missingDirController);
+        assertTrue(log.lines().isEmpty(), log.lines().toString());
+      }
     }
 
     @Test
     @DisplayName("logs (does not throw) when an individual old file cannot be deleted")
     void handlesUndeletableOldFile() throws Exception {
       // Put an old file directly under the isolated @TempDir, then make the dir read-only so the
-      // per-file Files.delete() throws IOException — exercising the inner catch (L126-127).
+      // per-file Files.delete() throws IOException.
       final Path lockedOld = imageDir.resolve("locked_" + UUID.randomUUID() + ".png");
       Files.write(lockedOld, new byte[] {0x06});
       final java.nio.file.attribute.FileTime oldTime =
@@ -201,7 +227,7 @@ class ImageControllerTest {
     @DisplayName("logs (does not throw) when the directory listing itself fails")
     void handlesDirListFailure() throws Exception {
       // Make the isolated @TempDir unreadable so Files.isDirectory() is still true but Files.list()
-      // throws an IOException — exercising the outer catch (L130-131).
+      // throws an IOException.
       final java.io.File imageDirFile = imageDir.toFile();
       final boolean denied = imageDirFile.setReadable(false);
       try {

@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Field;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -25,6 +28,17 @@ class PromptClassifierTest {
 
   private final PromptClassifier classifier = new PromptClassifier();
 
+  /**
+   * The classifier keeps each signal's pattern once built, for the life of the JVM. Each test
+   * starts without them, so it builds the patterns it relies on rather than reusing another's.
+   */
+  @BeforeEach
+  void forgetBuiltPatterns() throws Exception {
+    final Field words = PromptClassifier.class.getDeclaredField("WORDS");
+    words.setAccessible(true);
+    ((Map<?, ?>) words.get(null)).clear();
+  }
+
   // ── Blank / null / short → fast ───────────────────────────────────────────
 
   @Nested
@@ -35,6 +49,7 @@ class PromptClassifierTest {
     @DisplayName("null prompt → fast")
     void nullPrompt() {
       assertEquals("fast", classifier.classify(null));
+      assertEquals("blank prompt", classifier.decide(null).reason());
     }
 
     @Test
@@ -47,6 +62,7 @@ class PromptClassifierTest {
     @DisplayName("blank whitespace → fast")
     void blankPrompt() {
       assertEquals("fast", classifier.classify("    \t\n  "));
+      assertEquals("blank prompt", classifier.decide("   ").reason());
     }
 
     @ParameterizedTest(name = "short prompt → fast: \"{0}\"")
@@ -63,6 +79,7 @@ class PromptClassifierTest {
         strings = {
           "What does IDIC stand for?",
           "what time is it now?",
+          "Is it raining in Paris today?",
           "Who was Surak",
           "  how far is Vulcan  ",
           "define entropy",
@@ -71,6 +88,14 @@ class PromptClassifierTest {
     @DisplayName("short questions (\"?\" or a question word) → probe")
     void shortQuestion(String prompt) {
       assertEquals("probe", classifier.classify(prompt));
+    }
+
+    @Test
+    @DisplayName("a 30-character prompt is not short: its signals count")
+    void thirtyCharactersIsNotShort() {
+      final String prompt = "please write a function for me";
+      assertEquals(30, prompt.length());
+      assertEquals("code", classifier.decide(prompt).category());
     }
   }
 
@@ -302,11 +327,24 @@ class PromptClassifierTest {
     }
 
     @Test
-    @DisplayName("very long prompt (>300 chars) with no keyword → strong")
+    @DisplayName(
+        "very long prompt (>300 chars) with no keyword → strong; exactly 300 is only the default")
     void longPromptIsStrong() {
       // No code/plan/review/rag/strong keyword, but length alone pushes it to strong.
       String filler = "lorem ipsum dolor sit amet ".repeat(15); // > 300 chars
       assertEquals("brainiac", classifier.classify(filler));
+
+      // Both end on brainiac, but only past 300 is it a decision: at 300 nothing matched, so a
+      // follow-up may still be joined to its previous question.
+      final String text = "zebra ".repeat(60);
+      final PromptClassifier.Decision at300 = classifier.decide(text.substring(0, 300));
+      final PromptClassifier.Decision at301 = classifier.decide(text.substring(0, 300) + "z");
+      assertAll(
+          () -> assertEquals("brainiac", at300.category()),
+          () -> assertTrue(at300.fallback()),
+          () -> assertEquals("brainiac", at301.category()),
+          () -> assertFalse(at301.fallback()),
+          () -> assertTrue(at301.reason().startsWith("brainiac signal")));
     }
   }
 
@@ -353,9 +391,12 @@ class PromptClassifierTest {
           "where was the treaty originally signed back in history",
           "how do i reset my router to factory default settings",
           "how do you make a classic french omelette properly?",
-          "what does this acronym stand for in networking terms"
+          "what does this acronym stand for in networking terms",
+          "tell me please what is a hyperspace route"
         })
-    @DisplayName("QUESTION_SIGNALS keywords route to probe (>=30 chars, no stronger signal)")
+    @DisplayName(
+        "QUESTION_SIGNALS keywords, anywhere in the prompt, route to probe (>=30 chars, no"
+            + " stronger signal)")
     void questionKeywords(String prompt) {
       assertEquals("probe", classifier.classify(prompt));
     }
@@ -465,6 +506,33 @@ class PromptClassifierTest {
         })
     void notThatRoute(final String prompt, final String route) {
       org.junit.jupiter.api.Assertions.assertNotEquals(route, classifier.decide(prompt).category());
+    }
+
+    @Test
+    @DisplayName("code words alone, without \"what's wrong with\", are no review")
+    void codeWordsAloneAreNoReview() {
+      final PromptClassifier.Decision d =
+          classifier.decide("tell me about the history of the json format please");
+      assertAll(() -> assertEquals("brainiac", d.category()), () -> assertTrue(d.fallback()));
+    }
+
+    @Test
+    @DisplayName("signals match whole words: not inside a longer word, at either end")
+    void signalsMatchWholeWords() {
+      assertAll(
+          () ->
+              assertTrue(
+                  classifier.decide("please redraw the whole scene for the kids").fallback(),
+                  "\"draw \" isn't in \"redraw\""),
+          () ->
+              assertTrue(
+                  classifier.decide("tell me about the architecture of the Enterprise").fallback(),
+                  "\"architect\" isn't in \"architecture\""),
+          () ->
+              assertEquals(
+                  "image signal",
+                  classifier.decide("please draw a cat for the kids right now").reason(),
+                  "a signal ending in a space needs no word end after it"));
     }
   }
 }

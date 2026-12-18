@@ -8,10 +8,13 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.lantz.airouter.config.LocalConfig;
@@ -39,7 +42,8 @@ class BackgroundChatTest {
   }
 
   @Test
-  @DisplayName("sends both messages unstreamed with the fast options, and reads the answer")
+  @DisplayName(
+      "sends both messages unstreamed with the fast options and nothing more, and reads the answer")
   void chats() throws Exception {
     final LocalConfig cfg = mock(LocalConfig.class);
     when(cfg.getDefaultModelUrl()).thenReturn("http://" + LOOPBACK + ":" + ollama.port());
@@ -56,6 +60,12 @@ class BackgroundChatTest {
             .withRequestBody(matchingJsonPath("$.messages[1].content", equalTo("user")))
             .withRequestBody(matchingJsonPath("$.options.num_predict", equalTo("99")))
             .withRequestBody(matchingJsonPath("$.options.num_ctx", equalTo("4096"))));
+    // A plain chat leaves the answer's shape and the sampling to the model's defaults.
+    final JsonNode sent =
+        new ObjectMapper()
+            .readTree(ollama.getAllServeEvents().get(0).getRequest().getBodyAsString());
+    assertFalse(sent.has("format"), sent.toString());
+    assertFalse(sent.path("options").has("temperature"), sent.toString());
     ollama.stubFor(post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(503)));
     assertThrows(IOException.class, () -> chat.chat("s", "u", 1));
   }

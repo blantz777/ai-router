@@ -6,14 +6,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 
 @DisplayName("BackendRegistry")
@@ -118,6 +125,37 @@ class BackendRegistryTest {
     wireMock.verify(3, postRequestedFor(urlEqualTo("/api/show")));
   }
 
+  @Test
+  @DisplayName("interrupted while asking /api/show: the model is still indexed, the interrupt kept")
+  void interruptedWhileAskingForAFamily() throws Exception {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags"))
+            .willReturn(okJson("{\"models\":[{\"name\":\"fam-interrupt:1b\"}]}")));
+    // The answer is held back so the refresh is still waiting for it when the interrupt comes.
+    wireMock.stubFor(
+        post(urlEqualTo("/api/show"))
+            .willReturn(okJson("{\"details\":{\"family\":\"x\"}}").withFixedDelay(10_000)));
+    BackendRegistry reg = registry(prop("a", baseUrl, "ollama", "", "fam-interrupt:1b"));
+    AtomicBoolean interrupted = new AtomicBoolean();
+    Thread t =
+        new Thread(
+            () -> {
+              reg.refresh();
+              interrupted.set(Thread.currentThread().isInterrupted());
+            });
+    t.start();
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (wireMock.findAll(postRequestedFor(urlEqualTo("/api/show"))).isEmpty()) {
+      if (System.nanoTime() > deadline) throw new AssertionError("no /api/show request");
+      Thread.sleep(5);
+    }
+    t.interrupt();
+    t.join(5000);
+    assertFalse(t.isAlive());
+    assertTrue(interrupted.get());
+    assertEquals(1, reg.resolve("fam-interrupt:1b").size());
+  }
+
   // ── Discovery: OpenAI / Anthropic ─────────────────────────────────────────
 
   @Test
@@ -134,6 +172,9 @@ class BackendRegistryTest {
     reg.refresh();
 
     assertEquals(1, reg.resolve("gpt-4").size());
+    // The blank id is not a model.
+    assertTrue(reg.resolve("").isEmpty());
+    assertEquals(1, reg.allModels().size());
     wireMock.verify(
         getRequestedFor(urlEqualTo("/v1/models"))
             .withHeader("Authorization", equalTo("Bearer secret")));
@@ -183,13 +224,16 @@ class BackendRegistryTest {
                 aResponse()
                     .withStatus(200)
                     .withBody(
-                        "{\"models\":[{\"name\":\"models/gemini-2.0-flash\"},{\"name\":\"bare-name\"},{\"name\":\"\"}]}")));
+                        "{\"models\":[{\"name\":\"models/gemini-2.0-flash\"},{\"name\":\"bare-name\"},{\"name\":\"\"},{\"name\":\"models/\"}]}")));
 
     BackendRegistry reg = registry(prop("gem", baseUrl, "gemini", "gkey", "gemini-2.0-flash"));
     reg.refresh();
 
     assertEquals(1, reg.resolve("gemini-2.0-flash").size());
     assertEquals(1, reg.resolve("bare-name").size());
+    // A name that is blank, or blank once its prefix is gone, is not a model.
+    assertTrue(reg.resolve("").isEmpty());
+    assertEquals(2, reg.allModels().size());
     wireMock.verify(
         getRequestedFor(urlPathEqualTo("/v1beta/models")).withQueryParam("key", equalTo("gkey")));
   }
@@ -352,6 +396,45 @@ class BackendRegistryTest {
   }
 
   @Test
+  @DisplayName("a backend going down is logged once, however often it is marked")
+  void goingDownIsLoggedOnce() {
+    Logger logger = (Logger) LoggerFactory.getLogger(BackendRegistry.class);
+    ListAppender<ILoggingEvent> logs = new ListAppender<>();
+    Level level = logger.getLevel();
+    logger.setLevel(Level.INFO);
+    logs.start();
+    logger.addAppender(logs);
+    try {
+      BackendRegistry reg = registry(prop("a", baseUrl, "ollama", "", "m"));
+      reg.markUnhealthy("a");
+      reg.markUnhealthy("a");
+    } finally {
+      logger.detachAppender(logs);
+      logger.setLevel(level);
+    }
+    assertEquals(
+        1,
+        logs.list.stream()
+            .filter(e -> e.getLevel() == Level.WARN)
+            .filter(e -> e.getFormattedMessage().contains("marked 'a' unhealthy"))
+            .count());
+  }
+
+  @Test
+  @DisplayName("markHealthy brings a backend back and says whether it was down; unknown ids aren't")
+  void markHealthySaysWhetherItWasDown() {
+    BackendRegistry reg = registry(prop("a", baseUrl, "ollama", "", "m"));
+    assertFalse(reg.isHealthy("ghost"));
+    assertFalse(reg.markHealthy("ghost"));
+    assertTrue(reg.isHealthy("a"));
+    assertFalse(reg.markHealthy("a"), "it was healthy already");
+    reg.markUnhealthy("a");
+    assertFalse(reg.isHealthy("a"));
+    assertTrue(reg.markHealthy("a"));
+    assertTrue(reg.isHealthy("a"));
+  }
+
+  @Test
   @DisplayName("markUnhealthy is a no-op for an unknown backend id")
   void markUnhealthyUnknown() {
     BackendRegistry reg = registry(prop("mini", baseUrl, "ollama", "", "m"));
@@ -382,6 +465,22 @@ class BackendRegistryTest {
     assertEquals(2, resolved.size());
     assertEquals("b2", resolved.get(0).id()); // primary first
     assertEquals("b1", resolved.get(1).id());
+  }
+
+  @Test
+  @DisplayName("two primaries keep their order, and a primary listed first stays first")
+  void resolveKeepsOrderAmongPrimaries() {
+    wireMock.stubFor(
+        get(urlEqualTo("/api/tags")).willReturn(okJson("{\"models\":[{\"name\":\"m\"}]}")));
+    BackendRegistry both =
+        registry(prop("p1", baseUrl, "ollama", "", "m"), prop("p2", baseUrl, "ollama", "", "m"));
+    both.refresh();
+    assertEquals(List.of("p1", "p2"), both.resolve("m").stream().map(BackendEntry::id).toList());
+
+    BackendRegistry first =
+        registry(prop("p", baseUrl, "ollama", "", "m"), prop("o", baseUrl, "ollama", "", "x"));
+    first.refresh();
+    assertEquals(List.of("p", "o"), first.resolve("m").stream().map(BackendEntry::id).toList());
   }
 
   @Test
@@ -616,6 +715,21 @@ class BackendRegistryTest {
     reg.refresh(); // discovery fails -> marked unhealthy
 
     assertFalse(reg.findByRole("vision").isPresent());
+  }
+
+  @Test
+  @DisplayName("role lookups skip a backend that has no health entry")
+  void roleLookupsSkipABackendWithoutHealth() {
+    BackendConfig.Entry v = prop("v", baseUrl, "ollama", "", "m");
+    v.setRole("vision");
+    BackendRegistry reg = registry(v);
+    // Every configured backend has an entry, so one can only go missing by hand.
+    @SuppressWarnings("unchecked")
+    Map<String, AtomicBoolean> health =
+        (Map<String, AtomicBoolean>) ReflectionTestUtils.getField(reg, "healthMap");
+    health.remove("v");
+    assertTrue(reg.findByRole("vision").isEmpty());
+    assertTrue(reg.findAllByRole("vision").isEmpty());
   }
 
   // ── Apple (fm serve) backends: model allowlist, blank URL, role lookups ──

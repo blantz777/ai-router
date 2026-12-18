@@ -1,34 +1,61 @@
 package com.lantz.airouter.config;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletRequest;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.util.ContentCachingRequestWrapper;
 
-@ExtendWith(MockitoExtension.class)
 @DisplayName("RequestLoggingFilter")
 class RequestLoggingFilterTest {
 
-  @Mock private HttpServletResponse response;
-  @Mock private FilterChain chain;
+  private final MockHttpServletResponse response = new MockHttpServletResponse();
+
+  /** The requests the rest of the chain was given. */
+  private final List<ServletRequest> forwarded = new ArrayList<>();
+
+  /** Runs an enabled filter over the request, the chain reading the body as a controller would. */
+  private List<String> logged(final MockHttpServletRequest request)
+      throws ServletException, IOException {
+    try (LogCapture log = new LogCapture(RequestLoggingFilter.class)) {
+      new RequestLoggingFilter(true)
+          .doFilter(
+              request,
+              response,
+              (req, res) -> {
+                forwarded.add(req);
+                req.getInputStream().readAllBytes();
+              });
+      return log.lines();
+    }
+  }
+
+  private static MockHttpServletRequest request(
+      final String method, final String uri, final String body) {
+    final MockHttpServletRequest request = new MockHttpServletRequest(method, uri);
+    request.setContent(body.getBytes(StandardCharsets.UTF_8));
+    return request;
+  }
 
   @Test
   @DisplayName("when disabled, passes the original request straight through without wrapping")
   void disabledPassesThrough() throws ServletException, IOException {
     RequestLoggingFilter filter = new RequestLoggingFilter(false);
     HttpServletRequest request = mock(HttpServletRequest.class);
+    FilterChain chain = mock(FilterChain.class);
 
     filter.doFilter(request, response, chain);
 
@@ -39,39 +66,25 @@ class RequestLoggingFilterTest {
 
   @Test
   @DisplayName("when enabled, wraps the request and logs method/uri/body after the chain runs")
-  void enabledLogsBody() throws ServletException, IOException {
-    RequestLoggingFilter filter = new RequestLoggingFilter(true);
+  void theBodyIsLoggedAsTheChainReadIt() throws ServletException, IOException {
+    assertThat(logged(request("POST", "/v1/messages", "{\"a\":1}")))
+        .containsExactly("REQUEST POST /v1/messages | body={\"a\":1}");
 
-    MockHttpServletRequest request = new MockHttpServletRequest("POST", "/v1/messages");
-    request.setContent("{\"model\":\"auto\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-
-    // The filter wraps the request, then the chain reads the body so the cache is populated.
-    doAnswer(
-            inv -> {
-              ContentCachingRequestWrapper wrapped = inv.getArgument(0);
-              wrapped.getInputStream().readAllBytes();
-              return null;
-            })
-        .when(chain)
-        .doFilter(any(), any());
-
-    filter.doFilter(request, response, chain);
-
-    ArgumentCaptor<ContentCachingRequestWrapper> captor =
-        ArgumentCaptor.forClass(ContentCachingRequestWrapper.class);
-    verify(chain).doFilter(captor.capture(), eq(response));
-    org.junit.jupiter.api.Assertions.assertEquals("POST", captor.getValue().getMethod());
+    assertThat(forwarded).hasSize(1);
+    assertThat(forwarded.get(0)).isInstanceOf(ContentCachingRequestWrapper.class);
+    assertThat(((HttpServletRequest) forwarded.get(0)).getMethod()).isEqualTo("POST");
   }
 
   @Test
-  @DisplayName("when enabled and the body is empty, logs '(empty)' without error")
-  void enabledEmptyBody() throws ServletException, IOException {
-    RequestLoggingFilter filter = new RequestLoggingFilter(true);
-    MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/tags");
-    request.setContent(new byte[0]);
+  @DisplayName("when enabled and the body is empty or blank, logs '(empty)'")
+  void anEmptyOrBlankBodyIsLoggedAsEmpty() throws ServletException, IOException {
+    assertThat(logged(request("POST", "/v1/messages", "")))
+        .containsExactly("REQUEST POST /v1/messages | body=(empty)");
+    assertThat(logged(request("POST", "/v1/messages", " ")))
+        .containsExactly("REQUEST POST /v1/messages | body=(empty)");
+    assertThat(logged(request("GET", "/api/tags", "")))
+        .containsExactly("REQUEST GET /api/tags | body=(empty)");
 
-    filter.doFilter(request, response, chain);
-
-    verify(chain).doFilter(any(ContentCachingRequestWrapper.class), eq(response));
+    assertThat(forwarded).hasSize(3).allMatch(ContentCachingRequestWrapper.class::isInstance);
   }
 }

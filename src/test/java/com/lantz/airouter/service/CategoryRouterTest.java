@@ -9,10 +9,12 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.lantz.airouter.TestTokenStream;
+import com.lantz.airouter.feedback.RequestTrace;
 import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.airouter.skills.SkillMatcher;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -35,6 +37,21 @@ class CategoryRouterTest {
     when(f.mcpTools.dispatchToolCall(any(), any(), any())).thenReturn(toolResult);
     when(f.toolCalls.extractTextFromToolResult(toolResult))
         .thenReturn("Image generated successfully\nURL: http://host/img.png");
+  }
+
+  /** Runs a call as a traced request and returns the route its trace recorded. */
+  private static String tracedRoute(final Runnable call) {
+    final AtomicReference<String> route = new AtomicReference<>();
+    RequestTrace.during(
+        null,
+        "s",
+        "OPENAI",
+        "m",
+        () -> {
+          call.run();
+          route.set(RequestTrace.seen().route());
+        });
+    return route.get();
   }
 
   @Nested
@@ -92,6 +109,20 @@ class CategoryRouterTest {
       f.build();
       when(f.fastAgent.chat("sid", "hello")).thenReturn("fast out");
       assertEquals("fast out", f.router.route(plain("hello", "sid"), "other", "sid", "hello"));
+    }
+
+    @Test
+    @DisplayName("the request's trace records the category that answered")
+    void theTraceRecordsTheCategory() {
+      f.build();
+      when(f.coderAgent.code("s", "q")).thenReturn(TestTokenStream.of("code out"));
+      final String[] answer = new String[1];
+      assertAll(
+          () ->
+              assertEquals(
+                  "code",
+                  tracedRoute(() -> answer[0] = f.router.route(plain("q", "s"), "code", "s", "q"))),
+          () -> assertEquals("code out", answer[0]));
     }
 
     @Test
@@ -241,14 +272,20 @@ class CategoryRouterTest {
     }
 
     @Test
-    @DisplayName("a streamed RAG answer goes on to StrongAgent, none of the RAG text shown")
+    @DisplayName("a streamed RAG miss is answered and traced as brainiac, no RAG text shown")
     void streamGoesToStrong() {
       f.provider("local").build();
       when(f.ragAgent.answerStream(eq("s"), eq("What is JPA"), any()))
           .thenReturn(TestTokenStream.grounded(noMatch(), List.of(), "No document matched."));
       when(f.strongAgent.chatStream(eq("s"), eq("What is JPA"), any()))
           .thenReturn(TestTokenStream.of("JPA is ", "the Java Persistence API."));
-      f.router.stream(plain("What is JPA", "s"), "rag", "s", "What is JPA", pieces::add);
+      // Feedback on the answer must name the route that wrote it, which is no longer rag.
+      assertEquals(
+          "brainiac",
+          tracedRoute(
+              () ->
+                  f.router.stream(
+                      plain("What is JPA", "s"), "rag", "s", "What is JPA", pieces::add)));
       assertEquals(List.of("JPA is ", "the Java Persistence API."), pieces);
     }
 
@@ -362,15 +399,37 @@ class CategoryRouterTest {
       verify(f.classifier, never()).announce(any());
     }
 
+    /**
+     * The fixture's router rebuilt over the given keyword-tool step and brainiac handler, so a test
+     * can watch them while everything behind them stays real.
+     */
+    private CategoryRouter upgradingRouter(
+        final KeywordToolDispatcher tools, final RouteHandler brainiac) {
+      return new CategoryRouter(
+          List.of(f.router.handler("fast"), brainiac, f.router.handler("code")),
+          tools,
+          f.resolver,
+          f.strong,
+          f.localConfig,
+          true);
+    }
+
     @Test
-    @DisplayName("classifier 'brainiac' upgrades to StrongAgent without a tool step")
+    @DisplayName("classifier 'brainiac' upgrades straight to StrongAgent: one tool step, no route")
     void upgradesToStrong() {
       f.autoUpgrade().decides("complex prompt", "brainiac").build();
       when(f.strongAgent.chat(eq("s"), eq("complex prompt"), any()))
           .thenReturn(strongResult("strong reply"));
+      KeywordToolDispatcher tools = spy(f.tools);
+      RouteHandler brainiac = spy(f.router.handler("brainiac"));
       RouteDecision d = f.resolver.resolve("complex prompt", null, "s");
-      assertEquals("strong reply", f.router.fastOrStrong(d, "s", "complex prompt"));
+      assertEquals(
+          "strong reply", upgradingRouter(tools, brainiac).fastOrStrong(d, "s", "complex prompt"));
       verifyNoInteractions(f.fastAgent);
+      // The answer doesn't go round through the category route, which would run the tool step
+      // (a pending confirmation, a keyword match) a second time for one request.
+      verify(brainiac, never()).answer(any(), anyString(), anyString());
+      verify(tools, times(1)).toolStep(any(), anyString(), anyString());
     }
 
     @Test
@@ -383,14 +442,35 @@ class CategoryRouterTest {
     }
 
     @Test
-    @DisplayName("classifier 'fast' stays on FastAgent")
+    @DisplayName("classifier 'fast' stays on FastAgent: one tool step, traced as fast")
     void staysFast() {
       f.autoUpgrade().decides("hello there", "fast").build();
       when(f.localConfig.getDefaultModelName()).thenReturn("qwen2.5:7b");
       when(f.fastAgent.chat("s", "hello there")).thenReturn("fast reply");
+      KeywordToolDispatcher tools = spy(f.tools);
+      CategoryRouter router = upgradingRouter(tools, f.router.handler("brainiac"));
       RouteDecision d = f.resolver.resolve("hello there", null, "s");
-      assertEquals("fast reply", f.router.fastOrStrong(d, "s", "hello there"));
+      final String[] answer = new String[1];
+      assertEquals(
+          "fast", tracedRoute(() -> answer[0] = router.fastOrStrong(d, "s", "hello there")));
+      assertEquals("fast reply", answer[0]);
       verifyNoInteractions(f.strongAgent);
+      verify(tools, times(1)).toolStep(any(), anyString(), anyString());
+    }
+  }
+
+  @Nested
+  @DisplayName("fast (FastAgent after the tool step)")
+  class Fast {
+
+    @Test
+    @DisplayName("a prompt answered by an MCP tool never reaches FastAgent")
+    void aToolAnswerNeverReachesFastAgent() throws Exception {
+      f.build();
+      imageTool();
+      RouteDecision d = f.resolver.resolve("draw a cat", null, "sid");
+      assertTrue(f.router.fast(d, "sid", "draw a cat").contains("http://host/img.png"));
+      verifyNoInteractions(f.fastAgent);
     }
   }
 }

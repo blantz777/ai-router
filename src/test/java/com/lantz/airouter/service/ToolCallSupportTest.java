@@ -236,7 +236,7 @@ class ToolCallSupportTest {
     @DisplayName("skips non-text items")
     void skipsNonTextItems() {
       ArrayNode result = mapper.createArrayNode();
-      result.addObject().put("type", "image").put("data", "base64...");
+      result.addObject().put("type", "image").put("data", "base64...").put("text", "not this");
       result.addObject().put("type", "text").put("text", "only this");
       assertEquals("only this", toolCalls.extractTextFromToolResult(result));
     }
@@ -309,6 +309,22 @@ class ToolCallSupportTest {
               "what is the weather in Miami?\nwhat about in Seattle?");
       assertEquals("Seattle", args.get("location").asText());
     }
+
+    @Test
+    @DisplayName("location: the last line when it has text, else the whole prompt; never blank")
+    void lastLineOrWholePrompt() {
+      when(mcpToolProvider.toolDefinitions()).thenReturn(List.of(weatherTool()));
+      final java.util.function.Function<String, String> location =
+          prompt ->
+              toolCalls
+                  .buildToolArguments(mapper, mcpToolProvider, "get_weather_forecast", prompt)
+                  .path("location")
+                  .asText();
+      assertAll(
+          () -> assertEquals("dallas", location.apply("weather in miami?\nwhat about dallas?")),
+          () -> assertEquals("Boston\n?", location.apply("weather in Boston\n? ")),
+          () -> assertEquals("Use foo: ", location.apply("Use foo: ")));
+    }
   }
 
   // ── git-agent tool arguments ──────────────────────────────────────────────
@@ -357,6 +373,36 @@ class ToolCallSupportTest {
     }
 
     @Test
+    @DisplayName("a parameter whose value comes out blank counts as missing")
+    void blankValueIsMissing() {
+      ToolDefinition fix =
+          tool("fix", new ToolParameter("ref", "r"), new ToolParameter("description", "d"));
+      MissingToolArgumentsException e =
+          assertThrows(MissingToolArgumentsException.class, () -> args(fix, "spock:master"));
+      assertEquals(List.of("description"), e.missingParameters());
+    }
+
+    @Test
+    @DisplayName("the named tool's own definition is used, not the first one listed")
+    void usesTheNamedToolsDefinition() {
+      when(mcpToolProvider.toolDefinitions())
+          .thenReturn(
+              List.of(
+                  tool("first", new ToolParameter("query", "q")),
+                  tool("second", new ToolParameter("text", "t"))));
+      assertEquals(
+          "{\"text\":\"look it up\"}",
+          toolCalls.buildToolArguments(mapper, mcpToolProvider, "second", "look it up").toString());
+    }
+
+    @Test
+    @DisplayName("a code-only prompt is read whole for a typed parameter")
+    void codeOnlyPromptFillsATypedParameter() {
+      ToolDefinition git = tool("git", new ToolParameter("ref", "r"));
+      assertEquals("spock:master", args(git, "```\nspock:master\n```").path("ref").asText());
+    }
+
+    @Test
     @DisplayName("create_app: description, the name after called/named, and the types")
     void createApp() {
       ToolDefinition create =
@@ -373,6 +419,7 @@ class ToolCallSupportTest {
           () -> assertEquals("todo-demo", a.path("baseName").asText()),
           () -> assertEquals("react+backend", a.path("type").asText()),
           () -> assertTrue(a.path("description").asText().contains("to-do list")));
+      assertNull(ToolCallSupport.extractAppType("make me something"));
       assertEquals("react-native", ToolCallSupport.extractAppType("a React Native app"));
       assertEquals(
           "react-native+backend", ToolCallSupport.extractAppType("mobile and spring server"));
@@ -515,6 +562,18 @@ class ToolCallSupportTest {
           toolCalls.withImageEdit(
               "make that image darker",
               List.of(new ChatTurn("assistant", "![A red barn at dusk.](http://h/cap.png)"))));
+    }
+
+    @Test
+    @DisplayName("only the assistant's images are edited, never one the user pasted")
+    void usersOwnImagesAreIgnored() {
+      assertEquals(
+          "[[EDIT_IMAGE_URL:http://h/a.png]] make that image blue",
+          toolCalls.withImageEdit(
+              "make that image blue",
+              List.of(
+                  new ChatTurn("assistant", "![Generated image](http://h/a.png)"),
+                  new ChatTurn("user", "![mine](http://h/b.png)"))));
     }
 
     @Test

@@ -44,6 +44,9 @@ class RouteResolverSemanticTest {
     when(f.mcpTools.findMcpTool("What happened at the Battle of Scarif?")).thenReturn("web_search");
     when(router.tool("What happened at the Battle of Scarif?", "web_search"))
         .thenReturn(new SemanticRouter.ToolChoice(null, true));
+    // The previous turn would match a tool, were it looked at.
+    when(f.mcpTools.findMcpTool("weather in Boston\nWhat happened at the Battle of Scarif?"))
+        .thenReturn("get_weather_forecast");
     RouteDecision d = f.resolver.resolve("What happened at the Battle of Scarif?", "auto", "s");
     assertAll(() -> assertNull(d.directTool()), () -> assertNull(d.contextTool()));
     verify(f.mcpTools, never())

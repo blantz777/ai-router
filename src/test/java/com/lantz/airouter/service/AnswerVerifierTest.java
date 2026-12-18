@@ -45,14 +45,19 @@ class AnswerVerifierTest {
     }
 
     @Test
-    @DisplayName("a blank or null verdict counts as verified")
+    @DisplayName("a blank or null verdict counts as verified: the answer is kept, not rewritten")
     void blankVerdictVerified() {
       when(critic1Agent.verify(startsWith("a:verify:"), anyString())).thenReturn("  ");
       when(critic1Agent.verify(startsWith("b:verify:"), anyString())).thenReturn(null);
+      when(critic1Agent.verify(startsWith("c:verify:"), anyString())).thenReturn(" \n ");
+      // A correction pass, were it wrongly run, would visibly change the answer.
+      lenient().when(critic1Agent.correct(anyString(), anyString())).thenReturn("rewritten");
       AnswerVerifier v = critic1Verifier();
       assertAll(
           () -> assertEquals("orig", v.apply("a", "q", "orig")),
-          () -> assertEquals("orig", v.apply("b", "q", "orig")));
+          () -> assertEquals("orig", v.apply("b", "q", "orig")),
+          () -> assertEquals("orig", v.apply("c", "q", "orig")));
+      verify(critic1Agent, never()).correct(anyString(), anyString());
     }
 
     @Test

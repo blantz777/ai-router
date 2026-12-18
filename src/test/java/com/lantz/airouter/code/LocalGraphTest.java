@@ -16,6 +16,18 @@ class LocalGraphTest {
   private static final String MAIN = "src/main/java/com/x/app/";
   private static final String TEST = "src/test/java/com/x/app/";
 
+  /** A small repo: path, text, path, text, ... */
+  private static Map<String, String> files(final String... pathsAndTexts) {
+    final Map<String, String> out = new LinkedHashMap<>();
+    for (int i = 0; i < pathsAndTexts.length; i += 2)
+      out.put(pathsAndTexts[i], pathsAndTexts[i + 1]);
+    return out;
+  }
+
+  private static List<String> uses(final Map<String, String> files, final String path) {
+    return LocalGraph.build(files).file(path).uses();
+  }
+
   private static Map<String, String> repo() {
     final Map<String, String> files = new LinkedHashMap<>();
     files.put(
@@ -128,6 +140,104 @@ class LocalGraphTest {
   }
 
   @Test
+  @DisplayName("a hidden file's extension and base name: everything after the leading dot")
+  void aHiddenFilesNameIsWhatFollowsItsDot() {
+    final Map<String, String> repo =
+        files(
+            "a/.java", "package com.x;\nclass Hidden { Lone l; }\n",
+            "a/B.java", "package com.x;\nimport com.x.;\nclass B {}\n",
+            "a/Lone.java", "package com.x;\nclass Lone {}\n");
+    assertEquals(List.of("a/Lone.java"), uses(repo, "a/.java"));
+    assertEquals(List.of("a/.java"), uses(repo, "a/B.java"));
+    assertEquals("Hi", LocalGraph.summary("x/.sh", "# Hi\n"));
+    assertEquals("", LocalGraph.summary("java", "/** Doc. */\nclass A {}\n"));
+  }
+
+  @Test
+  @DisplayName("only Java files are Java types")
+  void onlyJavaFilesAreJavaTypes() {
+    assertEquals(
+        List.of(),
+        uses(files("docs/Guide.md", "# g\n", "A.java", "class A { Guide g; }\n"), "A.java"));
+  }
+
+  @Test
+  @DisplayName("the default package resolves its own types first, like any package")
+  void aTypeInTheSamePackageComesFirstEvenInTheDefaultPackage() {
+    final Map<String, String> repo =
+        files(
+            "Foo.java", "class Foo {}\n",
+            "p/Foo.java", "package p;\nclass Foo {}\n",
+            "U.java", "class U { Foo f; }\n",
+            "p/V.java", "package p;\nclass V { Foo f; }\n");
+    assertEquals(List.of("Foo.java"), uses(repo, "U.java"));
+    assertEquals(List.of("p/Foo.java"), uses(repo, "p/V.java"));
+  }
+
+  @Test
+  @DisplayName("an import picks one of several same-named types, and only that one")
+  void anImportPicksOneOfSeveralSameNamedTypes() {
+    final Map<String, String> repo =
+        files(
+            "m/one/Index.java", "package m.one;\nclass Index {}\n",
+            "m/two/Index.java", "package m.two;\nclass Index {}\n",
+            "m/three/User.java",
+                "package m.three;\nimport m.one.Index;\nclass User { Index i; }\n");
+    assertEquals(List.of("m/one/Index.java"), uses(repo, "m/three/User.java"));
+    repo.put("m/three/Index.java", "package m.three;\nclass Index {}\n");
+    assertEquals(List.of("m/one/Index.java"), uses(repo, "m/three/User.java"));
+  }
+
+  @Test
+  @DisplayName("JavaScript: relative paths from the root, .. and doubled slashes normalize")
+  void javascriptImportPathsAreNormalized() {
+    assertEquals(
+        List.of("Nav.jsx"),
+        uses(files("App.jsx", "import Nav from './Nav';\n", "Nav.jsx", ""), "App.jsx"));
+    assertEquals(
+        List.of("web/src/App.jsx"),
+        uses(
+            files(
+                "web/src/components/Nav.jsx", "import App from '../App';\n",
+                "web/src/App.jsx", ""),
+            "web/src/components/Nav.jsx"));
+    assertEquals(
+        List.of("b.js"), uses(files("a.js", "import b from '../b';\n", "b.js", ""), "a.js"));
+    assertEquals(
+        List.of("web/lib/n.js"),
+        uses(files("web/x.js", "import n from './lib//n';\n", "web/lib/n.js", ""), "web/x.js"));
+  }
+
+  @Test
+  @DisplayName(
+      "Python: blank names, imports above the root and the empty module are skipped; 'from ."
+          + " import' in a package names its __init__.py")
+  void pythonImportsThatNameNoFileAreSkipped() {
+    assertEquals(List.of(), uses(files("a.py", "from pkg import a, \n", "pkg/.py", ""), "a.py"));
+    assertEquals(
+        List.of("helper.py"),
+        uses(files("top.py", "from . import helper\n", "helper.py", ""), "top.py"));
+    assertEquals(
+        List.of(),
+        uses(files("tools/a.py", "from .helpers import x\n", "helpers.py", ""), "tools/a.py"));
+    assertEquals(List.of(), uses(files("top.py", "from . import nothing\n", ".py", ""), "top.py"));
+    assertEquals(
+        List.of("pkg/__init__.py"),
+        uses(files("pkg/a.py", "from . import x\n", "pkg/__init__.py", ""), "pkg/a.py"));
+  }
+
+  @Test
+  @DisplayName("clean: the first paragraph ends at a blank line or <p>; 400 chars aren't cut")
+  void aSummaryIsTheCommentsFirstParagraph() {
+    assertEquals("A", LocalGraph.clean("A\n<p>B"));
+    assertEquals("A", LocalGraph.clean("A\n\nB"));
+    assertEquals("Text", LocalGraph.clean("<p>\nText"));
+    assertEquals("Text", LocalGraph.clean("@see x\nText"));
+    final String exact = "x".repeat(LocalGraph.MAX_SUMMARY);
+    assertEquals(exact, LocalGraph.clean(exact));
+  }
+
+  @Test
   @DisplayName("embedKey follows the file's summary; long summaries are cut")
   void embedKey() {
     final Map<String, String> files = repo();
@@ -157,5 +267,20 @@ class LocalGraphTest {
     assertEquals("com.x", LocalGraph.commonPackage(Map.of("a", "com.x.a", "b", "com.x")));
     assertEquals("org.y", LocalGraph.layer("A.java", "org.y", ""));
     assertEquals("(root)", LocalGraph.layer("A.java", "", ""));
+    assertEquals("", LocalGraph.layer("/a.txt", null, ""), "a leading slash: an empty folder");
+    // Empty packages are skipped wherever they come; equal ones and siblings keep what they share.
+    final Map<String, String> emptyFirst = new LinkedHashMap<>();
+    emptyFirst.put("a", "");
+    emptyFirst.put("b", "com.x.a");
+    emptyFirst.put("c", "com.x.b");
+    assertEquals("com.x", LocalGraph.commonPackage(emptyFirst));
+    final Map<String, String> same = new LinkedHashMap<>();
+    same.put("a", "com.x");
+    same.put("b", "com.x");
+    assertEquals("com.x", LocalGraph.commonPackage(same));
+    final Map<String, String> siblings = new LinkedHashMap<>();
+    siblings.put("a", "com.x.a");
+    siblings.put("b", "com.x.b");
+    assertEquals("com.x", LocalGraph.commonPackage(siblings));
   }
 }

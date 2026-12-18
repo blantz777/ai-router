@@ -4,8 +4,11 @@ import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.utils.ToolMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -16,6 +19,20 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 @DisplayName("WebSearchTool")
 class WebSearchToolTest {
+
+  @Test
+  @DisplayName("it is web_search, for models and MCP clients, with the query as its one parameter")
+  void itIsOfferedAsWebSearchWithOneParameter() {
+    WebSearchTool tool = new WebSearchTool("http://localhost:1");
+    assertAll(
+        () -> assertEquals("web_search", tool.name()),
+        () -> assertTrue(tool.description().contains("search the web")),
+        () -> assertEquals(1, tool.parameters().size()),
+        () -> assertEquals("query", tool.parameters().get(0).name()),
+        () -> assertEquals(ToolMode.BOTH, tool.usage()),
+        () -> assertTrue(tool.matcher().test("search the web for cats")),
+        () -> assertFalse(tool.matcher().test("tell me a joke")));
+  }
 
   @Nested
   @DisplayName("search (SearXNG over WireMock)")
@@ -100,6 +117,22 @@ class WebSearchToolTest {
     }
 
     @Test
+    @DisplayName("called as a tool, it answers with the search result as one text block")
+    void calledAsAToolItAnswersWithTheResultAsText() throws Exception {
+      wireMock.stubFor(
+          get(urlPathEqualTo("/search"))
+              .willReturn(aResponse().withStatus(200).withBody("{\"results\":[]}")));
+
+      ArrayNode out =
+          tool.executor().execute(JsonNodeFactory.instance.objectNode().put("query", "cats"), "k");
+
+      assertEquals(1, out.size());
+      assertEquals(
+          "### Web Search Results for: cats\n\nNo results found.",
+          out.get(0).path("text").asText());
+    }
+
+    @Test
     @DisplayName("returns 'No results found.' when results key is absent")
     void missingResultsKey() {
       wireMock.stubFor(
@@ -148,10 +181,13 @@ class WebSearchToolTest {
           "can you look up the capital of Peru",
           "find me a good restaurant",
           "google the latest movies",
+          "google cats",
+          "search the internet please",
           "I forgot, just look it up"
         })
     void explicitSearchIntent(String prompt) {
       assertTrue(WebSearchTool.isWebSearchRequest(prompt));
+      assertTrue(WebSearchTool.asksForTheWeb(prompt));
     }
 
     // ── Current / recent information ────────────────────────────────────────
@@ -171,7 +207,8 @@ class WebSearchToolTest {
           "who is the president currently",
           "the latest iPhone specs",
           "any recent developments",
-          "breaking developments"
+          "breaking developments",
+          "show me the headlines"
         })
     void recencyKeywords(String prompt) {
       assertTrue(WebSearchTool.isWebSearchRequest(prompt));
@@ -187,7 +224,12 @@ class WebSearchToolTest {
           "the exchange rate for euros",
           "the score of the Lakers game",
           "the game score last night",
-          "tonight's sports score"
+          "tonight's sports score",
+          // with no word about the time in them
+          "the price of gold",
+          "apple stock price",
+          "the game score",
+          "the sports score"
         })
     void realtimeKeywords(String prompt) {
       assertTrue(WebSearchTool.isWebSearchRequest(prompt));
@@ -281,7 +323,9 @@ class WebSearchToolTest {
           "summarize this paragraph for me",
           "what is two plus two",
           "tell me a joke",
-          "how do I sort a list in python"
+          "how do I sort a list in python",
+          "a sports scoring design",
+          "my scores"
         })
     void negatives(String prompt) {
       assertFalse(WebSearchTool.isWebSearchRequest(prompt));

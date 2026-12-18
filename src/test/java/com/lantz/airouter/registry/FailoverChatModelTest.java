@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import com.lantz.airouter.registry.FailoverChatModel.Member;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.Capability;
 import dev.langchain4j.model.chat.ChatModel;
@@ -27,6 +28,7 @@ import java.net.ConnectException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -80,6 +82,22 @@ class FailoverChatModelTest {
       assertEquals(
           "m2", model.chat(request, ChatRequestOptions.builder().build()).aiMessage().text());
       verify(registry, times(3)).markUnhealthy("a");
+    }
+
+    @Test
+    @DisplayName("the caller's options reach the backend")
+    void theCallersOptionsReachTheBackend() {
+      when(registry.isHealthy(any())).thenReturn(true);
+      ChatModel m = mock(ChatModel.class);
+      ChatRequestOptions options = ChatRequestOptions.builder().build();
+      ChatResponse withOptions =
+          ChatResponse.builder().aiMessage(AiMessage.from("options")).build();
+      when(m.chat(request, options)).thenReturn(withOptions);
+      when(m.chat(request))
+          .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("plain")).build());
+      FailoverChatModel model =
+          new FailoverChatModel("plan", List.of(new Member<>("a", m)), registry);
+      assertSame(withOptions, model.chat(request, options));
     }
 
     @Test
@@ -287,15 +305,38 @@ class FailoverChatModelTest {
     void describesTheFirst() {
       StreamingChatModel first = mock(StreamingChatModel.class);
       when(first.provider()).thenReturn(ModelProvider.OLLAMA);
-      when(first.supportedCapabilities()).thenReturn(Set.of());
+      when(first.supportedCapabilities())
+          .thenReturn(Set.of(Capability.RESPONSE_FORMAT_JSON_SCHEMA));
       when(first.defaultRequestParameters())
           .thenReturn(ChatRequestParameters.builder().modelName("m1").build());
       FailoverStreamingChatModel model =
           new FailoverStreamingChatModel("fast", List.of(new Member<>("a", first)), registry);
       assertAll(
           () -> assertEquals(ModelProvider.OLLAMA, model.provider()),
-          () -> assertEquals(Set.of(), model.supportedCapabilities()),
+          () ->
+              assertEquals(
+                  Set.of(Capability.RESPONSE_FORMAT_JSON_SCHEMA), model.supportedCapabilities()),
           () -> assertEquals("m1", model.defaultRequestParameters().modelName()));
+    }
+
+    // A backend's listeners find the request by its invocation: the options handed on must name
+    // it, whether the caller's options did or only the calling thread does.
+    @Test
+    @DisplayName("options naming an invocation are rebuilt, keeping it and their attributes")
+    void optionsNamingAnInvocationAreRebuiltKeepingItAndTheirAttributes() {
+      UUID id = UUID.randomUUID();
+      ChatRequestOptions named =
+          ChatRequestOptions.builder().addListenerAttribute("k", "v").invocationId(id).build();
+      ChatRequestOptions carried = FailoverStreamingChatModel.withInvocation(named);
+      assertNotSame(named, carried);
+      assertEquals(id, carried.invocationId());
+      assertEquals("v", carried.listenerAttributes().get("k"));
+      UUID outer = UUID.randomUUID();
+      assertEquals(
+          id,
+          CurrentInvocation.callWithId(
+                  outer, () -> FailoverStreamingChatModel.withInvocation(named))
+              .invocationId());
     }
   }
 }

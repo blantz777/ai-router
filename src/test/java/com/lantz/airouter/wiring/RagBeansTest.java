@@ -3,11 +3,14 @@ package com.lantz.airouter.wiring;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.fasterxml.jackson.databind.node.TextNode;
 import com.google.common.util.concurrent.Futures;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.config.QdrantConfig;
 import com.lantz.airouter.config.RerankerConfig;
 import com.lantz.airouter.config.RetrieverConfig;
 import com.lantz.airouter.rag.QdrantDirectRetriever;
+import com.lantz.airouter.rag.RagScope;
 import com.lantz.airouter.rag.RagSources;
 import com.lantz.airouter.rag.TeiScoringModel;
 import dev.langchain4j.data.embedding.Embedding;
@@ -25,14 +28,20 @@ import io.qdrant.client.grpc.JsonWithInt.Value;
 import io.qdrant.client.grpc.Points.ScoredPoint;
 import io.qdrant.client.grpc.Points.SearchPoints;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("RagBeans")
@@ -53,52 +62,46 @@ class RagBeansTest {
     rag = new RagBeans(qdrantConfig(), new RerankerConfig(), new RetrieverConfig(), null);
   }
 
-  @Test
-  @DisplayName("qdrantClient skips the API key when none is configured (blank-key branch)")
-  void qdrantClientWithoutApiKey() {
-    QdrantConfig qc = new QdrantConfig();
-    qc.setHost("localhost");
-    qc.setPort(6334);
-    qc.setApiKey("");
+  /** What the client built for this API key sends with each call, or null when nothing. */
+  private static Object credentialsSentWith(final String apiKey) {
+    QdrantConfig qc = qdrantConfig();
+    qc.setApiKey(apiKey);
     // The gRPC client is built lazily (no connection until a call is made), so this is safe.
-    QdrantClient client =
-        new RagBeans(qc, new RerankerConfig(), new RetrieverConfig(), null).qdrantClient();
-    try {
-      assertNotNull(client);
-    } finally {
-      client.close();
+    try (QdrantClient client =
+        new RagBeans(qc, new RerankerConfig(), new RetrieverConfig(), null).qdrantClient()) {
+      return client.grpcClient().points().getCallOptions().getCredentials();
     }
   }
 
   @Test
-  @DisplayName("qdrantClient skips the API key when it is null (null-key short-circuit branch)")
-  void qdrantClientWithNullApiKey() {
-    QdrantConfig qc = new QdrantConfig();
-    qc.setHost("localhost");
-    qc.setPort(6334);
-    qc.setApiKey(null);
-    QdrantClient client =
-        new RagBeans(qc, new RerankerConfig(), new RetrieverConfig(), null).qdrantClient();
-    try {
-      assertNotNull(client);
-    } finally {
-      client.close();
-    }
-  }
-
-  @Test
-  @DisplayName("qdrantClient applies the API key when one is configured (non-blank-key branch)")
+  @DisplayName("qdrantClient sends the API key when one is configured")
   void qdrantClientWithApiKey() {
-    QdrantConfig qc = new QdrantConfig();
-    qc.setHost("localhost");
-    qc.setPort(6334);
-    qc.setApiKey("secret-key");
-    QdrantClient client =
-        new RagBeans(qc, new RerankerConfig(), new RetrieverConfig(), null).qdrantClient();
-    try {
-      assertNotNull(client);
-    } finally {
-      client.close();
+    assertNotNull(credentialsSentWith("secret-key"));
+  }
+
+  @ParameterizedTest(name = "API key [{0}]")
+  @NullSource
+  @ValueSource(strings = {"", " "})
+  @DisplayName("qdrantClient sends no API key when none is configured")
+  void qdrantClientWithoutApiKey(final String noKey) {
+    assertNull(credentialsSentWith(noKey));
+  }
+
+  @Test
+  @DisplayName("the embedding model is warmed up and its load time logged")
+  void theEmbeddingModelIsWarmedUpAndItsLoadTimeLogged() {
+    try (LogCapture log = new LogCapture(RagBeans.class)) {
+      AllMiniLmL6V2EmbeddingModel model = rag.embeddingModel();
+
+      assertEquals(384, model.embed("hello").content().vector().length);
+      Matcher ms =
+          log.lines().stream()
+              .map(Pattern.compile("dim=384 in (\\d+)ms")::matcher)
+              .filter(Matcher::find)
+              .findFirst()
+              .orElseThrow();
+      // The time it took, not the time of day: loading never takes ten minutes.
+      assertTrue(Long.parseLong(ms.group(1)) < 600_000, ms.group());
     }
   }
 
@@ -120,9 +123,10 @@ class RagBeansTest {
     }
 
     @Test
-    @DisplayName("returns null when reranker is disabled")
+    @DisplayName("returns null when reranker is disabled, even with a URL")
     void disabledReturnsNull() throws Exception {
       assertNull(scoring(rerankerCfg(false, "")));
+      assertNull(scoring(rerankerCfg(false, "http://h:8090")));
     }
 
     @Test
@@ -344,6 +348,51 @@ class RagBeansTest {
       stubEmbedding();
       stubSearch(List.of(textPoint("strong", 0.55f), textPoint("weak", 0.45f)));
       assertEquals(2, gated(null, id -> java.util.Set.of()).retrieve(Query.from("x")).size());
+    }
+
+    @Test
+    @DisplayName("the retriever beans search within the sources the session's RAG scope names")
+    void theRagScopesSourcesFilterTheBeansSearch() {
+      stubEmbedding();
+      stubSearch(List.of());
+      RagScope scope = new RagScope();
+      scope.set("s", TextNode.valueOf("baeldung"));
+      StaticListableBeanFactory beans = new StaticListableBeanFactory();
+      beans.addBean("ragScope", scope);
+
+      new RagBeans(
+              qdrantConfig(),
+              new RerankerConfig(),
+              new RetrieverConfig(),
+              beans.getBeanProvider(RagScope.class))
+          .ragRetriever(qdrantClient, embeddingModel)
+          .retrieve(inSession("x"));
+
+      ArgumentCaptor<SearchPoints> req = ArgumentCaptor.forClass(SearchPoints.class);
+      verify(qdrantClient).searchAsync(req.capture());
+      assertEquals(
+          List.of("baeldung"),
+          req.getValue()
+              .getFilter()
+              .getMust(0)
+              .getField()
+              .getMatch()
+              .getKeywords()
+              .getStringsList());
+    }
+
+    @Test
+    @DisplayName("generalRetriever is built over the same search, and finds nothing in nothing")
+    void theGeneralRetrieverIsBuilt() {
+      stubEmbedding();
+      stubSearch(List.of());
+
+      assertTrue(
+          RagBeansTest.this
+              .rag
+              .generalRetriever(qdrantClient, embeddingModel)
+              .retrieve(Query.from("x"))
+              .isEmpty());
     }
 
     @Test

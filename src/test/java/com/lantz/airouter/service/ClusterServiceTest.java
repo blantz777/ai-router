@@ -44,10 +44,14 @@ class ClusterServiceTest {
   @DisplayName("a request offering client tools goes to native tool calling, nothing else runs")
   void nativeToolCalling() {
     f.nativeTools = org.mockito.Mockito.mock(NativeToolService.class);
+    final String requestId = "rid-" + java.util.UUID.randomUUID();
+    final ObjectNode rawBody = new ObjectMapper().createObjectNode();
+    rawBody.putObject("metadata").put("request_id", requestId);
     final com.lantz.protocol.backend.ChatRequest request =
         com.lantz.protocol.backend.ChatRequest.builder(
                 com.lantz.protocol.backend.Protocol.ANTHROPIC, "fix the bug")
             .stream(true)
+            .rawBody(rawBody)
             .build();
     when(f.nativeTools.handles(request)).thenReturn(true);
     final java.util.List<com.lantz.protocol.backend.ChatEvent> got = new java.util.ArrayList<>();
@@ -62,6 +66,9 @@ class ClusterServiceTest {
     org.junit.jupiter.api.Assertions.assertEquals(
         java.util.List.of(new com.lantz.protocol.backend.ChatEvent.Text("hi")), got);
     org.mockito.Mockito.verifyNoInteractions(f.fastAgent, f.coderAgent, f.plannerAgent);
+    org.junit.jupiter.api.Assertions.assertEquals(
+        "native-tools",
+        com.lantz.airouter.feedback.RequestTrace.find(requestId).orElseThrow().route());
   }
 
   @Nested
@@ -694,7 +701,7 @@ class ClusterServiceTest {
     }
 
     @Test
-    @DisplayName("passthrough delegates to the vision route")
+    @DisplayName("passthrough delegates to the vision route; no route is asked without a body")
     void passthrough() {
       ClusterService service = f.build();
       BackendEntry vision = ollamaBackend("vision1", "qwen2.5vl:7b", "vision");
@@ -721,7 +728,10 @@ class ClusterServiceTest {
                   service
                       .passthrough(
                           ChatRequest.builder(Protocol.OPENAI, "x").model("vision").build())
-                      .isEmpty()));
+                      .isEmpty()),
+          () ->
+              org.mockito.Mockito.verify(f.proxyService, org.mockito.Mockito.never())
+                  .forwardRawOpenAi(org.mockito.ArgumentMatchers.isNull(), any()));
     }
 
     @Test

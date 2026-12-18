@@ -1,6 +1,7 @@
 package com.lantz.airouter.tools;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,14 +11,46 @@ import com.lantz.airouter.utils.ToolMode;
 import com.lantz.mcp.api.ToolParameter;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.model.chat.request.json.JsonBooleanSchema;
+import dev.langchain4j.model.chat.request.json.JsonIntegerSchema;
+import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
+import dev.langchain4j.model.chat.request.json.JsonStringSchema;
 import dev.langchain4j.service.tool.ToolExecutor;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 @DisplayName("LlmToolAdapter")
 class LlmToolAdapterTest {
+
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+
+  @BeforeEach
+  void meter() {
+    Metrics.globalRegistry.clear();
+    Metrics.addRegistry(registry);
+  }
+
+  @AfterEach
+  void unmeter() {
+    Metrics.removeRegistry(registry);
+  }
+
+  /** How many calls of one of the router's own tools were counted with an outcome. */
+  private double counted(final String tool, final String outcome) {
+    final var counter =
+        registry
+            .find("router.tool.calls")
+            .tags("tool", tool, "server", "internal", "outcome", outcome)
+            .counter();
+    return counter == null ? 0 : counter.count();
+  }
 
   private static ArrayNode textContent(final String text) {
     return JsonNodeFactory.instance
@@ -91,13 +124,44 @@ class LlmToolAdapterTest {
   }
 
   @Test
+  @DisplayName("each parameter's type becomes its JSON schema type; a plain one is a string")
+  void eachParameterTypeBecomesItsSchemaType() {
+    final ClusterToolDefinition tool =
+        new ClusterToolDefinition(
+            "typed",
+            "Takes one of each",
+            List.of(
+                new ToolParameter("i", "int", false, ToolParameter.Type.INTEGER),
+                new ToolParameter("n", "num", false, ToolParameter.Type.NUMBER),
+                new ToolParameter("b", "bool", false, ToolParameter.Type.BOOLEAN),
+                new ToolParameter("s", "str")),
+            p -> true,
+            (args, key) -> textContent("ok"));
+
+    final var properties =
+        LlmToolAdapter.toLangChain4jTools(List.of(tool))
+            .keySet()
+            .iterator()
+            .next()
+            .parameters()
+            .properties();
+
+    assertInstanceOf(JsonIntegerSchema.class, properties.get("i"));
+    assertInstanceOf(JsonNumberSchema.class, properties.get("n"));
+    assertInstanceOf(JsonBooleanSchema.class, properties.get("b"));
+    assertInstanceOf(JsonStringSchema.class, properties.get("s"));
+  }
+
+  @Test
   @DisplayName(
       "executor parses JSON arguments, delegates to the tool, and joins text content blocks")
   void executorDelegatesAndJoinsTextBlocks() throws Exception {
+    // The block between the two is no text block, whatever it carries: it is left out.
     final ArrayNode content =
         JsonNodeFactory.instance
             .arrayNode()
             .add(JsonNodeFactory.instance.objectNode().put("type", "text").put("text", "first"))
+            .add(JsonNodeFactory.instance.objectNode().put("type", "image").put("text", "img"))
             .add(JsonNodeFactory.instance.objectNode().put("type", "text").put("text", "second"));
 
     final ClusterToolDefinition tool =
@@ -122,8 +186,11 @@ class LlmToolAdapterTest {
   }
 
   @Test
-  @DisplayName("executor passes a null memory key through when memoryId is null")
+  @DisplayName(
+      "executor passes a null memory key through when memoryId is null, and asks for no"
+          + " conversation")
   void executorHandlesNullMemoryId() throws Exception {
+    final List<String> asked = new java.util.ArrayList<>();
     final ClusterToolDefinition tool =
         new ClusterToolDefinition(
             "web_search",
@@ -138,7 +205,21 @@ class LlmToolAdapterTest {
     final ToolExecutionRequest request =
         ToolExecutionRequest.builder().name("web_search").arguments("{\"query\":\"hi\"}").build();
 
-    singleExecutor(tool).execute(request, null);
+    final String result =
+        LlmToolAdapter.toLangChain4jTools(
+                List.of(tool),
+                null,
+                sid -> {
+                  asked.add(String.valueOf(sid));
+                  return List.of();
+                })
+            .values()
+            .iterator()
+            .next()
+            .execute(request, null);
+
+    assertTrue(result.contains("ok"), result);
+    assertTrue(asked.isEmpty(), "no session, so no conversation to read: " + asked);
   }
 
   @Test
@@ -180,6 +261,43 @@ class LlmToolAdapterTest {
     final String result = singleExecutor(tool).execute(request, "session-1");
 
     assertEquals("Tool 'web_search' failed: boom", result);
+  }
+
+  @Test
+  @DisplayName("a call is counted and timed, whether it works or fails")
+  void aCallIsCountedAndTimedWhetherItWorksOrFails() {
+    final ClusterToolDefinition good =
+        new ClusterToolDefinition(
+            "good", "Works", List.of(), p -> true, (args, key) -> textContent("x"));
+    final ClusterToolDefinition bad =
+        new ClusterToolDefinition(
+            "bad",
+            "Fails",
+            List.of(),
+            p -> true,
+            (args, key) -> {
+              throw new IllegalStateException("nope");
+            });
+
+    singleExecutor(good)
+        .execute(ToolExecutionRequest.builder().name("good").arguments("{}").build(), "s");
+    final String failed =
+        singleExecutor(bad)
+            .execute(ToolExecutionRequest.builder().name("bad").arguments("{}").build(), "s");
+
+    assertTrue(failed.contains("nope"), failed);
+    assertEquals(1, counted("good", "ok"));
+    assertEquals(1, counted("bad", "error"));
+    // The time is the call's own, not the time since the JVM's clock began.
+    for (final String name : List.of("good", "bad")) {
+      final double seconds =
+          registry
+              .find("router.tool.duration")
+              .tag("tool", name)
+              .timer()
+              .totalTime(TimeUnit.SECONDS);
+      assertTrue(seconds < 60, name + " took " + seconds + " s");
+    }
   }
 
   private static ClusterToolDefinition writeTool(final List<String> ran) {
@@ -282,6 +400,7 @@ class LlmToolAdapterTest {
 
     assertTrue(holding.execute(request, "s1").contains("waits for the user's confirmation"));
     assertEquals(List.of("s1 fetch_page"), held);
+    assertEquals(1, counted("fetch_page", "held"));
     assertTrue(holding.execute(request, null).contains("was not run: its URL"));
     assertTrue(
         singleExecutor(fetchTool(ran)).execute(request, "s1").contains("was not run: its URL"));

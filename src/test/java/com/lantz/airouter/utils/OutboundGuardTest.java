@@ -89,12 +89,16 @@ class OutboundGuardTest {
             OutboundGuard.check(
                 "web_search", args("query", "reviews of https://a.example/x"), conversation))
         .isNull();
-    // A version string or a long word with no digit is fine.
+    // A version string, a long word with no digit or a long number with no letter is fine.
     assertThat(
             OutboundGuard.check(
                 "web_search",
                 args("query", "antidisestablishmentarianism_and_more_words"),
                 conversation))
+        .isNull();
+    assertThat(
+            OutboundGuard.check(
+                "web_search", args("query", "123456789012345678901234567890"), conversation))
         .isNull();
     assertThat(
             OutboundGuard.check(
@@ -119,6 +123,10 @@ class OutboundGuardTest {
         .isNull();
     assertThat(
             OutboundGuard.check(
+                "get_weather_forecast", args("location", "y".repeat(100)), List.of()))
+        .isNull();
+    assertThat(
+            OutboundGuard.check(
                 "get_weather_forecast", args("location", "y".repeat(101)), List.of()))
         .contains("101 characters");
   }
@@ -139,5 +147,14 @@ class OutboundGuardTest {
     assertThat(OutboundGuard.normal("https://exa mple.com/")).isEqualTo("https://exa mple.com/");
     assertThat(OutboundGuard.normal("mailto:x@example.com")).isEqualTo("mailto:x@example.com");
     assertThat(OutboundGuard.normal("https://example.com")).isEqualTo("https://example.com");
+    // Punctuation a sentence put after the URL isn't part of it.
+    assertThat(OutboundGuard.normal("https://a.example/x).")).isEqualTo("https://a.example/x");
+    assertThat(OutboundGuard.normal("https://a.example/x.")).isEqualTo("https://a.example/x");
+    assertThat(OutboundGuard.normal(".)")).isEmpty();
+    // A fragment goes, from text that isn't a URL too.
+    assertThat(OutboundGuard.normal("#top")).isEmpty();
+    assertThat(OutboundGuard.normal("note#1")).isEqualTo("note");
+    // Without a scheme there is nothing to put in lower case or to cut a slash from.
+    assertThat(OutboundGuard.normal("//Host.example/a/")).isEqualTo("//Host.example/a/");
   }
 }

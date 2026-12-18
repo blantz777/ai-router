@@ -11,6 +11,8 @@ import com.lantz.airouter.feedback.RequestTrace;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendType;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -93,6 +95,28 @@ class FeedbackControllerTest {
     assertEquals("http://fast:11434", line.path("models").get(0).path("node").asText());
     assertEquals("http://big:11434", line.path("models").get(1).path("node").asText());
     assertTrue(line.path("models").get(2).path("node").isNull());
+  }
+
+  @Test
+  @DisplayName("a vote counts per rating and the traced request's route")
+  void aVoteIsCountedByItsRatingAndTheRequestsRoute() throws Exception {
+    final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    Metrics.addRegistry(meters);
+    try {
+      RequestTrace.during("vote-1", "s", "OPENAI", "auto", () -> RequestTrace.route("rag"));
+      controller(dir.resolve("f.jsonl"))
+          .feedback(M.readTree("{\"request_id\":\"vote-1\",\"rating\":\"up\"}"));
+      assertEquals(
+          1.0,
+          meters
+              .find("airouter.feedback")
+              .tag("rating", "up")
+              .tag("route", "rag")
+              .counter()
+              .count());
+    } finally {
+      Metrics.removeRegistry(meters);
+    }
   }
 
   @Test

@@ -16,6 +16,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lantz.airouter.jobs.JobSpec.IssueRef;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -44,6 +46,7 @@ class JobSchedulerTest {
   private final IssueClient issues = mock(IssueClient.class);
   private final JobsProperties props = new JobsProperties();
   private Path jobsFile;
+  private Path runs;
   private JobScheduler scheduler;
 
   @BeforeEach
@@ -51,7 +54,8 @@ class JobSchedulerTest {
   void setUp() throws Exception {
     jobsFile = dir.resolve("jobs.yaml");
     props.setFile(jobsFile.toString());
-    props.setDir(dir.resolve("runs").toString());
+    runs = dir.resolve("runs");
+    props.setDir(runs.toString());
     props.setZone("UTC");
     Files.writeString(
         jobsFile,
@@ -67,6 +71,7 @@ class JobSchedulerTest {
             prompt: p
           - name: paused
             enabled: false
+            catch-up: true
             schedule: "0 0 9 * * *"
             prompt: p
           - name: briefing
@@ -77,6 +82,16 @@ class JobSchedulerTest {
     when(tasks.schedule(any(Runnable.class), any(Trigger.class)))
         .thenReturn((ScheduledFuture) future);
     scheduler = new JobScheduler(props, UnaryOperator.identity(), tasks, briefing, prompts, issues);
+  }
+
+  /** Puts this in the state file the scheduler reads at startup. */
+  private void savedState(final String json) throws Exception {
+    Files.createDirectories(runs);
+    Files.writeString(runs.resolve(JobScheduler.STATE_FILE), json);
+  }
+
+  private JsonNode savedState() throws Exception {
+    return new ObjectMapper().readTree(runs.resolve(JobScheduler.STATE_FILE).toFile());
   }
 
   @Test
@@ -121,6 +136,28 @@ class JobSchedulerTest {
   }
 
   @Test
+  @DisplayName("only prompt jobs go through the tool check")
+  void onlyPromptJobsGoThroughTheToolCheck() {
+    when(prompts.check(any())).thenReturn("bad");
+    scheduler.reload();
+    assertTrue(scheduler.job("briefing").isPresent());
+    assertTrue(scheduler.job("plain").isEmpty());
+  }
+
+  @Test
+  @DisplayName("a job without a zone runs in the configured zone, or the system's when none is set")
+  void aJobWithoutAZoneRunsInTheConfiguredZoneOrTheSystems() {
+    props.setZone("");
+    assertEquals(List.of(), scheduler.reload());
+    assertEquals(
+        java.time.ZoneId.systemDefault().getId(),
+        scheduler.job("plain").orElseThrow().zone().getId());
+    props.setZone("Asia/Tokyo");
+    scheduler.reload();
+    assertEquals("Asia/Tokyo", scheduler.status().get(0).zone());
+  }
+
+  @Test
   @DisplayName("a prompt job's run is recorded with its RESULT, newest first, keep trims")
   void runPlain() throws Exception {
     scheduler.reload();
@@ -137,6 +174,77 @@ class JobSchedulerTest {
     assertEquals("first line", scheduler.status().get(0).last().result());
     assertTrue(scheduler.run("missing", "test").isEmpty());
     assertEquals(List.of(), scheduler.history("none", 5));
+    // A job tied to no issue has nothing to ask Forgejo.
+    verify(issues, never()).state(any());
+  }
+
+  @Test
+  @DisplayName("history gives every run, newest first, up to the limit, skipping blank lines")
+  void historyIsNewestFirstUpToTheLimit() throws Exception {
+    scheduler.reload();
+    when(prompts.run(any())).thenReturn("one", "two", "three");
+    scheduler.run("plain", "t");
+    scheduler.run("plain", "t");
+    scheduler.run("plain", "t");
+    assertEquals(
+        List.of("three", "two", "one"),
+        scheduler.history("plain", 10).stream().map(JobScheduler.Run::result).toList());
+    assertEquals(
+        List.of("three", "two"),
+        scheduler.history("plain", 2).stream().map(JobScheduler.Run::result).toList());
+    final Path p = runs.resolve("plain.jsonl");
+    Files.writeString(p, Files.readString(p) + "\n\n");
+    assertEquals(1, scheduler.history("plain", 1).size());
+    assertEquals(3, scheduler.history("plain", 9).size());
+  }
+
+  @Test
+  @DisplayName("a run is remembered as the job's last run; a skipped one is not")
+  void aRunIsRememberedAsTheLastRunButASkippedOneIsNot() throws Exception {
+    // Catch-up at the next start goes by this time, and a skipped run did nothing to catch up on.
+    scheduler.reload();
+    when(issues.state(ISSUE)).thenThrow(new IOException("down"));
+    assertEquals("SKIPPED", scheduler.run("watch", "t").orElseThrow().outcome());
+    assertFalse(Files.exists(runs.resolve(JobScheduler.STATE_FILE)));
+    when(prompts.run(any())).thenReturn("RESULT: no");
+    final JobScheduler.Run run = scheduler.run("plain", "t").orElseThrow();
+    assertEquals(run.startedAt().toString(), savedState().path("plain").path("lastRun").asText());
+  }
+
+  @Test
+  @DisplayName("a state file that isn't an object is started over")
+  void aStateFileThatIsNotAnObjectIsStartedOver() throws Exception {
+    savedState("[1,2]");
+    scheduler.reload();
+    when(prompts.run(any())).thenReturn("RESULT: no");
+    assertEquals("OK", scheduler.run("plain", "t").orElseThrow().outcome());
+    assertTrue(savedState().path("plain").has("lastRun"));
+  }
+
+  @Test
+  @DisplayName("a job's state that isn't an object is replaced")
+  void aJobsStateThatIsNotAnObjectIsReplaced() throws Exception {
+    savedState("{\"watch\":1,\"plain\":2}");
+    scheduler.reload();
+    when(issues.state(ISSUE)).thenReturn(IssueClient.State.OPEN);
+    when(prompts.run(any())).thenReturn("RESULT: no");
+    assertTrue(scheduler.run("watch", "t").orElseThrow().commented());
+    assertEquals("OK", scheduler.run("plain", "t").orElseThrow().outcome());
+    assertTrue(savedState().path("plain").has("lastRun"));
+    assertEquals("no", savedState().path("watch").path("commented").asText());
+  }
+
+  @Test
+  @DisplayName("a run's seconds count the time it took")
+  void aRunsSecondsCountTheTimeItTook() throws Exception {
+    scheduler.reload();
+    when(prompts.run(any()))
+        .thenAnswer(
+            i -> {
+              Thread.sleep(1_050);
+              return "RESULT: ok";
+            });
+    assertTrue(scheduler.run("plain", "t").orElseThrow().seconds() >= 1);
   }
 
   @Test
@@ -150,6 +258,28 @@ class JobSchedulerTest {
     assertTrue(scheduler.run("watch", "t").orElseThrow().commented());
     verify(issues, times(2)).comment(eq(ISSUE), anyString());
     verify(issues).addLabel(ISSUE, "needs-you");
+  }
+
+  @Test
+  @DisplayName("an empty first answer is a change, so it is commented; it asks for no attention")
+  void anEmptyFirstAnswerIsCommentedAndAsksForNoAttention() throws Exception {
+    Files.writeString(
+        jobsFile,
+        """
+        jobs:
+          - name: watch
+            schedule: "0 0 9 * * MON"
+            issue: ai/Ai-router#4
+            prompt: p
+        """);
+    scheduler.reload();
+    when(issues.state(ISSUE)).thenReturn(IssueClient.State.OPEN);
+    when(prompts.run(any())).thenReturn("");
+    assertTrue(scheduler.run("watch", "t").orElseThrow().commented());
+    verify(issues).comment(eq(ISSUE), anyString());
+    // The job names no attention value, and an empty result must not count as matching that.
+    verify(issues, never()).addLabel(any(), anyString());
+    assertEquals("", savedState().path("watch").path("commented").asText("missing"));
   }
 
   @Test
@@ -204,6 +334,18 @@ class JobSchedulerTest {
     when(issues.state(ISSUE)).thenReturn(IssueClient.State.CLOSED);
     assertEquals("RETIRED", scheduler.run("watch", "t").orElseThrow().outcome());
     assertTrue(scheduler.job("watch").isEmpty());
+  }
+
+  @Test
+  @DisplayName("a job that isn't scheduled is retired all the same, and the other jobs stay")
+  void aJobThatIsNotScheduledIsRetiredAndTheOthersStay() throws Exception {
+    props.setEnabled(false);
+    scheduler.reload();
+    when(issues.state(ISSUE)).thenReturn(IssueClient.State.CLOSED);
+    assertEquals("RETIRED", scheduler.run("watch", "t").orElseThrow().outcome());
+    assertEquals(
+        List.of("plain", "paused", "briefing"),
+        scheduler.status().stream().map(JobScheduler.Status::name).toList());
   }
 
   @Test
@@ -276,14 +418,52 @@ class JobSchedulerTest {
   }
 
   @Test
-  @DisplayName("an unreadable history line is logged, and stop cancels every schedule")
-  void historyAndStop() throws Exception {
+  @DisplayName("no catch-up for a paused job, a job that didn't ask for it, or with jobs off")
+  void noCatchUpForAPausedJobOrOneThatDidNotAskOrWithJobsOff() throws Exception {
+    final String old = "{\"lastRun\":\"2020-01-01T00:00:00Z\"}";
+    savedState("{\"plain\":" + old + ",\"paused\":" + old + "}");
+    scheduler.start();
+    verify(tasks, never()).schedule(any(Runnable.class), any(Instant.class));
+
+    savedState("{\"briefing\":" + old + "}");
+    props.setEnabled(false);
+    scheduler.start();
+    verify(tasks, never()).schedule(any(Runnable.class), any(Instant.class));
+  }
+
+  @Test
+  @DisplayName("no catch-up for a job whose schedule never comes round again")
+  void noCatchUpForAJobWhoseScheduleNeverComesRoundAgain() throws Exception {
+    Files.writeString(
+        jobsFile,
+        """
+        jobs:
+          - name: never
+            kind: briefing
+            schedule: "0 0 0 30 2 *"
+            catch-up: true
+        """);
+    savedState("{\"never\":{\"lastRun\":\"2020-01-01T00:00:00Z\"}}");
+    scheduler.start();
+    verify(tasks, never()).schedule(any(Runnable.class), any(Instant.class));
+  }
+
+  @Test
+  @DisplayName("a history with an unreadable line gives no runs")
+  void unreadableHistory() throws Exception {
     scheduler.reload();
-    Files.createDirectories(dir.resolve("runs"));
-    Files.writeString(dir.resolve("runs/plain.jsonl"), "{broken\n");
+    Files.createDirectories(runs);
+    Files.writeString(runs.resolve("plain.jsonl"), "{broken\n");
     assertEquals(List.of(), scheduler.history("plain", 5));
+  }
+
+  @Test
+  @DisplayName("stop cancels every schedule")
+  void stopCancelsEverySchedule() {
+    scheduler.reload();
     scheduler.stop();
     assertEquals(List.of(), scheduler.scheduledNames());
+    verify(future, times(3)).cancel(false);
   }
 
   @Test
@@ -317,10 +497,12 @@ class JobSchedulerTest {
   }
 
   @Test
-  @DisplayName("a long answer is cut when stored")
-  void longAnswer() throws Exception {
+  @DisplayName("an answer is stored whole up to the most kept, and cut past it")
+  void anAnswerIsStoredWholeUpToTheMostKeptAndCutPastIt() throws Exception {
     scheduler.reload();
-    when(prompts.run(any())).thenReturn("y".repeat(JobScheduler.MAX_STORED_ANSWER + 10));
-    assertTrue(scheduler.run("plain", "t").orElseThrow().answer().endsWith("[cut]"));
+    final String most = "y".repeat(JobScheduler.MAX_STORED_ANSWER);
+    when(prompts.run(any())).thenReturn(most, most + "y".repeat(10));
+    assertEquals(most, scheduler.run("plain", "t").orElseThrow().answer());
+    assertEquals(most + "\n[cut]", scheduler.run("plain", "t").orElseThrow().answer());
   }
 }

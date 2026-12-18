@@ -7,10 +7,16 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.config.LogCapture;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -27,9 +33,16 @@ class SpeechControllerTest {
   private WireMockServer wireMock;
   private SpeechProperties props;
   private SpeechController controller;
+  private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
+  private double count(final String result) {
+    final Counter c = meters.find("airouter.tts").tag("result", result).counter();
+    return c == null ? 0 : c.count();
+  }
 
   @BeforeEach
   void setUp() {
+    Metrics.addRegistry(meters);
     wireMock =
         new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
     wireMock.start();
@@ -50,6 +63,7 @@ class SpeechControllerTest {
 
   @AfterEach
   void tearDown() {
+    Metrics.removeRegistry(meters);
     wireMock.stop();
   }
 
@@ -104,6 +118,28 @@ class SpeechControllerTest {
   }
 
   @Test
+  @DisplayName("input exactly at the limit is spoken; counted ok and logged with its time in ms")
+  void inputExactlyAtTheLimitIsSpokenCountedAndTimed() throws IOException {
+    wireMock.stubFor(
+        post("/v1/audio/speech").willReturn(aResponse().withStatus(200).withBody(WAV)));
+
+    try (LogCapture log = new LogCapture(SpeechController.class)) {
+      assertEquals(200, speak("{\"input\":\"" + "x".repeat(50) + "\"}").getStatusCode().value());
+
+      assertEquals(1, count("ok"));
+      final Matcher spoken =
+          log.lines().stream()
+              .map(Pattern.compile("TTS: 50 chars in voice spock, (\\d+) ms, 7 bytes")::matcher)
+              .filter(Matcher::matches)
+              .findFirst()
+              .orElseThrow(() -> new AssertionError(log.lines().toString()));
+      // Milliseconds, not the nanoseconds it is measured in: a local stub answers within seconds.
+      final long millis = Long.parseLong(spoken.group(1));
+      assertTrue(millis >= 0 && millis <= 10_000, spoken.group());
+    }
+  }
+
+  @Test
   @DisplayName("is off with no URL or no voice")
   void offWithoutUrlOrVoice() throws IOException {
     props.setDefaultVoice("missing");
@@ -115,10 +151,12 @@ class SpeechControllerTest {
   }
 
   @Test
-  @DisplayName("answers 503 when the server fails or is down")
+  @DisplayName("answers 503 when the server fails or is down, counted by what went wrong")
   void failsWhenTheServerDoes() throws IOException {
-    wireMock.stubFor(post("/v1/audio/speech").willReturn(aResponse().withStatus(500)));
+    wireMock.stubFor(post("/v1/audio/speech").willReturn(aResponse().withStatus(502)));
     assertEquals(503, speak("{\"input\":\"Hi\"}").getStatusCode().value());
+    assertEquals(1, count("http_502"));
+    assertEquals(0, count("ok"));
 
     wireMock.stop();
     final ResponseEntity<?> down = speak("{\"input\":\"Hi\"}");

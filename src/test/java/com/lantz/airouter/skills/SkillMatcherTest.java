@@ -2,14 +2,22 @@ package com.lantz.airouter.skills;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.lantz.airouter.config.LogCapture;
+import com.lantz.airouter.metrics.Spans;
+import com.lantz.airouter.skills.override.Skill;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.output.Response;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.tracing.test.simple.SimpleTracer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 @DisplayName("SkillMatcher")
 class SkillMatcherTest {
@@ -20,10 +28,12 @@ class SkillMatcherTest {
   /** Two topics: greeting (dimension 0) and weather (dimension 1); a "boom" prompt fails. */
   private static final class FakeEmbeddings implements EmbeddingModel {
     final AtomicInteger calls = new AtomicInteger();
+    final List<String> texts = new ArrayList<>();
 
     @Override
     public Response<List<Embedding>> embedAll(final List<TextSegment> segments) {
       calls.addAndGet(segments.size());
+      segments.forEach(s -> texts.add(s.text()));
       return Response.from(
           segments.stream()
               .map(TextSegment::text)
@@ -49,6 +59,24 @@ class SkillMatcherTest {
         new SkillRegistry("skills-fixtures"), embeddings, enabled, 0.5, maxSkills, maxChars);
   }
 
+  private static Skill skill(final String name, final String description) {
+    return Skill.builder().name(name).description(description).content("Do " + name).build();
+  }
+
+  @Test
+  @DisplayName("a skill is embedded as 'name: description', a missing description as empty")
+  void aSkillIsEmbeddedAsItsNameAndDescription() {
+    // Loaded skills always have a description, if an empty one; only a stubbed registry can hold
+    // a skill without any.
+    final SkillRegistry registry = Mockito.mock(SkillRegistry.class);
+    Mockito.when(registry.skills())
+        .thenReturn(List.of(skill("alpha", "First skill"), skill("beta", null)));
+
+    new SkillMatcher(registry, embeddings, true, 0.5, 1, 8000);
+
+    assertEquals(List.of("alpha: First skill", "beta: "), embeddings.texts);
+  }
+
   @Test
   @DisplayName("a prompt similar to a skill's description gets its instructions after the prompt")
   void similar() {
@@ -70,6 +98,51 @@ class SkillMatcherTest {
             assertEquals("no-frontmatter", m.match("No-Frontmatter please").get(0).skill().name()),
         // "no-frontmatterx" is not the name, and "weather" isn't similar to either skill.
         () -> assertTrue(m.match("weather no-frontmatterx").isEmpty()));
+  }
+
+  @Test
+  @DisplayName("a score equal to min-score matches")
+  void aScoreEqualToTheMinimumMatches() {
+    final SkillMatcher m =
+        new SkillMatcher(new SkillRegistry("skills-fixtures"), embeddings, true, 1.0, 1, 8000);
+    // Named: score 1.0, exactly the minimum.
+    assertEquals(1, m.match("use /no-frontmatter").size());
+  }
+
+  @Test
+  @DisplayName("an injection is logged, metered and tagged on the span; exactly max-chars is kept")
+  void anInjectionIsLoggedMeteredAndTaggedAndASkillOfExactlyMaxCharsIsKeptWhole() {
+    final Skill greeting =
+        new SkillRegistry("skills-fixtures")
+            .skills().stream().filter(s -> s.name().equals("greeting")).findFirst().orElseThrow();
+    final String rendered = SkillRegistry.render(greeting);
+    final SkillMatcher m = matcher(true, 1, rendered.length());
+    final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    Metrics.addRegistry(meters);
+    final SimpleTracer tracer = new SimpleTracer();
+    Spans.use(tracer);
+    final String out;
+    final List<String> logged;
+    try (LogCapture log = new LogCapture(SkillMatcher.class);
+        Spans.OpenSpan span = Spans.open("chat")) {
+      out = m.inject("use /greeting");
+      logged = log.lines();
+    } finally {
+      Spans.use(null);
+      Metrics.removeRegistry(meters);
+    }
+    assertAll(
+        () ->
+            assertTrue(out.endsWith("<skill name=\"greeting\">\n" + rendered + "\n</skill>"), out),
+        () -> assertFalse(out.contains("[…truncated]")),
+        () ->
+            assertEquals(
+                1.0,
+                meters.find("router.skills.injected").tag("skill", "greeting").counter().count()),
+        () -> assertEquals("greeting", tracer.onlySpan().getTags().get("skill")),
+        () ->
+            assertTrue(
+                logged.contains("Skills: injecting [greeting (1.00)]"), () -> logged.toString()));
   }
 
   @Test
@@ -108,15 +181,23 @@ class SkillMatcherTest {
   }
 
   @Test
-  @DisplayName("no skills, a blank prompt or a failing model leave the prompt unchanged")
+  @DisplayName(
+      "no skills, a blank prompt or a failing model leave the prompt unchanged; the first two"
+          + " embed nothing")
   void nothingToDo() {
     final SkillMatcher none =
         new SkillMatcher(new SkillRegistry(NO_SKILLS), embeddings, true, 0.5, 1, 8000);
+    assertEquals("hello", none.inject("hello"));
+    assertTrue(none.match("hello").isEmpty());
+    assertEquals(0, embeddings.calls.get());
+
     final SkillMatcher m = matcher(true, 1, 8000);
+    final int embeddedForTheSkills = embeddings.calls.get();
     assertAll(
-        () -> assertEquals("hello", none.inject("hello")),
         () -> assertEquals(" ", m.inject(" ")),
+        () -> assertTrue(m.match("  ").isEmpty()),
         () -> assertTrue(m.match(null).isEmpty()),
-        () -> assertEquals("boom", m.inject("boom")));
+        () -> assertEquals(embeddedForTheSkills, embeddings.calls.get()));
+    assertEquals("boom", m.inject("boom"));
   }
 }

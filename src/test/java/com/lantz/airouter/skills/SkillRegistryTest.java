@@ -2,6 +2,7 @@ package com.lantz.airouter.skills;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.config.SkillsConfig;
 import com.lantz.airouter.plugins.PluginProperties;
 import com.lantz.airouter.skills.override.Skill;
@@ -9,6 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 @DisplayName("SkillRegistry")
 class SkillRegistryTest {
@@ -21,6 +23,20 @@ class SkillRegistryTest {
   void bundledSkills() {
     SkillRegistry registry = new SkillRegistry("skills");
     assertTrue(registry.skills().stream().anyMatch(s -> s.name().equals("increase-code-coverage")));
+  }
+
+  @Test
+  @DisplayName("the registry logs how many skills it has and, when any, their names")
+  void theRegistryLogsHowManySkillsItHasAndTheirNames() {
+    final List<String> lines;
+    try (LogCapture log = new LogCapture(SkillRegistry.class)) {
+      new SkillRegistry(NO_SKILLS);
+      new SkillRegistry("skills-renamed-fixtures");
+      lines = log.lines();
+    }
+    assertTrue(lines.contains("SkillRegistry: 0 skill(s) available"), lines::toString);
+    assertTrue(
+        lines.contains("SkillRegistry: 1 skill(s) available — renamed-skill"), lines::toString);
   }
 
   // ── Empty registry (a base path with no SKILL.md) ────
@@ -185,12 +201,13 @@ class SkillRegistryTest {
     }
 
     @Test
-    @DisplayName("a blank pluginsBasePath skips plugin-skill loading entirely (branch coverage)")
+    @DisplayName("a blank pluginsBasePath skips plugin-skill loading: the plugin list isn't read")
     void blankPluginsBasePathSkipsPluginLoading() {
-      SkillRegistry registry =
-          new SkillRegistry(NO_SKILLS, "   ", props(entry("weather-plugin")), new SkillsConfig());
+      PluginProperties plugins = Mockito.spy(props(entry("weather-plugin")));
+      SkillRegistry registry = new SkillRegistry(NO_SKILLS, "   ", plugins, new SkillsConfig());
 
       assertTrue(registry.isEmpty());
+      Mockito.verifyNoInteractions(plugins);
     }
 
     @Test

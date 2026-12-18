@@ -1,12 +1,21 @@
 package com.lantz.airouter.wiring;
 
+import static com.lantz.airouter.wiring.OllamaModelFactoryTest.ollama;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
+import com.lantz.airouter.gate.NodeGates;
+import com.lantz.airouter.gate.Priority;
 import com.lantz.airouter.registry.BackendConfig;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.FailoverChatModel;
 import com.lantz.airouter.registry.FailoverStreamingChatModel;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.ollama.OllamaChatModel;
+import dev.langchain4j.model.ollama.OllamaStreamingChatModel;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -15,8 +24,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("ModelBeans")
@@ -107,6 +120,63 @@ class ModelBeansTest {
         () ->
             assertInstanceOf(
                 dev.langchain4j.model.ollama.OllamaChatModel.class, models.coderModel()));
+  }
+
+  private static BackendConfig config(final BackendConfig.Entry... entries) {
+    final BackendConfig c = new BackendConfig();
+    c.setBackends(List.of(entries));
+    return c;
+  }
+
+  @Test
+  @DisplayName("a role with one backend among others' gets the plain models")
+  void aRoleWithOneBackendAmongOthersGetsThePlainModels() {
+    models =
+        new ModelBeans(
+            config(ollama("p", "plan", "m-plan"), ollama("c", "code", "m-code")),
+            backendRegistry,
+            null);
+
+    final ChatModel planner = models.plannerModel();
+    final StreamingChatModel streaming = models.plannerStreamingModel();
+
+    assertAll(
+        () -> assertInstanceOf(OllamaChatModel.class, planner),
+        () -> assertEquals("m-plan", planner.defaultRequestParameters().modelName()),
+        () -> assertInstanceOf(OllamaStreamingChatModel.class, streaming),
+        () -> assertEquals("m-plan", streaming.defaultRequestParameters().modelName()));
+  }
+
+  @ParameterizedTest(name = "URL [{0}]")
+  @NullSource
+  @ValueSource(strings = {"", " "})
+  @DisplayName("a role's backend without a URL is left out")
+  void aBackendWithoutAUrlIsLeftOutOfItsRole(final String noUrl) {
+    final BackendConfig.Entry off = ollama("off", "plan", "m-off");
+    off.setUrl(noUrl);
+    models = new ModelBeans(config(off, ollama("p", "plan", "m-plan")), backendRegistry, null);
+
+    final ChatModel planner = models.plannerModel();
+
+    assertInstanceOf(OllamaChatModel.class, planner);
+    assertEquals("m-plan", planner.defaultRequestParameters().modelName());
+  }
+
+  @Test
+  @DisplayName("the models' calls wait in the node gates when there are some")
+  void theModelsCallsWaitInTheNodeGatesWhenThereAreSome() throws Exception {
+    final NodeGates gates = OllamaModelFactoryTest.refusingGates();
+    final StaticListableBeanFactory beans = new StaticListableBeanFactory();
+    beans.addBean("nodeGates", gates);
+    models =
+        new ModelBeans(
+            config(ollama("p", "plan", "m-plan")),
+            backendRegistry,
+            beans.getBeanProvider(NodeGates.class));
+
+    assertThrows(RuntimeException.class, () -> models.plannerModel().chat("hi"));
+
+    verify(gates, atLeastOnce()).acquire(anyString(), any(), any(Priority.class));
   }
 
   @Test
@@ -270,15 +340,18 @@ class ModelBeansTest {
 
   @Test
   @DisplayName(
-      "critics come from the Ollama review backends only; a cloud review backend is skipped")
+      "critics come from the Ollama review backends only; a cloud review backend and another"
+          + " role's backend are skipped")
   void criticsSkipCloudReviewBackends() {
     BackendConfig real = new BackendConfig();
+    BackendConfig.Entry fast = backend("http://f:11434", "m-fast", "60s");
+    fast.setRole("fast");
     BackendConfig.Entry cloud = backend("https://api.example.com", "gpt-x", "60s");
     cloud.setRole("review");
     cloud.setType("openai");
     BackendConfig.Entry review1 = backend("http://r1:11434", "qwen3.6:35b-mlx", "60s");
     review1.setRole("review");
-    real.setBackends(List.of(cloud, review1));
+    real.setBackends(List.of(fast, cloud, review1));
     models = new ModelBeans(real, backendRegistry, null);
 
     assertEquals("qwen3.6:35b-mlx", models.critic1Model().defaultRequestParameters().modelName());

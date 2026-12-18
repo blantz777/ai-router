@@ -127,7 +127,8 @@ class NativeToolServiceTest {
         "",
         "{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":["
             + "{\"id\":\"call_9\",\"function\":{\"name\":\"Read\",\"arguments\":{\"file_path\":\"B.java\"}}},"
-            + "{\"function\":{\"name\":\"Bash\",\"arguments\":\"oops\"}}]},\"done\":false}",
+            + "{\"function\":{\"name\":\"Bash\",\"arguments\":\"oops\"}},"
+            + "{\"function\":{\"name\":\"Glob\"}}]},\"done\":false}",
         "{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"eval_count\":21,\"prompt_eval_count\":900}");
 
     service.answer(request(null), events::add);
@@ -140,7 +141,9 @@ class NativeToolServiceTest {
         () -> assertEquals(900, calls.inputTokens()),
         () -> assertEquals("call_9", calls.calls().get(0).id()),
         () -> assertEquals("B.java", calls.calls().get(0).arguments().path("file_path").asText()),
-        () -> assertTrue(calls.calls().get(1).arguments().isEmpty()));
+        // Arguments that aren't an object, or aren't there, reach the client as an empty object.
+        () -> assertEquals(MAPPER.createObjectNode(), calls.calls().get(1).arguments()),
+        () -> assertEquals(MAPPER.createObjectNode(), calls.calls().get(2).arguments()));
     ollama.verify(
         postRequestedFor(urlEqualTo("/api/chat"))
             .withRequestBody(
@@ -166,6 +169,16 @@ class NativeToolServiceTest {
         "{\"message\":{\"content\":\"\"},\"done\":true}");
     service.answer(request(null), events::add);
     assertEquals(List.of(new ChatEvent.Text("All good."), new ChatEvent.Done(null)), events);
+  }
+
+  @Test
+  @DisplayName("token counts are the final piece's; counts on an earlier piece aren't reported")
+  void tokenCountsComeFromTheFinalPiece() throws Exception {
+    stub(
+        "{\"message\":{\"content\":\"a\"},\"done\":false,\"eval_count\":5,\"prompt_eval_count\":7}",
+        "{\"message\":{\"content\":\"\"},\"done\":true}");
+    service.answer(request(null), events::add);
+    assertEquals(List.of(new ChatEvent.Text("a"), new ChatEvent.Done(null, null)), events);
   }
 
   @Test
@@ -213,7 +226,17 @@ class NativeToolServiceTest {
     when(registry.resolve("other:7b")).thenReturn(List.of(plan));
     when(registry.resolve("llama")).thenReturn(List.of(cloud));
     when(registry.findByRole("brainiac")).thenReturn(Optional.of(cloud));
+    final BackendEntry fast =
+        new BackendEntry(
+            "fast", code.url(), BackendType.OLLAMA, "fast", "", "f", "qwen3.5:4b", "30s", 4096);
+    when(registry.findByRole("fast")).thenReturn(Optional.of(fast));
+    // Were an alias or a blank name looked up as a model, the planner's backend would serve it.
+    when(registry.resolve("coder")).thenReturn(List.of(plan));
+    when(registry.resolve(" ")).thenReturn(List.of(plan));
     assertAll(
+        () -> assertEquals(4096, service.target("fast").numCtx(), "a role's backend's own num_ctx"),
+        () -> assertEquals("coder:27b", service.target("coder").model(), "an alias is no model"),
+        () -> assertEquals("coder:27b", service.target(" ").model(), "a blank name is no model"),
         () -> assertEquals("planner:35b", service.target("Planner").model()),
         () -> assertEquals(32768, service.target("planner").numCtx(), "unset num_ctx → default"),
         () -> assertEquals("planner:35b", service.target("planner:35b").model()),
@@ -266,6 +289,24 @@ class NativeToolServiceTest {
         () -> assertEquals(32768, service.target("unknown:1b").numCtx(), "else the default"));
     service.setCompletionModel(null, 0);
     assertEquals(32768, service.target("qwen3-coder").numCtx(), "no completion model");
+
+    // A backend that sets no num_ctx, or names no model, and a completion model with no num_ctx
+    // say nothing about a model's context: the default stands.
+    final BackendEntry unset =
+        new BackendEntry("p", code.url(), BackendType.OLLAMA, "plan", "", "p", "plan:1b", "30s", 0);
+    final BackendEntry noModel =
+        new BackendEntry("n", code.url(), BackendType.OLLAMA, "x", "", "n", null, "30s", 0);
+    when(registry.allBackends()).thenReturn(List.of(unset, noModel));
+    service.setCompletionModel("plan:1b", 0);
+    assertAll(
+        () -> assertEquals(32768, service.numCtxOf("plan:1b", code)),
+        () -> assertEquals(32768, service.numCtxOf("m", noModel)));
+
+    when(registry.allBackends()).thenReturn(List.of());
+    assertEquals(
+        16384,
+        service.numCtxOf("qwen3.5:4b", fast),
+        "the serving backend's own model, whether or not the registry lists it");
   }
 
   @Test
@@ -301,6 +342,29 @@ class NativeToolServiceTest {
         assertThrows(IllegalStateException.class, () -> service.answer(request(null), events::add))
             .getMessage()
             .contains("not json"));
+  }
+
+  private String refusedWith(final String detail) throws Exception {
+    ollama.resetAll();
+    ollama.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(aResponse().withStatus(400).withBody("{\"error\":\"" + detail + "\"}")));
+    return assertThrows(
+            IllegalStateException.class, () -> service.answer(request(null), events::add))
+        .getMessage();
+  }
+
+  @Test
+  @DisplayName("any of Ollama's wordings for an overflow names the window; other errors don't")
+  void everyOverflowWordingNamesTheWindow() throws Exception {
+    assertAll(
+        () -> assertTrue(refusedWith("context window full").contains("num_ctx 32768")),
+        () -> assertTrue(refusedWith("prompt too long").contains("num_ctx 32768")),
+        () -> assertTrue(refusedWith("input exceeds limit").contains("num_ctx 32768")),
+        () ->
+            assertEquals(
+                "Tool-calling model coder:27b failed: model crashed",
+                refusedWith("model crashed")));
   }
 
   @Test

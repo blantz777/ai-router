@@ -4,8 +4,12 @@ import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.utils.ToolMode;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,10 +17,35 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 @DisplayName("FetchPageTool")
 class FetchPageToolTest {
+
+  @Test
+  @DisplayName("it is fetch_page, for models and MCP clients, with the URL as its one parameter")
+  void itIsOfferedAsFetchPageWithOneParameter() {
+    FetchPageTool tool = new FetchPageTool(100, 1);
+    assertAll(
+        () -> assertEquals("fetch_page", tool.name()),
+        () -> assertTrue(tool.description().contains("Fetches a web page by URL")),
+        () -> assertEquals(1, tool.parameters().size()),
+        () -> assertEquals("url", tool.parameters().get(0).name()),
+        () -> assertEquals(ToolMode.BOTH, tool.usage()),
+        () -> assertTrue(tool.matcher().test("fetch https://example.com")),
+        () -> assertFalse(tool.matcher().test("hello")));
+  }
+
+  @Test
+  @DisplayName("the charset a Content-Type names is used when Java knows it")
+  void theCharsetAContentTypeNames() {
+    assertAll(
+        () -> assertEquals("ISO-8859-1", FetchPageTool.charset("text/html; charset=ISO-8859-1")),
+        () -> assertEquals("utf-8", FetchPageTool.charset("text/html; Charset=\"utf-8\"")),
+        () -> assertNull(FetchPageTool.charset("text/html")),
+        () -> assertNull(FetchPageTool.charset("text/html; charset=no-such-set")));
+  }
 
   @Nested
   @DisplayName("fetch (HTTP over WireMock)")
@@ -45,12 +74,43 @@ class FetchPageToolTest {
       return tool;
     }
 
+    private void html(final String path, final int status, final String body) {
+      wireMock.stubFor(
+          get(urlPathEqualTo(path))
+              .willReturn(
+                  aResponse()
+                      .withStatus(status)
+                      .withHeader("Content-Type", "text/html")
+                      .withBody(body)));
+    }
+
+    private void redirect(final String path, final int status, final String location) {
+      wireMock.stubFor(
+          get(urlPathEqualTo(path))
+              .willReturn(aResponse().withStatus(status).withHeader("Location", location)));
+    }
+
+    @Test
+    @DisplayName("called as a tool, it answers with the page's text as one text block")
+    void calledAsAToolItAnswersWithThePageText() throws Exception {
+      html("/p", 200, "<html><body><p>Executor text.</p></body></html>");
+
+      ArrayNode out =
+          local(6000, 5)
+              .executor()
+              .execute(JsonNodeFactory.instance.objectNode().put("url", baseUrl + "/p"), "k");
+
+      assertEquals(1, out.size());
+      assertEquals("text", out.get(0).path("type").asText());
+      assertEquals("Executor text.", out.get(0).path("text").asText());
+    }
+
     @Test
     @DisplayName("extracts <article> text and strips script/style/nav/footer boilerplate")
     void extractsArticleAndStripsBoilerplate() {
       String html =
           "<html><head><script>var x=1;</script><style>body{color:red}</style></head>"
-              + "<body><nav>Home | About</nav><header>Site Header</header>"
+              + "<body><nav>Home | About</nav><header>Site Header</header><div>Outside text.</div>"
               + "<article><p>This is the real article content.</p><p>Second paragraph.</p></article>"
               + "<footer>Copyright 2026</footer></body></html>";
       wireMock.stubFor(
@@ -65,8 +125,8 @@ class FetchPageToolTest {
       String result = tool.fetch(baseUrl + "/page");
 
       assertAll(
-          () -> assertTrue(result.contains("This is the real article content.")),
-          () -> assertTrue(result.contains("Second paragraph.")),
+          // the article alone: not the rest of the body with it
+          () -> assertEquals("This is the real article content. Second paragraph.", result),
           () -> assertFalse(result.contains("Home | About")),
           () -> assertFalse(result.contains("Site Header")),
           () -> assertFalse(result.contains("Copyright 2026")),
@@ -112,6 +172,23 @@ class FetchPageToolTest {
           () -> assertTrue(result.startsWith("01234567890123456789")),
           () -> assertTrue(result.endsWith("... [truncated]")),
           () -> assertEquals(20 + "... [truncated]".length(), result.length()));
+      // A text of exactly maxChars is whole.
+      assertEquals(
+          "0123456789012345678901234567890123456789", local(40, 5).fetch(baseUrl + "/page"));
+    }
+
+    @Test
+    @DisplayName("a page is read in the charset its Content-Type names")
+    void aPageIsReadInTheCharsetItsContentTypeNames() {
+      wireMock.stubFor(
+          get(urlPathEqualTo("/latin"))
+              .willReturn(
+                  aResponse()
+                      .withHeader("Content-Type", "text/html; charset=ISO-8859-1")
+                      .withBody(
+                          "<html><body><p>caf\u00e9</p></body></html>"
+                              .getBytes(StandardCharsets.ISO_8859_1))));
+      assertEquals("caf\u00e9", local(6000, 5).fetch(baseUrl + "/latin"));
     }
 
     @Test
@@ -129,6 +206,13 @@ class FetchPageToolTest {
       String result = tool.fetch(baseUrl + "/file.pdf");
 
       assertTrue(result.startsWith("This URL does not appear to be a readable HTML page"));
+
+      // No Content-Type at all is not HTML either, however the body looks.
+      wireMock.stubFor(
+          get(urlPathEqualTo("/raw")).willReturn(aResponse().withStatus(200).withBody("<p>x</p>")));
+      assertEquals(
+          "This URL does not appear to be a readable HTML page (content-type: ).",
+          tool.fetch(baseUrl + "/raw"));
     }
 
     @Test
@@ -170,6 +254,73 @@ class FetchPageToolTest {
                       .withHeader("Content-Type", "text/html")
                       .withBody("<html><body><p>Moved here.</p></body></html>")));
       assertTrue(local(6000, 5).fetch(baseUrl + "/old").contains("Moved here."));
+    }
+
+    @ParameterizedTest(name = "HTTP {0} with a Location is followed")
+    @ValueSource(ints = {300, 399})
+    void anyStatusFrom300To399WithALocationIsARedirect(final int status) {
+      redirect("/moved", status, "/dest");
+      html("/dest", 200, "<p>Arrived.</p>");
+      assertEquals("Arrived.", local(6000, 5).fetch(baseUrl + "/moved"));
+    }
+
+    @Test
+    @DisplayName("a Location on a page that answered 200 is not followed")
+    void aLocationOnAnOkPageIsNotFollowed() {
+      wireMock.stubFor(
+          get(urlPathEqualTo("/ok"))
+              .willReturn(
+                  aResponse()
+                      .withStatus(200)
+                      .withHeader("Location", "/dest")
+                      .withHeader("Content-Type", "text/html")
+                      .withBody("<p>Stayed.</p>")));
+      html("/dest", 200, "<p>Arrived.</p>");
+      assertEquals("Stayed.", local(6000, 5).fetch(baseUrl + "/ok"));
+    }
+
+    @ParameterizedTest(name = "HTTP {0} with Location \"{1}\" is reported, its page not read")
+    @CsvSource({"400, /dest", "400, ''", "399, ''"})
+    void anErrorOrARedirectToNowhereIsReported(final int status, final String location) {
+      var answer =
+          aResponse()
+              .withStatus(status)
+              .withHeader("Content-Type", "text/html")
+              .withBody("<p>The page of the error.</p>");
+      if (!location.isEmpty()) answer = answer.withHeader("Location", location);
+      wireMock.stubFor(get(urlPathEqualTo("/status")).willReturn(answer));
+      html("/dest", 200, "<p>Arrived.</p>");
+
+      String result = local(6000, 5).fetch(baseUrl + "/status");
+
+      assertTrue(result.contains("HTTP " + status), result);
+    }
+
+    @Test
+    @DisplayName("five redirects in a row are followed, six are not")
+    void fiveRedirectsAreFollowedSixAreNot() {
+      for (int i = 0; i < 5; i++) redirect("/five" + i, 302, "/five" + (i + 1));
+      html("/five5", 200, "<p>Five hops.</p>");
+      for (int i = 0; i < 6; i++) redirect("/six" + i, 302, "/six" + (i + 1));
+      html("/six6", 200, "<p>End of chain.</p>");
+      FetchPageTool tool = local(6000, 5);
+
+      assertEquals("Five hops.", tool.fetch(baseUrl + "/five0"));
+      assertTrue(tool.fetch(baseUrl + "/six0").contains("too many redirects"));
+    }
+
+    @Test
+    @DisplayName("the timeout is in seconds: a page slower than it is given up on")
+    void aPageSlowerThanTheTimeoutIsGivenUpOn() {
+      wireMock.stubFor(
+          get(urlPathEqualTo("/slow"))
+              .willReturn(
+                  aResponse()
+                      .withStatus(200)
+                      .withHeader("Content-Type", "text/html")
+                      .withBody("<p>late</p>")
+                      .withFixedDelay(1500)));
+      assertTrue(local(6000, 1).fetch(baseUrl + "/slow").startsWith("Unable to fetch this page:"));
     }
 
     @Test

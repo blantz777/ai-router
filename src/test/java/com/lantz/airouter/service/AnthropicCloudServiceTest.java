@@ -18,6 +18,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @DisplayName("AnthropicCloudService")
 class AnthropicCloudServiceTest {
@@ -222,21 +225,23 @@ class AnthropicCloudServiceTest {
             .withRequestBody(matchingJsonPath("$.max_tokens", equalTo("16000"))));
   }
 
-  @Test
-  @DisplayName("blank effort omits output_config")
-  void blankEffortOmitsOutputConfig() {
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = "  ")
+  @DisplayName("no effort configured: the request is still answered, without output_config")
+  void noEffortOmitsOutputConfig(final String effort) {
     AnthropicCloudService noEffort =
         new AnthropicCloudService(
             "test-key",
             "claude-sonnet-5-5",
             "http://" + LOOPBACK + ":" + wireMock.port(),
             16000,
-            "",
+            effort,
             Duration.ofSeconds(10),
             MAPPER,
             java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
     stubCompletion("ok");
-    noEffort.generate("Hello");
+    assertEquals("ok", noEffort.generate("Hello"));
     wireMock.verify(
         postRequestedFor(urlEqualTo("/v1/messages"))
             .withRequestBody(notContaining("output_config")));

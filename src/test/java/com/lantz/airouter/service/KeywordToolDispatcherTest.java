@@ -61,6 +61,25 @@ class KeywordToolDispatcherTest {
     return args;
   }
 
+  /** A decision made elsewhere that already names its tools, for a prompt with no alias. */
+  private static RouteDecision naming(
+      String prompt, String sid, String directTool, String contextTool) {
+    return new RouteDecision(
+        prompt,
+        sid,
+        null,
+        null,
+        prompt,
+        prompt,
+        null,
+        directTool,
+        contextTool,
+        false,
+        null,
+        null,
+        false);
+  }
+
   @Nested
   @DisplayName("toolStep: execution")
   class BeforeRouting {
@@ -79,18 +98,81 @@ class KeywordToolDispatcherTest {
     }
 
     @Test
+    @DisplayName("the tool that runs is recorded in the request's trace")
+    void theToolThatRunsIsTraced() throws Exception {
+      f.build();
+      when(f.mcpTools.findMcpTool("what is the weather")).thenReturn("get_weather_forecast");
+      toolReturns("get_weather_forecast", "Sunny, 25C");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("It is sunny.");
+      String requestId = "rid-" + java.util.UUID.randomUUID();
+
+      com.lantz.airouter.feedback.RequestTrace.during(
+          requestId,
+          "s",
+          "OPENAI",
+          "m",
+          () -> step(f.resolver.resolve("what is the weather", null, "s"), "s"));
+
+      assertEquals(
+          "get_weather_forecast",
+          com.lantz.airouter.feedback.RequestTrace.find(requestId).orElseThrow().tool());
+    }
+
+    @Test
+    @DisplayName("a tool other than web_search reads its arguments from the prompt as typed")
+    void argumentsComeFromThePromptAsTyped() throws Exception {
+      f.store(new SessionMemoryStore(30)).build();
+      f.memory.useClientHistory(
+          "s",
+          List.of(
+              new ChatTurn("user", "What is the weather in Miami?"),
+              new ChatTurn("assistant", "Hot.")));
+      String prompt = "Will it rain there tomorrow?";
+      when(f.mcpTools.findMcpTool(prompt)).thenReturn("get_weather_forecast");
+      ObjectNode args = MAPPER.createObjectNode();
+      ArrayNode toolResult = MAPPER.createArrayNode();
+      // Only the typed prompt gets arguments: the joined follow-up text would get none.
+      when(f.toolCalls.buildToolArguments(
+              any(), eq(f.mcpTools), eq("get_weather_forecast"), eq(prompt)))
+          .thenReturn(args);
+      when(f.mcpTools.dispatchToolCall("get_weather_forecast", args, "s")).thenReturn(toolResult);
+      when(f.toolCalls.extractTextFromToolResult(toolResult)).thenReturn("Rain");
+      when(f.fastAgent.chat(eq("s"), contains("Rain"))).thenReturn("Yes, rain.");
+
+      RouteDecision d = f.resolver.resolve(prompt, null, "s");
+      assertAll(
+          () -> assertTrue(d.isJoined(), "routed with the previous question"),
+          () -> assertEquals(Optional.of("Yes, rain."), step(d, "s")));
+    }
+
+    @Test
+    @DisplayName("a prompt naming a tool and matching another through context runs the named one")
+    void aDirectMatchBeatsTheContextMatch() throws Exception {
+      f.build();
+      toolReturns("direct", "data");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("narrated");
+
+      assertEquals(Optional.of("narrated"), step(naming("p", "s", "direct", "context"), "s"));
+      verify(f.mcpTools).dispatchToolCall(eq("direct"), any(), any());
+      verify(f.mcpTools, never()).dispatchToolCall(eq("context"), any(), any());
+    }
+
+    @Test
     @DisplayName("image tool result renders inline via a Markdown image tag plus a download link")
     void imageToolResultReturnsUrl() throws Exception {
       f.build();
       when(f.mcpTools.findMcpTool(anyString())).thenReturn("generate_image");
-      toolReturns("generate_image", "Image generated successfully\nURL: http://host/img.png");
+      // Two pictures came back: the answer shows and links the first.
+      toolReturns(
+          "generate_image",
+          "Image generated successfully\nURL: http://host/img.png\nURL: http://host/2.png");
 
       String result = step(f.resolver.resolve("draw a cat", "auto", "img"), "img").get();
       assertAll(
-          () -> assertTrue(result.contains("![Generated image](http://host/img.png)")),
-          () -> assertTrue(result.contains("Download: http://host/img.png")),
-          () -> assertFalse(result.contains("Image generated successfully")),
-          () -> assertFalse(result.contains("View it at")),
+          () ->
+              assertEquals(
+                  "![Generated image](http://host/img.png)\n\nDownload: http://host/img.png",
+                  result),
           () -> verifyNoInteractions(f.fastAgent));
     }
 
@@ -176,6 +258,15 @@ class KeywordToolDispatcherTest {
       assertAll(
           () -> assertTrue(step(d, "sess-1:scorer").isEmpty()),
           () -> verify(f.mcpTools, never()).findMcpTool(anyString()));
+    }
+
+    @Test
+    @DisplayName("a scorer session runs no tool even when its decision names one")
+    void aScorerSessionRunsNoTool() throws Exception {
+      f.build();
+      String scorer = "sess-1" + RouteDecision.SCORER_SUFFIX;
+      assertTrue(step(naming("weather", scorer, "get_weather_forecast", null), "sess-1").isEmpty());
+      verify(f.mcpTools, never()).dispatchToolCall(anyString(), any(), any());
     }
   }
 
@@ -327,6 +418,28 @@ class KeywordToolDispatcherTest {
     }
 
     @Test
+    @DisplayName("with no pending store, or nothing held, a yes confirms nothing")
+    void aYesWithNothingHeldConfirmsNothing() {
+      f.build();
+      RoutingFixture withStore = new RoutingFixture().pending(new PendingToolCallStore(10));
+      withStore.build();
+      assertAll(
+          () -> assertFalse(f.tools.isConfirmationReply("yes", "s")),
+          () -> assertFalse(withStore.tools.isConfirmationReply("yes", "s")));
+    }
+
+    @Test
+    @DisplayName("with nothing held, a tool matched through the previous turn still runs")
+    void nothingHeldLeavesTheContextMatchAlone() throws Exception {
+      f.pending(new PendingToolCallStore(10)).build();
+      toolReturns("context", "data");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("narrated");
+
+      assertEquals(Optional.of("narrated"), step(naming("and tampa", "s", null, "context"), "s"));
+      verify(f.mcpTools).dispatchToolCall(eq("context"), any(), any());
+    }
+
+    @Test
     @DisplayName("a tool that is not a ClusterToolDefinition, or not flagged, runs without asking")
     void unflaggedToolsRun() throws Exception {
       f.build();
@@ -335,7 +448,9 @@ class KeywordToolDispatcherTest {
       ClusterToolDefinition unflagged =
           new ClusterToolDefinition(
               "web_search", "d", List.of(), p -> true, (a, k) -> null, false, ToolMode.MCP, "x");
-      when(f.mcpTools.toolDefinitions()).thenReturn(List.of(unflagged, plain));
+      // Another tool that does ask, listed first: it is the named tool's own flag that counts.
+      when(f.mcpTools.toolDefinitions())
+          .thenReturn(List.of(confirmRequiredTool("add_comment"), unflagged, plain));
       when(f.mcpTools.findMcpTool("weather")).thenReturn("get_weather_forecast");
       toolReturns("get_weather_forecast", "Image generated successfully\nURL: u");
 
@@ -374,14 +489,19 @@ class KeywordToolDispatcherTest {
     @Test
     @DisplayName("an attached file's words don't pick a tool; only the typed words are matched")
     void attachedCodeIsNotMatched() {
-      f.build();
+      SessionMemoryStore store = new SessionMemoryStore(30);
+      store.updateMessages("s", List.of(UserMessage.from("weather in miami")));
+      f.store(store).build();
       final String prompt =
           "What files are imported?\n\n```java A.java\n/** Creates the app. */\nclass A {}\n```";
+      // Any text that reached the matcher would find a tool, except the typed question.
+      when(f.mcpTools.findMcpTool(anyString())).thenReturn("tool");
       when(f.mcpTools.findMcpTool("What files are imported?")).thenReturn(null);
       assertAll(
           () -> assertNull(f.tools.findTool(prompt)),
           () -> assertNull(f.tools.findTool("```java A.java\nclass A {}\n```")),
           () -> assertNull(f.tools.findToolInContext("```x\ny\n```", "s")),
+          () -> assertNull(f.tools.findToolInContext("```x\ny\n```", "no-history")),
           () -> verify(f.mcpTools).findMcpTool("What files are imported?"),
           () -> verify(f.mcpTools, never()).findMcpTool(contains("Creates")));
     }

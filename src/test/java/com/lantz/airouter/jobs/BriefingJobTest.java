@@ -14,8 +14,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -30,8 +28,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,10 +48,54 @@ class BriefingJobTest {
 
   @TempDir Path dir;
 
+  /** Embeds by keyword ({@link #vector}), counting the batches it is asked for. */
+  private static final class WordEmbeddings implements EmbeddingModel {
+    private int batches;
+
+    @Override
+    public Response<List<Embedding>> embedAll(final List<TextSegment> segments) {
+      batches++;
+      // Like the real model, it has no answer for an empty batch.
+      if (segments.isEmpty()) throw new IllegalArgumentException("nothing to embed");
+      return Response.from(segments.stream().map(t -> Embedding.from(vector(t.text()))).toList());
+    }
+  }
+
+  /** A web search that always finds the same page, and keeps the hosts it was told to skip. */
+  private static final class WikiSearch extends MoreReading {
+    private final List<Set<String>> skipped = new ArrayList<>();
+
+    WikiSearch() {
+      super("");
+    }
+
+    @Override
+    public Optional<Link> find(final String query, final Set<String> skipHosts) {
+      skipped.add(skipHosts);
+      return Optional.of(new Link("Wiki", "https://wiki.org/x"));
+    }
+  }
+
+  /** A mailer that counts what it is given and answers as told. */
+  private static final class Outbox extends Mailer {
+    private Mailer.Result answer = new Mailer.Result(Mailer.Outcome.SENT, "");
+    private int sent;
+
+    Outbox() {
+      super(Path.of("unused"));
+    }
+
+    @Override
+    Result send(final String subject, final String text, final String html) {
+      sent++;
+      return answer;
+    }
+  }
+
   private final FeedItems feedItems = mock(FeedItems.class);
-  private final EmbeddingModel embeddings = mock(EmbeddingModel.class);
-  private final MoreReading moreReading = mock(MoreReading.class);
-  private final Mailer mailer = mock(Mailer.class);
+  private final WordEmbeddings embeddings = new WordEmbeddings();
+  private final WikiSearch moreReading = new WikiSearch();
+  private final Outbox mailer = new Outbox();
   private final LocalConfig localConfig = mock(LocalConfig.class);
   private BriefingProperties props;
   private BriefingJob job;
@@ -84,22 +130,11 @@ class BriefingJobTest {
         List.of(
             new BriefingProperties.Topic("Apple", "Apple news"),
             new BriefingProperties.Topic("Space", "Space news")));
-    when(embeddings.embedAll(any()))
-        .thenAnswer(
-            inv -> {
-              final List<TextSegment> segments = inv.getArgument(0);
-              return Response.from(
-                  segments.stream().map(t -> Embedding.from(vector(t.text()))).toList());
-            });
     when(feedItems.since(any()))
         .thenReturn(
             List.of(
                 item("macrumors", "iPhone", "https://macrumors.com/a", 1),
                 item("9to5mac", "Mac", "https://9to5mac.com/b", 2)));
-    when(moreReading.find(anyString(), any()))
-        .thenReturn(Optional.of(new MoreReading.Link("Wiki", "https://wiki.org/x")));
-    when(mailer.send(anyString(), anyString(), anyString()))
-        .thenReturn(new Mailer.Result(Mailer.Outcome.SENT, ""));
     job = new BriefingJob(props, feedItems, embeddings, moreReading, localConfig, 4096);
     job.setMailer(mailer);
   }
@@ -120,6 +155,10 @@ class BriefingJobTest {
             .willReturn(aResponse().withBody("{\"message\":{\"content\":\"" + answer + "\"}}")));
   }
 
+  private static String html(final BriefingJob.Run run) throws Exception {
+    return Files.readString(Path.of(run.file()));
+  }
+
   private BriefingJob withClassifier() {
     props.setClassifyUrl("http://" + LOOPBACK + ":" + ollama.port());
     props.setClassifyModel("big");
@@ -132,9 +171,14 @@ class BriefingJobTest {
   @Test
   @DisplayName("the model sorts the items; one it leaves out falls back to the phrases")
   void classifier() throws Exception {
-    classifierAnswers("1: A\\n");
+    classifierAnswers("1: B\\n");
     final BriefingJob.Run run = withClassifier().run(false);
     assertEquals(2, run.stories());
+    // The iPhone item stays where the model put it, though its words are closest to Apple; the
+    // Mac item, which the model left out, goes to the topic its words are closest to.
+    final String html = html(run);
+    assertTrue(html.contains(">Space</h2>"));
+    assertTrue(html.contains(">Apple</h2>"));
     ollama.verify(
         postRequestedFor(urlEqualTo("/api/chat"))
             .withRequestBody(containing("\"model\":\"big\""))
@@ -163,14 +207,17 @@ class BriefingJobTest {
     assertEquals(2, run.items());
     assertEquals(2, run.stories());
     assertEquals(1, run.topics());
-    final String html = Files.readString(Path.of(run.file()));
+    final String html = html(run);
+    // With no sorting model set, the overview is the fast model's.
     assertTrue(html.contains("Apple news.") && !html.contains("Overview:"));
+    assertTrue(html.contains("2 stories from 2 feed items since "));
     assertTrue(html.contains("More reading: <a href=\"https://wiki.org/x\""));
     assertTrue(html.contains("Morning briefing, "));
     ollama.verify(
         postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(containing("\"model\":\"qwen-fast\""))
             .withRequestBody(containing("[macrumors] iPhone: sum iPhone")));
-    verify(mailer).send(anyString(), anyString(), anyString());
+    assertEquals(1, mailer.sent);
     assertEquals(run, job.last());
     assertEquals(Optional.of(html), job.latest());
     final Instant sent =
@@ -183,8 +230,7 @@ class BriefingJobTest {
   @DisplayName("not mailed, not configured or failed: saved, and the since mark stays")
   void notSent() throws Exception {
     assertEquals("NOT_ASKED", job.run(false).mail());
-    when(mailer.send(anyString(), anyString(), anyString()))
-        .thenReturn(new Mailer.Result(Mailer.Outcome.FAILED, "refused"));
+    mailer.answer = new Mailer.Result(Mailer.Outcome.FAILED, "refused");
     final BriefingJob.Run failed = job.run(true);
     assertEquals("FAILED", failed.mail());
     assertEquals("refused", failed.detail());
@@ -198,10 +244,130 @@ class BriefingJobTest {
     final BriefingJob.Run run = job.run(true);
     assertEquals("NOTHING_NEW", run.mail());
     assertEquals("", run.file());
-    verify(mailer, never()).send(anyString(), anyString(), anyString());
+    assertEquals(0, mailer.sent);
     assertEquals(Optional.empty(), job.latest());
+  }
+
+  @Test
+  @DisplayName("no items at all: nothing new, and the embedding model is not asked")
+  void withNoItemsNothingIsEmbedded() throws Exception {
     when(feedItems.since(any())).thenReturn(List.of());
     assertEquals("NOTHING_NEW", job.run(false).mail());
+    assertEquals(0, embeddings.batches);
+  }
+
+  @Test
+  @DisplayName("one story is counted in the singular")
+  void aSingleStoryIsCountedInTheSingular() throws Exception {
+    when(feedItems.since(any()))
+        .thenReturn(List.of(item("macrumors", "iPhone", "https://macrumors.com/a", 1)));
+    assertTrue(html(job.run(false)).contains("1 story from 1 feed items since "));
+  }
+
+  @Test
+  @DisplayName("when the model sorted every item, each keeps its topic and no phrase is embedded")
+  void itemsTheModelSortedKeepTheirTopicAndNoPhraseIsEmbedded() throws Exception {
+    classifierAnswers("1: B\\n2: B");
+    final String html = html(withClassifier().run(false));
+    assertTrue(html.contains(">Space</h2>"));
+    assertFalse(html.contains(">Apple</h2>"));
+    // The one batch is the items themselves.
+    assertEquals(1, embeddings.batches);
+  }
+
+  @Test
+  @DisplayName("a blank phrase in a topic's description matches nothing")
+  void aBlankPhraseInADescriptionMatchesNothing() throws Exception {
+    // Embedded, the empty phrase after the semicolon would sit right beside an off-topic item.
+    props.setTopics(List.of(new BriefingProperties.Topic("Apple", "Apple news; ")));
+    when(feedItems.since(any())).thenReturn(List.of(item("bbc", "Weather", "", 1)));
+    assertEquals("NOTHING_NEW", job.run(false).mail());
+  }
+
+  @Test
+  @DisplayName("an item exactly as close to a phrase as the minimum score gets its topic")
+  void anItemExactlyAtTheMinimumScoreGetsTheTopic() throws Exception {
+    props.setFallbackMinScore(1.0);
+    when(feedItems.since(any()))
+        .thenReturn(List.of(item("macrumors", "iPhone", "https://macrumors.com/a", 1)));
+    assertEquals(1, job.run(false).stories());
+  }
+
+  @Test
+  @DisplayName("an item without a summary is given to the overview model without a colon")
+  void anItemWithoutASummaryIsListedWithoutAColon() throws Exception {
+    when(feedItems.since(any()))
+        .thenReturn(
+            List.of(
+                new FeedItems.Item(
+                    "macrumors", "iPhone", "https://macrumors.com/a", "", Instant.EPOCH)));
+    job.run(false);
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(containing("[macrumors] iPhone")));
+    ollama.verify(
+        0, postRequestedFor(urlEqualTo("/api/chat")).withRequestBody(containing("] iPhone: ")));
+  }
+
+  @Test
+  @DisplayName("overviews can be left to the fast model even when a sorting model is set")
+  void overviewsCanBeLeftToTheFastModel() {
+    props.setOverviewWithClassifier(false);
+    classifierAnswers("1: A\\n2: A");
+    withClassifier().run(false);
+    ollama.verify(
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(containing("\"model\":\"qwen-fast\""))
+            .withRequestBody(containing("overview of one topic")));
+    ollama.verify(
+        0,
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(containing("\"model\":\"big\""))
+            .withRequestBody(containing("overview of one topic")));
+  }
+
+  @Test
+  @DisplayName("more reading is looked for away from the site of every item in the story")
+  void moreReadingSkipsTheHostsOfEveryItemInTheStory() throws Exception {
+    when(feedItems.since(any()))
+        .thenReturn(
+            List.of(
+                item("macrumors", "iPhone", "https://macrumors.com/a", 1),
+                item("9to5mac", "iPhone deal", "https://9to5mac.com/b", 2)));
+    job.run(false);
+    assertEquals(List.of(Set.of("macrumors.com", "9to5mac.com")), moreReading.skipped);
+  }
+
+  @Test
+  @DisplayName("the saved file is named for the start time in the configured zone")
+  void theSavedFileIsNamedInTheConfiguredZone() {
+    // A zone whose clock never reads the same as this machine's, so a file named in the system
+    // zone can't pass.
+    final ZoneId system = ZoneId.systemDefault();
+    final String zone =
+        system.getRules().getOffset(Instant.now()).getTotalSeconds() == 14 * 3600
+            ? "UTC"
+            : "Pacific/Kiritimati";
+    props.setZone(zone);
+    final BriefingJob.Run run = job.run(false);
+    assertEquals(
+        "briefing-"
+            + DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+                .format(run.startedAt().atZone(ZoneId.of(zone)))
+            + ".html",
+        Path.of(run.file()).getFileName().toString());
+  }
+
+  @Test
+  @DisplayName("a run's seconds count the time it took")
+  void aRunsSecondsCountTheTimeItTook() throws Exception {
+    when(feedItems.since(any()))
+        .thenAnswer(
+            i -> {
+              Thread.sleep(1_050);
+              return List.of();
+            });
+    assertTrue(job.run(false).seconds() >= 1);
   }
 
   @Test
@@ -265,7 +431,7 @@ class BriefingJobTest {
 
     props.setZone("");
     job.run(true);
-    verify(mailer).send(anyString(), anyString(), anyString());
+    assertEquals(1, mailer.sent);
 
     props.setOutDir(dir.resolve("missing").toString());
     assertEquals(List.of(), job.saved());
@@ -275,6 +441,8 @@ class BriefingJobTest {
   @DisplayName("tidy: one paragraph, no emphasis or label, capped")
   void tidy() {
     assertEquals("Hi there.", BriefingJob.tidy("Summary:  **Hi**\n there."));
+    assertEquals("x".repeat(900), BriefingJob.tidy("x".repeat(900)));
+    assertEquals("x".repeat(900) + " …", BriefingJob.tidy("x".repeat(901)));
     assertEquals(902, BriefingJob.tidy("x".repeat(1000)).length());
   }
 }

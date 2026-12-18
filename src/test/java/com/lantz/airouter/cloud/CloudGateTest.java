@@ -8,13 +8,23 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lantz.airouter.feedback.RequestTrace;
+import com.lantz.airouter.metrics.Spans;
 import com.lantz.cloudchat.ChatTurn;
 import com.lantz.cloudchat.CloudChatException;
 import com.lantz.cloudchat.CloudChatProvider;
 import com.lantz.cloudchat.CloudChatRequest;
 import com.lantz.cloudchat.CloudChatResponse;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.tracing.test.simple.SimpleSpan;
+import io.micrometer.tracing.test.simple.SimpleTracer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -24,10 +34,13 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 @DisplayName("CloudGate")
 class CloudGateTest {
@@ -41,6 +54,10 @@ class CloudGateTest {
 
   private final ObjectMapper mapper = new ObjectMapper();
   private final MutableClock clock = new MutableClock(Instant.parse("2026-11-10T12:00:00Z"));
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+  private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+  private final Logger logger = (Logger) LoggerFactory.getLogger(CloudGate.class);
+  private Level level;
   private CloudProperties props;
 
   /** A clock the test can move. */
@@ -97,10 +114,38 @@ class CloudGateTest {
     props.setLogFile(dir.resolve("logs/cloud.jsonl").toString());
     props.getPrices().put("claude-sonnet", "3,15");
     props.getPrices().put("claude-sonnet-5-5", "2,10");
+    Metrics.globalRegistry.clear();
+    Metrics.addRegistry(registry);
+    level = logger.getLevel();
+    logger.setLevel(Level.DEBUG);
+    logs.start();
+    logger.addAppender(logs);
+  }
+
+  @AfterEach
+  void tearDown() {
+    logger.detachAppender(logs);
+    logger.setLevel(level);
+    Metrics.removeRegistry(registry);
+    Spans.use(null);
   }
 
   private CloudGate gate() {
     return new CloudGate(props, mapper, clock);
+  }
+
+  /** What the gate logged at a level, oldest first. */
+  private List<String> logged(final Level at) {
+    return logs.list.stream()
+        .filter(e -> e.getLevel() == at)
+        .map(ILoggingEvent::getFormattedMessage)
+        .toList();
+  }
+
+  /** How many cloud calls the meter counted with an outcome. */
+  private double counted(final String outcome) {
+    final var c = registry.find("router.cloud.calls").tag("outcome", outcome).counter();
+    return c == null ? 0 : c.count();
   }
 
   private static CloudChatRequest request(final String model) {
@@ -124,6 +169,35 @@ class CloudGateTest {
     assertEquals("Fake API", gate.wrap(fake, CLOUD).name());
     assertEquals(0, gate.status().callsToday(), "LAN calls are not recorded");
     assertFalse(gate.allowed());
+  }
+
+  @Test
+  @DisplayName("the startup line says whether cloud calls are on")
+  void theStartupLineSaysWhetherCloudCallsAreOn() {
+    gate();
+    assertTrue(logged(Level.INFO).get(0).contains("cloud calls OFF"), logs.list.toString());
+    logs.list.clear();
+    props.setEnabled(true);
+    gate();
+    assertTrue(logged(Level.INFO).get(0).contains("cloud calls ON"), logs.list.toString());
+    assertTrue(logged(Level.WARN).isEmpty(), "no log file yet: nothing to read");
+  }
+
+  @Test
+  @DisplayName("a refused call is counted and put on the current span")
+  void aRefusedCallIsCountedAndPutOnTheSpan() {
+    final SimpleTracer tracer = new SimpleTracer();
+    Spans.use(tracer);
+    final CloudGate gate = gate();
+    final CloudChatProvider gated = gate.wrap(new Fake(), CLOUD);
+    try (Spans.OpenSpan ignored = Spans.open("chat")) {
+      assertThrows(CloudBlockedException.class, () -> gated.send(request("m")));
+    }
+    assertEquals(1, counted("refused"));
+    final SimpleSpan span = tracer.getSpans().getFirst();
+    assertTrue(
+        span.getEvents().stream().anyMatch(e -> e.getValue().equals("cloud refused: Fake API")),
+        span.getEvents().toString());
   }
 
   @Test
@@ -161,6 +235,98 @@ class CloudGateTest {
   }
 
   @Test
+  @DisplayName("a spend of exactly the budget blocks; the next day's first call is let through")
+  void aSpendOfExactlyTheBudgetBlocksUntilTheNextDay() {
+    props.setEnabled(true);
+    props.setDailyBudgetUsd(0.007);
+    final CloudGate gate = gate();
+    gate.wrap(new Fake(), CLOUD).send(request("claude-sonnet-5-5"));
+    assertFalse(gate.allowed(), "0.007 of 0.007 is spent");
+    clock.advance(Duration.ofDays(1));
+    assertNull(gate.blockReason());
+  }
+
+  @Test
+  @DisplayName("remaining budget: NaN without a cap, never below 0, full again on a new day")
+  void whatTheBudgetHasLeft() {
+    props.setEnabled(true);
+    props.setDailyBudgetUsd(0);
+    assertTrue(Double.isNaN(gate().remainingUsd()));
+    props.setDailyBudgetUsd(-1);
+    assertTrue(Double.isNaN(gate().remainingUsd()));
+    props.setDailyBudgetUsd(0.01);
+    final CloudGate gate = gate();
+    final CloudChatProvider gated = gate.wrap(new Fake(), CLOUD);
+    assertEquals(0.01, gate.remainingUsd(), 1e-12);
+    gated.send(request("claude-sonnet-5-5"));
+    assertEquals(0.003, gate.remainingUsd(), 1e-12);
+    gated.send(request("claude-sonnet-5-5"));
+    assertEquals(0.0, gate.remainingUsd(), 0.0);
+    clock.advance(Duration.ofDays(1));
+    assertEquals(0.01, gate.remainingUsd(), 1e-12);
+  }
+
+  @Test
+  @DisplayName("a call is metered, tagged on the span, put on the request's trace and logged")
+  void aCallIsMeteredTaggedTracedAndLogged() {
+    final SimpleTracer tracer = new SimpleTracer();
+    Spans.use(tracer);
+    props.setEnabled(true);
+    props.setDailyBudgetUsd(0);
+    final CloudGate gate = gate();
+    final Fake fake = new Fake();
+    final CloudChatProvider gated = gate.wrap(fake, CLOUD);
+    logs.list.clear();
+    final AtomicReference<RequestTrace.Seen> seen = new AtomicReference<>();
+    RequestTrace.during(
+        null,
+        "s",
+        "p",
+        "m",
+        () -> {
+          try (Spans.OpenSpan ignored = Spans.open("chat")) {
+            gated.send(request("claude-sonnet-5-5"));
+          }
+          seen.set(RequestTrace.seen());
+        });
+    assertEquals("cloud", seen.get().node());
+    assertEquals("claude-sonnet-5-5", seen.get().model());
+    assertEquals(1, counted("ok"));
+    final var tags = tracer.getSpans().getFirst().getTags();
+    assertEquals("Fake API", tags.get("cloud.provider"));
+    assertEquals("claude-sonnet-5-5", tags.get("cloud.model"));
+    assertEquals("0.0070", tags.get("cloud.cost_usd"));
+    final String line = logged(Level.INFO).get(0);
+    assertTrue(line.contains("tokens=1000/500 cost"), line);
+    assertTrue(line.endsWith("/no cap"), line);
+
+    // A failed call: its tokens are an estimate, and the line ends with what went wrong.
+    logs.list.clear();
+    fake.failure = new CloudChatException("boom", null);
+    assertThrows(CloudChatException.class, () -> gated.send(request("m")));
+    assertEquals(1, counted("error"));
+    final String failed = logged(Level.INFO).get(0);
+    assertTrue(failed.contains("tokens=5/0 (estimated)"), failed);
+    assertTrue(failed.endsWith(" error=boom"), failed);
+
+    logs.list.clear();
+    fake.failure = null;
+    props.setDailyBudgetUsd(1);
+    gated.send(request("m"));
+    assertTrue(logged(Level.INFO).get(0).endsWith("/$1.0"), logged(Level.INFO).toString());
+  }
+
+  @Test
+  @DisplayName("the call's time is measured from its start")
+  void aCallsTimeIsMeasuredFromItsStart() {
+    props.setEnabled(true);
+    final CloudGate gate = gate();
+    gate.record("p", "m", 1, 1, 0, 0, System.nanoTime() - 5_000_000_000L, null);
+    final long millis = gate.status().recent().get(0).millis();
+    assertTrue(millis >= 5000 && millis < 65_000, "millis " + millis);
+  }
+
+  @Test
   @DisplayName("today's spend survives a restart; other days, bad lines and a new day do not count")
   void restartAndRollOver() throws Exception {
     props.setEnabled(true);
@@ -186,6 +352,33 @@ class CloudGateTest {
   }
 
   @Test
+  @DisplayName("a call on a new day starts the day's spend afresh")
+  void aCallOnANewDayStartsTheSpendAfresh() {
+    props.setEnabled(true);
+    props.setDailyBudgetUsd(0);
+    final CloudGate gate = gate();
+    gate.record("p", "claude-sonnet-5-5", 1000, 500, 0, 0, System.nanoTime(), null);
+    clock.advance(Duration.ofDays(1));
+    // Recorded directly, so nothing else has looked at the clock since the day changed.
+    gate.record("p", "claude-sonnet-5-5", 1000, 0, 0, 0, System.nanoTime(), null);
+    assertEquals(0.002, gate.status().spentTodayUsd(), 1e-12);
+    assertEquals(1, gate.status().callsToday());
+  }
+
+  @Test
+  @DisplayName("the status starts a new day even while cloud calls are off")
+  void theStatusStartsANewDayWhileCloudCallsAreOff() {
+    props.setEnabled(true);
+    final CloudGate gate = gate();
+    gate.wrap(new Fake(), CLOUD).send(request("m"));
+    props.setEnabled(false);
+    assertEquals(1, gate.status().callsToday());
+    clock.advance(Duration.ofDays(1));
+    assertEquals(0, gate.status().callsToday());
+    assertEquals(0.0, gate.status().spentTodayUsd(), 0.0);
+  }
+
+  @Test
   @DisplayName("an unreadable log is skipped; an unwritable one does not fail the call")
   void logFailures() throws Exception {
     props.setEnabled(true);
@@ -201,7 +394,8 @@ class CloudGateTest {
   }
 
   @Test
-  @DisplayName("no usage reported: tokens are estimated; a failed call is recorded and rethrown")
+  @DisplayName(
+      "usage not fully reported: tokens are estimated; a failed call is recorded and rethrown")
   void estimatesAndFailures() {
     props.setEnabled(true);
     props.setDailyBudgetUsd(0);
@@ -215,6 +409,15 @@ class CloudGateTest {
     assertEquals(5, call.inputTokens());
     assertEquals(2, call.outputTokens());
     assertEquals((5 * 10 + 2 * 50) / 1_000_000.0, call.costUsd(), 1e-12);
+
+    // Half a report is no report: with only the output count, both are estimated too.
+    fake.in = null;
+    fake.out = 500;
+    gate.wrap(fake, CLOUD).send(request("other-model"));
+    final CloudGate.Call half = gate.status().recent().get(0);
+    assertTrue(half.estimated());
+    assertEquals(5, half.inputTokens());
+    assertEquals(2, half.outputTokens());
 
     fake.failure = new CloudChatException("Fake API error (HTTP 500)", null);
     assertThrows(CloudChatException.class, () -> gate.wrap(fake, CLOUD).send(request("m")));
@@ -238,8 +441,10 @@ class CloudGateTest {
   }
 
   @Test
-  @DisplayName("because: the reason applies inside the call and nests")
+  @DisplayName(
+      "because: the reason applies inside the call and nests; the call's result is returned")
   void because() {
+    assertEquals("x", CloudGate.because("r", () -> "x"));
     props.setEnabled(true);
     final CloudGate gate = gate();
     final CloudChatProvider gated = gate.wrap(new Fake(), CLOUD);
@@ -277,7 +482,7 @@ class CloudGateTest {
     gate.guard("raw", CLOUD, "m", 9, () -> ollama);
     assertEquals(2, gate.status().recent().get(0).outputTokens());
 
-    gate.guard("raw", CLOUD, "m", 9, () -> reply);
+    assertSame(reply, gate.guard("raw", CLOUD, "m", 9, () -> reply));
     assertTrue(gate.status().recent().get(0).estimated());
     assertEquals(9, gate.status().recent().get(0).inputTokens());
 
@@ -305,6 +510,14 @@ class CloudGateTest {
     assertArrayEquals(new double[] {10, 50}, gate.price(null));
     props.getPrices().put("bad", "x");
     assertArrayEquals(new double[] {10, 50}, gate.price("bad-model"));
+
+    // The longest matching key wins whichever one the configuration lists first.
+    props.getPrices().clear();
+    props.getPrices().put("claude-sonnet-5-5", "2,10");
+    props.getPrices().put("claude-sonnet", "3,15");
+    assertArrayEquals(new double[] {2, 10}, gate.price("claude-sonnet-5-5-x"));
+    assertArrayEquals(new double[] {3, 15}, gate.price("claude-sonnet-4"));
+    assertArrayEquals(new double[] {10, 50}, gate.price("gpt-5"));
   }
 
   @Test

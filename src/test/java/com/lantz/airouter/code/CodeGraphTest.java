@@ -43,8 +43,30 @@ class CodeGraphTest {
        ]}
       """;
 
+  private static CodeGraph parse(final String json) throws Exception {
+    return CodeGraph.parse(new ObjectMapper().readTree(json));
+  }
+
   private static CodeGraph graph() throws Exception {
-    return CodeGraph.parse(new ObjectMapper().readTree(GRAPH));
+    return parse(GRAPH);
+  }
+
+  /** A graph of one file, A.java, holding the given described functions. */
+  private static CodeGraph ofSymbols(final String... nodes) throws Exception {
+    return parse("{\"nodes\": [" + String.join(",", nodes) + "]}");
+  }
+
+  /** A function of A.java on the given lines whose summary is its id. */
+  private static String symbol(final String id, final int start, final int end) {
+    return "{\"id\": \""
+        + id
+        + "\", \"type\": \"function\", \"filePath\": \"A.java\", \"lineRange\": ["
+        + start
+        + ", "
+        + end
+        + "], \"summary\": \""
+        + id
+        + "\"}";
   }
 
   @Test
@@ -60,6 +82,38 @@ class CodeGraphTest {
     assertEquals("", graph().file("ATest.java").layer());
     assertSame(CodeGraph.FileInfo.NONE, graph().file("Z.java"));
     assertEquals("abc@2026-11-01", graph().version());
+    assertEquals(
+        "abc@2026-11-01",
+        graph().embedKey("A.java"),
+        "an /understand graph's chunks are re-embedded when the graph is");
+  }
+
+  @Test
+  @DisplayName("nodes without a path, unknown sources and same-file edges add nothing")
+  void onlyEdgesBetweenTwoKnownFilesCount() throws Exception {
+    final CodeGraph g =
+        parse(
+            """
+            {"nodes": [
+               {"id": "f:A", "type": "file", "filePath": "A.java", "summary": "A."},
+               {"id": "fn:A", "type": "function", "filePath": "A.java", "summary": "run"},
+               {"id": "f:B", "type": "file", "filePath": "B.java", "summary": "B."},
+               {"id": "doc", "type": "document", "summary": "README"}
+             ],
+             "edges": [
+               {"source": "doc", "target": "f:A", "type": "imports"},
+               {"source": "unknown", "target": "f:A", "type": "imports"},
+               {"source": "fn:A", "target": "f:A", "type": "calls"},
+               {"source": "f:B", "target": "f:A", "type": "imports"}
+             ],
+             "layers": [{"name": "Core", "nodeIds": ["f:A", "unknown"]}]}
+            """);
+    assertEquals(List.of("B.java"), g.file("A.java").usedBy());
+    assertEquals(List.of(), g.file("A.java").uses());
+    assertEquals("Core", g.file("A.java").layer());
+    assertSame(CodeGraph.FileInfo.NONE, g.file(null));
+    assertSame(CodeGraph.FileInfo.NONE, g.file(""));
+    assertEquals("A.", g.summary("A.java", 1, 5), "a symbol without a line range is no symbol");
   }
 
   @Test
@@ -73,6 +127,28 @@ class CodeGraphTest {
     assertEquals("File A.", g.summary("A.java", 50, 60));
     assertEquals("File B.", g.summary("B.java", 1, 5));
     assertEquals("", g.summary("C.java", 1, 5));
+  }
+
+  @Test
+  @DisplayName("summary: one shared line is an overlap; the line after a symbol's end isn't")
+  void aSingleSharedLineIsAnOverlap() throws Exception {
+    final CodeGraph g = ofSymbols(symbol("big", 1, 40));
+    assertEquals("big", g.summary("A.java", 40, 50));
+    assertEquals("", g.summary("A.java", 41, 45));
+  }
+
+  @Test
+  @DisplayName("summary: an equal overlap keeps the earlier symbol unless the later is smaller")
+  void onAnEqualOverlapTheSmallerSymbolWins() throws Exception {
+    final CodeGraph g =
+        ofSymbols(symbol("outer", 1, 40), symbol("run", 10, 20), symbol("mid", 5, 30));
+    assertEquals("run", g.summary("A.java", 12, 14));
+    final CodeGraph same = ofSymbols(symbol("first", 1, 10), symbol("second", 11, 20));
+    assertEquals("first", same.summary("A.java", 10, 11), "same size, same overlap");
+    final CodeGraph smallFirst = ofSymbols(symbol("small", 5, 8), symbol("large", 1, 10));
+    assertEquals("small", smallFirst.summary("A.java", 5, 8));
+    final CodeGraph largeFirst = ofSymbols(symbol("large", 1, 10), symbol("small", 5, 8));
+    assertEquals("small", largeFirst.summary("A.java", 5, 8));
   }
 
   @Test

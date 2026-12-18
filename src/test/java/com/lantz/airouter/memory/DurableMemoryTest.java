@@ -3,16 +3,23 @@ package com.lantz.airouter.memory;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.lantz.rag.RagModels;
+import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
+import dev.langchain4j.model.output.Response;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -132,5 +139,148 @@ class DurableMemoryTest {
         new DurableMemory(blocked.resolve("facts.json"), model, SETTINGS, CLOCK);
     unsaved.add("still kept");
     assertEquals(1, unsaved.all().size());
+  }
+
+  /**
+   * With vectors chosen by hand, so a score is known exactly: how facts are ranked, where the bars
+   * lie and what is saved.
+   */
+  @Nested
+  @DisplayName("with chosen vectors")
+  class WithChosenVectors {
+
+    /** Gives each known text its vector, anything else (0, 0, 1); remembers what it embedded. */
+    private static final class FixedModel implements EmbeddingModel {
+      final Map<String, float[]> vectors = new HashMap<>();
+      final List<String> embedded = new ArrayList<>();
+
+      FixedModel with(final String text, final float... vector) {
+        vectors.put(text, vector);
+        return this;
+      }
+
+      @Override
+      public Response<List<Embedding>> embedAll(final List<TextSegment> segments) {
+        return Response.from(
+            segments.stream()
+                .map(
+                    s -> {
+                      embedded.add(s.text());
+                      return Embedding.from(vectors.getOrDefault(s.text(), new float[] {0, 0, 1}));
+                    })
+                .toList());
+      }
+    }
+
+    private DurableMemory open(
+        final String file,
+        final FixedModel fixed,
+        final double minScore,
+        final double forgetMinScore) {
+      return new DurableMemory(
+          dir.resolve(file),
+          fixed,
+          new DurableMemory.Settings(10, 1, minScore, forgetMinScore, 500),
+          CLOCK);
+    }
+
+    private DurableMemory open(
+        final FixedModel fixed, final double minScore, final double forgetMinScore) {
+      return open("facts.json", fixed, minScore, forgetMinScore);
+    }
+
+    private static List<String> texts(final List<DurableMemory.Fact> facts) {
+      return facts.stream().map(DurableMemory.Fact::text).toList();
+    }
+
+    @Test
+    @DisplayName("facts rank by cosine, whatever their vectors' lengths")
+    void factsRankByDirectionNotByTheLengthOfTheirVectors() {
+      final FixedModel fixed =
+          new FixedModel()
+              .with("prompt", 1, 0, 0)
+              .with("far but long", 8, 6, 0)
+              .with("near and short", 0.9f, 0.43589f, 0);
+      final DurableMemory memory = open(fixed, 0.0, 0.6);
+      memory.add("far but long");
+      memory.add("near and short");
+      assertEquals(List.of("near and short"), texts(memory.relevant("prompt")));
+    }
+
+    @Test
+    @DisplayName("a zero vector on either side scores 0, not NaN")
+    void aZeroVectorOnEitherSideScoresNothing() {
+      final FixedModel fixed =
+          new FixedModel().with("zero", 0, 0, 0).with("prompt", 1, 0, 0).with("empty", 0, 0, 0);
+      final DurableMemory memory = open(fixed, 0.0, 0.6);
+      memory.add("empty");
+      assertAll(
+          () -> assertEquals(List.of("empty"), texts(memory.relevant("zero"))),
+          () -> assertEquals(List.of("empty"), texts(memory.relevant("prompt"))));
+      final DurableMemory solid = open("solid.json", fixed, 0.0, 0.6);
+      solid.add("solid");
+      assertEquals(List.of("solid"), texts(solid.relevant("zero")));
+    }
+
+    @Test
+    @DisplayName("a fact at exactly the minimum score is relevant")
+    void aFactAtExactlyTheMinimumScoreIsRelevant() {
+      final FixedModel fixed = new FixedModel().with("prompt", 1, 0, 0).with("same", 1, 0, 0);
+      final DurableMemory memory = open(fixed, 1.0, 0.6);
+      memory.add("same");
+      assertEquals(List.of("same"), texts(memory.relevant("prompt")));
+    }
+
+    @Test
+    @DisplayName("a long prompt is embedded by its first 2000 characters")
+    void aLongPromptIsEmbeddedByItsFirst2000Characters() {
+      final FixedModel fixed = new FixedModel();
+      final DurableMemory memory = open(fixed, 0.0, 0.6);
+      memory.add("a fact");
+      memory.relevant("y".repeat(2001));
+      assertEquals(2000, fixed.embedded.get(fixed.embedded.size() - 1).length());
+    }
+
+    @Test
+    @DisplayName("delete saves only when it removed a fact")
+    void deleteSavesOnlyWhenItRemovedAFact() {
+      final FixedModel fixed = new FixedModel();
+      final DurableMemory fresh = open(fixed, 0.0, 0.6);
+      assertFalse(fresh.delete("nope"));
+      assertFalse(Files.exists(dir.resolve("facts.json")), "nothing to write");
+
+      final DurableMemory.Fact fact = fresh.add("a fact");
+      fresh.add("another fact");
+      assertTrue(fresh.delete(fact.id()));
+      assertEquals(List.of("another fact"), texts(open(fixed, 0.0, 0.6).all()));
+    }
+
+    @Test
+    @DisplayName("forget: a fact containing the words wins, the first of a tie, at the bar exactly")
+    void forgetTakesTheFirstFactThatContainsTheWordsEvenAtTheBarExactly() {
+      final FixedModel fixed =
+          new FixedModel()
+              .with("cat", 1, 0, 0)
+              .with("cat one", 0, 1, 0)
+              .with("cat two", 0, 1, 0)
+              .with("dog", 0, 1, 0);
+      final DurableMemory memory = open(fixed, 0.0, 1.0);
+      memory.add("cat one");
+      memory.add("cat two");
+      memory.add("dog");
+      assertAll(
+          () ->
+              assertEquals(
+                  Optional.of("OK, I've forgotten: cat one."), memory.command("forget cat")),
+          () -> assertEquals(List.of("cat two", "dog"), texts(memory.all())));
+    }
+
+    @Test
+    @DisplayName("forget with no facts says so, whatever the bar")
+    void withNoFactsThereIsNothingToForgetWhateverTheBar() {
+      final DurableMemory memory = open(new FixedModel(), 0.0, -2.0);
+      assertEquals(
+          Optional.of("I don't have anything like that to forget."), memory.command("forget cat"));
+    }
   }
 }

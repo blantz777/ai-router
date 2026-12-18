@@ -1,0 +1,104 @@
+package com.lantz.airouter.wiring;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.lantz.airouter.config.LogCapture;
+import com.lantz.airouter.gate.NodeGates;
+import com.lantz.airouter.gate.Priority;
+import com.lantz.airouter.registry.BackendConfig;
+import dev.langchain4j.http.client.HttpMethod;
+import dev.langchain4j.http.client.HttpRequest;
+import dev.langchain4j.model.ollama.OllamaChatModel;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+@DisplayName("OllamaModelFactory")
+class OllamaModelFactoryTest {
+
+  /** An address nothing listens on: a call that gets past the gate fails at once. */
+  static final String CLOSED = "http://127.0.0.1:1";
+
+  /** An Ollama backend at {@link #CLOSED}. */
+  static BackendConfig.Entry ollama(final String id, final String role, final String model) {
+    final BackendConfig.Entry b = new BackendConfig.Entry();
+    b.setId(id);
+    b.setRole(role);
+    b.setUrl(CLOSED);
+    b.setDefaultModel(model);
+    b.setTimeout("5s");
+    return b;
+  }
+
+  /**
+   * Gates that refuse every call, so a gated call never reaches the network and one that skipped
+   * the gate fails differently. A mock: real gates let the call through to a model server.
+   */
+  static NodeGates refusingGates() throws InterruptedException {
+    final NodeGates gates = mock(NodeGates.class);
+    when(gates.acquire(anyString(), any(), any(Priority.class)))
+        .thenThrow(new IllegalStateException("gated"));
+    return gates;
+  }
+
+  private final HttpRequest request =
+      HttpRequest.builder()
+          .method(HttpMethod.POST)
+          .url(CLOSED + "/api/chat")
+          .addHeader("Content-Type", "application/json")
+          .body("{\"model\":\"m\"}")
+          .build();
+
+  @Test
+  @DisplayName("the HTTP client waits in the gates, or in none without them")
+  void theHttpClientWaitsInTheGatesOrInNoneWithoutThem() throws Exception {
+    final BackendConfig.Entry b = ollama("p", "plan", "m");
+    final var builder = OllamaModelFactory.httpClientBuilder(refusingGates(), b);
+    assertNotNull(builder);
+    final var gated = builder.build();
+    final IllegalStateException e =
+        assertThrows(IllegalStateException.class, () -> gated.execute(request));
+    assertEquals("gated", e.getMessage());
+
+    // Without gates the call goes straight out, and fails only because nothing listens there.
+    final var ungated = OllamaModelFactory.httpClientBuilder(null, b).build();
+    final RuntimeException refused =
+        assertThrows(RuntimeException.class, () -> ungated.execute(request));
+    assertFalse(refused instanceof NullPointerException, refused.toString());
+  }
+
+  @Test
+  @DisplayName("a role's blocking model waits in the gates")
+  void aRolesBlockingModelWaitsInTheGates() throws Exception {
+    final NodeGates gates = refusingGates();
+    final OllamaChatModel model =
+        OllamaModelFactory.chat(
+            "x", ollama("p", "plan", "m"), OllamaModelFactory.Role.PLANNER, gates);
+
+    assertThrows(RuntimeException.class, () -> model.chat("hi"));
+
+    verify(gates, atLeastOnce()).acquire(anyString(), any(), any(Priority.class));
+  }
+
+  @Test
+  @DisplayName("each model bean is logged with its model and URL")
+  void eachModelBeanIsLoggedWithItsModel() {
+    try (LogCapture log = new LogCapture(OllamaModelFactory.class)) {
+      OllamaModelFactory.chat(
+          "chatBean", ollama("p", "plan", "m1"), OllamaModelFactory.Role.PLANNER, null);
+      OllamaModelFactory.streaming(
+          "streamBean", ollama("p", "plan", "m2"), OllamaModelFactory.Role.PLANNER, null);
+      assertTrue(log.lines().stream().anyMatch(l -> l.contains("chatBean") && l.contains("m1")));
+      assertTrue(log.lines().stream().anyMatch(l -> l.contains("streamBean") && l.contains("m2")));
+    }
+  }
+}

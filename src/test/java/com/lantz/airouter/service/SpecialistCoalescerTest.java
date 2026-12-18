@@ -133,6 +133,24 @@ class SpecialistCoalescerTest {
   }
 
   @Test
+  @DisplayName("an in-flight answer exactly the window old is still shared with a duplicate")
+  void anAnswerExactlyTheWindowOldIsStillShared() throws Exception {
+    coalescer.useClock(now::get, 50);
+    final CountDownLatch started = new CountDownLatch(1);
+    final CountDownLatch release = new CountDownLatch(1);
+    final CompletableFuture<String> first = original(started, release, null);
+    await(started);
+    now.addAndGet(SpecialistCoalescer.WINDOW_MS);
+    // The duplicate waits for the held original (and so runs out of time) rather than answering
+    // on its own.
+    final IllegalStateException e =
+        assertThrows(IllegalStateException.class, () -> coalescer.answer("s:plan", () -> "fresh"));
+    assertTrue(e.getMessage().contains("Timed out"));
+    release.countDown();
+    assertEquals("The plan.", first.get(10, TimeUnit.SECONDS));
+  }
+
+  @Test
   @DisplayName("a duplicate that waits too long fails")
   void duplicateTimesOut() throws Exception {
     coalescer.useClock(now::get, 50);

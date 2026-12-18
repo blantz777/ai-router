@@ -137,6 +137,17 @@ class CompletionServiceTest {
   }
 
   @Test
+  @DisplayName("the token count is the final piece's; a count on an earlier piece isn't reported")
+  void theTokenCountComesFromTheFinalPiece() {
+    stub(
+        200,
+        "{\"response\":\"a\",\"done\":false,\"eval_count\":5}",
+        "{\"response\":\"\",\"done\":true}");
+    service.complete(fim("a", "b", null, null, false), events::add);
+    assertEquals(List.of(new ChatEvent.Text("a"), new ChatEvent.Done(null)), events);
+  }
+
+  @Test
   @DisplayName("Ollama errors: HTTP status, in-band error, unparseable body")
   void errors() {
     stub(404, "{\"error\":\"model 'coder:30b' not found\"}");
@@ -165,13 +176,14 @@ class CompletionServiceTest {
             .contains("boom"));
 
     ollama.resetAll();
+    // No body to quote: the status alone names the failure.
     ollama.stubFor(post(urlEqualTo("/api/generate")).willReturn(aResponse().withStatus(503)));
-    assertTrue(
+    assertEquals(
+        "Completion model coder:30b failed: HTTP 503",
         assertThrows(
                 IllegalStateException.class,
                 () -> service.complete(fim("a", "b", null, null, false), events::add))
-            .getMessage()
-            .contains("HTTP 503"));
+            .getMessage());
   }
 
   @Test

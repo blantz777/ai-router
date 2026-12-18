@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 @DisplayName("BriefingRenderer")
 class BriefingRendererTest {
 
-  private final Item lead = item("macrumors", "iPhone <18>", "https://m.com/a", 1);
+  private final Item lead = item("macrumors", "iPhone <18>", "http://m.com/a", 1);
   private final Item other = item("9to5mac", "same", "https://n.com/b", 1);
   private final Item bare =
       new Item("bbc", "No link", "", "", Instant.parse("2026-11-22T10:00:00Z"));
@@ -41,7 +41,6 @@ class BriefingRendererTest {
     assertTrue(h.contains("iPhone &lt;18&gt;"));
     assertTrue(h.contains("Apple said &quot;hi&quot;."));
     assertTrue(h.contains("More reading: <a href=\"https://wiki.org/x\""));
-    assertTrue(h.contains("Also: <a href=\"https://n.com/b\""));
     assertTrue(h.contains("<strong>No link</strong>"));
     assertTrue(h.contains("href=\"#\""));
     assertFalse(h.contains("javascript:"));
@@ -49,14 +48,38 @@ class BriefingRendererTest {
   }
 
   @Test
-  @DisplayName("the text twin lists the same stories and links")
+  @DisplayName("the HTML shows only the parts a topic and a story have")
+  void theHtmlShowsOnlyThePartsThereAre() {
+    final String h = BriefingRenderer.html("Briefing", "3 stories", sections);
+    // An overview where there is one, and no empty paragraph for the topic without.
+    assertTrue(h.contains("<p style=\"margin:0 0 8px\">Apple said &quot;hi&quot;.</p>"));
+    assertFalse(h.contains("<p style=\"margin:0 0 8px\"></p>"));
+    // A plain http link is a link too.
+    assertTrue(
+        h.contains("<a href=\"http://m.com/a\" style=\"color:#1a5fb4\">iPhone &lt;18&gt;</a>"));
+    assertTrue(h.contains("<br><span style=\"color:#444\">sum iPhone &lt;18&gt;</span>"));
+    assertFalse(h.contains("<span style=\"color:#444\"></span>"));
+    // Only the story told by other sources has an "Also" line: a link where the source gave one.
+    assertEquals(1, h.split("Also: ", -1).length - 1);
+    assertTrue(
+        h.contains(
+            "Also: <a href=\"https://n.com/b\" style=\"color:#1a5fb4\">9to5mac</a>,"
+                + " y</span></li>"));
+  }
+
+  @Test
+  @DisplayName("the text twin lists the same stories and links, with no line for a missing part")
   void text() {
-    final String t = BriefingRenderer.text("Briefing", "3 stories", sections);
-    assertTrue(t.startsWith("Briefing\n3 stories\n"));
-    assertTrue(t.contains("== Apple & Macs =="));
-    assertTrue(t.contains("More reading: Background <https://wiki.org/x>"));
-    assertTrue(t.contains("- iPhone <18> (macrumors)\n  sum iPhone <18>\n  https://m.com/a\n"));
-    assertTrue(t.contains("  also 9to5mac: https://n.com/b\n  also y\n"));
-    assertTrue(t.contains("- No link (bbc)\n"));
+    assertEquals(
+        "Briefing\n3 stories\n"
+            + "\n== Apple & Macs ==\nApple said \"hi\".\n"
+            + "More reading: Background <https://wiki.org/x>\n"
+            + "\n- iPhone <18> (macrumors)\n  sum iPhone <18>\n  http://m.com/a\n"
+            + "  also 9to5mac: https://n.com/b\n  also y\n"
+            + "\n- No link (bbc)\n"
+            + "\n- Script (x)\n  sum Script\n  javascript:alert(1)\n"
+            + "\n== Quiet ==\n"
+            + "\n- No link (bbc)\n",
+        BriefingRenderer.text("Briefing", "3 stories", sections));
   }
 }

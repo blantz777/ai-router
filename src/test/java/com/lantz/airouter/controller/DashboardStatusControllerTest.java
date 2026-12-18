@@ -1,8 +1,12 @@
 package com.lantz.airouter.controller;
 
+import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.WireMock;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.lantz.airouter.config.DashboardProperties;
 import com.lantz.airouter.plugins.PluginRegistry;
 import com.lantz.mcpclient.ExternalMcpRegistry;
@@ -12,10 +16,14 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -28,7 +36,25 @@ class DashboardStatusControllerTest {
   @Mock private PluginRegistry pluginRegistry;
   @Mock private McpClientSupport mcpClient;
 
+  private static WireMockServer server;
+
   private DashboardStatusController controller;
+
+  @BeforeAll
+  static void startServer() {
+    server =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
+    server.start();
+  }
+
+  @AfterAll
+  static void stopServer() {
+    server.stop();
+  }
+
+  private static String url(final String path) {
+    return "http://" + LOOPBACK + ":" + server.port() + path;
+  }
 
   private static DashboardProperties.Service service(
       String key, String probe, String link, String dashboard) {
@@ -44,6 +70,7 @@ class DashboardStatusControllerTest {
 
   @BeforeEach
   void setUp() {
+    server.resetAll();
     // Port 9 (discard) on localhost: refused at once, so probes report "down" quickly.
     DashboardProperties props = new DashboardProperties();
     props.setServices(
@@ -227,40 +254,28 @@ class DashboardStatusControllerTest {
   }
 
   @Test
-  @DisplayName("status reports 'up' for nodes that respond with a < 500 status code")
-  @SuppressWarnings("unchecked")
-  void probeReportsUpOnSuccess() throws Exception {
+  @DisplayName("a plugin whose live status fails is down")
+  void aPluginWhoseLiveStatusFailsIsDown() {
     when(mcpRegistry.clients()).thenReturn(List.of());
-    when(pluginRegistry.clients()).thenReturn(List.of());
+    when(pluginRegistry.clients()).thenReturn(List.of(mcpClient));
+    when(mcpClient.name()).thenReturn("p");
+    when(mcpClient.liveStatus()).thenThrow(new IllegalStateException("gone"));
 
-    HttpClient mockHttp = mock(HttpClient.class);
-    HttpResponse<Void> ok = mock(HttpResponse.class);
-    when(ok.statusCode()).thenReturn(200);
-    when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(ok);
-    ReflectionTestUtils.setField(controller, "http", mockHttp);
-
-    Map<String, String> result = controller.status();
-
-    assertEquals("up", result.get("qdrant"));
+    assertEquals("down", controller.status().get("plugin_p"));
   }
 
-  @Test
-  @DisplayName("status reports 'down' for nodes that respond with a >= 500 status code")
-  @SuppressWarnings("unchecked")
-  void probeReportsDownOnServerError() throws Exception {
+  @ParameterizedTest(name = "a service answering {0} is {1}")
+  @CsvSource({"200, up", "499, up", "500, down", "503, down"})
+  @DisplayName("a service is up unless its probe gets a server error")
+  void aServiceIsUpUnlessItAnswersWithAServerError(final int answer, final String expected) {
     when(mcpRegistry.clients()).thenReturn(List.of());
     when(pluginRegistry.clients()).thenReturn(List.of());
+    server.stubFor(WireMock.get("/health").willReturn(WireMock.aResponse().withStatus(answer)));
+    DashboardProperties props = new DashboardProperties();
+    props.setServices(List.of(service("node", url("/health"), null, null)));
+    DashboardStatusController c = new DashboardStatusController(props, mcpRegistry, pluginRegistry);
 
-    HttpClient mockHttp = mock(HttpClient.class);
-    HttpResponse<Void> err = mock(HttpResponse.class);
-    when(err.statusCode()).thenReturn(503);
-    when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
-        .thenReturn(err);
-    ReflectionTestUtils.setField(controller, "http", mockHttp);
-
-    Map<String, String> result = controller.status();
-
-    assertEquals("down", result.get("actuator"));
+    assertEquals(expected, c.status().get("node"));
   }
 
   @Test
@@ -369,5 +384,35 @@ class DashboardStatusControllerTest {
     ReflectionTestUtils.setField(c, "http", mockHttp);
 
     assertTrue(c.versions().isEmpty());
+  }
+
+  @Test
+  @DisplayName("a version leaves out blank values")
+  void aVersionLeavesOutBlankValues() {
+    server.stubFor(
+        WireMock.get("/actuator/info")
+            .willReturn(
+                WireMock.okJson(
+                    "{\"git\":{\"dirty\":\"\",\"commit\":{\"id\":\"abc\",\"time\":\" \"}}}")));
+
+    assertEquals(Map.of("commit", "abc"), withInfo().version(url("/actuator/info")));
+  }
+
+  // Whoever interrupted the thread still has to find it interrupted once the call gives up.
+  @Test
+  @DisplayName("an interrupted version call keeps the thread's interrupt")
+  void anInterruptedVersionCallKeepsTheThreadsInterrupt() {
+    server.stubFor(
+        WireMock.get("/actuator/info")
+            .willReturn(WireMock.okJson("{\"git\":{\"dirty\":\"true\"}}").withFixedDelay(1000)));
+    DashboardStatusController c = withInfo();
+
+    Thread.currentThread().interrupt();
+    try {
+      assertTrue(c.version(url("/actuator/info")).isEmpty());
+      assertTrue(Thread.currentThread().isInterrupted());
+    } finally {
+      Thread.interrupted();
+    }
   }
 }

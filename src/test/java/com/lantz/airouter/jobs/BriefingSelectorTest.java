@@ -28,6 +28,28 @@ class BriefingSelectorTest {
     return s.stories().stream().map(st -> st.lead().title()).toList();
   }
 
+  private static final float[] X = {1, 0};
+  private static final float[] Y = {0, 1};
+
+  /**
+   * The stories made of items all in one topic, as {@code lead:others} by source ({@code a:b,c} is
+   * a's item leading a story b and c also tell).
+   */
+  private static List<String> stories(
+      final double sameStory, final List<Item> items, final List<float[]> vectors) {
+    final List<Section> sections =
+        new BriefingSelector(sameStory, 9)
+            .select(items, new int[items.size()], vectors, List.of("T"), Set.of(), Set.of());
+    if (sections.isEmpty()) return List.of();
+    return sections.get(0).stories().stream()
+        .map(
+            s ->
+                s.lead().source()
+                    + ":"
+                    + String.join(",", s.others().stream().map(Item::source).toList()))
+        .toList();
+  }
+
   @Test
   @DisplayName("groups by topic; folds a story by vector, link or title; more sources first")
   void selects() {
@@ -42,7 +64,8 @@ class BriefingSelectorTest {
             item("ars", "Mars", "https://ars.com/m", 5),
             item("bbc", "Football", "https://bbc.com/f", 6),
             item("bbc", "Odd", "https://bbc.com/o", 7));
-    final int[] topicOf = {0, 0, 0, 0, 0, 0, 1, TopicClassifier.NONE, 7};
+    // The last two have no topic: one the model gave none, one an index just past the last topic.
+    final int[] topicOf = {0, 0, 0, 0, 0, 0, 1, TopicClassifier.NONE, topics.size()};
     final List<float[]> v =
         List.of(
             new float[] {1, 0},
@@ -87,6 +110,110 @@ class BriefingSelectorTest {
             new BriefingSelector(0.99, 5)
                 .select(items, topicOf, v, topics, Set.of("b", "c"), Set.of("c"))
                 .get(0)));
+  }
+
+  @Test
+  @DisplayName("an item as close to its story as the setting asks, and no closer, joins it")
+  void anItemExactlyAsCloseAsTheSettingAsksJoinsTheStory() {
+    assertEquals(
+        List.of("a:b"),
+        stories(1.0, List.of(item("a", "A", "", 2), item("b", "B", "", 1)), List.of(X, X)));
+  }
+
+  @Test
+  @DisplayName("an item close to two stories joins the newer one only")
+  void anItemCloseToTwoStoriesJoinsTheNewerOne() {
+    final float[] both = {1, 1};
+    assertEquals(
+        List.of("a:c", "b:"),
+        stories(
+            0.7,
+            List.of(item("a", "A", "", 3), item("b", "B", "", 2), item("c", "C", "", 1)),
+            List.of(X, Y, both)));
+  }
+
+  @Test
+  @DisplayName("an item that is like nothing in a story with several sources starts its own")
+  void anUnrelatedItemDoesNotJoinAStoryThatHasOthers() {
+    assertEquals(
+        List.of("a:b", "c:"),
+        stories(
+            0.9,
+            List.of(
+                item("a", "A", "https://l/1", 3),
+                item("b", "B", "https://l/2", 2),
+                item("c", "C", "https://l/3", 1)),
+            List.of(X, X, Y)));
+  }
+
+  @Test
+  @DisplayName("the lead's title, whatever its case and spacing, folds another source's item in")
+  void theLeadsTitleFoldsAnotherSourcesItemIn() {
+    assertEquals(
+        List.of("a:b"),
+        stories(
+            0.9,
+            List.of(
+                item("a", "Big News", "https://l/1", 2), item("b", " big news ", "https://l/2", 1)),
+            List.of(X, Y)));
+  }
+
+  @Test
+  @DisplayName("blank titles are not the same title")
+  void blankTitlesAreNotTheSameTitle() {
+    assertEquals(
+        List.of("a:", "b:"),
+        stories(
+            0.9,
+            List.of(item("a", " ", "https://l/1", 2), item("b", " ", "https://l/2", 1)),
+            List.of(X, Y)));
+  }
+
+  @Test
+  @DisplayName("a link the story already has, its lead's or another item's, is not listed twice")
+  void aLinkTheStoryAlreadyHasIsNotListedTwice() {
+    assertEquals(
+        List.of("a:"),
+        stories(
+            0.9,
+            List.of(item("a", "A", "https://l/1", 2), item("b", "B", "https://l/1", 1)),
+            List.of(X, Y)));
+    assertEquals(
+        List.of("a:b"),
+        stories(
+            0.9,
+            List.of(
+                item("a", "A", "https://l/1", 3),
+                item("b", "B", "https://l/2", 2),
+                item("c", "C", "https://l/2", 1)),
+            List.of(X, X, Y)));
+  }
+
+  @Test
+  @DisplayName("items without links are not the same article for that")
+  void itemsWithoutLinksAreNotRepeatsOfEachOther() {
+    assertEquals(
+        List.of("a:b"),
+        stories(0.9, List.of(item("a", "One", "", 2), item("b", "Two", "", 1)), List.of(X, X)));
+  }
+
+  @Test
+  @DisplayName("only the same title from the same source is dropped as a repeat")
+  void onlyTheSameTitleFromTheSameSourceIsARepeat() {
+    // The same source under another title is a second article on the story.
+    assertEquals(
+        List.of("a:a"),
+        stories(
+            0.9,
+            List.of(item("a", "One", "https://l/1", 2), item("a", "Two", "https://l/2", 1)),
+            List.of(X, X)));
+    // The same title from another source is that source telling it too.
+    assertEquals(
+        List.of("a:b"),
+        stories(
+            0.9,
+            List.of(item("a", "One", "https://l/1", 2), item("b", "One", "https://l/2", 1)),
+            List.of(X, X)));
   }
 
   @Test

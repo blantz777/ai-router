@@ -70,6 +70,23 @@ class ImageCaptionerTest {
   }
 
   @Test
+  @DisplayName("a caption of exactly the limit is kept whole")
+  void aCaptionOfExactlyTheLimitIsKeptWhole() {
+    final String caption = "a".repeat(ImageCaptioner.MAX_LENGTH);
+    assertEquals(caption, ImageCaptioner.tidy(caption));
+  }
+
+  @Test
+  @DisplayName("a longer caption is cut at its last space, or mid-word when it has none")
+  void aLongerCaptionIsCutAtAWord() {
+    final String words = "abcdef ".repeat(60);
+    final String solid = "x".repeat(ImageCaptioner.MAX_LENGTH + 5);
+    assertEquals("abcdef ".repeat(42).strip() + "…", ImageCaptioner.tidy(words), "word boundary");
+    assertEquals(
+        "x".repeat(ImageCaptioner.MAX_LENGTH - 1) + "…", ImageCaptioner.tidy(solid), "no space");
+  }
+
+  @Test
   @DisplayName("a failure, an empty answer or no route means no caption")
   void noCaption() throws Exception {
     when(apple.passthrough(any(), any())).thenThrow(new IllegalStateException("memory pressure"));

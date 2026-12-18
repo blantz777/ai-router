@@ -74,6 +74,10 @@ class CodeSearchServiceTest {
         "text_segment", value("void run() {}"));
   }
 
+  private static List<String> symbols(final List<CodeSearchService.CodeHit> hits) {
+    return hits.stream().map(CodeSearchService.CodeHit::symbol).toList();
+  }
+
   static String uuid(final String id) {
     return java.util.UUID.nameUUIDFromBytes(id.getBytes(StandardCharsets.UTF_8)).toString();
   }
@@ -157,6 +161,55 @@ class CodeSearchServiceTest {
         reranked.contextSearch("q", null, 3, 0.2, 0.45, 0.2).stream()
             .map(h -> h.symbol())
             .toList());
+    final CodeSearchService uncapped =
+        new CodeSearchService(store, repos, CodeEmbedder.of(model), null, 6, -1);
+    assertEquals(
+        List.of("d1", "d2", "d3", "c1", "d4", "c2"),
+        symbols(uncapped.search("q", null, false, 6, 0.2)),
+        "a negative max-doc-hits is no cap: Markdown stays where it ranked");
+  }
+
+  @Test
+  @DisplayName("the reranker reads only the first rerank-candidates of the fused list")
+  void onlyTheCandidatesAreReranked() throws Exception {
+    when(store.search(any(), anyInt(), anyDouble(), any(), anyBoolean()))
+        .thenReturn(List.of(point(0.9f, "a"), point(0.8f, "b")));
+    final CodeKeywordIndex keywords = mock(CodeKeywordIndex.class);
+    when(keywords.search("q", 2, null, false))
+        .thenReturn(
+            List.of(
+                new CodeKeywordIndex.Match("k1", 3, payload("c")),
+                new CodeKeywordIndex.Match("k2", 2, payload("d"))));
+    final TeiScoringModel reranker = mock(TeiScoringModel.class);
+    when(reranker.scoreAll(anyList(), eq("q"))).thenReturn(List.of(0.1, 0.9));
+    final CodeSearchService service = service(reranker, 2);
+    service.setKeywordIndex(keywords);
+    assertEquals(2, service.search("q", null, false, 2, 0).size());
+    // Four fused hits, two candidates: what the reranker is sent is the behaviour here.
+    @SuppressWarnings("unchecked")
+    final ArgumentCaptor<List<TextSegment>> segments = ArgumentCaptor.forClass(List.class);
+    verify(reranker).scoreAll(segments.capture(), eq("q"));
+    assertEquals(2, segments.getValue().size());
+  }
+
+  @Test
+  @DisplayName("points with numeric ids stay distinct")
+  void pointsWithNumericIdsStayDistinct() throws Exception {
+    when(store.search(any(), anyInt(), anyDouble(), any(), anyBoolean()))
+        .thenReturn(
+            List.of(
+                ScoredPoint.newBuilder()
+                    .setId(PointIdFactory.id(7))
+                    .setScore(0.9f)
+                    .putAllPayload(payload("seven"))
+                    .build(),
+                ScoredPoint.newBuilder()
+                    .setId(PointIdFactory.id(8))
+                    .setScore(0.8f)
+                    .putAllPayload(payload("eight"))
+                    .build()));
+    assertEquals(
+        List.of("seven", "eight"), symbols(service(null, 2).search("q", null, false, 2, 0)));
   }
 
   @Test
@@ -257,17 +310,24 @@ class CodeSearchServiceTest {
   }
 
   @Test
-  @DisplayName("context: the reranker's bar when it scored, else the vector bar")
+  @DisplayName(
+      "context: the reranker's bar when it scored, else the vector bar; a bar is inclusive")
   void contextSearch() throws Exception {
     when(store.search(any(), anyInt(), anyDouble(), any(), eq(false)))
         .thenReturn(List.of(point(0.9f, "a"), point(0.3f, "b"), point(0.6f, "c")));
     final TeiScoringModel reranker = mock(TeiScoringModel.class);
-    when(reranker.scoreAll(anyList(), eq("q"))).thenReturn(List.of(0.2, 0.8, 0.6));
+    when(reranker.scoreAll(anyList(), eq("q"))).thenReturn(List.of(0.2, 0.8, 0.5));
     assertEquals(
         List.of("b", "c"),
-        service(reranker, 3).contextSearch("q", null, 4, 0.2, 0.5, 0.5).stream()
-            .map(h -> h.symbol())
-            .toList());
+        symbols(service(reranker, 3).contextSearch("q", null, 4, 0.2, 0.5, 0.5)),
+        "c scores exactly the bar, which clears it");
+    // Exactly the reranker's bar and under the vector bar: the reranker's bar alone decides.
+    when(reranker.scoreAll(anyList(), eq("q"))).thenReturn(List.of(0.5, 0.4, 0.4));
+    assertEquals(
+        List.of("a"), symbols(service(reranker, 3).contextSearch("q", null, 4, 0, 0.9, 0.5)));
+    // No reranker at all: the vector bar, whatever the reranker's bar is.
+    assertEquals(
+        List.of("a", "c"), symbols(service(null, 3).contextSearch("q", null, 4, 0, 0.5, 0.0)));
     when(reranker.scoreAll(anyList(), eq("q")))
         .thenThrow(new TeiScoringModel.Unavailable("down", null));
     assertEquals(
@@ -292,6 +352,8 @@ class CodeSearchServiceTest {
     assertNull(CodeSearchService.reranker(config));
     config.setEnabled(true);
     assertNull(CodeSearchService.reranker(config));
+    config.setBaseUrl(null);
+    assertNull(CodeSearchService.reranker(config), "enabled, but nowhere to call");
     config.setBaseUrl("  ");
     assertNull(CodeSearchService.reranker(config));
     config.setBaseUrl("http://localhost:1");
@@ -335,5 +397,30 @@ class CodeSearchServiceTest {
     assertTrue(md.contains("```java\ncode\n```"));
     assertTrue(md.endsWith("```markdown\ntext\n```"));
     assertEquals("No code in the index matched: q", CodeSearchService.markdown("q", List.of()));
+  }
+
+  @Test
+  @DisplayName("markdown: numbered headings, no empty summary or layer, tests listed, 6 in full")
+  void markdownLeavesOutWhatAHitLacks() {
+    final CodeGraph.FileInfo file =
+        new CodeGraph.FileInfo(
+            "", "", List.of("a/1", "a/2", "a/3", "a/4", "a/5", "a/6"), List.of(), List.of("T"));
+    final CodeSearchService.CodeHit first =
+        new CodeSearchService.CodeHit(
+            0.5, "r", "A.java", "java", "method", "A.a()", 1, 2, "", "x", file);
+    final CodeSearchService.CodeHit second =
+        new CodeSearchService.CodeHit(
+            0.25, "r", "B.java", "java", "method", "B.b()", 3, 4, "", "y", CodeGraph.FileInfo.NONE);
+    final String nl = System.lineSeparator();
+    assertEquals(
+        "### 1. r/A.java:1-2 — A.a() (score 0.50)"
+            + nl
+            + "- Uses: 1, 2, 3, 4, 5, 6\n"
+            + "- Tests: T\n"
+            + "```java\nx\n```\n\n"
+            + "### 2. r/B.java:3-4 — B.b() (score 0.25)"
+            + nl
+            + "```java\ny\n```",
+        CodeSearchService.markdown("q", List.of(first, second)));
   }
 }

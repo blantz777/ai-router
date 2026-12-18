@@ -19,10 +19,18 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -77,6 +85,27 @@ class OllamaGatewayControllerTest {
     return r;
   }
 
+  /** A stand-in for Ollama that answers 200 to anything and keeps what it was sent. */
+  @SuppressWarnings("unchecked")
+  private static HttpClient answering(final List<HttpRequest> sent) throws Exception {
+    final HttpResponse<InputStream> response = mock(HttpResponse.class);
+    when(response.statusCode()).thenReturn(200);
+    when(response.headers())
+        .thenReturn(
+            HttpHeaders.of(
+                Map.of("Content-Type", List.of("application/x-ndjson")), (a, b) -> true));
+    when(response.body())
+        .thenReturn(new ByteArrayInputStream("{\"done\":true}\n".getBytes(StandardCharsets.UTF_8)));
+    final HttpClient http = mock(HttpClient.class);
+    when(http.send(any(), any()))
+        .thenAnswer(
+            call -> {
+              sent.add(call.getArgument(0));
+              return response;
+            });
+    return http;
+  }
+
   private JsonNode json(final MockHttpServletResponse response) throws IOException {
     return mapper.readTree(response.getContentAsByteArray());
   }
@@ -97,13 +126,16 @@ class OllamaGatewayControllerTest {
   @DisplayName("Ai-router#11: a page from another origin is refused; the router's own is not")
   void origins() throws Exception {
     ollama.stubFor(post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(200)));
-    controller.setAllowedOrigins("http://Router.lan:8080/", " https://spock.lan , ");
+    controller.setAllowedOrigins(
+        "http://Router.lan:8080/", " https://spock.lan , http://zero.lan:0 , ");
     final String[][] cases = {
       {"http://evil.example", "403"},
       {"null", "403"},
       {"http://router.lan:8080", "200"},
       {"https://spock.lan", "200"},
       {"http://router.lan:9090", "403"},
+      // An allowed origin on port 0 is not the same origin without a port.
+      {"http://zero.lan", "403"},
     };
     for (final String[] c : cases) {
       final MockHttpServletRequest req = request("POST", "/ollama/ultra64/api/chat", CHAT);
@@ -133,6 +165,30 @@ class OllamaGatewayControllerTest {
     final MockHttpServletResponse res = new MockHttpServletResponse();
     controller.forward("ultra64", req, res);
     assertEquals(413, res.getStatus());
+
+    // A body of exactly the limit is forwarded (to a stand-in: 64 MB is a lot for WireMock).
+    final MockHttpServletRequest full =
+        new MockHttpServletRequest("POST", "/ollama/ultra64/api/chat");
+    full.setContent(new byte[OllamaGatewayController.MAX_BODY]);
+    final MockHttpServletResponse forwarded = new MockHttpServletResponse();
+    new OllamaGatewayController(properties, NodeGates.ungated(), answering(new ArrayList<>()))
+        .forward("ultra64", full, forwarded);
+    assertEquals(200, forwarded.getStatus());
+  }
+
+  @Test
+  @DisplayName("a request without a body is sent without one")
+  void aRequestWithoutABodyIsSentWithoutOne() throws Exception {
+    final List<HttpRequest> sent = new ArrayList<>();
+    new OllamaGatewayController(properties, NodeGates.ungated(), answering(sent))
+        .forward(
+            "ultra64",
+            request("GET", "/ollama/ultra64/api/tags", null),
+            new MockHttpServletResponse());
+    assertEquals(1, sent.size());
+    assertEquals(
+        HttpRequest.BodyPublishers.noBody().getClass(),
+        sent.get(0).bodyPublisher().orElseThrow().getClass());
   }
 
   @Test
@@ -155,6 +211,7 @@ class OllamaGatewayControllerTest {
     assertEquals(200, res.getStatus());
     assertEquals("application/x-ndjson", res.getContentType());
     assertEquals(NDJSON, res.getContentAsString());
+    assertTrue(res.isCommitted(), "each chunk is flushed to the client as it arrives");
     ollama.verify(
         postRequestedFor(urlEqualTo("/api/chat?x=1"))
             .withHeader("Content-Type", equalTo("application/json"))
@@ -222,7 +279,7 @@ class OllamaGatewayControllerTest {
   }
 
   @Test
-  @DisplayName("an unknown or blank node is a 404")
+  @DisplayName("an unknown node, or one with a blank or no URL, is a 404")
   void unknownNode() throws Exception {
     final MockHttpServletResponse res = new MockHttpServletResponse();
     controller.forward("nope", request("GET", "/ollama/nope/api/tags", null), res);
@@ -231,6 +288,10 @@ class OllamaGatewayControllerTest {
     final MockHttpServletResponse off = new MockHttpServletResponse();
     controller.forward("off", request("GET", "/ollama/off/api/tags", null), off);
     assertEquals(404, off.getStatus());
+    properties.getOllama().put("nourl", new GateProperties.OllamaNode());
+    final MockHttpServletResponse noUrl = new MockHttpServletResponse();
+    controller.forward("nourl", request("GET", "/ollama/nourl/api/tags", null), noUrl);
+    assertEquals(404, noUrl.getStatus());
   }
 
   @Test
@@ -242,6 +303,12 @@ class OllamaGatewayControllerTest {
     final MockHttpServletResponse res = new MockHttpServletResponse();
     plain.forward("ultra64", request("GET", "/ollama/ultra64/api/ps", null), res);
     assertEquals(200, res.getStatus());
+    // An endpoint that would wait at a gate goes straight through too.
+    ollama.stubFor(post(urlEqualTo("/api/chat")).willReturn(aResponse().withBody(NDJSON)));
+    final MockHttpServletResponse chat = new MockHttpServletResponse();
+    plain.forward("ultra64", request("POST", "/ollama/ultra64/api/chat", CHAT), chat);
+    assertEquals(200, chat.getStatus());
+    assertEquals(NDJSON, chat.getContentAsString());
   }
 
   @Test
@@ -275,6 +342,7 @@ class OllamaGatewayControllerTest {
     assertEquals("chat", OllamaGatewayController.endpoint("/api/chat"));
     assertEquals("blobs", OllamaGatewayController.endpoint("/api/blobs/sha256-1"));
     assertEquals("other", OllamaGatewayController.endpoint("other"));
+    assertEquals("", OllamaGatewayController.endpoint("/api//x"));
   }
 
   @Test

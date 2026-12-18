@@ -88,6 +88,23 @@ class TomcatDirectoriesConfigTest {
   }
 
   @Test
+  @DisplayName("counts the directories removed, skips files, and logs only when it removed some")
+  void itCountsTheDirectoriesItRemovedAndSaysSoOnlyWhenThereWereSome() throws Exception {
+    Files.createDirectories(tmp.resolve("tomcat.8080.1/work"));
+    Files.createDirectory(tmp.resolve("tomcat.8080.2"));
+    Path file = Files.createFile(tmp.resolve("tomcat.8080.file"));
+    try (LogCapture log = new LogCapture(TomcatDirectoriesConfig.class)) {
+      assertEquals(2, TomcatDirectoriesConfig.deleteLeftovers(tmp, "tomcat.8080.*"));
+      assertTrue(Files.exists(file));
+      assertEquals(1, log.lines().size());
+      assertEquals(0, TomcatDirectoriesConfig.deleteLeftovers(tmp, "tomcat.9999.*"));
+      assertEquals(1, log.lines().size());
+    }
+    Files.createDirectory(tmp.resolve("tomcat.8081.1"));
+    assertEquals(1, TomcatDirectoriesConfig.deleteLeftovers(tmp, "tomcat.8081.*"));
+  }
+
+  @Test
   @DisplayName("a missing temp directory removes nothing")
   void missingTempDirectory() {
     assertEquals(0, TomcatDirectoriesConfig.deleteLeftovers(tmp.resolve("absent"), "tomcat.*"));

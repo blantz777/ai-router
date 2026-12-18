@@ -16,6 +16,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -234,6 +236,65 @@ class StrongAnswerServiceTest {
   }
 
   @Nested
+  @DisplayName("which cloud provider a flagged answer is escalated to")
+  class EscalationTargets {
+
+    /** What a cloud provider is like when the answer is flagged. */
+    private static final int ABSENT = 0;
+
+    private static final int DISABLED = 1;
+    private static final int BLOCKED = 2;
+    private static final int AVAILABLE = 3;
+
+    private String answerFlaggedBy(final String provider, final int state) {
+      final RoutingFixture fx = new RoutingFixture().provider("local").verifyStrong();
+      fx.escalateTo(provider);
+      if (state == ABSENT && !"groq".equals(provider)) fx.noClouds();
+      if (!"groq".equals(provider) || state != ABSENT) fx.groq();
+      fx.build();
+      final boolean enabled = state >= BLOCKED;
+      final boolean blocked = state == BLOCKED;
+      switch (provider) {
+        case "anthropic" -> {
+          lenient().when(fx.anthropic.isEnabled()).thenReturn(enabled);
+          lenient().when(fx.anthropic.isBlocked()).thenReturn(blocked);
+          lenient().when(fx.anthropic.generate("hi")).thenReturn("from claude");
+        }
+        case "gemini" -> {
+          lenient().when(fx.gemini.isEnabled()).thenReturn(enabled);
+          lenient().when(fx.gemini.isBlocked()).thenReturn(blocked);
+          lenient().when(fx.gemini.generate("hi")).thenReturn("from gemini");
+        }
+        default -> {
+          lenient().when(fx.groqMock.isEnabled()).thenReturn(enabled);
+          lenient().when(fx.groqMock.isBlocked()).thenReturn(blocked);
+          lenient().when(fx.groqMock.generate("hi")).thenReturn("from groq");
+        }
+      }
+      lenient()
+          .when(fx.strongAgent.chat(eq("s"), eq("hi"), any()))
+          .thenReturn(strongResult("local"));
+      lenient().when(fx.critic1Agent.verify(anyString(), anyString())).thenReturn("wrong date");
+      lenient().when(fx.critic1Agent.correct(anyString(), anyString())).thenReturn("corrected");
+      lenient().when(fx.groqMock.verify(anyString())).thenReturn("wrong date");
+      lenient().when(fx.groqMock.correct(anyString())).thenReturn("corrected");
+      return fx.strong.generate(plain("hi", "s"), "s", "hi");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"anthropic", "gemini", "groq"})
+    @DisplayName("a flagged answer is escalated only to a provider that exists, is on and is open")
+    void escalatesOnlyToAProviderThatCanTakeIt(final String provider) {
+      final String expected = "from " + ("anthropic".equals(provider) ? "claude" : provider);
+      assertAll(
+          () -> assertEquals("corrected", answerFlaggedBy(provider, ABSENT), "absent"),
+          () -> assertEquals("corrected", answerFlaggedBy(provider, DISABLED), "disabled"),
+          () -> assertEquals("corrected", answerFlaggedBy(provider, BLOCKED), "blocked"),
+          () -> assertEquals(expected, answerFlaggedBy(provider, AVAILABLE), "available"));
+    }
+  }
+
+  @Nested
   @DisplayName("grounding")
   class Grounding {
 
@@ -273,9 +334,10 @@ class StrongAnswerServiceTest {
     @DisplayName("an answer built on a successful tool call skips verification")
     void groundedInToolSkipsVerification() {
       f.provider("local").verifyStrong().build();
-      ToolExecution ok = tool(false);
+      // One failed call among the successful ones does not undo the grounding.
+      final List<ToolExecution> mixed = List.of(tool(true), tool(false));
       when(f.strongAgent.chat(eq("g"), eq("hi"), any()))
-          .thenReturn(result("from the page", null, List.of(ok)));
+          .thenReturn(result("from the page", null, mixed));
       assertEquals("from the page", generate("g"));
       verifyNoInteractions(f.critic1Agent);
     }
@@ -294,6 +356,20 @@ class StrongAnswerServiceTest {
       assertEquals("guess", generate("h"));
       verify(f.critic1Agent).verify(startsWith("g:verify:"), anyString());
       verify(f.critic1Agent).verify(startsWith("h:verify:"), anyString());
+    }
+
+    @Test
+    @DisplayName("with verification off a grounded answer still passes through the verifier")
+    void verificationOffStillPassesThroughTheVerifier() {
+      final AnswerVerifier off = mock(AnswerVerifier.class);
+      when(off.isEnabled()).thenReturn(false);
+      when(off.apply(anyString(), anyString(), anyString(), any())).thenReturn("passed on");
+      f.provider("local").build();
+      final StrongAnswerService service =
+          new StrongAnswerService(f.strongAgent, null, null, null, off, "local", "none");
+      when(f.strongAgent.chat(eq("g"), eq("hi"), any()))
+          .thenReturn(result("grounded", List.of(chunk()), List.of()));
+      assertEquals("passed on", service.generate(plain("hi", "g"), "g", "hi"));
     }
 
     @Test

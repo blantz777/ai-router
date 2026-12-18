@@ -42,7 +42,11 @@ class AdminControllerTest {
         () -> assertNotNull(body),
         () -> assertEquals(true, body.get("refreshed")),
         () -> assertNotNull(body.get("timestamp")),
-        () -> assertTrue(body.containsKey("durationMs")),
+        () -> {
+          // How long the refresh took, in milliseconds: nothing here takes a minute.
+          final long ms = (Long) body.get("durationMs");
+          assertTrue(ms >= 0 && ms < 60_000, String.valueOf(ms));
+        },
         () -> assertEquals(Map.of("fast", true, "plan", false), body.get("health")),
         () -> assertEquals(1, body.get("modelCount")),
         () -> verify(backendRegistry).refresh());

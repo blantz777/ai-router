@@ -125,6 +125,7 @@ class ToolConfigTest {
   void isDisabledTrueForListedName() {
     config.setDisabledNames(List.of("generate_image"));
     assertAll(
+        () -> assertEquals(List.of("generate_image"), config.getDisabledNames()),
         () -> assertTrue(config.isDisabled("generate_image")),
         () -> assertFalse(config.isDisabled("web_search")));
   }

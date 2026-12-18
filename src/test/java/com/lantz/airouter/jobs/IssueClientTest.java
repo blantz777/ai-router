@@ -1,99 +1,133 @@
 package com.lantz.airouter.jobs;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.absent;
+import static com.github.tomakehurst.wiremock.client.WireMock.any;
+import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.lantz.airouter.jobs.JobSpec.IssueRef;
 import java.io.IOException;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.mockito.ArgumentCaptor;
 
 @DisplayName("IssueClient")
 class IssueClientTest {
 
   private static final IssueRef ISSUE = new IssueRef("ai", "Ai-router", 4);
+  private static final String ISSUE_PATH = "/api/v1/repos/ai/Ai-router/issues/4";
+
+  private static WireMockServer forgejo;
 
   @TempDir Path dir;
-  private final HttpClient http = mock(HttpClient.class);
-
-  @SuppressWarnings("unchecked")
-  private final HttpResponse<String> response = mock(HttpResponse.class);
 
   private IssueClient client;
 
+  @BeforeAll
+  static void start() {
+    forgejo =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
+    forgejo.start();
+  }
+
+  @AfterAll
+  static void stop() {
+    forgejo.stop();
+  }
+
   @BeforeEach
-  @SuppressWarnings("unchecked")
   void setUp() throws Exception {
+    forgejo.resetAll();
     Files.writeString(dir.resolve("token"), "secret\n");
-    client = new IssueClient("http://forgejo:3000/", dir.resolve("token"), http);
-    when(http.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
-        .thenReturn(response);
-    when(response.statusCode()).thenReturn(200);
+    // The base URL's trailing slash must not double the one the path starts with.
+    client = new IssueClient(baseUrl() + "/", dir.resolve("token"));
+  }
+
+  private static String baseUrl() {
+    return "http://" + LOOPBACK + ":" + forgejo.port();
+  }
+
+  private static void answers(final int status, final String body) {
+    forgejo.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(status).withBody(body)));
   }
 
   @Test
-  @DisplayName("state reads open or closed, with the token")
-  @SuppressWarnings("unchecked")
+  @DisplayName("state reads open or closed with a GET that carries the token and no body")
   void state() throws Exception {
-    when(response.body()).thenReturn("{\"state\":\"open\"}", "{\"state\":\"closed\"}");
+    forgejo.stubFor(
+        get(urlEqualTo(ISSUE_PATH))
+            .inScenario("closing")
+            .willReturn(aResponse().withBody("{\"state\":\"open\"}"))
+            .willSetStateTo("closed"));
+    forgejo.stubFor(
+        get(urlEqualTo(ISSUE_PATH))
+            .inScenario("closing")
+            .whenScenarioStateIs("closed")
+            .willReturn(aResponse().withBody("{\"state\":\"closed\"}")));
     assertEquals(IssueClient.State.OPEN, client.state(ISSUE));
     assertEquals(IssueClient.State.CLOSED, client.state(ISSUE));
-    final ArgumentCaptor<HttpRequest> req = ArgumentCaptor.forClass(HttpRequest.class);
-    verify(http, org.mockito.Mockito.times(2))
-        .send(req.capture(), any(HttpResponse.BodyHandler.class));
-    assertEquals(
-        "http://forgejo:3000/api/v1/repos/ai/Ai-router/issues/4", req.getValue().uri().toString());
-    assertEquals(
-        "token secret", req.getValue().headers().firstValue("Authorization").orElseThrow());
-    assertEquals("GET", req.getValue().method());
+    forgejo.verify(
+        2,
+        getRequestedFor(urlEqualTo(ISSUE_PATH))
+            .withHeader("Authorization", equalTo("token secret"))
+            .withHeader("Accept", equalTo("application/json"))
+            .withHeader("Content-Type", absent()));
+    forgejo.getAllServeEvents().forEach(e -> assertEquals(0, e.getRequest().getBody().length));
   }
 
   @Test
-  @DisplayName("comment and addLabel POST to the issue")
-  @SuppressWarnings("unchecked")
+  @DisplayName("comment and addLabel POST JSON to the issue; any 2xx answer is a success")
   void writes() throws Exception {
-    when(response.body()).thenReturn("{}");
+    answers(201, "{}");
     client.comment(ISSUE, "hi");
     client.addLabel(ISSUE, "needs-you");
-    final ArgumentCaptor<HttpRequest> req = ArgumentCaptor.forClass(HttpRequest.class);
-    verify(http, org.mockito.Mockito.times(2))
-        .send(req.capture(), any(HttpResponse.BodyHandler.class));
-    assertTrue(req.getAllValues().get(0).uri().toString().endsWith("/issues/4/comments"));
-    assertTrue(req.getAllValues().get(1).uri().toString().endsWith("/issues/4/labels"));
-    assertEquals("POST", req.getAllValues().get(1).method());
+    forgejo.verify(
+        1,
+        postRequestedFor(urlEqualTo(ISSUE_PATH + "/comments"))
+            .withHeader("Authorization", equalTo("token secret"))
+            .withHeader("Content-Type", equalTo("application/json"))
+            .withRequestBody(equalToJson("{\"body\":\"hi\"}")));
+    forgejo.verify(
+        1,
+        postRequestedFor(urlEqualTo(ISSUE_PATH + "/labels"))
+            .withHeader("Content-Type", equalTo("application/json"))
+            .withRequestBody(equalToJson("{\"labels\":[\"needs-you\"]}")));
   }
 
   @Test
-  @DisplayName("an error status or a missing token is an IOException")
-  @SuppressWarnings("unchecked")
-  void failures() throws Exception {
-    when(response.statusCode()).thenReturn(404);
-    assertThrows(IOException.class, () -> client.state(ISSUE));
-    final IssueClient noToken = new IssueClient("http://f", dir.resolve("none"), http);
+  @DisplayName("an error status is an IOException")
+  void anErrorStatusIsAnIoException() {
+    answers(404, "{\"state\":\"open\"}");
+    final IOException e = assertThrows(IOException.class, () -> client.state(ISSUE));
+    assertEquals("GET " + ISSUE_PATH + " answered 404", e.getMessage());
+  }
+
+  @Test
+  @DisplayName("without a token file nothing is asked, and the error says where it should be")
+  void withoutATokenNothingIsAsked() {
+    answers(200, "{}");
+    final Path none = dir.resolve("none");
+    final IssueClient noToken = new IssueClient(baseUrl(), none);
+    final IOException reading = assertThrows(IOException.class, () -> noToken.state(ISSUE));
+    assertEquals("no Forgejo token at " + none, reading.getMessage());
     assertThrows(IOException.class, () -> noToken.comment(ISSUE, "x"));
-    verify(http, org.mockito.Mockito.times(1))
-        .send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class));
-  }
-
-  @Test
-  @DisplayName("the two-argument constructor builds its own client")
-  void ownClient() {
-    final IssueClient c = new IssueClient("http://f", dir.resolve("none"));
-    assertThrows(IOException.class, () -> c.state(ISSUE));
-    verify(http, never()).sendAsync(any(), any());
+    forgejo.verify(0, anyRequestedFor(anyUrl()));
   }
 }

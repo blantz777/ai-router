@@ -131,6 +131,33 @@ class AppleRouteHandlerTest {
   }
 
   @Test
+  @DisplayName("a backend with no known context size takes any request")
+  void aBackendOfUnknownContextSizeTakesAnyRequest() {
+    BackendEntry unknown = apple("apple-unknown", 0);
+    when(registry.findAllByRole("apple")).thenReturn(List.of(unknown));
+    ObjectNode body = request("apple", "word ".repeat(9000)).put("max_tokens", 512);
+    when(proxy.forwardRawChat(body, unknown, "system")).thenReturn(reply("ok"));
+    assertThat(handler.passthrough(body, "apple")).contains(reply("ok"));
+  }
+
+  @Test
+  @DisplayName("a request exactly the context size fits; one token more doesn't")
+  void aRequestExactlyTheContextSizeFits() {
+    BackendEntry small = apple("apple-small", 100);
+    when(registry.findAllByRole("apple")).thenReturn(List.of(small));
+    // 32 bytes of text is 10 tokens; with 90 for the reply that is exactly 100.
+    ObjectNode exact = request("apple", "x".repeat(32)).put("max_tokens", 90);
+    assertThat(AppleRouteHandler.estimatedTokens(exact)).isEqualTo(100);
+    when(proxy.forwardRawChat(exact, small, "system")).thenReturn(reply("fits"));
+    assertThat(handler.passthrough(exact, "apple")).contains(reply("fits"));
+
+    ObjectNode over = request("apple", "x".repeat(32)).put("max_tokens", 91);
+    assertThatThrownBy(() -> handler.passthrough(over, "apple"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("101 tokens");
+  }
+
+  @Test
   @DisplayName("no healthy Apple backend → a clear error")
   void noBackend() {
     when(registry.findAllByRole("apple")).thenReturn(List.of());

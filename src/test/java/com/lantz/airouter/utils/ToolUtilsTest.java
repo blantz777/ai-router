@@ -1,8 +1,6 @@
 package com.lantz.airouter.utils;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
 
 import com.lantz.airouter.TestTokenStream;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -17,8 +15,6 @@ import org.junit.jupiter.api.Test;
 
 @DisplayName("ToolUtils")
 class ToolUtilsTest {
-
-  // ── collectStream ─────────────────────────────────────────────────────────
 
   @Nested
   @DisplayName("collectStream")
@@ -37,13 +33,13 @@ class ToolUtilsTest {
       String result = ToolUtils.collectStream(TestTokenStream.of(""));
       assertEquals("", result);
     }
+
+    @Test
+    @DisplayName("waits for a stream that completes later, on another thread")
+    void waitsForAStreamThatCompletesLater() {
+      assertEquals("late tokens", ToolUtils.collectStream(new LateStream("late ", "tokens")));
+    }
   }
-
-  // ── parallelCriticReview ──────────────────────────────────────────────────
-
-  // ── escapeBraces ─────────────────────────────────────────────────────────
-
-  // ── collectStream error / interrupt branches ──────────────────────────────
 
   @Nested
   @DisplayName("collectStream error handling")
@@ -52,37 +48,51 @@ class ToolUtilsTest {
     @Test
     @DisplayName("rethrows as RuntimeException when the stream errors")
     void streamError() {
-      TokenStream erroring = new ErroringTokenStream(new IllegalStateException("boom"));
+      TokenStream erroring = TestTokenStream.failing(new IllegalStateException("boom"));
       RuntimeException ex =
           assertThrows(RuntimeException.class, () -> ToolUtils.collectStream(erroring));
       assertTrue(ex.getCause() instanceof IllegalStateException);
     }
+
+    @Test
+    @DisplayName("an interrupted wait fails and leaves the thread interrupted for its caller")
+    void anInterruptedWaitLeavesTheThreadInterrupted() {
+      Thread.currentThread().interrupt();
+      try {
+        RuntimeException ex =
+            assertThrows(
+                RuntimeException.class, () -> ToolUtils.collectStream(TestTokenStream.pending()));
+        assertTrue(ex.getMessage().contains("Interrupted"));
+        assertTrue(Thread.currentThread().isInterrupted());
+      } finally {
+        Thread.interrupted();
+      }
+    }
   }
 
-  /**
-   * A {@link TokenStream} that fires only {@code onError} when started — exercises the err path.
-   */
-  private static final class ErroringTokenStream implements TokenStream {
-    private final Throwable error;
-    private Consumer<Throwable> errorHandler;
+  /** Delivers its pieces from another thread a little after it is started, as a model does. */
+  private static final class LateStream implements TokenStream {
+    private final TokenStream delegate;
 
-    ErroringTokenStream(Throwable error) {
-      this.error = error;
+    LateStream(final String... pieces) {
+      this.delegate = TestTokenStream.of(pieces);
     }
 
     @Override
     public TokenStream onPartialResponse(Consumer<String> handler) {
+      delegate.onPartialResponse(handler);
       return this;
     }
 
     @Override
     public TokenStream onCompleteResponse(Consumer<ChatResponse> handler) {
+      delegate.onCompleteResponse(handler);
       return this;
     }
 
     @Override
     public TokenStream onError(Consumer<Throwable> handler) {
-      this.errorHandler = handler;
+      delegate.onError(handler);
       return this;
     }
 
@@ -103,12 +113,18 @@ class ToolUtilsTest {
 
     @Override
     public void start() {
-      if (errorHandler != null) errorHandler.accept(error);
+      final Thread t =
+          new Thread(
+              () -> {
+                try {
+                  Thread.sleep(150);
+                } catch (InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                }
+                delegate.start();
+              });
+      t.setDaemon(true);
+      t.start();
     }
   }
-
-  // ── runAnalysisPipeline ───────────────────────────────────────────────────
-
-  // ── buildChunks ───────────────────────────────────────────────────────────
-
 }

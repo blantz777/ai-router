@@ -1,5 +1,10 @@
 package com.lantz.airouter.config;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
@@ -7,15 +12,25 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.Resource;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
+import org.springframework.web.context.support.StaticWebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistration;
+import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
+import org.springframework.web.servlet.handler.SimpleUrlHandlerMapping;
+import org.springframework.web.servlet.resource.ResourceHttpRequestHandler;
 
 class EvalsWebConfigTest {
 
@@ -39,11 +54,46 @@ class EvalsWebConfigTest {
     context.close();
   }
 
-  @Test
-  void aFolderGivenWithItsSlashIsKept() {
-    // Both spellings of the folder name the same location.
-    new EvalsWebConfig("/tmp/report/");
-    new EvalsWebConfig("/tmp/report");
+  /** A real registry that shows where its handlers read their files from. */
+  private static final class Handlers extends ResourceHandlerRegistry {
+    Handlers() {
+      super(new StaticWebApplicationContext(), new MockServletContext());
+    }
+
+    List<String> locations() throws Exception {
+      final ResourceHttpRequestHandler handler =
+          (ResourceHttpRequestHandler)
+              ((SimpleUrlHandlerMapping) getHandlerMapping()).getUrlMap().get("/evals/**");
+      final List<String> urls = new ArrayList<>();
+      for (final Resource location : handler.getLocations()) {
+        urls.add(location.getURL().toString());
+      }
+      return urls;
+    }
+  }
+
+  // A location without its closing slash would be read as a file, one with two as another folder.
+  @ParameterizedTest
+  @ValueSource(strings = {"/tmp/report", "/tmp/report/"})
+  void theFolderIsServedWithExactlyOneClosingSlash(final String folder) throws Exception {
+    final Handlers handlers = new Handlers();
+    new EvalsWebConfig(folder).addResourceHandlers(handlers);
+
+    assertThat(handlers.locations()).containsExactly("file:/tmp/report/");
+  }
+
+  // The registry may tidy a location up; what the config hands it is what must end in one slash.
+  @ParameterizedTest
+  @ValueSource(strings = {"/tmp/report", "/tmp/report/"})
+  void theFolderIsHandedOverWithExactlyOneClosingSlash(final String folder) {
+    final ResourceHandlerRegistry registry = mock(ResourceHandlerRegistry.class);
+    final ResourceHandlerRegistration registration = mock(ResourceHandlerRegistration.class);
+    when(registry.addResourceHandler(any(String[].class))).thenReturn(registration);
+    when(registration.addResourceLocations(any(String[].class))).thenReturn(registration);
+
+    new EvalsWebConfig(folder).addResourceHandlers(registry);
+
+    verify(registration).addResourceLocations("file:/tmp/report/");
   }
 
   @Configuration

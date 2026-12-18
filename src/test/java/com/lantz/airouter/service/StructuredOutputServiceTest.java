@@ -7,6 +7,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.lantz.airouter.TestNet.LOOPBACK;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -18,9 +19,11 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.feedback.RequestTrace;
 import com.lantz.airouter.gate.NodeGates;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
@@ -290,5 +293,99 @@ class StructuredOutputServiceTest {
                     List.of())));
     service.answer(req(Protocol.OLLAMA, "planner", "{\"format\":\"json\"}"), more::add);
     assertEquals(2, more.size());
+  }
+
+  @Test
+  @DisplayName("JSON asked of a cloud model is not ours to answer")
+  void jsonAskedOfACloudModelIsNotHandled() throws Exception {
+    assertFalse(service.handles(req(Protocol.OLLAMA, "groq", "{\"format\":\"json\"}")));
+  }
+
+  @Test
+  @DisplayName("a schema without the json_schema type, or Ollama's format on Gemini, is no JSON")
+  void aFormatNeedsItsOwnProtocol() throws Exception {
+    assertAll(
+        () ->
+            assertTrue(
+                StructuredOutputService.format(
+                        req(
+                            Protocol.OPENAI,
+                            "m",
+                            "{\"response_format\":{\"type\":\"text\","
+                                + "\"json_schema\":{\"schema\":{\"type\":\"object\"}}}}"))
+                    .isEmpty()),
+        () ->
+            assertTrue(
+                StructuredOutputService.format(req(Protocol.GEMINI, "m", "{\"format\":\"json\"}"))
+                    .isEmpty()));
+  }
+
+  @Test
+  @DisplayName("no model named is the fast model, never a lookup of the empty name")
+  void noModelNamedIsTheFastModel() {
+    when(registry.resolve(""))
+        .thenReturn(
+            List.of(
+                new BackendEntry("c", "http://c", BackendType.OPENAI, "x", "", "c", "g", "30s")));
+    assertEquals("qwen-fast", service.target(null).orElseThrow().model());
+  }
+
+  @Test
+  @DisplayName("messages carry no empty system message, and a user turn stays the user's")
+  void messagesCarryNoEmptySystemMessage() throws Exception {
+    final ChatRequest request =
+        ChatRequest.builder(Protocol.OLLAMA, "Extract it")
+            .model("m")
+            .rawBody(M.readTree("{}"))
+            .history(List.of(new ChatTurn("user", "earlier")), true)
+            .build();
+    final ArrayNode messages = service.messages(request);
+    assertEquals(
+        "[{\"role\":\"user\",\"content\":\"earlier\"},{\"role\":\"user\",\"content\":\"Extract it\"}]",
+        messages.toString());
+  }
+
+  @Test
+  @DisplayName("a token limit that isn't a number is ignored")
+  void aTextualTokenLimitIsIgnored() throws Exception {
+    assertEquals(
+        StructuredOutputService.DEFAULT_MAX_TOKENS,
+        StructuredOutputService.maxTokens(M.readTree("{\"max_tokens\":\"50\"}")));
+  }
+
+  @Test
+  @DisplayName("the answering model is traced")
+  void theAnsweringModelIsTraced() throws Exception {
+    ollama.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(aResponse().withBody("{\"message\":{\"content\":\"{}\"}}")));
+    final String[] seen = new String[1];
+    RequestTrace.during(
+        null,
+        "s",
+        "OLLAMA",
+        "fast",
+        () -> {
+          try {
+            service.answer(req(Protocol.OLLAMA, "fast", "{\"format\":\"json\"}"), e -> {});
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
+          }
+          seen[0] = RequestTrace.seen().model();
+        });
+    assertEquals("qwen-fast", seen[0]);
+  }
+
+  @Test
+  @DisplayName("the backend's timeout applies")
+  void theBackendsTimeoutApplies() throws Exception {
+    when(local.getDefaultModelTimeout()).thenReturn("1s");
+    ollama.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(
+                aResponse().withFixedDelay(2500).withBody("{\"message\":{\"content\":\"{}\"}}")));
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.answer(req(Protocol.OLLAMA, "fast", "{\"format\":\"json\"}"), e -> {}));
   }
 }

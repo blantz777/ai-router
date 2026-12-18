@@ -4,6 +4,10 @@ import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import java.net.http.HttpClient;
@@ -18,6 +22,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 
 @DisplayName("BackendHealthMonitor")
@@ -79,22 +84,22 @@ class BackendHealthMonitorTest {
     return new BackendHealthMonitor(registry, warmup, HttpClient.newHttpClient(), clock);
   }
 
-  private void ps(String... models) {
+  /** Ollama's list of models, as {@code /api/ps} and {@code /api/tags} both give it. */
+  private static String models(String... models) {
     StringBuilder body = new StringBuilder("{\"models\":[");
     for (int i = 0; i < models.length; i++) {
       if (i > 0) body.append(',');
       body.append("{\"name\":\"").append(models[i]).append("\"}");
     }
-    wireMock.stubFor(get(urlEqualTo("/api/ps")).willReturn(okJson(body + "]}")));
+    return body + "]}";
+  }
+
+  private void ps(String... models) {
+    wireMock.stubFor(get(urlEqualTo("/api/ps")).willReturn(okJson(models(models))));
   }
 
   private void tags(String... models) {
-    StringBuilder body = new StringBuilder("{\"models\":[");
-    for (int i = 0; i < models.length; i++) {
-      if (i > 0) body.append(',');
-      body.append("{\"name\":\"").append(models[i]).append("\"}");
-    }
-    wireMock.stubFor(get(urlEqualTo("/api/tags")).willReturn(okJson(body + "]}")));
+    wireMock.stubFor(get(urlEqualTo("/api/tags")).willReturn(okJson(models(models))));
   }
 
   @Test
@@ -117,13 +122,18 @@ class BackendHealthMonitorTest {
   }
 
   @Test
-  @DisplayName("a node that stops answering is marked unhealthy, and is back when it answers")
+  @DisplayName(
+      "a node that stops answering is marked unhealthy; when it answers it is back, with its"
+          + " models read again")
   void downAndBack() {
     tags("m1");
     ps("m1");
     BackendRegistry registry = registry(ollama("a", url, "m1"));
     registry.refresh();
     BackendHealthMonitor monitor = monitor(registry);
+    // A probe of a healthy node leaves the model index alone.
+    monitor.probe();
+    wireMock.verify(1, getRequestedFor(urlEqualTo("/api/tags")));
     wireMock.stubFor(get(urlEqualTo("/api/ps")).willReturn(aResponse().withStatus(500)));
     monitor.probe();
     assertTrue(registry.isHealthy("a"), "one missed probe isn't enough");
@@ -131,10 +141,62 @@ class BackendHealthMonitorTest {
     assertFalse(registry.isHealthy("a"));
     monitor.probe();
     assertNotNull(registry.healthDetails().get("a").get("lastFailureAt"));
+    tags("m1", "m9");
     ps("m1");
     monitor.probe();
     assertTrue(registry.isHealthy("a"));
     assertEquals(1, registry.resolve("m1").size());
+    assertEquals(1, registry.resolve("m9").size(), "a model that arrived meanwhile is known");
+  }
+
+  @Test
+  @DisplayName("a node that has never answered shows its failure and no loaded models")
+  void aNodeThatNeverAnsweredHasNoLoadedModelsInItsDetails() {
+    tags("m1");
+    wireMock.stubFor(get(urlEqualTo("/api/ps")).willReturn(aResponse().withStatus(500)));
+    BackendRegistry registry = registry(ollama("a", url, "m1"));
+    registry.refresh();
+    BackendHealthMonitor monitor = monitor(registry);
+    monitor.probe();
+    monitor.probe();
+    monitor.probe();
+    final Map<String, Object> details = registry.healthDetails().get("a");
+    assertEquals(false, details.get("healthy"));
+    assertNotNull(details.get("lastFailureAt"));
+    assertNull(details.get("loaded"));
+    assertNull(details.get("modelLoaded"));
+    assertNull(details.get("probedAt"));
+  }
+
+  @Test
+  @DisplayName("a node going down is logged once, however many probes it misses")
+  void goingDownIsLoggedOnce() {
+    tags("m1");
+    wireMock.stubFor(get(urlEqualTo("/api/ps")).willReturn(aResponse().withStatus(500)));
+    BackendRegistry registry = registry(ollama("a", url, "m1"));
+    BackendHealthMonitor monitor = monitor(registry);
+    Logger logger = (Logger) LoggerFactory.getLogger(BackendHealthMonitor.class);
+    ListAppender<ILoggingEvent> logs = new ListAppender<>();
+    Level level = logger.getLevel();
+    logger.setLevel(Level.INFO);
+    logs.start();
+    logger.addAppender(logs);
+    try {
+      monitor.probe();
+      monitor.probe();
+      monitor.probe();
+      monitor.probe();
+    } finally {
+      logger.detachAppender(logs);
+      logger.setLevel(level);
+    }
+    assertFalse(registry.isHealthy("a"));
+    assertEquals(
+        1,
+        logs.list.stream()
+            .filter(e -> e.getFormattedMessage().contains("marked unhealthy"))
+            .count(),
+        logs.list.toString());
   }
 
   @Test
@@ -153,6 +215,30 @@ class BackendHealthMonitorTest {
     monitor.probe();
     verify(warmup, times(2)).rewarm(argThat(e -> e.id().equals("a")));
     verify(warmup, never()).rewarm(argThat(e -> !e.id().equals("a")));
+  }
+
+  @Test
+  @DisplayName("the same model on two nodes, and two models on one node, are each warmed")
+  void rewarmsEachNodeAndModel() {
+    WireMockServer other =
+        new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
+    other.start();
+    try {
+      tags("m1", "m2");
+      ps();
+      other.stubFor(get(urlEqualTo("/api/tags")).willReturn(okJson(models("m1"))));
+      other.stubFor(get(urlEqualTo("/api/ps")).willReturn(okJson(models())));
+      String otherUrl = "http://" + LOOPBACK + ":" + other.port();
+      BackendRegistry registry =
+          registry(ollama("a", url, "m1"), ollama("b", otherUrl, "m1"), ollama("c", url, "m2"));
+      registry.refresh();
+      monitor(registry).probe();
+      verify(warmup).rewarm(argThat(e -> e.id().equals("a")));
+      verify(warmup).rewarm(argThat(e -> e.id().equals("b")));
+      verify(warmup).rewarm(argThat(e -> e.id().equals("c")));
+    } finally {
+      other.stop();
+    }
   }
 
   @Test
@@ -236,6 +322,21 @@ class BackendHealthMonitorTest {
   }
 
   @Test
+  @DisplayName("no rewarm when the node's model is only another backend's to serve")
+  void noRewarmForAnotherBackendsModel() {
+    tags("m1", "m2");
+    ps();
+    // Backend a names m1 as its model but is limited to m2, so m1 on this node is b's.
+    BackendConfig.Entry a = ollama("a", url, "m1");
+    a.setModels(List.of("m2"));
+    BackendRegistry registry = registry(a, ollama("b", url, "m1"));
+    registry.refresh();
+    assertEquals(List.of("b"), registry.resolve("m1").stream().map(BackendEntry::id).toList());
+    monitor(registry).probe();
+    verifyNoInteractions(warmup);
+  }
+
+  @Test
   @DisplayName("an unreachable, malformed or interrupted probe reads as no answer")
   void probeFailures() {
     BackendHealthMonitor monitor = monitor(registry());
@@ -243,9 +344,13 @@ class BackendHealthMonitorTest {
     assertTrue(monitor.loadedModels("not a url").isEmpty());
     wireMock.stubFor(get(urlEqualTo("/api/ps")).willReturn(ok("not json")));
     assertTrue(monitor.loadedModels(url).isEmpty());
+    // Interrupted, even a node that would answer reads as none, and the interrupt stays set
+    // for whoever runs the probes.
+    ps("m1");
     Thread.currentThread().interrupt();
     try {
       assertTrue(monitor.loadedModels(url).isEmpty());
+      assertTrue(Thread.currentThread().isInterrupted());
     } finally {
       Thread.interrupted();
     }

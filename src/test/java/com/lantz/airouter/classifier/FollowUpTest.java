@@ -2,9 +2,11 @@ package com.lantz.airouter.classifier;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ImageContent;
+import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import java.util.List;
@@ -39,11 +41,16 @@ class FollowUpTest {
   }
 
   @Test
-  @DisplayName("a long prompt is not a follow-up even with a pronoun")
+  @DisplayName("a long prompt is not a follow-up even with a pronoun: MAX_LENGTH is the most")
   void longPromptNotFollowUp() {
     String prompt = "Explain it " + "in great detail ".repeat(10);
     assertTrue(prompt.length() > FollowUp.MAX_LENGTH);
     assertFalse(FollowUp.isFollowUp(prompt));
+    String exact = "it " + "a".repeat(FollowUp.MAX_LENGTH - 3);
+    assertAll(
+        () -> assertEquals(FollowUp.MAX_LENGTH, exact.length()),
+        () -> assertTrue(FollowUp.isFollowUp(exact)),
+        () -> assertFalse(FollowUp.isFollowUp(exact + "a")));
   }
 
   @Test
@@ -173,7 +180,63 @@ class FollowUpTest {
                     "more", List.of(UserMessage.from("Q?"), AiMessage.from("   ")))),
         () -> assertEquals("more", FollowUp.withPreviousExchange("more", List.of())),
         () -> assertEquals("more", FollowUp.withPreviousExchange("more", null)),
-        () -> assertNull(FollowUp.withPreviousExchange(null, List.of())));
+        () -> assertNull(FollowUp.withPreviousExchange(null, List.of())),
+        () ->
+            assertNull(
+                FollowUp.withPreviousExchange(
+                    null, List.of(UserMessage.from("What does IDIC stand for?")))));
+  }
+
+  @Test
+  @DisplayName("withPreviousExchange takes the first answer with text after the question")
+  void exchangeTakesTheFirstAnswerWithText() {
+    final AiMessage toolOnly =
+        AiMessage.from(
+            List.of(ToolExecutionRequest.builder().id("1").name("web").arguments("{}").build()));
+    assertAll(
+        () ->
+            assertEquals(
+                "Q?\nFirst answer.\nmore",
+                FollowUp.withPreviousExchange(
+                    "more",
+                    List.of(
+                        UserMessage.from("Q?"),
+                        AiMessage.from("First answer."),
+                        AiMessage.from("Second answer.")))),
+        // A model turn that only called a tool said nothing about the subject.
+        () ->
+            assertEquals(
+                "Q?\nAnswer.\nmore",
+                FollowUp.withPreviousExchange(
+                    "more", List.of(UserMessage.from("Q?"), toolOnly, AiMessage.from("Answer.")))),
+        () ->
+            assertEquals(
+                "Q?\nAnswer.\nmore",
+                FollowUp.withPreviousExchange(
+                    "more",
+                    List.of(
+                        UserMessage.from("Q?"),
+                        SystemMessage.from("sys"),
+                        AiMessage.from("Answer.")))));
+  }
+
+  @Test
+  @DisplayName(
+      "a message's question: none for a model's turn, empty when only retrieved chunks are left")
+  void questionText() {
+    assertAll(
+        () -> assertNull(FollowUp.questionText(AiMessage.from("x"))),
+        () ->
+            assertEquals(
+                "",
+                FollowUp.questionText(
+                    UserMessage.from("\n\nAnswer using the following information: chunk"))),
+        () ->
+            assertEquals(
+                "What is X?",
+                FollowUp.questionText(
+                    UserMessage.from(
+                        "What is X?\n\nAnswer using the following information: chunk"))));
   }
 
   @Test
@@ -188,6 +251,9 @@ class FollowUpTest {
         () ->
             assertTrue(
                 FollowUp.namesNewSubject("Describe for me the changes in Java version 28", idic)),
+        // Six words are enough to name a new subject; five are not.
+        () -> assertTrue(FollowUp.namesNewSubject("Describe the changes in Java 28", idic)),
+        () -> assertFalse(FollowUp.namesNewSubject("Describe changes in Java 28", idic)),
         // A bare number isn't a name ("explain step 2 of the philosophy in more detail").
         () ->
             assertFalse(
@@ -236,6 +302,26 @@ class FollowUpTest {
             assertFalse(
                 FollowUp.refersBack(
                     "Describe the changes in Java 28 and how it affects records", idic)),
+        () ->
+            assertTrue(
+                FollowUp.refersBack("Tell me about the Kessel Run and who holds its record", null),
+                "with no earlier question there is nothing to compare its names with"),
+        () ->
+            assertFalse(
+                FollowUp.refersBack("about the Kessel Run, its record", idic),
+                "six words name a new subject before the pronoun"),
+        () ->
+            assertTrue(
+                FollowUp.refersBack("And what about the Kessel Run record holder", idic),
+                "continues by its first word, whatever it names"),
+        () ->
+            assertTrue(
+                FollowUp.refersBack("who owned it before Han Solo did", idic),
+                "the name comes after the pronoun"),
+        () ->
+            assertTrue(
+                FollowUp.refersBack("explain more details about why His record stands", idic),
+                "a name at the pronoun itself is the pronoun"),
         () -> assertTrue(FollowUp.refersBack("Who owned it before Han?", falcon)),
         () -> assertTrue(FollowUp.refersBack("Which JEPs target it?", idic)),
         () -> assertTrue(FollowUp.refersBack("what does its symbol look like?", idic)),

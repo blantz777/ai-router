@@ -19,15 +19,20 @@ import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.output.Response;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.qdrant.client.grpc.Points.PointStruct;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,6 +47,7 @@ class CodeIndexerTest {
   @TempDir Path root;
 
   private final CodeIndexStore store = mock(CodeIndexStore.class);
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
   private final AtomicInteger embedCalls = new AtomicInteger();
   private final List<String> embedded = new ArrayList<>();
   private final EmbeddingModel model =
@@ -66,6 +72,7 @@ class CodeIndexerTest {
 
   @BeforeEach
   void setUp() throws Exception {
+    Metrics.addRegistry(registry);
     props = new CodeSearchProperties();
     props.setRoots(List.of(root.toString()));
     props.setExcludeDirs(List.of("build"));
@@ -90,6 +97,28 @@ class CodeIndexerTest {
   void tearDown() {
     indexer.stop();
     Thread.interrupted();
+    Metrics.removeRegistry(registry);
+  }
+
+  /** How many runs of repo {@code r} were counted with this outcome. */
+  private double reindexed(final String outcome) {
+    final var counter =
+        registry
+            .find("router.codesearch.reindex")
+            .tag("repo", "r")
+            .tag("outcome", outcome)
+            .counter();
+    return counter == null ? 0 : counter.count();
+  }
+
+  private Map<String, String> writtenHashes() throws Exception {
+    final Map<String, String> hashes = new java.util.HashMap<>();
+    for (final var e : written().entrySet()) {
+      // A removed file is written as no points: it has no hash.
+      if (e.getValue().isEmpty()) continue;
+      hashes.put(e.getKey(), e.getValue().get(0).getPayloadMap().get("doc_hash").getStringValue());
+    }
+    return hashes;
   }
 
   private static List<String> lister() {
@@ -156,10 +185,7 @@ class CodeIndexerTest {
   @DisplayName("unchanged files are skipped; vanished files and repos are deleted")
   void incremental() throws Exception {
     indexer.run();
-    final Map<String, String> hashes = new java.util.HashMap<>();
-    for (final var e : written().entrySet()) {
-      hashes.put(e.getKey(), e.getValue().get(0).getPayloadMap().get("doc_hash").getStringValue());
-    }
+    final Map<String, String> hashes = writtenHashes();
     hashes.put("Old.java", "stale");
     when(store.fileHashes()).thenReturn(Map.of("r", hashes, "gone", Map.of("X.java", "h")));
     final int before = embedCalls.get();
@@ -167,7 +193,76 @@ class CodeIndexerTest {
     assertEquals(before, embedCalls.get(), "nothing re-embedded");
     verify(store).replaceFile("r", "Old.java", List.of());
     verify(store).deleteRepo("gone");
+    verify(store, never()).deleteRepo("r");
     assertEquals(new CodeIndexer.RepoStatus(3, 0, 1, 0), indexer.status().repos().get("r"));
+    final long millis = indexer.status().lastMillis();
+    assertTrue(millis >= 0 && millis < 60_000, "the run's time, in ms: " + millis);
+  }
+
+  @Test
+  @DisplayName("a file of exactly max-file-bytes is indexed; an unreadable one is skipped")
+  void fileSizeLimitIsInclusiveAndUnreadableFilesAreSkipped() throws Exception {
+    props.setMaxFileBytes(Files.size(repo.resolve("A.java")));
+    final Path locked = Files.writeString(repo.resolve("L.java"), "class L {}");
+    Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("---------"));
+    indexer = indexer(r -> List.of("A.java", "L.java"));
+    try {
+      indexer.run();
+    } finally {
+      Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("rw-------"));
+    }
+    verify(store).replaceFile(eq("r"), eq("A.java"), anyList());
+    verify(store, never()).replaceFile(anyString(), eq("L.java"), anyList());
+    assertEquals(1, indexer.status().repos().get("r").files());
+  }
+
+  @Test
+  @DisplayName("each repo's run is counted as ok, or error when its files can't be listed")
+  void eachReposRunIsCounted() throws Exception {
+    indexer.run();
+    assertEquals(1, reindexed("ok"));
+    assertEquals(0, reindexed("error"));
+    indexer =
+        indexer(
+            r -> {
+              throw new IOException("no git");
+            });
+    indexer.run();
+    assertEquals(1, reindexed("error"));
+    assertEquals(1, reindexed("ok"));
+  }
+
+  @Test
+  @DisplayName("a run logs its totals only when it changed something")
+  void aRunThatChangedNothingLogsNoTotals() throws Exception {
+    try (CodeLogCapture logs = new CodeLogCapture(CodeIndexer.class)) {
+      when(store.fileHashes()).thenReturn(Map.of("r", Map.of("A.java", "stale", "Old.java", "h")));
+      indexer.run();
+      final var totals = logs.events("Code search: {} repos");
+      assertEquals(1, totals.size());
+      final Object[] args = totals.get(0).getArgumentArray();
+      assertEquals(3L, ((Number) args[1]).longValue(), "files re-embedded");
+      assertEquals(1L, ((Number) args[2]).longValue(), "files removed");
+      final Map<String, String> current = writtenHashes();
+      when(store.fileHashes()).thenReturn(Map.of("r", current));
+      indexer.run();
+      assertEquals(1, logs.events("Code search: {} repos").size(), "no second line");
+    }
+  }
+
+  @Test
+  @DisplayName("a run that re-embedded one file and removed one still logs its totals")
+  void aRunWithAsManyChangesAsRemovalsLogsItsTotals() throws Exception {
+    indexer = indexer(r -> List.of("A.java"));
+    try (CodeLogCapture logs = new CodeLogCapture(CodeIndexer.class)) {
+      when(store.fileHashes()).thenReturn(Map.of("r", Map.of("A.java", "stale", "Old.java", "h")));
+      indexer.run();
+      final var totals = logs.events("Code search: {} repos");
+      assertEquals(1, totals.size());
+      final Object[] args = totals.get(0).getArgumentArray();
+      assertEquals(1L, ((Number) args[1]).longValue(), "files re-embedded");
+      assertEquals(1L, ((Number) args[2]).longValue(), "files removed");
+    }
   }
 
   @Test
@@ -178,10 +273,7 @@ class CodeIndexerTest {
     indexer.run();
     verify(keywords).rebuild();
     // Nothing changed, but the index was never built (a restart): rebuilt.
-    final Map<String, String> hashes = new java.util.HashMap<>();
-    for (final var e : written().entrySet()) {
-      hashes.put(e.getKey(), e.getValue().get(0).getPayloadMap().get("doc_hash").getStringValue());
-    }
+    final Map<String, String> hashes = writtenHashes();
     when(store.fileHashes()).thenReturn(Map.of("r", hashes));
     when(keywords.loaded()).thenReturn(false);
     indexer.run();
@@ -190,6 +282,13 @@ class CodeIndexerTest {
     when(keywords.loaded()).thenReturn(true);
     indexer.run();
     verify(keywords, org.mockito.Mockito.times(2)).rebuild();
+    // Built, and one file changed while another went: as many changes as removals is still a
+    // change.
+    hashes.put("A.java", "stale");
+    hashes.put("Old.java", "h");
+    indexer.run();
+    assertEquals(new CodeIndexer.RepoStatus(3, 1, 1, 3), indexer.status().repos().get("r"));
+    verify(keywords, org.mockito.Mockito.times(3)).rebuild();
   }
 
   @Test
@@ -238,6 +337,33 @@ class CodeIndexerTest {
   }
 
   @Test
+  @DisplayName("runs happen on a daemon thread, so the indexer never keeps the JVM alive")
+  void runsHappenOnADaemonThread() throws Exception {
+    final CompletableFuture<Boolean> daemon = new CompletableFuture<>();
+    indexer =
+        indexer(
+            r -> {
+              daemon.complete(Thread.currentThread().isDaemon());
+              return List.of();
+            });
+    indexer.requestRun();
+    assertTrue(daemon.get(10, TimeUnit.SECONDS));
+  }
+
+  @Test
+  @DisplayName("start logs the interval in minutes and the first delay in seconds")
+  void startSaysWhenItWillRun() {
+    props.setInitialDelay(Duration.ofSeconds(300));
+    props.setSweepInterval(Duration.ofMinutes(2));
+    try (CodeLogCapture logs = new CodeLogCapture(CodeIndexer.class)) {
+      indexer.start();
+      final Object[] args = logs.events("Code search: indexing").get(0).getArgumentArray();
+      assertEquals(2L, ((Number) args[2]).longValue(), "minutes between runs");
+      assertEquals(300L, ((Number) args[3]).longValue(), "seconds to the first run");
+    }
+  }
+
+  @Test
   @DisplayName("isTest recognizes test sources")
   void isTest() {
     assertTrue(CodeIndexer.isTest("src/test/java/A.java"));
@@ -251,11 +377,12 @@ class CodeIndexerTest {
   }
 
   @Test
-  @DisplayName("gitFiles lists tracked files only (Ai-router#24); a non-repo fails")
+  @DisplayName("gitFiles lists tracked files only (Ai-router#24), none at first; a non-repo fails")
   void gitFiles() throws Exception {
     final Path dir = root.resolve("g");
     Files.createDirectories(dir);
     assertEquals(0, new ProcessBuilder("git", "init", "-q", dir.toString()).start().waitFor());
+    assertEquals(List.of(), CodeIndexer.gitFiles(dir), "nothing tracked yet");
     Files.writeString(dir.resolve("a.py"), "x");
     Files.writeString(dir.resolve("scratch.py"), "x");
     assertEquals(

@@ -7,6 +7,8 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.lantz.airouter.gate.BackgroundChat;
@@ -17,6 +19,8 @@ import org.junit.jupiter.api.Test;
 
 @DisplayName("TopicClassifier")
 class TopicClassifierTest {
+
+  private static final int U = TopicClassifier.UNKNOWN;
 
   private final List<BriefingProperties.Topic> topics =
       List.of(
@@ -59,5 +63,39 @@ class TopicClassifierTest {
         new int[] {TopicClassifier.UNKNOWN, TopicClassifier.UNKNOWN, TopicClassifier.UNKNOWN},
         new TopicClassifier(stopped, 0, 100).classify(items, topics));
     assertTrue(Thread.interrupted());
+  }
+
+  @Test
+  @DisplayName("items that exactly fill the last batch are asked about once")
+  void aFullLastBatchIsNotFollowedByAnEmptyOne() throws Exception {
+    when(chat.chat(anyString(), anyString(), anyInt())).thenReturn("1: A\n2: B");
+    assertArrayEquals(
+        new int[] {0, 1}, new TopicClassifier(chat, 2, 10).classify(items.subList(0, 2), topics));
+    // Each call is a wait on the big model, so an empty batch must not cost one.
+    verify(chat, times(1)).chat(anyString(), anyString(), anyInt());
+  }
+
+  @Test
+  @DisplayName("a line that isn't an answer is skipped and the lines after it still count")
+  void aLineThatIsNotAnAnswerIsSkippedAndTheRestStillCount() {
+    final int[] out = {U, U};
+    TopicClassifier.parse("noise\n1: A\n2: B", out, 0, 2, 2);
+    assertArrayEquals(new int[] {0, 1}, out);
+  }
+
+  @Test
+  @DisplayName("an answer numbered outside the batch changes no item, in this batch or another")
+  void anAnswerNumberedOutsideTheBatchChangesNothing() {
+    final int[] out = {U, U, U, U};
+    TopicClassifier.parse("0: A\n1: B\n2: A\n3: A", out, 1, 2, 2);
+    assertArrayEquals(new int[] {U, 1, 0, U}, out);
+  }
+
+  @Test
+  @DisplayName("a letter past the last topic leaves the item unsorted")
+  void aLetterPastTheLastTopicLeavesTheItemUnsorted() {
+    final int[] out = {U, U};
+    TopicClassifier.parse("1: C\n2: Z", out, 0, 2, 2);
+    assertArrayEquals(new int[] {U, U}, out);
   }
 }

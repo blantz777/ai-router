@@ -81,6 +81,27 @@ class GenerateImageToolTest {
                 aResponse().withStatus(200).withBody("{\"image\":\"" + PNG_BASE64 + "\"}")));
   }
 
+  /** The image node answers, but only after a while. */
+  private void stubGenerateSlow(final int delayMillis) {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/generate"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withBody("{\"image\":\"" + PNG_BASE64 + "\"}")
+                    .withFixedDelay(delayMillis)));
+  }
+
+  /** The generations under way, by prompt (and source image): what a duplicate request joins. */
+  @SuppressWarnings("unchecked")
+  private java.util.concurrent.ConcurrentHashMap<
+          String, java.util.concurrent.CompletableFuture<String>>
+      inProgress() {
+    return (java.util.concurrent.ConcurrentHashMap<
+            String, java.util.concurrent.CompletableFuture<String>>)
+        ReflectionTestUtils.getField(tool, "inProgressImages");
+  }
+
   private void stubSourceImage(String path, String contentType) {
     wireMock.stubFor(
         get(urlEqualTo(path))
@@ -142,10 +163,15 @@ class GenerateImageToolTest {
 
     try {
       assertAll(
-          () -> assertTrue(result.contains("Prompt: a dog on a beach")),
+          () -> assertTrue(result.endsWith("\nPrompt: a dog on a beach"), result),
           () -> assertFalse(result.contains("Original prompt:")));
       // enhancement endpoint must NOT be hit when disabled
       wireMock.verify(0, postRequestedFor(urlEqualTo("/api/chat")));
+      // with no source image and no size set, the image node is sent neither
+      wireMock.verify(
+          postRequestedFor(urlEqualTo("/api/generate"))
+              .withRequestBody(notMatching(".*images.*"))
+              .withRequestBody(notMatching(".*options.*")));
     } finally {
       cleanupGenerated(result);
     }
@@ -317,6 +343,36 @@ class GenerateImageToolTest {
 
     RuntimeException ex = assertThrows(RuntimeException.class, () -> tool.generateImage("a void"));
     assertTrue(ex.getMessage().contains("Image generation failed"));
+    // The failure leaves the calling thread marked interrupted (tearDown clears it).
+    assertTrue(Thread.interrupted());
+  }
+
+  @Test
+  @DisplayName("the timeout is in seconds: an image node slower than it fails the generation")
+  void anImageNodeSlowerThanTheTimeoutFails() {
+    tool.setEnhancePrompt(false);
+    tool.setImageTimeout("1s");
+    stubGenerateSlow(1500);
+
+    RuntimeException ex =
+        assertThrows(RuntimeException.class, () -> tool.generateImage("a slow barn"));
+    assertTrue(ex.getMessage().contains("Image generation failed"), ex.getMessage());
+  }
+
+  @Test
+  @DisplayName("a timeout with no unit is not read as seconds: the default applies")
+  void aTimeoutWithNoUnitIsNotReadAsSeconds() throws Exception {
+    tool.setEnhancePrompt(false);
+    // Read as "1" with a unit after it, this would give up after a second.
+    tool.setImageTimeout("15");
+    stubGenerateSlow(1500);
+
+    String result = tool.generateImage("a patient barn");
+    try {
+      assertTrue(result.startsWith("Image generated successfully."), result);
+    } finally {
+      cleanupGenerated(result);
+    }
   }
 
   @Test
@@ -332,10 +388,10 @@ class GenerateImageToolTest {
   }
 
   @Test
-  @DisplayName("includes only width when height is 0 (covers single-dimension branch)")
+  @DisplayName("includes only width when height is 0; any width above 0 counts")
   void includesWidthOnly() throws Exception {
     tool.setEnhancePrompt(false);
-    tool.setImageWidth(256);
+    tool.setImageWidth(1);
     tool.setImageHeight(0);
     stubGenerateOk();
 
@@ -344,7 +400,7 @@ class GenerateImageToolTest {
       assertTrue(result.contains("Image generated successfully."));
       wireMock.verify(
           postRequestedFor(urlEqualTo("/api/generate"))
-              .withRequestBody(matchingJsonPath("$.options.width", equalTo("256")))
+              .withRequestBody(matchingJsonPath("$.options.width", equalTo("1")))
               .withRequestBody(notMatching(".*\"height\".*")));
     } finally {
       cleanupGenerated(result);
@@ -352,11 +408,11 @@ class GenerateImageToolTest {
   }
 
   @Test
-  @DisplayName("includes only height when width is 0 (covers single-dimension branch)")
+  @DisplayName("includes only height when width is 0; any height above 0 counts")
   void includesHeightOnly() throws Exception {
     tool.setEnhancePrompt(false);
     tool.setImageWidth(0);
-    tool.setImageHeight(384);
+    tool.setImageHeight(1);
     stubGenerateOk();
 
     String result = tool.generateImage("a lock");
@@ -364,7 +420,7 @@ class GenerateImageToolTest {
       assertTrue(result.contains("Image generated successfully."));
       wireMock.verify(
           postRequestedFor(urlEqualTo("/api/generate"))
-              .withRequestBody(matchingJsonPath("$.options.height", equalTo("384")))
+              .withRequestBody(matchingJsonPath("$.options.height", equalTo("1")))
               .withRequestBody(notMatching(".*\"width\".*")));
     } finally {
       cleanupGenerated(result);
@@ -448,6 +504,7 @@ class GenerateImageToolTest {
     "How do I withdraw money from my savings account?, false",
     "Draw a comparison between Stoic and Epicurean ethics, false",
     "make up a story about a photographer, false",
+    "I love this picture, false",
     "Generate three pictures of foxes, true",
     "DRAW A PORTRAIT, true"
   })
@@ -494,6 +551,29 @@ class GenerateImageToolTest {
     }
   }
 
+  @Test
+  @DisplayName("with no saved picture to attach, the content is the text block alone")
+  void withNoSavedPictureTheContentIsTheTextAlone(@org.junit.jupiter.api.io.TempDir Path dir)
+      throws Exception {
+    tool.setImageDir(dir.toString());
+    // A result with no URL line, and one whose picture is no longer in the folder.
+    inProgress()
+        .put("cached", java.util.concurrent.CompletableFuture.completedFuture("no link here"));
+    inProgress()
+        .put(
+            "gone",
+            java.util.concurrent.CompletableFuture.completedFuture(
+                "URL: http://r.test/images/missing.png"));
+
+    ArrayNode noLink = tool.generateImageContent("cached", null, null);
+    ArrayNode noFile = tool.generateImageContent("gone", null, null);
+
+    assertEquals(1, noLink.size());
+    assertEquals("no link here", noLink.get(0).path("text").asText());
+    assertEquals(1, noFile.size());
+    assertFalse(Files.exists(dir.resolve("missing.png")));
+  }
+
   // ── reference_image_url / edit_image_url ────────────────────────────────
 
   @Test
@@ -518,9 +598,10 @@ class GenerateImageToolTest {
           () -> assertTrue(result.contains("Reference: " + refUrl)),
           () -> assertFalse(result.contains("Edited from:")));
       wireMock.verify(postRequestedFor(urlEqualTo("/api/chat")));
+      // the image node gets the reference's own bytes, base64
       wireMock.verify(
           postRequestedFor(urlEqualTo("/api/generate"))
-              .withRequestBody(matchingJsonPath("$.images[0]")));
+              .withRequestBody(matchingJsonPath("$.images[0]", equalTo(PNG_BASE64))));
     } finally {
       cleanupGenerated(result);
     }
@@ -544,7 +625,7 @@ class GenerateImageToolTest {
       wireMock.verify(0, postRequestedFor(urlEqualTo("/api/chat")));
       wireMock.verify(
           postRequestedFor(urlEqualTo("/api/generate"))
-              .withRequestBody(matchingJsonPath("$.images[0]")));
+              .withRequestBody(matchingJsonPath("$.images[0]", equalTo(PNG_BASE64))));
     } finally {
       cleanupGenerated(result);
     }
@@ -577,6 +658,35 @@ class GenerateImageToolTest {
             IllegalArgumentException.class,
             () -> tool.generateImage("x", "ftp://example.com/a.png", null));
     assertTrue(ex.getMessage().contains("http or https"));
+
+    // https is taken: the fetch is tried, and fails here only because WireMock speaks plain http
+    String https = "https://" + LOOPBACK + ":" + wireMock.port();
+    tool.setAllowedUrls(List.of(https));
+    IllegalArgumentException tried =
+        assertThrows(
+            IllegalArgumentException.class, () -> tool.generateImage("x", https + "/x.png", null));
+    assertTrue(tried.getMessage().contains("Could not fetch image URL"), tried.getMessage());
+  }
+
+  @Test
+  @DisplayName("interrupted while it fetches a source image: it fails and stays interrupted")
+  void interruptedSourceFetchLeavesTheThreadInterrupted() {
+    wireMock.stubFor(
+        get(urlEqualTo("/slow.png"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "image/png")
+                    .withBody(Base64.getDecoder().decode(PNG_BASE64))
+                    .withFixedDelay(2000)));
+    Thread.currentThread().interrupt();
+
+    RuntimeException ex =
+        assertThrows(
+            RuntimeException.class, () -> tool.generateImage("x", baseUrl + "/slow.png", null));
+
+    assertTrue(ex.getMessage().contains("Could not fetch image URL"), ex.getMessage());
+    assertTrue(Thread.interrupted(), "the caller can still see it was interrupted");
   }
 
   @Test
@@ -608,8 +718,24 @@ class GenerateImageToolTest {
   }
 
   @Test
-  @DisplayName("source image larger than the size cap throws")
-  void sourceImageTooLargeThrows() {
+  @DisplayName("a source image of exactly the size cap is taken; a larger one throws")
+  void sourceImageTooLargeThrows() throws Exception {
+    tool.setEnhancePrompt(false);
+    wireMock.stubFor(
+        get(urlEqualTo("/max.png"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "image/png")
+                    .withBody(new byte[20 * 1024 * 1024])));
+    stubGenerateOk();
+    String atTheCap = tool.generateImage("change it", null, baseUrl + "/max.png");
+    try {
+      assertTrue(atTheCap.startsWith("Image generated successfully."), atTheCap);
+    } finally {
+      cleanupGenerated(atTheCap);
+    }
+
     byte[] oversized = new byte[21 * 1024 * 1024];
     wireMock.stubFor(
         get(urlEqualTo("/huge.png"))
@@ -693,10 +819,15 @@ class GenerateImageToolTest {
     inProgress.put(
         "edit:http://ref.test/prev.png|tweak it",
         java.util.concurrent.CompletableFuture.completedFuture("should-not-be-returned"));
+    // Nor does the same wording with no source image at all.
+    inProgress.put(
+        "tweak it", java.util.concurrent.CompletableFuture.completedFuture("plain-cached"));
 
     String result = tool.generateImage("tweak it", null, baseUrl + "/other.png");
     try {
       assertNotEquals("should-not-be-returned", result);
+      assertNotEquals("plain-cached", result);
+      assertTrue(result.contains("Edited from: " + baseUrl + "/other.png"), result);
       wireMock.verify(1, postRequestedFor(urlEqualTo("/api/generate")));
     } finally {
       cleanupGenerated(result);
@@ -709,6 +840,7 @@ class GenerateImageToolTest {
   void isImageRequestTrueForEditMarker() {
     assertTrue(
         GenerateImageTool.isImageRequest("[[EDIT_IMAGE_URL:http://x/y.png]] make it darker"));
+    assertTrue(GenerateImageTool.isImageRequest("[[EDIT_IMAGE_URL:http://x/y.png]] darker"));
   }
 
   @Test
@@ -736,10 +868,15 @@ class GenerateImageToolTest {
 
   @Test
   @DisplayName(
-      "parameters() exposes prompt (required) plus optional reference/edit image URL params")
+      "it is generate_image, matched by a request for a picture, with prompt (required) plus"
+          + " optional reference/edit image URL params")
   void parametersShape() {
     var params = tool.parameters();
     assertAll(
+        () -> assertEquals("generate_image", tool.name()),
+        () -> assertTrue(tool.description().startsWith("Use this tool whenever the user asks")),
+        () -> assertTrue(tool.matcher().test("draw a picture")),
+        () -> assertFalse(tool.matcher().test("hello")),
         () -> assertEquals(3, params.size()),
         () -> assertEquals("prompt", params.get(0).name()),
         () -> assertFalse(params.get(0).optional()),

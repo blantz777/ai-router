@@ -105,4 +105,32 @@ class StreamAwaitTest {
     late.cancel();
     assertTrue("x".contentEquals(seen));
   }
+
+  @Test
+  @DisplayName("a stream already cancelled is not cancelled again")
+  void aCancelledStreamIsNotCancelledTwice() {
+    final java.util.concurrent.atomic.AtomicInteger cancels =
+        new java.util.concurrent.atomic.AtomicInteger();
+    final dev.langchain4j.model.chat.response.StreamingHandle handle =
+        new dev.langchain4j.model.chat.response.StreamingHandle() {
+          @Override
+          public void cancel() {
+            cancels.incrementAndGet();
+          }
+
+          @Override
+          public boolean isCancelled() {
+            return cancels.get() > 0;
+          }
+        };
+    final StreamAwait.Cancel cancel = new StreamAwait.Cancel();
+    cancel
+        .pieces(piece -> {}, new CompletableFuture<>())
+        .accept(
+            new dev.langchain4j.model.chat.response.PartialResponse("x"),
+            new dev.langchain4j.model.chat.response.PartialResponseContext(handle));
+    cancel.cancel();
+    cancel.cancel();
+    org.junit.jupiter.api.Assertions.assertEquals(1, cancels.get());
+  }
 }

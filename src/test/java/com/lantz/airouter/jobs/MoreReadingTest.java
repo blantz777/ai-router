@@ -2,6 +2,7 @@ package com.lantz.airouter.jobs;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.lantz.airouter.TestNet.LOOPBACK;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -20,6 +21,8 @@ import org.junit.jupiter.api.Test;
 @DisplayName("MoreReading")
 class MoreReadingTest {
 
+  private static final String RESULT =
+      "{\"results\":[{\"url\":\"https://wiki.org/x\",\"title\":\"Wiki\"}]}";
   private static WireMockServer searx;
 
   @BeforeAll
@@ -54,6 +57,7 @@ class MoreReadingTest {
         200,
         "{\"results\":[{\"url\":\"https://www.macrumors.com/a\",\"title\":\"same site\"},"
             + "{\"url\":\"ftp://x.org/f\",\"title\":\"ftp\"},{\"url\":\"no host\"},"
+            + "{\"url\":\"http:opaque\",\"title\":\"http, but no host\"},"
             + "{\"url\":\"https://wiki.org/iPhone\",\"title\":\" iPhone - Wiki \"}]}");
     assertEquals(
         Optional.of(new MoreReading.Link("iPhone - Wiki", "https://wiki.org/iPhone")),
@@ -61,11 +65,11 @@ class MoreReadingTest {
   }
 
   @Test
-  @DisplayName("nothing when unset, blank, failing, empty or unreachable")
+  @DisplayName("nothing when unset, failing, empty or unreachable")
   void nothing() {
     assertTrue(new MoreReading("").find("q", Set.of()).isEmpty());
-    assertTrue(reading().find(" ", Set.of()).isEmpty());
-    answer(500, "");
+    // An error page's body is not read, even when it looks like results.
+    answer(503, RESULT);
     assertTrue(reading().find("q", Set.of()).isEmpty());
     answer(200, "{\"results\":[]}");
     assertTrue(reading().find("q", Set.of()).isEmpty());
@@ -73,10 +77,24 @@ class MoreReadingTest {
     assertTrue(reading().find("q", Set.of()).isEmpty());
     assertTrue(new MoreReading("http://" + LOOPBACK + ":1").find("q", Set.of()).isEmpty());
     assertTrue(new MoreReading("bad url ::").find("q", Set.of()).isEmpty());
+  }
+
+  @Test
+  @DisplayName("a blank query doesn't search")
+  void aBlankQueryDoesNotSearch() {
+    answer(200, RESULT);
+    assertTrue(reading().find(" ", Set.of()).isEmpty());
+    searx.verify(0, getRequestedFor(urlPathEqualTo("/search")));
+  }
+
+  @Test
+  @DisplayName("an interrupt gives no link and is still set for the caller")
+  void anInterruptGivesNoLinkAndIsKept() {
+    answer(200, RESULT);
     Thread.currentThread().interrupt();
     try {
-      answer(200, "{\"results\":[]}");
       assertTrue(reading().find("q", Set.of()).isEmpty());
+      assertTrue(Thread.currentThread().isInterrupted());
     } finally {
       Thread.interrupted();
     }
@@ -99,6 +117,7 @@ class MoreReadingTest {
   @DisplayName("host: lower case without www, empty when there is none")
   void host() {
     assertEquals("bbc.co.uk", MoreReading.host("https://WWW.BBC.co.uk/news"));
+    assertEquals("wiki.org", MoreReading.host("https://wiki.org/x"));
     assertEquals("", MoreReading.host("no-scheme"));
     assertEquals("", MoreReading.host("http://bad host/"));
   }

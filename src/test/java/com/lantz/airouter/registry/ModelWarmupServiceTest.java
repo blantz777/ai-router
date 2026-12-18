@@ -2,26 +2,44 @@ package com.lantz.airouter.registry;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static com.lantz.airouter.TestNet.LOOPBACK;
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.mockito.Mockito.when;
+import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.github.tomakehurst.wiremock.http.Fault;
+import com.github.tomakehurst.wiremock.stubbing.Scenario;
+import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
+import org.springframework.test.util.ReflectionTestUtils;
 
-@ExtendWith(MockitoExtension.class)
+/**
+ * The warmup runs in the background and its callers don't wait, so each test waits for the log line
+ * that ends the work it looks at, then reads the requests Ollama got and what was logged.
+ */
 @DisplayName("ModelWarmupService")
 class ModelWarmupServiceTest {
 
-  @Mock private BackendRegistry backendRegistry;
+  /** Between attempts; long enough to tell a pause from none. */
+  private static final long DELAY_MS = 150;
 
+  private static final String IMAGE = "ImageModel (image-model)";
+
+  private final Logger logger = (Logger) LoggerFactory.getLogger(ModelWarmupService.class);
+  private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+  private Level level;
   private WireMockServer wireMock;
   private String baseUrl;
 
@@ -31,266 +49,272 @@ class ModelWarmupServiceTest {
         new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
     wireMock.start();
     baseUrl = "http://" + LOOPBACK + ":" + wireMock.port();
+    level = logger.getLevel();
+    logger.setLevel(Level.INFO);
+    logs.start();
+    logger.addAppender(logs);
   }
 
   @AfterEach
   void tearDown() {
+    logger.detachAppender(logs);
+    logger.setLevel(level);
     wireMock.stop();
   }
 
-  private ModelWarmupService buildService(boolean chatOk, boolean generateOk) {
-    List<BackendEntry> backends =
-        List.of(
-            new BackendEntry(
-                "fast", baseUrl, BackendType.OLLAMA, "fast", "", "Fast", "fast-model", "60s"),
-            new BackendEntry(
-                "macpro",
-                baseUrl,
-                BackendType.OLLAMA,
-                "plan",
-                "",
-                "Mac Pro",
-                "macpro-model",
-                "180s"),
-            new BackendEntry(
-                "mini1", baseUrl, BackendType.OLLAMA, "code", "", "Mini 1", "mini1-model", "180s"),
-            new BackendEntry(
-                "mini2", baseUrl, BackendType.OLLAMA, "review", "", "Mini 2", "mini2-model", "60s"),
-            new BackendEntry(
-                "mini3",
-                baseUrl,
-                BackendType.OLLAMA,
-                "review",
-                "",
-                "Mini 3",
-                "mini3-model",
-                "60s"));
-    when(backendRegistry.ollamaBackends()).thenReturn(backends);
+  private static BackendConfig.Entry backend(
+      final String id, final String url, final String label, final String model, final int numCtx) {
+    final BackendConfig.Entry entry = new BackendConfig.Entry();
+    entry.setId(id);
+    entry.setUrl(url);
+    entry.setLabel(label);
+    entry.setDefaultModel(model);
+    entry.setNumCtx(numCtx);
+    return entry;
+  }
 
-    ModelWarmupService svc = new ModelWarmupService(backendRegistry);
-    svc.setImageUrl(baseUrl);
+  private BackendConfig.Entry backend(final String id, final String label, final String model) {
+    return backend(id, baseUrl, label, model, 0);
+  }
+
+  /** A service over a registry of these backends, its image model on the same stand-in node. */
+  private ModelWarmupService service(final BackendConfig.Entry... backends) {
+    return service(baseUrl, backends);
+  }
+
+  private ModelWarmupService service(final String imageUrl, final BackendConfig.Entry... backends) {
+    final BackendConfig config = new BackendConfig();
+    config.setBackends(List.of(backends));
+    final ModelWarmupService svc = new ModelWarmupService(new BackendRegistry(config));
+    svc.setImageUrl(imageUrl);
     svc.setImageModel("image-model");
-    // Keep retries fast in tests; production default is 3s (see application.properties).
-    svc.setRetryDelayMs(10L);
-
-    if (chatOk) {
-      wireMock.stubFor(
-          post(urlEqualTo("/api/chat"))
-              .willReturn(
-                  aResponse().withStatus(200).withBody("{\"message\":{\"content\":\"hi\"}}")));
-    } else {
-      wireMock.stubFor(
-          post(urlEqualTo("/api/chat"))
-              .willReturn(aResponse().withStatus(500).withBody("internal error")));
-    }
-
-    if (generateOk) {
-      wireMock.stubFor(
-          post(urlEqualTo("/api/generate"))
-              .willReturn(aResponse().withStatus(200).withBody("{\"response\":\"ok\"}")));
-    } else {
-      wireMock.stubFor(
-          post(urlEqualTo("/api/generate"))
-              .willReturn(aResponse().withStatus(503).withBody("service unavailable")));
-    }
-
+    svc.setRetryDelayMs(DELAY_MS);
+    ReflectionTestUtils.setField(svc, "retryMaxAttempts", 3);
     return svc;
   }
 
-  @Test
-  @DisplayName("warmUp completes with 200 OK from all nodes")
-  void warmUpSuccess() {
-    ModelWarmupService svc = buildService(true, true);
-    assertDoesNotThrow(
-        () -> {
-          svc.warmUp();
-          Thread.sleep(2000);
-        });
+  private BackendConfig.Entry[] fiveNodes() {
+    return new BackendConfig.Entry[] {
+      backend("fast", "Fast", "fast-model"),
+      backend("macpro", "Mac Pro", "macpro-model"),
+      backend("mini1", "Mini 1", "mini1-model"),
+      backend("mini2", "Mini 2", "mini2-model"),
+      backend("mini3", "Mini 3", "mini3-model")
+    };
   }
 
-  @Test
-  @DisplayName("warmUp handles non-200 responses from chat nodes gracefully")
-  void warmUpChatNon200() {
-    ModelWarmupService svc = buildService(false, true);
-    assertDoesNotThrow(
-        () -> {
-          svc.warmUp();
-          Thread.sleep(2000);
-        });
+  private static final List<String> FIVE_LABELS =
+      List.of(
+          "Fast (fast-model)",
+          "Mac Pro (macpro-model)",
+          "Mini 1 (mini1-model)",
+          "Mini 2 (mini2-model)",
+          "Mini 3 (mini3-model)");
+
+  private BackendEntry one() {
+    return new BackendEntry("one", baseUrl, BackendType.OLLAMA, "fast", "", "One", "m1", "60s");
   }
 
-  @Test
-  @DisplayName("warmUp handles non-200 response from image node gracefully")
-  void warmUpImageNon200() {
-    ModelWarmupService svc = buildService(true, false);
-    assertDoesNotThrow(
-        () -> {
-          svc.warmUp();
-          Thread.sleep(2000);
-        });
-  }
-
-  @Test
-  @DisplayName("rewarm loads one backend's model again; a backend without a model is skipped")
-  void rewarm() throws Exception {
+  private void chatAnswers(final int status, final String body) {
     wireMock.stubFor(
-        post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(200).withBody("{}")));
-    ModelWarmupService svc = new ModelWarmupService(backendRegistry);
-    svc.setRetryDelayMs(10L);
-    svc.rewarm(
-        new BackendEntry("none", baseUrl, BackendType.OLLAMA, "fast", "", "None", "", "60s"));
-    svc.rewarm(
-        new BackendEntry("one", baseUrl, BackendType.OLLAMA, "fast", "", "One", "m1", "60s", 4096));
-    for (int i = 0;
-        i < 50 && wireMock.findAll(postRequestedFor(urlEqualTo("/api/chat"))).isEmpty();
-        i++) {
+        post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(status).withBody(body)));
+  }
+
+  private void generateAnswers(final int status, final String body) {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/generate"))
+            .willReturn(aResponse().withStatus(status).withBody(body)));
+  }
+
+  /** Waits (up to 30 s) for a log line that matches. */
+  private ILoggingEvent awaitLog(final Predicate<ILoggingEvent> match) throws InterruptedException {
+    for (int i = 0; i < 600; i++) {
+      final Optional<ILoggingEvent> e = List.copyOf(logs.list).stream().filter(match).findFirst();
+      if (e.isPresent()) return e.get();
       Thread.sleep(50);
     }
+    throw new AssertionError("no such log line; got " + logs.list);
+  }
+
+  /** Waits for the startup warmup to end: every model and the embedding model done. */
+  private void awaitWarmUpDone() throws InterruptedException {
+    awaitLog(e -> e.getMessage().contains("all nodes ready"));
+  }
+
+  /**
+   * Gives a request that should not be sent the time to arrive, before a test says it wasn't. No
+   * test passes because of this pause; without it one could only pass too easily.
+   */
+  private static void graceForStrayRequests() throws InterruptedException {
+    Thread.sleep(3 * DELAY_MS);
+  }
+
+  /** A log line about {@code label} whose message has {@code part}. */
+  private static Predicate<ILoggingEvent> message(final String part, final String label) {
+    return e ->
+        e.getMessage().contains(part)
+            && e.getArgumentArray() != null
+            && label.equals(e.getArgumentArray()[0]);
+  }
+
+  /** A logged duration is a plausible one: not negative, not a clock reading. */
+  private static void assertElapsed(final Object ms) {
+    assertThat(ms).isInstanceOf(Long.class);
+    assertThat((Long) ms).isBetween(0L, 120_000L);
+  }
+
+  private List<LoggedRequest> requests(final String path) {
+    return wireMock.findAll(postRequestedFor(urlEqualTo(path)));
+  }
+
+  /** Each attempt came at least the retry delay after the one before (a pause is never short). */
+  private static void assertSpacedByDelay(final List<LoggedRequest> requests) {
+    for (int i = 1; i < requests.size(); i++) {
+      final long gap =
+          requests.get(i).getLoggedDate().getTime() - requests.get(i - 1).getLoggedDate().getTime();
+      assertThat(gap).isGreaterThanOrEqualTo(DELAY_MS - 20);
+    }
+  }
+
+  // ── The startup warmup ──────────────────────────────────────────────────
+
+  @Test
+  @DisplayName("warmUp loads every node's model and the image model, then ends its thread pool")
+  void warmUpLoadsEveryModel() throws Exception {
+    chatAnswers(200, "{\"message\":{\"content\":\"hi\"}}");
+    generateAnswers(200, "{\"response\":\"ok\"}");
+    final Set<Thread> before = Thread.getAllStackTraces().keySet();
+
+    service(fiveNodes()).warmUp();
+
+    final ILoggingEvent ready = awaitLog(message("ready in", IMAGE));
+    assertElapsed(ready.getArgumentArray()[1]);
+    awaitWarmUpDone();
+    for (final String label : FIVE_LABELS) {
+      assertThat(logs.list).anyMatch(message("ready in", label));
+    }
+    assertThat(requests("/api/chat")).hasSize(5);
     wireMock.verify(
         1,
-        postRequestedFor(urlEqualTo("/api/chat"))
-            .withRequestBody(containing("\"model\":\"m1\""))
-            .withRequestBody(containing("\"num_ctx\":4096")));
+        postRequestedFor(urlEqualTo("/api/generate"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("image-model")))
+            .withRequestBody(matchingJsonPath("$.keep_alive", equalTo("-1"))));
+    assertThat(logs.list).noneMatch(message("returned HTTP", IMAGE));
+
+    // The warmup pool's threads end once it is shut down.
+    Set<Thread> pool = Set.of();
+    for (int i = 0; i < 100; i++) {
+      pool =
+          Thread.getAllStackTraces().keySet().stream()
+              .filter(t -> !before.contains(t))
+              .filter(t -> t.getName().startsWith("pool-"))
+              .collect(Collectors.toSet());
+      if (pool.isEmpty()) break;
+      Thread.sleep(50);
+    }
+    assertThat(pool).isEmpty();
+  }
+
+  @Test
+  @DisplayName("warmUp ends even when every chat node refuses; each refusal is logged")
+  void warmUpChatNon200() throws Exception {
+    chatAnswers(500, "internal error");
+    generateAnswers(200, "{\"response\":\"ok\"}");
+
+    service(fiveNodes()).warmUp();
+
+    awaitWarmUpDone();
+    for (final String label : FIVE_LABELS) {
+      assertThat(logs.list).anyMatch(message("returned HTTP", label));
+      assertThat(logs.list).noneMatch(message("ready in", label));
+    }
+    assertThat(logs.list).anyMatch(message("ready in", IMAGE));
+  }
+
+  @Test
+  @DisplayName("an image model that keeps answering non-200 is logged with its status and time")
+  void warmUpImageNon200() throws Exception {
+    chatAnswers(200, "{\"message\":{\"content\":\"hi\"}}");
+    generateAnswers(503, "service unavailable");
+
+    service(fiveNodes()).warmUp();
+
+    final ILoggingEvent warn = awaitLog(message("returned HTTP", IMAGE));
+    assertThat(warn.getArgumentArray()[1]).isEqualTo(503);
+    assertElapsed(warn.getArgumentArray()[2]);
+    assertThat(warn.getArgumentArray()[3]).isEqualTo("service unavailable");
+    awaitWarmUpDone();
+    assertThat(logs.list).noneMatch(message("ready in", IMAGE));
+    assertThat(requests("/api/chat")).hasSize(5);
   }
 
   @Test
   @DisplayName("warmUp skips backends that have a blank default-model")
-  void warmUpSkipsBlankDefaultModel() {
-    when(backendRegistry.ollamaBackends())
-        .thenReturn(
-            List.of(
-                // blank default-model → hits the skip branch (continue) and is never warmed
-                new BackendEntry(
-                    "nomodel", baseUrl, BackendType.OLLAMA, "fast", "", "No Model", "", "60s")));
-    wireMock.stubFor(
-        post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(200).withBody("{}")));
-    wireMock.stubFor(
-        post(urlEqualTo("/api/generate")).willReturn(aResponse().withStatus(200).withBody("{}")));
+  void warmUpSkipsBlankDefaultModel() throws Exception {
+    chatAnswers(200, "{}");
+    generateAnswers(200, "{}");
 
-    ModelWarmupService svc = new ModelWarmupService(backendRegistry);
-    svc.setImageUrl(baseUrl);
-    svc.setImageModel("image-model");
-    svc.setRetryDelayMs(10L);
+    service(backend("nomodel", "No Model", "")).warmUp();
 
-    assertDoesNotThrow(
-        () -> {
-          svc.warmUp();
-          Thread.sleep(1500);
-        });
-    // The blank-model backend was skipped: no /api/chat warmup request was sent.
+    awaitWarmUpDone();
     wireMock.verify(0, postRequestedFor(urlEqualTo("/api/chat")));
   }
 
   @Test
   @DisplayName("warmUp sends only one /api/chat request per unique url+model pair (dedup)")
-  void warmUpDeduplicatesSameUrlAndModel() {
-    when(backendRegistry.ollamaBackends())
-        .thenReturn(
-            List.of(
-                new BackendEntry(
-                    "node1",
-                    baseUrl,
-                    BackendType.OLLAMA,
-                    "fast",
-                    "",
-                    "Node 1",
-                    "shared-model",
-                    "60s"),
-                new BackendEntry(
-                    "node2",
-                    baseUrl,
-                    BackendType.OLLAMA,
-                    "plan",
-                    "",
-                    "Node 2",
-                    "shared-model",
-                    "60s")));
-    wireMock.stubFor(
-        post(urlEqualTo("/api/chat"))
-            .willReturn(
-                aResponse().withStatus(200).withBody("{\"message\":{\"content\":\"hi\"}}")));
-    wireMock.stubFor(
-        post(urlEqualTo("/api/generate"))
-            .willReturn(aResponse().withStatus(200).withBody("{\"response\":\"ok\"}")));
+  void warmUpDeduplicatesSameUrlAndModel() throws Exception {
+    chatAnswers(200, "{\"message\":{\"content\":\"hi\"}}");
+    generateAnswers(200, "{\"response\":\"ok\"}");
 
-    ModelWarmupService svc = new ModelWarmupService(backendRegistry);
-    svc.setImageUrl(baseUrl);
-    svc.setImageModel("image-model");
-    svc.setRetryDelayMs(10L);
+    service(backend("node1", "Node 1", "shared-model"), backend("node2", "Node 2", "shared-model"))
+        .warmUp();
 
-    assertDoesNotThrow(
-        () -> {
-          svc.warmUp();
-          Thread.sleep(2000);
-        });
+    awaitWarmUpDone();
     wireMock.verify(1, postRequestedFor(urlEqualTo("/api/chat")));
   }
 
   @Test
-  @DisplayName("warmUp handles connection refused gracefully (exception path)")
-  void warmUpConnectionRefused() {
-    String deadUrl = "http://localhost:1";
-    when(backendRegistry.ollamaBackends())
-        .thenReturn(
-            List.of(
-                new BackendEntry(
-                    "dead", deadUrl, BackendType.OLLAMA, "fast", "", "Dead", "dead-model", "5s")));
+  @DisplayName("a model left out is not warmed at startup; the others are")
+  void aModelLeftOutIsNotWarmed() throws Exception {
+    chatAnswers(200, "{}");
+    final ModelWarmupService svc =
+        service(backend("one", "One", "m1"), backend("two", "Two", "m2"));
+    svc.leaveOut(baseUrl, "m1");
 
-    ModelWarmupService svc = new ModelWarmupService(backendRegistry);
-    svc.setImageUrl(deadUrl);
-    svc.setImageModel("image-model");
-    svc.setRetryDelayMs(10L);
+    svc.warmUp();
 
-    assertDoesNotThrow(
-        () -> {
-          svc.warmUp();
-          Thread.sleep(2000);
-        });
+    awaitLog(message("ready in", "Two (m2)"));
+    awaitWarmUpDone();
+    awaitLog(e -> e.getMessage().contains("leaving {} on {} unloaded"));
+    assertThat(requests("/api/chat")).hasSize(1);
+    assertThat(requests("/api/chat").get(0).getBodyAsString()).contains("m2");
+  }
+
+  @Test
+  @DisplayName("unreachable nodes are logged as failed, with the time it took; warmUp still ends")
+  void warmUpConnectionRefused() throws Exception {
+    final String deadUrl = "http://localhost:1";
+
+    service(deadUrl, backend("dead", deadUrl, "Dead", "dead-model", 0)).warmUp();
+
+    final ILoggingEvent failed = awaitLog(message("failed after", IMAGE));
+    assertElapsed(failed.getArgumentArray()[1]);
+    awaitLog(message("failed after", "Dead (dead-model)"));
+    awaitWarmUpDone();
   }
 
   @Test
   @DisplayName("warmUp sends options.num_ctx only for backends that set one")
-  void warmUpSendsNumCtxWhenSet() {
-    when(backendRegistry.ollamaBackends())
-        .thenReturn(
-            List.of(
-                new BackendEntry(
-                    "ctx",
-                    baseUrl,
-                    BackendType.OLLAMA,
-                    "plan",
-                    "",
-                    "Ctx",
-                    "ctx-model",
-                    "60s",
-                    16384),
-                new BackendEntry(
-                    "noctx",
-                    baseUrl,
-                    BackendType.OLLAMA,
-                    "fast",
-                    "",
-                    "NoCtx",
-                    "plain-model",
-                    "60s")));
-    wireMock.stubFor(
-        post(urlEqualTo("/api/chat"))
-            .willReturn(
-                aResponse().withStatus(200).withBody("{\"message\":{\"content\":\"hi\"}}")));
-    wireMock.stubFor(
-        post(urlEqualTo("/api/generate"))
-            .willReturn(aResponse().withStatus(200).withBody("{\"response\":\"ok\"}")));
+  void warmUpSendsNumCtxWhenSet() throws Exception {
+    chatAnswers(200, "{\"message\":{\"content\":\"hi\"}}");
+    generateAnswers(200, "{\"response\":\"ok\"}");
 
-    ModelWarmupService svc = new ModelWarmupService(backendRegistry);
-    svc.setImageUrl(baseUrl);
-    svc.setImageModel("image-model");
-    svc.setRetryDelayMs(10L);
+    service(
+            backend("ctx", baseUrl, "Ctx", "ctx-model", 16384),
+            backend("noctx", "NoCtx", "plain-model"))
+        .warmUp();
 
-    assertDoesNotThrow(
-        () -> {
-          svc.warmUp();
-          Thread.sleep(2000);
-        });
+    awaitWarmUpDone();
     wireMock.verify(
         1,
         postRequestedFor(urlEqualTo("/api/chat"))
@@ -301,5 +325,88 @@ class ModelWarmupServiceTest {
         postRequestedFor(urlEqualTo("/api/chat"))
             .withRequestBody(matchingJsonPath("$.model", equalTo("plain-model")))
             .withRequestBody(notMatching(".*num_ctx.*")));
+  }
+
+  // ── One model again, and the retries every warmup call makes ────────────────
+
+  @Test
+  @DisplayName("rewarm loads one backend's model again; a backend without a model is skipped")
+  void rewarm() throws Exception {
+    chatAnswers(200, "{}");
+    final ModelWarmupService svc = service();
+    svc.rewarm(
+        new BackendEntry("none", baseUrl, BackendType.OLLAMA, "fast", "", "None", "", "60s"));
+    svc.rewarm(
+        new BackendEntry("one", baseUrl, BackendType.OLLAMA, "fast", "", "One", "m1", "60s", 4096));
+
+    awaitLog(message("ready in", "One (m1)"));
+    graceForStrayRequests();
+    assertThat(requests("/api/chat")).hasSize(1);
+    wireMock.verify(
+        1,
+        postRequestedFor(urlEqualTo("/api/chat"))
+            .withRequestBody(containing("\"model\":\"m1\""))
+            .withRequestBody(containing("\"num_ctx\":4096")));
+    assertThat(logs.list).noneMatch(e -> e.getFormattedMessage().contains("None ("));
+  }
+
+  @Test
+  @DisplayName("a non-200 answer is retried until a 200, then the model is ready")
+  void aRefusalIsRetriedUntilTheNodeAnswers() throws Exception {
+    // What a reboot looks like: Ollama refuses the first call, moments before it is up.
+    wireMock.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .inScenario("boot")
+            .whenScenarioStateIs(Scenario.STARTED)
+            .willReturn(aResponse().withStatus(400).withBody("model is required"))
+            .willSetStateTo("up"));
+    wireMock.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .inScenario("boot")
+            .whenScenarioStateIs("up")
+            .willReturn(aResponse().withStatus(200).withBody("{}")));
+
+    service().rewarm(one());
+
+    final ILoggingEvent ready = awaitLog(message("ready in", "One (m1)"));
+    assertElapsed(ready.getArgumentArray()[1]);
+    graceForStrayRequests();
+    assertThat(requests("/api/chat")).hasSize(2);
+    assertSpacedByDelay(requests("/api/chat"));
+  }
+
+  @Test
+  @DisplayName("a node that keeps refusing is tried max-attempts times; the last answer is logged")
+  void aNodeThatKeepsRefusingIsTriedMaxAttemptsTimes() throws Exception {
+    chatAnswers(500, "internal error");
+
+    service().rewarm(one());
+
+    final ILoggingEvent warn = awaitLog(message("returned HTTP", "One (m1)"));
+    assertThat(warn.getLevel()).isEqualTo(Level.WARN);
+    assertThat(warn.getArgumentArray()[1]).isEqualTo(500);
+    assertElapsed(warn.getArgumentArray()[2]);
+    assertThat(warn.getArgumentArray()[3]).isEqualTo("internal error");
+    graceForStrayRequests();
+    assertThat(requests("/api/chat")).hasSize(3);
+    assertSpacedByDelay(requests("/api/chat"));
+    assertThat(logs.list).noneMatch(message("ready in", "One (m1)"));
+    assertThat(logs.list).noneMatch(message("failed after", "One (m1)"));
+  }
+
+  @Test
+  @DisplayName("a send that keeps failing is tried max-attempts times, then the failure is logged")
+  void aSendThatKeepsFailingIsTriedMaxAttemptsTimes() throws Exception {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+    service().rewarm(one());
+
+    final ILoggingEvent failed = awaitLog(message("failed after", "One (m1)"));
+    assertElapsed(failed.getArgumentArray()[1]);
+    graceForStrayRequests();
+    assertThat(requests("/api/chat")).hasSize(3);
+    assertSpacedByDelay(requests("/api/chat"));
   }
 }

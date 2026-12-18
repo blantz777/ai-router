@@ -17,15 +17,27 @@ class UrlGuardTest {
   @ParameterizedTest(name = "{0} is local")
   @ValueSource(
       strings = {
-        "127.0.0.1", "10.0.0.247", "172.16.4.1", "192.168.1.5", "169.254.169.254", "0.0.0.0",
-        "224.0.0.1", "::1", "fe80::1", "fd12:3456::1", "fc00::1", "::"
+        "127.0.0.1",
+        "10.0.0.247",
+        "172.16.4.1",
+        "192.168.1.5",
+        "169.254.169.254",
+        "0.0.0.0",
+        "224.0.0.1",
+        "::1",
+        "fe80::1",
+        "fd12:3456::1",
+        "fd00::1",
+        "fc00::1",
+        "::"
       })
   void local(final String ip) throws Exception {
     assertTrue(UrlGuard.isLocal(InetAddress.getByName(ip)));
   }
 
   @ParameterizedTest(name = "{0} is public")
-  @ValueSource(strings = {"8.8.8.8", "1.1.1.1", "2001:4860:4860::8888", "172.32.0.1"})
+  // 252.1.2.3 starts with the byte an IPv6 unique local address starts with; it is not one.
+  @ValueSource(strings = {"8.8.8.8", "1.1.1.1", "2001:4860:4860::8888", "172.32.0.1", "252.1.2.3"})
   void publicAddress(final String ip) throws Exception {
     assertFalse(UrlGuard.isLocal(InetAddress.getByName(ip)));
   }

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.util.Collections;
+import java.util.function.Function;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -54,7 +55,16 @@ class CodeSearchAccessTest {
     assertFalse(new CodeSearchAccess("").allowed("10.9.9.9"));
     assertFalse(new CodeSearchAccess(null, h -> addresses()).allowed("10.9.9.9"));
     assertFalse(new CodeSearchAccess("http://bad host:1", h -> addresses()).allowed("10.9.9.9"));
+    // With no host to look up, nothing is looked up: a resolver that answers any name (even none)
+    // with the caller's address must not let the caller in.
+    final Function<String, InetAddress[]> any = h -> addresses("10.9.9.9");
+    assertFalse(new CodeSearchAccess("", any).allowed("10.9.9.9"));
+    assertFalse(new CodeSearchAccess(null, any).allowed("10.9.9.9"));
+    assertFalse(new CodeSearchAccess("http://bad host:1", any).allowed("10.9.9.9"));
     assertTrue(new CodeSearchAccess("http://localhost:8083").allowed("127.0.0.1"));
+    assertFalse(
+        new CodeSearchAccess("http://localhost:8083").allowed("10.9.9.9"),
+        "Spock's host is looked up; an address it doesn't have isn't Spock's");
     assertFalse(new CodeSearchAccess("http://no-such-host.invalid:8083").allowed("10.9.9.9"));
   }
 }

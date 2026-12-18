@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -26,8 +27,15 @@ class NodeGateTest {
   private static final String B = "b:1";
   private static final Duration LONG = Duration.ofMinutes(10);
 
-  private final AtomicLong clock = new AtomicLong();
+  private static final String C = "c:1";
+
+  /** Starts past zero, so a time and the difference between two times are never the same. */
+  private final AtomicLong clock = new AtomicLong(Duration.ofSeconds(10).toNanos());
+
   private final List<String> outcomes = Collections.synchronizedList(new ArrayList<>());
+
+  /** How long each wait took: {@code model/outcome/nanos}. */
+  private final List<String> waits = Collections.synchronizedList(new ArrayList<>());
 
   private NodeGate gate(final int slots, final int cap, final Duration maxWait) {
     return gate(slots, cap, maxWait, LONG, Duration.ofHours(1));
@@ -43,7 +51,14 @@ class NodeGateTest {
         "n",
         new NodeGate.Settings(slots, cap, maxWait, starvation, maxHold),
         clock::get,
-        (model, priority, nanos, outcome) -> outcomes.add(model + "/" + priority + "/" + outcome));
+        (model, priority, nanos, outcome) -> {
+          outcomes.add(model + "/" + priority + "/" + outcome);
+          waits.add(model + "/" + outcome + "/" + nanos);
+        });
+  }
+
+  private static List<String> models(final NodeGate gate) {
+    return gate.snapshot().models().stream().map(NodeGate.ModelState::model).toList();
   }
 
   /** Starts a thread that waits for a slot, records its name when admitted and frees the slot. */
@@ -81,12 +96,21 @@ class NodeGateTest {
     assertEquals("unknown", NodeGate.modelKey("  "));
     assertEquals("qwen3-coder:latest", NodeGate.modelKey(" qwen3-coder "));
     assertEquals("qwen3.5:4b", NodeGate.modelKey("qwen3.5:4b"));
+    assertEquals(":tag", NodeGate.modelKey(":tag"), "a name that is only a tag is left alone");
   }
 
   @Test
   @DisplayName("slots per model are at least 1")
   void slotsClamped() {
     assertEquals(1, new NodeGate.Settings(0, 0, LONG, LONG, LONG).slotsPerModel());
+  }
+
+  @Test
+  @DisplayName("a request admitted at once waited no time, whatever the clock reads")
+  void aRequestAdmittedAtOnceWaitedNoTime() throws Exception {
+    final NodeGate gate = gate(1, 0, LONG);
+    gate.acquire(A, Priority.INTERACTIVE).close();
+    assertEquals(List.of(A + "/ran/0"), waits);
   }
 
   @Test
@@ -201,20 +225,51 @@ class NodeGateTest {
   }
 
   @Test
-  @DisplayName("a request waiting past starvation-after goes ahead as interactive")
+  @DisplayName("the busy answer says how many requests were still waiting")
+  void theBusyAnswerCarriesTheLinesLength() {
+    assertEquals(3, new NodeBusyException("n", "m", 3, Duration.ofSeconds(2)).waiting());
+  }
+
+  @Test
+  @DisplayName("a request that gives up at the node cap says how long it waited; its model is gone")
+  void givingUpAtTheNodeCapLeavesNoModelBehind() throws Exception {
+    final NodeGate gate = gate(1, 1, Duration.ZERO);
+    try (NodeGate.Permit held = gate.acquire(A, Priority.INTERACTIVE)) {
+      final NodeBusyException e =
+          assertThrows(NodeBusyException.class, () -> gate.acquire(B, Priority.BACKGROUND));
+      assertTrue(e.getMessage().contains("after 0 s"), e.getMessage());
+      assertEquals(List.of(A), models(gate));
+    }
+    assertTrue(waits.contains(B + "/timeout/0"), waits.toString());
+  }
+
+  @Test
+  @DisplayName("priority holds until a request has waited starvation-after; from then it is first")
   void starvationPromotion() throws Exception {
-    final NodeGate gate = gate(1, 0, LONG, Duration.ofSeconds(1), Duration.ofHours(1));
-    final NodeGate.Permit held = gate.acquire(A, Priority.INTERACTIVE);
+    final NodeGate gate = gate(1, 0, LONG, Duration.ofSeconds(5), Duration.ofHours(1));
+    NodeGate.Permit held = gate.acquire(A, Priority.INTERACTIVE);
     final List<String> order = Collections.synchronizedList(new ArrayList<>());
+    final Thread bg = waiter(gate, A, Priority.BACKGROUND, "background", order);
+    await(() -> gate.waiting(A, Priority.BACKGROUND) == 1);
+    final Thread chat = waiter(gate, A, Priority.INTERACTIVE, "interactive", order);
+    await(() -> gate.waiting(A, Priority.INTERACTIVE) == 1);
+    held.close();
+    bg.join(5000);
+    chat.join(5000);
+    assertEquals(List.of("interactive", "background"), order);
+
+    // Exactly starvation-after is long enough.
+    order.clear();
+    held = gate.acquire(A, Priority.INTERACTIVE);
     final Thread old = waiter(gate, A, Priority.BACKGROUND, "old background", order);
     await(() -> gate.waiting(A, Priority.BACKGROUND) == 1);
-    clock.addAndGet(Duration.ofSeconds(2).toNanos());
-    assertEquals(2.0, gate.oldestWaitSeconds(A), 0.001);
-    final Thread chat = waiter(gate, A, Priority.INTERACTIVE, "new interactive", order);
+    clock.addAndGet(Duration.ofSeconds(5).toNanos());
+    assertEquals(5.0, gate.oldestWaitSeconds(A), 0.001);
+    final Thread fresh = waiter(gate, A, Priority.INTERACTIVE, "new interactive", order);
     await(() -> gate.waiting(A, Priority.INTERACTIVE) == 1);
     held.close();
     old.join(5000);
-    chat.join(5000);
+    fresh.join(5000);
     assertEquals(List.of("old background", "new interactive"), order);
   }
 
@@ -233,6 +288,22 @@ class NodeGateTest {
     }
     assertEquals(0, gate.active(A));
     assertTrue(outcomes.contains(A + "/BACKGROUND/cancelled"), outcomes.toString());
+  }
+
+  @Test
+  @DisplayName("a waiter interrupted at the node cap says how long it waited; its model is gone")
+  void interruptedAtTheNodeCapLeavesNoModelBehind() throws Exception {
+    final NodeGate gate = gate(1, 1, LONG);
+    try (NodeGate.Permit held = gate.acquire(A, Priority.INTERACTIVE)) {
+      final List<String> order = Collections.synchronizedList(new ArrayList<>());
+      final Thread t = waiter(gate, B, Priority.BACKGROUND, "w", order);
+      await(() -> gate.waiting(B, Priority.BACKGROUND) == 1);
+      t.interrupt();
+      t.join(5000);
+      assertEquals(List.of("w:interrupted"), order);
+      assertEquals(List.of(A), models(gate));
+    }
+    assertTrue(waits.contains(B + "/cancelled/0"), waits.toString());
   }
 
   @Test
@@ -285,17 +356,39 @@ class NodeGateTest {
   }
 
   @Test
-  @DisplayName("a slot held past max-hold is taken back")
+  @DisplayName("closing a permit again starts no new pass over the line")
+  void aSecondCloseTakesNothingBack() throws Exception {
+    final NodeGate gate = gate(1, 0, LONG, LONG, Duration.ofSeconds(1));
+    final NodeGate.Permit a = gate.acquire(A, Priority.INTERACTIVE);
+    gate.acquire(B, Priority.INTERACTIVE);
+    a.close();
+    clock.addAndGet(Duration.ofSeconds(2).toNanos());
+    a.close();
+    assertEquals(1, gate.active(B), "B's overdue slot is taken back only when the line next moves");
+  }
+
+  @Test
+  @DisplayName("reading the in-flight count leaves the gate free for other threads")
+  void readingInFlightLeavesTheGateFree() throws Exception {
+    final NodeGate gate = gate(1, 0, LONG);
+    assertEquals(0, gate.inFlight());
+    assertEquals(0, CompletableFuture.supplyAsync(() -> gate.active(A)).get(5, TimeUnit.SECONDS));
+  }
+
+  @Test
+  @DisplayName("a slot held for max-hold is taken back, and the next request does not wait")
   void maxHold() throws Exception {
     final NodeGate gate = gate(1, 0, LONG, LONG, Duration.ofSeconds(1));
     final NodeGate.Permit forgotten = gate.acquire(A, Priority.INTERACTIVE);
-    clock.addAndGet(Duration.ofSeconds(2).toNanos());
+    // Exactly max-hold is long enough.
+    clock.addAndGet(Duration.ofSeconds(1).toNanos());
     try (NodeGate.Permit next = gate.acquire(A, Priority.INTERACTIVE)) {
       assertEquals(1, gate.active(A));
       forgotten.close();
       assertEquals(1, gate.active(A));
     }
     assertEquals(0, gate.active(A));
+    assertTrue(waits.stream().allMatch(w -> w.endsWith("/ran/0")), waits.toString());
   }
 
   @Test
@@ -307,6 +400,11 @@ class NodeGateTest {
     final Thread t = waiter(gate, A, Priority.VISION, "v", order);
     await(() -> gate.waiting(A, Priority.VISION) == 1);
     final NodeGate.Permit heldB = gate.acquire(B, Priority.BACKGROUND);
+    // A's line is A's alone.
+    assertEquals(0, gate.waiting(B, Priority.VISION));
+    // A model used and freed is forgotten even while another model has a line.
+    gate.acquire(C, Priority.INTERACTIVE).close();
+    assertEquals(List.of(A, B), models(gate));
     clock.addAndGet(Duration.ofSeconds(3).toNanos());
 
     final NodeGate.Snapshot snap = gate.snapshot();
@@ -322,7 +420,9 @@ class NodeGateTest {
     assertEquals(0, a.waiting().get(Priority.BACKGROUND));
     assertEquals(3.0, a.oldestWaitSeconds(), 0.001);
     final NodeGate.ModelState b = snap.models().get(1);
+    assertEquals(B, b.model());
     assertEquals(1, b.active());
+    assertEquals(0, b.waiting().get(Priority.VISION));
     assertEquals(0.0, b.oldestWaitSeconds(), 0.001);
 
     heldB.close();

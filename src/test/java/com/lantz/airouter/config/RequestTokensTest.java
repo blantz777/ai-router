@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @DisplayName("RequestTokens")
 class RequestTokensTest {
@@ -38,6 +40,40 @@ class RequestTokensTest {
     final RequestTokens.Counted<String> none = RequestTokens.count(() -> "x");
     assertNull(none.inputTokens());
     assertNull(none.outputTokens());
+  }
+
+  // Request threads are pooled: a tally left behind would stay on the thread for good.
+  @Test
+  @DisplayName("a count leaves nothing behind on its thread; after a nested one, the outer adds up")
+  void aCountLeavesNothingBehindOnItsThread() throws Exception {
+    final AtomicReference<Object> failure = new AtomicReference<>();
+    final Thread t =
+        Thread.ofPlatform()
+            .start(
+                () -> {
+                  try {
+                    RequestTokens.add(1, 1); // nothing is being counted: ignored
+                    final RequestTokens.Counted<String> outer =
+                        RequestTokens.count(
+                            () -> {
+                              RequestTokens.count(() -> 1);
+                              RequestTokens.add(100, 7);
+                              return "x";
+                            });
+                    assertEquals(100, outer.inputTokens());
+                    assertEquals(7, outer.outputTokens());
+                    assertNull(tallyOfThisThread().get());
+                  } catch (Throwable e) {
+                    failure.set(e);
+                  }
+                });
+    t.join();
+    assertNull(failure.get());
+  }
+
+  @SuppressWarnings("unchecked")
+  private static ThreadLocal<Integer[]> tallyOfThisThread() {
+    return (ThreadLocal<Integer[]>) ReflectionTestUtils.getField(RequestTokens.class, "CURRENT");
   }
 
   @Test
