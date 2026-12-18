@@ -1821,3 +1821,11 @@ mutants, 221 survivors; was 82.8%). Most survivors left are equivalent mutants (
 boundaries with the same result, guards whose other branch ends the same way). Mutation-focused
 tests are the `*MutationTest` classes; log-only branches are checked with a logback
 `ListAppender` (`config/LogCapture`, `rag/LogCapture`, `code/CodeLogCapture`).
+
+## Licence headers
+
+Every new file carries the licence notice (cluster-build#55; the rule is in `~/git/ai/CLAUDE.md`,
+"Licence headers on every new file"). Java: Spotless adds it on compile. Shell, Python, JavaScript
+and TypeScript: add `# SPDX-License-Identifier: GPL-3.0-or-later` and
+`# Copyright (C) 2026 Brian Lantz` (`//` in JS/TS) after any `#!` line, or run
+`python3 ../cluster-build/ops/lint/licence_headers.py apply .`. CI's lint fails a push without them.

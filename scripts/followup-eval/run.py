@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Brian Lantz
+
 """The follow-up eval (Ai-router#28): multi-turn cases through the running router, end to end.
 
 Each case sends its history and prompt to /v1/chat/completions (model auto, unstreamed) and is

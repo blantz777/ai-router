@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Brian Lantz
+
 # Checks and rebuilds every piece (libraries → mcpsample → router), copies run.sh to ~/ai-env/router;
 # cluster-build/ops/activate.sh puts the jar there (keeping the previous releases), restarts the router and
 # smoke-tests it (a failure rolls back). --rollback / --list: see below. SKIP_CHECKS=1 skips the checks.

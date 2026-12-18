@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Brian Lantz
+
 # ---------------------------------------------------------------------------
 # run.sh — production launch wrapper for ai-router
 #

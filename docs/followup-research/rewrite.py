@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Brian Lantz
+
 # A "standalone query" rewrite step, measured offline: one small-model call per case turns history +
 # latest message into a search query (or NONE); the query goes to the router's /api/rag/search, and a
 # case passes when a gold document reranks >= 0.7 in the top 5 (or, for no-lookup cases, on NONE).
