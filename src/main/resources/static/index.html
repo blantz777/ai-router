@@ -331,7 +331,9 @@
             ` \u00b7 <span class="busy">${waiting} waiting</span>`
             + ` (${w.INTERACTIVE} chat, ${w.VISION} vision, ${w.BACKGROUND} bg;`
             + ` oldest ${Math.round(m.oldestWaitSeconds)} s)`;
-          return `${esc(m.model)}: ${m.active}/${n.slotsPerModel} running${line}`;
+          // Out of use while a song or picture is made on its machine (Ai-router#41).
+          const out = m.reserved ? ' \u00b7 <span class="busy">out for a song or picture</span>' : '';
+          return `${esc(m.model)}: ${m.active}/${n.slotsPerModel} running${out}${line}`;
         });
         el.innerHTML = [head, ...rows].join('<br>');
       });

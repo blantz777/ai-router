@@ -1,5 +1,6 @@
 package com.lantz.airouter.music;
 
+import com.lantz.airouter.gate.NodeGates;
 import com.lantz.airouter.registry.BackendHealthMonitor;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.ModelSwap;
@@ -8,6 +9,8 @@ import java.net.http.HttpClient;
 import java.time.Clock;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationStartedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -33,6 +36,7 @@ public class MusicSwap {
    * @param registry the backends
    * @param monitor warms unloaded models again, unless told to hold
    * @param warmup loads the model again
+   * @param gates the nodes' lines
    */
   @Autowired
   public MusicSwap(
@@ -40,8 +44,9 @@ public class MusicSwap {
       final MusicServer server,
       final BackendRegistry registry,
       final BackendHealthMonitor monitor,
-      final ModelWarmupService warmup) {
-    this(props, server, registry, monitor, warmup, ModelSwap.client(), Clock.systemUTC());
+      final ModelWarmupService warmup,
+      final NodeGates gates) {
+    this(props, server, registry, monitor, warmup, gates, ModelSwap.client(), Clock.systemUTC());
   }
 
   /**
@@ -52,6 +57,7 @@ public class MusicSwap {
    * @param registry the backends
    * @param monitor warms unloaded models again, unless told to hold
    * @param warmup loads the model again
+   * @param gates the nodes' lines
    * @param http the client that reaches Ollama
    * @param clock the clock {@code music.release-after} is measured by
    */
@@ -61,6 +67,7 @@ public class MusicSwap {
       final BackendRegistry registry,
       final BackendHealthMonitor monitor,
       final ModelWarmupService warmup,
+      final NodeGates gates,
       final HttpClient http,
       final Clock clock) {
     this.swap =
@@ -71,16 +78,25 @@ public class MusicSwap {
                     props.getSwapBackend().isBlank() ? List.of() : List.of(props.getSwapBackend()),
                 List::of,
                 props::getReleaseAfter,
-                server::loaded),
+                props::getMaxHold,
+                server::loaded,
+                () -> {}),
             registry,
             monitor,
             warmup,
+            gates,
             http,
             clock);
   }
 
-  /** A song is about to be made: the swap model leaves memory, if it hasn't already. */
-  public void begin() {
+  /**
+   * A song is about to be made: the models leave memory, if they haven't already. Waits while
+   * requests that wait for those models are let through first.
+   *
+   * @throws com.lantz.airouter.gate.NodeBusyException when a model's requests weren't done in time
+   * @throws InterruptedException when interrupted while waiting
+   */
+  public void begin() throws InterruptedException {
     swap.begin();
   }
 
@@ -95,6 +111,15 @@ public class MusicSwap {
       fixedDelayString = "${music.release-check-ms:10000}")
   public void release() {
     swap.release();
+  }
+
+  /**
+   * At startup, before the models are warmed: takes the hold up again when the server still holds
+   * its models (the router was restarted during a song).
+   */
+  @EventListener(ApplicationStartedEvent.class)
+  public void adopt() {
+    swap.adopt();
   }
 
   /**

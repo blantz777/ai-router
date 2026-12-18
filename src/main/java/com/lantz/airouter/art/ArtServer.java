@@ -80,6 +80,28 @@ public class ArtServer {
   }
 
   /**
+   * Asks the server to give its model's memory back now ({@code POST /unload}). It refuses while it
+   * paints, and a server from before Ai-router#41 doesn't know the call: either way the memory
+   * comes back when the server has been idle for a while.
+   */
+  public void unload() {
+    try {
+      final HttpResponse<String> res =
+          http.send(
+              HttpRequest.newBuilder(URI.create(props.getUrl() + "/unload"))
+                  .timeout(Duration.ofSeconds(30))
+                  .POST(HttpRequest.BodyPublishers.noBody())
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      log.info("Art: asked {} to give its memory back: HTTP {}", props.getUrl(), res.statusCode());
+    } catch (IOException | IllegalArgumentException e) {
+      log.debug("Art: {}/unload unreachable -- {}", props.getUrl(), e.toString());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  /**
    * Makes a picture and waits for it.
    *
    * @param kind {@code slide}, {@code cover} or {@code poster}: which model paints

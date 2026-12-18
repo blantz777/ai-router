@@ -60,4 +60,10 @@ public class MusicProperties {
    * still holds its own models.
    */
   private Duration releaseAfter = Duration.ofMinutes(10);
+
+  /**
+   * How long songs may keep the model out while a request waits for it: past it, new songs wait
+   * until those requests have run.
+   */
+  private Duration maxHold = Duration.ofMinutes(15);
 }

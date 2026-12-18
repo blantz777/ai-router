@@ -1,6 +1,7 @@
 package com.lantz.airouter.music;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.lantz.airouter.gate.NodeBusyException;
 import io.micrometer.core.instrument.Metrics;
 import java.io.IOException;
 import java.time.Duration;
@@ -88,7 +89,16 @@ public class MusicController {
     final Song song =
         new Song(prompt, lyrics, seconds, bpm >= MIN_BPM && bpm <= MAX_BPM ? bpm : null, format);
     final long start = System.nanoTime();
-    swap.begin();
+    try {
+      swap.begin();
+    } catch (NodeBusyException e) {
+      // The chat models' requests in flight weren't done in time: nothing was unloaded.
+      log.warn("Music: no room -- {}", e.getMessage());
+      return failed("busy");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return failed("interrupted");
+    }
     try {
       if (!server.awaitReady()) return failed("unreachable");
       final byte[] audio = server.compose(song);

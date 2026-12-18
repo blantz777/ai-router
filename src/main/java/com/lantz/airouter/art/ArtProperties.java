@@ -60,4 +60,10 @@ public class ArtProperties {
 
   /** How long after the last picture the backends' models are loaded again at the latest. */
   private Duration releaseAfter = Duration.ofMinutes(10);
+
+  /**
+   * How long pictures may keep the backends' models out while a request waits for one of them: past
+   * it, new pictures wait until those requests have run.
+   */
+  private Duration maxHold = Duration.ofMinutes(15);
 }

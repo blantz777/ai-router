@@ -1,6 +1,7 @@
 package com.lantz.airouter.gate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -207,5 +208,36 @@ class NodeGatesTest {
     return tracer.getSpans().stream()
         .map(io.micrometer.tracing.test.simple.SimpleSpan::getName)
         .toList();
+  }
+
+  @Test
+  @DisplayName("a model is reserved at its node's gate; a URL that is no node's has nothing to do")
+  void reserves() throws Exception {
+    final NodeGates gates = new NodeGates(properties(), new SimpleMeterRegistry());
+    final NodeGate ultra = gates.gate("ultra64").orElseThrow();
+    assertEquals(0, gates.queued("http://10.0.1.246:11434", "coder"));
+    try (NodeGate.Permit out =
+        gates.reserve("http://10.0.1.246:11434", "coder", Priority.BACKGROUND)) {
+      assertTrue(ultra.reserved("coder"));
+      final Thread waiting =
+          new Thread(
+              () -> {
+                try (NodeGate.Permit p = ultra.acquire("coder", Priority.INTERACTIVE)) {
+                  Thread.onSpinWait();
+                } catch (InterruptedException | NodeBusyException e) {
+                  Thread.currentThread().interrupt();
+                }
+              });
+      waiting.start();
+      final long deadline = System.nanoTime() + 5_000_000_000L;
+      while (gates.queued("http://10.0.1.246:11434/api/chat", "coder") == 0) {
+        assertTrue(System.nanoTime() < deadline, "the request waits in the line");
+        Thread.sleep(2);
+      }
+      waiting.join(5000);
+    }
+    assertFalse(ultra.reserved("coder"));
+    assertSame(NodeGate.NONE, gates.reserve("https://example.com", "coder", Priority.BACKGROUND));
+    assertEquals(0, gates.queued("https://example.com", "coder"));
   }
 }

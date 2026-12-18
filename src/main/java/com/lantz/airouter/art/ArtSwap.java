@@ -1,5 +1,6 @@
 package com.lantz.airouter.art;
 
+import com.lantz.airouter.gate.NodeGates;
 import com.lantz.airouter.registry.BackendHealthMonitor;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.ModelSwap;
@@ -8,6 +9,8 @@ import java.net.http.HttpClient;
 import java.time.Clock;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationStartedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -36,6 +39,7 @@ public class ArtSwap {
    * @param registry the backends
    * @param monitor warms unloaded models again, unless told to hold
    * @param warmup loads a model again
+   * @param gates the nodes' lines
    */
   @Autowired
   public ArtSwap(
@@ -43,8 +47,9 @@ public class ArtSwap {
       final ArtServer server,
       final BackendRegistry registry,
       final BackendHealthMonitor monitor,
-      final ModelWarmupService warmup) {
-    this(props, server, registry, monitor, warmup, ModelSwap.client(), Clock.systemUTC());
+      final ModelWarmupService warmup,
+      final NodeGates gates) {
+    this(props, server, registry, monitor, warmup, gates, ModelSwap.client(), Clock.systemUTC());
   }
 
   /**
@@ -55,6 +60,7 @@ public class ArtSwap {
    * @param registry the backends
    * @param monitor warms unloaded models again, unless told to hold
    * @param warmup loads a model again
+   * @param gates the nodes' lines
    * @param http the client that reaches Ollama
    * @param clock the clock {@code art.release-after} is measured by
    */
@@ -64,6 +70,7 @@ public class ArtSwap {
       final BackendRegistry registry,
       final BackendHealthMonitor monitor,
       final ModelWarmupService warmup,
+      final NodeGates gates,
       final HttpClient http,
       final Clock clock) {
     this.swap =
@@ -77,16 +84,25 @@ public class ArtSwap {
                         : List.of(
                             new ModelSwap.Target(props.getUnloadUrl(), props.getUnloadModel())),
                 props::getReleaseAfter,
-                server::loaded),
+                props::getMaxHold,
+                server::loaded,
+                server::unload),
             registry,
             monitor,
             warmup,
+            gates,
             http,
             clock);
   }
 
-  /** A picture is about to be painted: the models leave memory, if they haven't already. */
-  public void begin() {
+  /**
+   * A picture is about to be made: the models leave memory, if they haven't already. Waits while
+   * requests that wait for those models are let through first.
+   *
+   * @throws com.lantz.airouter.gate.NodeBusyException when a model's requests weren't done in time
+   * @throws InterruptedException when interrupted while waiting
+   */
+  public void begin() throws InterruptedException {
     swap.begin();
   }
 
@@ -101,6 +117,15 @@ public class ArtSwap {
       fixedDelayString = "${art.release-check-ms:10000}")
   public void release() {
     swap.release();
+  }
+
+  /**
+   * At startup, before the models are warmed: takes the hold up again when the server still holds
+   * its models (the router was restarted during a picture).
+   */
+  @EventListener(ApplicationStartedEvent.class)
+  public void adopt() {
+    swap.adopt();
   }
 
   /**

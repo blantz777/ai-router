@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.gate.NodeGates;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendHealthMonitor;
 import com.lantz.airouter.registry.BackendRegistry;
@@ -41,7 +42,7 @@ class MusicSwapTest {
   private MusicSwap swap;
 
   @BeforeEach
-  void setUp() {
+  void setUp() throws Exception {
     ollama =
         new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
     ollama.start();
@@ -70,11 +71,19 @@ class MusicSwapTest {
           }
         };
     swap =
-        new MusicSwap(props, server, registry, monitor, warmup, HttpClient.newHttpClient(), clock);
+        new MusicSwap(
+            props,
+            server,
+            registry,
+            monitor,
+            warmup,
+            NodeGates.ungated(),
+            HttpClient.newHttpClient(),
+            clock);
   }
 
   @AfterEach
-  void tearDown() {
+  void tearDown() throws Exception {
     ollama.stop();
   }
 
@@ -84,7 +93,7 @@ class MusicSwapTest {
 
   @Test
   @DisplayName("the first song unloads the swap model and holds it; later ones don't again")
-  void unloadsOnce() {
+  void unloadsOnce() throws Exception {
     assertFalse(swap.holding());
 
     swap.begin();
@@ -101,7 +110,7 @@ class MusicSwapTest {
 
   @Test
   @DisplayName("the model comes back once no song is in flight and the music server is unloaded")
-  void releases() {
+  void releases() throws Exception {
     when(server.loaded()).thenReturn(Optional.of(true));
     swap.begin();
     swap.begin();
@@ -125,7 +134,7 @@ class MusicSwapTest {
 
   @Test
   @DisplayName("a music server that doesn't answer counts as unloaded")
-  void releasesWhenTheServerIsDown() {
+  void releasesWhenTheServerIsDown() throws Exception {
     when(server.loaded()).thenReturn(Optional.empty());
     swap.begin();
     swap.end();
@@ -136,7 +145,7 @@ class MusicSwapTest {
 
   @Test
   @DisplayName("the model comes back after release-after even if the music server stays loaded")
-  void releasesWhenOverdue() {
+  void releasesWhenOverdue() throws Exception {
     when(server.loaded()).thenReturn(Optional.of(true));
     swap.begin();
     swap.end();
@@ -151,7 +160,7 @@ class MusicSwapTest {
 
   @Test
   @DisplayName("a song after a release unloads the model again")
-  void unloadsAgain() {
+  void unloadsAgain() throws Exception {
     when(server.loaded()).thenReturn(Optional.of(false));
     swap.begin();
     swap.end();
@@ -163,7 +172,7 @@ class MusicSwapTest {
 
   @Test
   @DisplayName("nothing is unloaded without a swap backend, or with one that isn't configured")
-  void noSwapBackend() {
+  void noSwapBackend() throws Exception {
     props.setSwapBackend(" ");
     swap.begin();
     props.setSwapBackend("nobody");
@@ -180,7 +189,7 @@ class MusicSwapTest {
 
   @Test
   @DisplayName("an Ollama that refuses or is down still leaves the model held")
-  void unloadFails() {
+  void unloadFails() throws Exception {
     ollama.stubFor(post("/api/generate").willReturn(aResponse().withStatus(500)));
     swap.begin();
     assertTrue(swap.holding());
@@ -195,7 +204,7 @@ class MusicSwapTest {
 
   @Test
   @DisplayName("an interrupted unload keeps the interrupt")
-  void unloadInterrupted() {
+  void unloadInterrupted() throws Exception {
     Thread.currentThread().interrupt();
     swap.begin();
     assertTrue(Thread.interrupted());
@@ -204,10 +213,26 @@ class MusicSwapTest {
 
   @Test
   @DisplayName("the Spring constructor builds a working swap")
-  void springConstructor() {
-    final MusicSwap built = new MusicSwap(props, server, registry, monitor, warmup);
+  void springConstructor() throws Exception {
+    final MusicSwap built =
+        new MusicSwap(props, server, registry, monitor, warmup, NodeGates.ungated());
     built.begin();
     assertTrue(built.holding());
     ollama.verify(postRequestedFor(urlEqualTo("/api/generate")).withoutHeader("Upgrade"));
+  }
+
+  @Test
+  @DisplayName("at startup a server that holds its models has the hold taken up; max-hold default")
+  void adopts() throws Exception {
+    assertEquals(Duration.ofMinutes(15), new MusicProperties().getMaxHold());
+    when(server.loaded()).thenReturn(Optional.of(false));
+    swap.adopt();
+    assertFalse(swap.holding());
+    when(server.loaded()).thenReturn(Optional.of(true));
+    swap.adopt();
+    assertTrue(swap.holding());
+    verify(warmup, org.mockito.Mockito.atLeastOnce())
+        .leaveOut(org.mockito.ArgumentMatchers.eq(url), org.mockito.ArgumentMatchers.anyString());
+    ollama.verify(0, postRequestedFor(urlEqualTo("/api/generate")));
   }
 }

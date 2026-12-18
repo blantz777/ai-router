@@ -32,7 +32,7 @@ class MusicControllerTest {
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
 
   @AfterEach
-  void tearDown() {
+  void tearDown() throws Exception {
     Metrics.removeRegistry(meters);
   }
 
@@ -182,5 +182,26 @@ class MusicControllerTest {
     assertEquals(1.0, counted("failed"));
     assertEquals(1.0, counted("interrupted"));
     assertEquals(0.0, counted("ok"));
+  }
+
+  @Test
+  @DisplayName("503, counted busy, when no room could be made; nothing is sent and nothing ended")
+  void noRoom() throws Exception {
+    org.mockito.Mockito.doThrow(
+            new com.lantz.airouter.gate.NodeBusyException(
+                "n", "m", 1, java.time.Duration.ofMinutes(10)))
+        .when(swap)
+        .begin();
+    assertError(
+        503, "music failed", make(BODY + ",\"duration\":45,\"bpm\":96,\"format\":\" WAV \"}"));
+    assertEquals(1.0, counted("busy"));
+    verify(swap, org.mockito.Mockito.never()).end();
+
+    org.mockito.Mockito.doThrow(new InterruptedException("x")).when(swap).begin();
+    assertError(
+        503, "music failed", make(BODY + ",\"duration\":45,\"bpm\":96,\"format\":\" WAV \"}"));
+    assertTrue(Thread.interrupted(), "the interrupt is kept");
+    assertEquals(1.0, counted("interrupted"));
+    verify(swap, org.mockito.Mockito.never()).end();
   }
 }

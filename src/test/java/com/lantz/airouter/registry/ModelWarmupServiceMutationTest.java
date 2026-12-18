@@ -244,4 +244,23 @@ class ModelWarmupServiceMutationTest {
     final ILoggingEvent failed = awaitLog(message("failed after", "ImageModel (image-model)"));
     assertElapsed(failed.getArgumentArray()[1]);
   }
+
+  @Test
+  @DisplayName("a model left out is not warmed at startup; the others are")
+  void leftOut() throws Exception {
+    wireMock.stubFor(
+        post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(200).withBody("{}")));
+    final BackendEntry other =
+        new BackendEntry("two", baseUrl, BackendType.OLLAMA, "fast", "", "Two", "m2", "60s");
+    final ModelWarmupService svc = service(List.of(backend(), other));
+    svc.leaveOut(baseUrl, "m1");
+
+    svc.warmUp();
+
+    awaitLog(message("ready in", "Two (m2)"));
+    awaitLog(e -> e.getMessage().contains("all nodes ready"));
+    awaitLog(e -> e.getMessage().contains("leaving {} on {} unloaded"));
+    assertThat(requests("/api/chat")).hasSize(1);
+    assertThat(requests("/api/chat").get(0).getBodyAsString()).contains("m2");
+  }
 }

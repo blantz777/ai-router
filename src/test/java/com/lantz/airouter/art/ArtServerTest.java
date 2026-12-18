@@ -162,4 +162,23 @@ class ArtServerTest {
     wireMock.stop();
     assertEquals(Optional.empty(), server.loaded());
   }
+
+  @Test
+  @DisplayName("unload asks the server to give its memory back, whatever it answers")
+  void unload() {
+    wireMock.stubFor(post("/unload").willReturn(okJson("{\"unloaded\":true}")));
+    server.unload();
+    wireMock.verify(1, postRequestedFor(urlEqualTo("/unload")).withoutHeader("Upgrade"));
+    wireMock.stubFor(post("/unload").willReturn(aResponse().withStatus(404)));
+    server.unload();
+    wireMock.verify(2, postRequestedFor(urlEqualTo("/unload")));
+    Thread.currentThread().interrupt();
+    server.unload();
+    assertTrue(Thread.interrupted(), "the interrupt is kept");
+    props.setUrl("not a url");
+    server.unload();
+    wireMock.stop();
+    props.setUrl("http://" + LOOPBACK + ":1");
+    server.unload();
+  }
 }

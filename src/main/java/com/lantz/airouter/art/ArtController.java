@@ -1,6 +1,7 @@
 package com.lantz.airouter.art;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.lantz.airouter.gate.NodeBusyException;
 import io.micrometer.core.instrument.Metrics;
 import java.io.IOException;
 import java.time.Duration;
@@ -100,7 +101,16 @@ public class ArtController {
     final int seed =
         body.path("seed").asInt(ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE));
     final long start = System.nanoTime();
-    swap.begin();
+    try {
+      swap.begin();
+    } catch (NodeBusyException e) {
+      // The chat models' requests in flight weren't done in time: nothing was unloaded.
+      log.warn("Art: no room -- {}", e.getMessage());
+      return failed("busy");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return failed("interrupted");
+    }
     try {
       final byte[] png = server.paint(kind, prompt, width, height, seed, image);
       Metrics.counter("airouter.art", "result", "ok").increment();

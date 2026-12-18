@@ -17,6 +17,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.slf4j.Logger;
@@ -52,6 +53,9 @@ public class ModelWarmupService {
 
   private final BackendRegistry backendRegistry;
   private final ObjectMapper mapper = new ObjectMapper();
+
+  /** Node URL and model of each model the startup warmup leaves unloaded ({@link #leaveOut}). */
+  private final Set<String> leftOut = ConcurrentHashMap.newKeySet();
 
   @Value("${cluster.image.url}")
   private String imageUrl;
@@ -97,6 +101,17 @@ public class ModelWarmupService {
   }
 
   /**
+   * Leaves a model out of the startup warmup: something else on its node holds the memory now
+   * (Ai-router#41). Whoever asked loads it later with {@link #rewarm}.
+   *
+   * @param url the node's base URL
+   * @param model the model's name
+   */
+  public void leaveOut(final String url, final String model) {
+    leftOut.add(url + "|" + model);
+  }
+
+  /**
    * Fires after the Spring context starts and pre-loads all configured Ollama models plus the ONNX
    * embedding model in parallel.
    */
@@ -137,6 +152,13 @@ public class ModelWarmupService {
         continue;
       }
       String dedupKey = backend.url() + "|" + backend.defaultModel();
+      if (leftOut.contains(dedupKey)) {
+        log.info(
+            "ModelWarmup: leaving {} on {} unloaded — its memory is in use",
+            backend.defaultModel(),
+            backend.url());
+        continue;
+      }
       if (!seen.add(dedupKey)) {
         log.debug(
             "ModelWarmup: skipping backend '{}' — {} already warming up on {}",

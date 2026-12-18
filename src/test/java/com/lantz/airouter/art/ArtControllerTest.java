@@ -44,7 +44,7 @@ class ArtControllerTest {
   private WireMockServer wireMock;
 
   @BeforeEach
-  void setUp() {
+  void setUp() throws Exception {
     Metrics.addRegistry(meters);
     level = logger.getLevel();
     logger.setLevel(Level.INFO);
@@ -59,7 +59,7 @@ class ArtControllerTest {
   }
 
   @AfterEach
-  void tearDown() {
+  void tearDown() throws Exception {
     wireMock.stop();
     logger.detachAppender(logs);
     logger.setLevel(level);
@@ -367,5 +367,24 @@ class ArtControllerTest {
     props.setUrl("");
     make(SLIDE + "}");
     verifyNoInteractions(swap);
+  }
+
+  @Test
+  @DisplayName("503, counted busy, when no room could be made; nothing is sent and nothing ended")
+  void noRoom() throws Exception {
+    org.mockito.Mockito.doThrow(
+            new com.lantz.airouter.gate.NodeBusyException(
+                "n", "m", 1, java.time.Duration.ofMinutes(10)))
+        .when(swap)
+        .begin();
+    assertError(503, "art failed", make(SLIDE + "}"));
+    assertEquals(1.0, counted("busy"));
+    verify(swap, org.mockito.Mockito.never()).end();
+
+    org.mockito.Mockito.doThrow(new InterruptedException("x")).when(swap).begin();
+    assertError(503, "art failed", make(SLIDE + "}"));
+    assertTrue(Thread.interrupted(), "the interrupt is kept");
+    assertEquals(1.0, counted("interrupted"));
+    verify(swap, org.mockito.Mockito.never()).end();
   }
 }

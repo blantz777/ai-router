@@ -190,6 +190,34 @@ public class NodeGates {
   }
 
   /**
+   * Takes a model out of use on the node {@code url} belongs to ({@link NodeGate#reserve}); does
+   * nothing when the URL is no node's.
+   *
+   * @param url the node's URL
+   * @param model the model
+   * @param priority where in the line the reservation waits
+   * @return the reservation (close it to put the model back in use)
+   * @throws NodeBusyException when the model's requests weren't done in time
+   * @throws InterruptedException when the waiting thread is interrupted
+   */
+  public NodeGate.Permit reserve(final String url, final String model, final Priority priority)
+      throws InterruptedException {
+    final Optional<NodeGate> gate = forUrl(url);
+    return gate.isEmpty() ? NodeGate.NONE : gate.get().reserve(model, priority);
+  }
+
+  /**
+   * Requests waiting for a model on the node {@code url} belongs to.
+   *
+   * @param url the node's URL
+   * @param model the model
+   * @return the count; 0 when the URL is no node's
+   */
+  public int queued(final String url, final String model) {
+    return forUrl(url).map(g -> g.queued(model)).orElse(0);
+  }
+
+  /**
    * Every node's state, in configuration order.
    *
    * @return one snapshot per node

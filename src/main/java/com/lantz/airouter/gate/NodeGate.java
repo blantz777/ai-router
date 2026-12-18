@@ -4,8 +4,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
@@ -24,6 +26,10 @@ import org.slf4j.LoggerFactory;
  *
  * <p>A caller holds its slot through a {@link Permit} until it closes it — for a streamed answer,
  * when the stream ends. An interrupted waiter leaves the line.
+ *
+ * <p>A model can also be {@linkplain #reserve reserved}: taken out of use while something else
+ * needs its memory (Ai-router#41). The reservation waits in the same line until the model's
+ * requests in flight are done, and until it is closed the model's requests wait.
  */
 public final class NodeGate {
 
@@ -84,9 +90,14 @@ public final class NodeGate {
    * @param active requests in flight
    * @param waiting requests waiting, per priority
    * @param oldestWaitSeconds how long the longest-waiting request has waited, 0 when none waits
+   * @param reserved whether the model is out of use now ({@link #reserve})
    */
   public record ModelState(
-      String model, int active, Map<Priority, Integer> waiting, double oldestWaitSeconds) {}
+      String model,
+      int active,
+      Map<Priority, Integer> waiting,
+      double oldestWaitSeconds,
+      boolean reserved) {}
 
   /**
    * The node's state, for the dashboard.
@@ -107,6 +118,10 @@ public final class NodeGate {
 
   private final ReentrantLock lock = new ReentrantLock();
   private final Map<String, Integer> active = new TreeMap<>();
+
+  /** How many reservations each model that is out of use has. */
+  private final Map<String, Integer> reserved = new TreeMap<>();
+
   private final List<Waiter> waiters = new ArrayList<>();
   private final List<Lease> leases = new ArrayList<>();
   private int inFlight;
@@ -173,12 +188,36 @@ public final class NodeGate {
    */
   public Permit acquire(final @Nullable String model, final Priority priority)
       throws InterruptedException {
+    return enter(model, priority, false);
+  }
+
+  /**
+   * Takes a model out of use: waits in the line, at {@code priority}, until none of its requests is
+   * in flight, and from then until the permit is closed the model's requests wait in the line (and
+   * give up after {@code maxWait}, like any other). A request behind a waiting reservation in the
+   * line doesn't pass it; one that ranks above it goes first. A model can be reserved more than
+   * once at a time; it is back in use when every reservation is closed. A reservation is no
+   * request: it takes no slot and is not taken back after {@code maxHold}.
+   *
+   * @param model the model
+   * @param priority where in the line the reservation waits
+   * @return the reservation; close it to put the model back in use
+   * @throws NodeBusyException when the model's requests weren't done within {@code maxWait}
+   * @throws InterruptedException when the waiting thread is interrupted (it leaves the line)
+   */
+  public Permit reserve(final @Nullable String model, final Priority priority)
+      throws InterruptedException {
+    return enter(model, priority, true);
+  }
+
+  private Permit enter(final @Nullable String model, final Priority priority, final boolean whole)
+      throws InterruptedException {
     final String key = modelKey(model);
     lock.lock();
     try {
       active.putIfAbsent(key, 0);
       final long start = clock.getAsLong();
-      final Waiter waiter = new Waiter(key, priority, seq++, start, lock.newCondition());
+      final Waiter waiter = new Waiter(key, priority, seq++, start, lock.newCondition(), whole);
       waiters.add(waiter);
       admit();
       long remaining = settings.maxWait().toNanos();
@@ -203,7 +242,7 @@ public final class NodeGate {
             waiters.remove(waiter);
             prune(key);
           } else {
-            release(waiter.lease);
+            waiter.lease.close();
           }
           listener.waited(key, priority, clock.getAsLong() - start, "cancelled");
           throw e;
@@ -264,6 +303,38 @@ public final class NodeGate {
   }
 
   /**
+   * Requests waiting for a model, at any priority.
+   *
+   * @param model the model
+   * @return the count
+   */
+  public int queued(final String model) {
+    final String key = modelKey(model);
+    lock.lock();
+    try {
+      return waiting(key);
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /**
+   * Whether a model is out of use now.
+   *
+   * @param model the model
+   * @return true while a {@link #reserve reservation} on it is open
+   */
+  public boolean reserved(final String model) {
+    final String key = modelKey(model);
+    lock.lock();
+    try {
+      return reserved.containsKey(key);
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /**
    * How long the longest-waiting request for a model has waited.
    *
    * @param model the model
@@ -293,9 +364,15 @@ public final class NodeGate {
         final Map<Priority, Integer> line = new EnumMap<>(Priority.class);
         for (final Priority p : Priority.values()) line.put(p, 0);
         for (final Waiter w : waiters) {
-          if (w.model.equals(e.getKey())) line.merge(w.priority, 1, Integer::sum);
+          if (!w.whole && w.model.equals(e.getKey())) line.merge(w.priority, 1, Integer::sum);
         }
-        models.add(new ModelState(e.getKey(), e.getValue(), line, oldestWait(e.getKey(), now)));
+        models.add(
+            new ModelState(
+                e.getKey(),
+                e.getValue(),
+                line,
+                oldestWait(e.getKey(), now),
+                reserved.containsKey(e.getKey())));
       }
       return new Snapshot(
           node, settings.slotsPerModel(), settings.maxInFlight(), inFlight, List.copyOf(models));
@@ -304,9 +381,9 @@ public final class NodeGate {
     }
   }
 
-  // Requests waiting for a model, any priority. Lock held.
+  // Requests waiting for a model, any priority (a waiting reservation is no request). Lock held.
   private int waiting(final String key) {
-    return (int) waiters.stream().filter(w -> w.model.equals(key)).count();
+    return (int) waiters.stream().filter(w -> !w.whole && w.model.equals(key)).count();
   }
 
   // Lock held.
@@ -324,14 +401,30 @@ public final class NodeGate {
     reclaimExpired(now);
     final List<Waiter> order = new ArrayList<>(waiters);
     order.sort(Comparator.comparingInt((Waiter w) -> rank(w, now)).thenComparingLong(w -> w.seq));
+    // Models with a reservation waiting ahead: their later requests don't pass it.
+    final Set<String> closing = new HashSet<>();
     for (final Waiter w : order) {
-      if (settings.maxInFlight() > 0 && inFlight >= settings.maxInFlight()) return;
+      if (w.whole) {
+        if (active.getOrDefault(w.model, 0) == 0) {
+          waiters.remove(w);
+          reserved.merge(w.model, 1, Integer::sum);
+          w.lease = new Reservation(w.model);
+          w.ready.signal();
+        } else {
+          closing.add(w.model);
+        }
+        continue;
+      }
+      if (reserved.containsKey(w.model) || closing.contains(w.model)) continue;
+      // A full node admits no request, but a reservation further down may still be granted.
+      if (settings.maxInFlight() > 0 && inFlight >= settings.maxInFlight()) continue;
       if (active.getOrDefault(w.model, 0) < settings.slotsPerModel()) {
         waiters.remove(w);
         active.merge(w.model, 1, Integer::sum);
         inFlight++;
-        w.lease = new Lease(w.model, now);
-        leases.add(w.lease);
+        final Lease lease = new Lease(w.model, now);
+        w.lease = lease;
+        leases.add(lease);
         w.ready.signal();
       }
     }
@@ -374,7 +467,9 @@ public final class NodeGate {
   // Forgets a model with nothing in flight or waiting, so a client can't grow the map with model
   // names (Ai-router#22). Lock held.
   private void prune(final String key) {
-    if (active.getOrDefault(key, 0) == 0 && waiting(key) == 0) {
+    if (active.getOrDefault(key, 0) == 0
+        && !reserved.containsKey(key)
+        && waiters.stream().noneMatch(w -> w.model.equals(key))) {
       active.remove(key);
     }
   }
@@ -386,19 +481,49 @@ public final class NodeGate {
     final long seq; // package-private: read by the sort comparator
     private final long enqueued;
     private final Condition ready;
-    private @Nullable Lease lease;
+
+    /** Whether it waits for the whole model ({@link #reserve}), not for a slot. */
+    private final boolean whole;
+
+    private @Nullable Permit lease;
 
     Waiter(
         final String model,
         final Priority priority,
         final long seq,
         final long enqueued,
-        final Condition ready) {
+        final Condition ready,
+        final boolean whole) {
+      this.whole = whole;
       this.model = model;
       this.priority = priority;
       this.seq = seq;
       this.enqueued = enqueued;
       this.ready = ready;
+    }
+  }
+
+  /** A model out of use. */
+  private final class Reservation implements Permit {
+    private final String model;
+    private boolean closed;
+
+    Reservation(final String model) {
+      this.model = model;
+    }
+
+    @Override
+    public void close() {
+      lock.lock();
+      try {
+        if (closed) return;
+        closed = true;
+        reserved.computeIfPresent(model, (k, n) -> n > 1 ? n - 1 : null);
+        prune(model);
+        admit();
+      } finally {
+        lock.unlock();
+      }
     }
   }
 

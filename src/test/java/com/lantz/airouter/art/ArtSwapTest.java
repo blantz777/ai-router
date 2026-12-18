@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.gate.NodeGates;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendHealthMonitor;
 import com.lantz.airouter.registry.BackendRegistry;
@@ -39,7 +40,7 @@ class ArtSwapTest {
   private ArtSwap swap;
 
   @BeforeEach
-  void setUp() {
+  void setUp() throws Exception {
     ollama =
         new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress(LOOPBACK));
     ollama.start();
@@ -58,12 +59,13 @@ class ArtSwapTest {
             registry,
             monitor,
             warmup,
+            NodeGates.ungated(),
             HttpClient.newHttpClient(),
             Clock.fixed(Instant.parse("2026-12-11T00:00:00Z"), ZoneOffset.UTC));
   }
 
   @AfterEach
-  void tearDown() {
+  void tearDown() throws Exception {
     ollama.stop();
   }
 
@@ -81,7 +83,7 @@ class ArtSwapTest {
 
   @Test
   @DisplayName("the first picture unloads every swap backend's model and the image model, once")
-  void unloadsOnce() {
+  void unloadsOnce() throws Exception {
     assertEquals(List.of(), new ArtProperties().getSwapBackends());
     assertEquals(Duration.ofMinutes(10), new ArtProperties().getReleaseAfter());
 
@@ -101,7 +103,7 @@ class ArtSwapTest {
 
   @Test
   @DisplayName("the backends' models come back once the art server holds no model; not the image")
-  void releases() {
+  void releases() throws Exception {
     when(server.loaded()).thenReturn(Optional.of(true));
     swap.begin();
     swap.end();
@@ -123,7 +125,7 @@ class ArtSwapTest {
 
   @Test
   @DisplayName("a model something else still holds (a song being made) is not loaded again")
-  void leavesAModelStillHeld() {
+  void leavesAModelStillHeld() throws Exception {
     when(monitor.held(url, "big")).thenReturn(true);
     when(server.loaded()).thenReturn(Optional.of(false));
     swap.begin();
@@ -138,7 +140,7 @@ class ArtSwapTest {
 
   @Test
   @DisplayName("the models stay out while a picture is in flight")
-  void heldWhileInFlight() {
+  void heldWhileInFlight() throws Exception {
     when(server.loaded()).thenReturn(Optional.of(false));
     swap.begin();
     swap.begin();
@@ -151,7 +153,7 @@ class ArtSwapTest {
   @Test
   @DisplayName(
       "with no swap backends the image model alone is unloaded, and nothing is loaded again")
-  void imageOnly() {
+  void imageOnly() throws Exception {
     props.setSwapBackends(List.of());
     when(server.loaded()).thenReturn(Optional.empty());
     swap.begin();
@@ -167,7 +169,7 @@ class ArtSwapTest {
 
   @Test
   @DisplayName("without an image model's server or name only the backends are unloaded")
-  void backendsOnly() {
+  void backendsOnly() throws Exception {
     props.setUnloadUrl(" ");
     swap.begin();
     props.setUnloadUrl(url);
@@ -182,7 +184,7 @@ class ArtSwapTest {
 
   @Test
   @DisplayName("nothing to unload: nothing happens")
-  void nothing() {
+  void nothing() throws Exception {
     props.setSwapBackends(List.of("nobody"));
     props.setUnloadModel("");
     swap.begin();
@@ -195,10 +197,26 @@ class ArtSwapTest {
 
   @Test
   @DisplayName("the Spring constructor builds a working swap")
-  void springConstructor() {
-    final ArtSwap built = new ArtSwap(props, server, registry, monitor, warmup);
+  void springConstructor() throws Exception {
+    final ArtSwap built =
+        new ArtSwap(props, server, registry, monitor, warmup, NodeGates.ungated());
     built.begin();
     assertTrue(built.holding());
     ollama.verify(3, postRequestedFor(urlEqualTo("/api/generate")).withoutHeader("Upgrade"));
+  }
+
+  @Test
+  @DisplayName("at startup a server that holds its models has the hold taken up; max-hold default")
+  void adopts() throws Exception {
+    assertEquals(Duration.ofMinutes(15), new ArtProperties().getMaxHold());
+    when(server.loaded()).thenReturn(Optional.of(false));
+    swap.adopt();
+    assertFalse(swap.holding());
+    when(server.loaded()).thenReturn(Optional.of(true));
+    swap.adopt();
+    assertTrue(swap.holding());
+    verify(warmup, org.mockito.Mockito.atLeastOnce())
+        .leaveOut(org.mockito.ArgumentMatchers.eq(url), org.mockito.ArgumentMatchers.anyString());
+    ollama.verify(0, postRequestedFor(urlEqualTo("/api/generate")));
   }
 }
