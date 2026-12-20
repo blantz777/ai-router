@@ -491,15 +491,29 @@ public class CodeIndexer {
    * @throws InterruptedException if interrupted
    */
   static List<String> gitFiles(final Path repo) throws IOException, InterruptedException {
+    return listed(
+        new ProcessBuilder("git", "-C", repo.toString(), "ls-files", "-z", "--cached"),
+        TimeUnit.SECONDS.toMillis(GIT_TIMEOUT_SECONDS));
+  }
+
+  /**
+   * Runs a command that lists files, NUL-separated, and reads what it wrote. Its own method so a
+   * test can give it a command that hangs and a short wait (Ai-router#47).
+   *
+   * @param command the listing command; its output is sent to a file here
+   * @param timeoutMillis how long it may run before it is killed
+   * @return the paths it listed
+   * @throws IOException if the command cannot run, fails or runs too long
+   * @throws InterruptedException if interrupted
+   */
+  static List<String> listed(final ProcessBuilder command, final long timeoutMillis)
+      throws IOException, InterruptedException {
     final Path listingFile = Files.createTempFile("code-index-ls-files", ".txt");
     final Process git =
-        new ProcessBuilder("git", "-C", repo.toString(), "ls-files", "-z", "--cached")
-            .redirectErrorStream(true)
-            .redirectOutput(listingFile.toFile())
-            .start();
+        command.redirectErrorStream(true).redirectOutput(listingFile.toFile()).start();
     final String listing;
     try {
-      if (!git.waitFor(GIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+      if (!git.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)) {
         git.destroyForcibly();
         throw new IOException("git ls-files timed out");
       }

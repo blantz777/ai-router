@@ -410,6 +410,26 @@ class CodeIndexerTest {
   }
 
   @Test
+  @DisplayName("a listing command that hangs is killed at the timeout and reported (Ai-router#47)")
+  void aHungListingIsKilledAtTheTimeout() throws Exception {
+    final Path pidFile = root.resolve("hung.pid");
+    final ProcessBuilder hung =
+        new ProcessBuilder("sh", "-c", "echo $$ > '" + pidFile + "'; exec sleep 30");
+    final long began = System.nanoTime();
+    final IOException e = assertThrows(IOException.class, () -> CodeIndexer.listed(hung, 300));
+    assertEquals("git ls-files timed out", e.getMessage());
+    assertTrue(
+        Duration.ofNanos(System.nanoTime() - began).toSeconds() < 20,
+        "gave up at the timeout, not when the command ended");
+    final long pid = Long.parseLong(Files.readString(pidFile).strip());
+    final ProcessHandle left = ProcessHandle.of(pid).orElse(null);
+    if (left != null) {
+      left.onExit().get(10, TimeUnit.SECONDS);
+      assertFalse(left.isAlive(), "the hung command was killed");
+    }
+  }
+
+  @Test
   @DisplayName("embedded text: location, summary when there is one, then the code")
   void embeddedText() {
     final CodeChunk chunk = new CodeChunk("A.a()", "method", 2, 3, "void a() {}");
