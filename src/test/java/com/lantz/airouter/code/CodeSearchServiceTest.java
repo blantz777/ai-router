@@ -208,6 +208,32 @@ class CodeSearchServiceTest {
   }
 
   @Test
+  @DisplayName("with no reranker, or one that is down, the hits past the candidates are dropped")
+  void hitsPastTheCandidatesAreDroppedWithoutARerank() throws Exception {
+    when(store.search(any(), eq(2), anyDouble(), isNull(), eq(false)))
+        .thenReturn(List.of(doc(0.9f, "d1"), doc(0.8f, "d2")));
+    final CodeKeywordIndex keywords = mock(CodeKeywordIndex.class);
+    when(keywords.search("q", 2, null, false))
+        .thenReturn(
+            List.of(
+                new CodeKeywordIndex.Match("k1", 3, payload("c1")),
+                new CodeKeywordIndex.Match("k2", 2, payload("c2"))));
+    final TeiScoringModel down = mock(TeiScoringModel.class);
+    when(down.scoreAll(anyList(), eq("q")))
+        .thenThrow(new TeiScoringModel.Unavailable("down", null));
+    for (final TeiScoringModel reranker : java.util.Arrays.asList(null, down)) {
+      // Fused: d1, c1, d2, c2. Only the first two count; the doc cap then moves d1 behind c1.
+      final CodeSearchService service =
+          new CodeSearchService(store, repos, CodeEmbedder.of(model), reranker, 2, 0);
+      service.setKeywordIndex(keywords);
+      assertEquals(
+          List.of("c1", "d1"),
+          symbols(service.contextSearch("q", null, 2, 0, 0, 0)),
+          reranker == null ? "no reranker" : "reranker down");
+    }
+  }
+
+  @Test
   @DisplayName("points with numeric ids stay distinct")
   void pointsWithNumericIdsStayDistinct() throws Exception {
     when(store.search(any(), anyInt(), anyDouble(), any(), anyBoolean()))

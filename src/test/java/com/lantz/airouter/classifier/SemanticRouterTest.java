@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -324,6 +325,16 @@ class SemanticRouterTest {
             assertTrue(
                 lines.get(3).endsWith("(tool route below the tool bar, keyword kept)"),
                 lines.get(3)));
+  }
+
+  @Test
+  @DisplayName("a prompt whose embedding is all zeros scores 0 against every route, not NaN")
+  void aZeroVectorScoresZero() {
+    final SemanticRouter.Match m = router().match("zzz", true);
+    assertAll(
+        () -> assertNotNull(m.route(), "NaN scores would lead nothing"),
+        () -> assertEquals(0.0, m.score()),
+        () -> assertEquals(0.0, m.runnerUpScore()));
   }
 
   @Test

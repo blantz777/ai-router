@@ -353,5 +353,16 @@ class FailoverChatModelTest {
                   outer, () -> FailoverStreamingChatModel.withInvocation(named))
               .invocationId());
     }
+
+    @Test
+    @DisplayName("no options at all: the calling thread's invocation is carried, or none is")
+    void noOptionsCarryTheThreadsInvocation() {
+      assertNull(FailoverStreamingChatModel.withInvocation(null));
+      UUID outer = UUID.randomUUID();
+      ChatRequestOptions carried =
+          CurrentInvocation.callWithId(
+              outer, () -> FailoverStreamingChatModel.withInvocation(null));
+      assertEquals(outer, carried.invocationId());
+    }
   }
 }

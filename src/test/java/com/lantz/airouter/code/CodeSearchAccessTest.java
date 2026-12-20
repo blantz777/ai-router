@@ -15,6 +15,7 @@
  */
 package com.lantz.airouter.code;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -62,6 +63,25 @@ class CodeSearchAccessTest {
         }
       }
     }
+  }
+
+  @Test
+  @DisplayName("a caller that is not an IP literal is refused without looking Spock's host up")
+  void aCallerWithoutAnAddressIsNotResolved() {
+    final java.util.concurrent.atomic.AtomicInteger lookups =
+        new java.util.concurrent.atomic.AtomicInteger();
+    final CodeSearchAccess access =
+        new CodeSearchAccess(
+            "http://spock.example:8083",
+            h -> {
+              lookups.incrementAndGet();
+              return addresses("10.9.9.9");
+            });
+    assertFalse(access.allowed("not-an-address"));
+    assertFalse(access.allowed(null));
+    assertEquals(0, lookups.get());
+    assertTrue(access.allowed("10.9.9.9"));
+    assertEquals(1, lookups.get());
   }
 
   @Test

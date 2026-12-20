@@ -204,7 +204,8 @@ class ModelWarmupServiceTest {
 
     final ILoggingEvent ready = awaitLog(message("ready in", IMAGE));
     assertElapsed(ready.getArgumentArray()[1]);
-    awaitWarmUpDone();
+    final ILoggingEvent done = awaitLog(e -> e.getMessage().contains("all nodes ready"));
+    assertElapsed(done.getArgumentArray()[0]);
     for (final String label : FIVE_LABELS) {
       assertThat(logs.list).anyMatch(message("ready in", label));
     }

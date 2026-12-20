@@ -172,6 +172,67 @@ class NodeGateReservationTest {
   }
 
   @Test
+  @DisplayName("closing one of two reservations twice leaves the other holding the model")
+  void closingTwiceTakesBackOnlyItsOwn() throws Exception {
+    final NodeGate gate = gate(1, 0, LONG);
+    final NodeGate.Permit song = gate.reserve(A, Priority.BACKGROUND);
+    final NodeGate.Permit picture = gate.reserve(A, Priority.BACKGROUND);
+    song.close();
+    song.close();
+    assertTrue(gate.reserved(A), "the picture still holds it");
+    picture.close();
+    assertFalse(gate.reserved(A));
+  }
+
+  @Test
+  @DisplayName("a closed reservation nobody was waiting on leaves nothing of the model behind")
+  void closingTheLastReservationForgetsTheModel() throws Exception {
+    final NodeGate gate = gate(1, 0, LONG);
+    final NodeGate.Permit out = gate.reserve(A, Priority.BACKGROUND);
+    assertEquals(1, gate.snapshot().models().size());
+    out.close();
+    assertEquals(List.of(), gate.snapshot().models());
+  }
+
+  @Test
+  @DisplayName("a reservation that gives up counts the requests in line, not the reservations")
+  void aReservationThatGivesUpCountsRequestsOnly() throws Exception {
+    final NodeGate gate = gate(1, 0, Duration.ofMillis(800));
+    final NodeGate.Permit held = gate.acquire(A, Priority.INTERACTIVE);
+    final AtomicReference<NodeBusyException> busy = new AtomicReference<>();
+    final Thread giving =
+        new Thread(
+            () -> {
+              try {
+                gate.reserve(A, Priority.BACKGROUND);
+              } catch (NodeBusyException e) {
+                busy.set(e);
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+            });
+    giving.start();
+    await(() -> giving.getState() == Thread.State.TIMED_WAITING);
+    // These start later, so they are still in line when the first gives up.
+    Thread.sleep(300);
+    final Thread otherReservation = reservation(gate, A, new AtomicReference<>());
+    final Thread request = request(gate, A, "late", Priority.BACKGROUND);
+    await(() -> gate.queued(A) == 1);
+    // And a request waiting for another model is not in this model's line.
+    final NodeGate.Permit heldB = gate.acquire(B, Priority.INTERACTIVE);
+    final Thread requestForB = request(gate, B, "b", Priority.BACKGROUND);
+    await(() -> gate.queued(B) == 1);
+    giving.join(5000);
+    assertEquals(
+        1, busy.get().waiting(), "one request in line; neither the reservation nor B's request");
+    held.close();
+    heldB.close();
+    otherReservation.join(5000);
+    request.join(5000);
+    requestForB.join(5000);
+  }
+
+  @Test
   @DisplayName("a full node admits no request, but still grants a reservation")
   void fullNode() throws Exception {
     final NodeGate gate = gate(1, 1, LONG);

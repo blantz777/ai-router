@@ -49,6 +49,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -83,6 +84,40 @@ class ModelSwapTest {
   private BackendEntry fast;
   private ModelSwap swap;
 
+  /** A swap over the mocks, whose server answers {@code loaded} when asked what it holds. */
+  private ModelSwap swapWith(final java.util.function.Supplier<Optional<Boolean>> serverLoaded) {
+    return new ModelSwap(
+        new ModelSwap.Settings(
+            "Test",
+            ids::get,
+            List::of,
+            () -> Duration.ofMinutes(10),
+            () -> Duration.ofMinutes(15),
+            serverLoaded,
+            askedToLetGo::incrementAndGet),
+        registry,
+        monitor,
+        warmup,
+        gates,
+        HttpClient.newHttpClient(),
+        new Clock() {
+          @Override
+          public Instant instant() {
+            return now.get();
+          }
+
+          @Override
+          public java.time.ZoneId getZone() {
+            return ZoneOffset.UTC;
+          }
+
+          @Override
+          public Clock withZone(final java.time.ZoneId zone) {
+            return this;
+          }
+        });
+  }
+
   @BeforeEach
   void setUp() throws Exception {
     ollama =
@@ -97,37 +132,7 @@ class ModelSwapTest {
     when(gates.reserve(url, "small", Priority.BACKGROUND)).thenReturn(smallOut);
     when(gates.reserve(url, "big", Priority.INTERACTIVE)).thenReturn(bigOut);
     when(gates.reserve(url, "small", Priority.INTERACTIVE)).thenReturn(smallOut);
-    swap =
-        new ModelSwap(
-            new ModelSwap.Settings(
-                "Test",
-                ids::get,
-                List::of,
-                () -> Duration.ofMinutes(10),
-                () -> Duration.ofMinutes(15),
-                loaded::get,
-                askedToLetGo::incrementAndGet),
-            registry,
-            monitor,
-            warmup,
-            gates,
-            HttpClient.newHttpClient(),
-            new Clock() {
-              @Override
-              public Instant instant() {
-                return now.get();
-              }
-
-              @Override
-              public java.time.ZoneId getZone() {
-                return ZoneOffset.UTC;
-              }
-
-              @Override
-              public Clock withZone(final java.time.ZoneId zone) {
-                return this;
-              }
-            });
+    swap = swapWith(loaded::get);
   }
 
   @AfterEach
@@ -356,7 +361,8 @@ class ModelSwapTest {
     assertWaits(second);
     go.countDown();
     first.join(5000);
-    second.join(5000);
+    // It is woken as the models go out, not at the next poll a second after it began to wait.
+    second.join(450);
     assertFalse(second.isAlive());
     assertEquals(null, thrown.get());
     verify(gates, times(1)).reserve(url, "big", Priority.BACKGROUND);
@@ -364,6 +370,97 @@ class ModelSwapTest {
     loaded.set(Optional.of(false));
     swap.release();
     assertTrue(swap.holding(), "the second job is in flight");
+  }
+
+  @Test
+  @DisplayName("a job that waits for the models to come back starts as soon as they have")
+  void aWaitingJobIsWokenByTheRelease() throws Exception {
+    swap.begin();
+    swap.end();
+    when(gates.queued(url, "small")).thenReturn(1);
+    final AtomicReference<Throwable> thrown = new AtomicReference<>();
+    final Thread next = job(thrown);
+    await(() -> next.getState() == Thread.State.TIMED_WAITING);
+
+    loaded.set(Optional.of(false));
+    swap.release();
+    // Woken by the release, not by the next poll, which is a second after it began to wait.
+    next.join(600);
+    assertFalse(next.isAlive());
+    assertEquals(null, thrown.get());
+    verify(gates, times(2)).reserve(url, "big", Priority.BACKGROUND);
+  }
+
+  @Test
+  @DisplayName("a job that begins while the server is asked what it holds keeps the models out")
+  void aJobThatBeginsDuringARelease() throws Exception {
+    final AtomicBoolean armed = new AtomicBoolean();
+    swap =
+        swapWith(
+            () -> {
+              if (armed.compareAndSet(true, false)) {
+                try {
+                  swap.begin();
+                } catch (InterruptedException e) {
+                  throw new IllegalStateException(e);
+                }
+              }
+              return Optional.of(false);
+            });
+    swap.begin();
+    swap.end();
+    armed.set(true);
+
+    swap.release();
+
+    assertTrue(swap.holding(), "the job that began is in flight");
+    verify(warmup, never()).rewarm(strong);
+    verify(bigOut, never()).close();
+  }
+
+  @Test
+  @DisplayName("a release that another release got ahead of leaves the job making room alone")
+  void aReleaseThatWasOvertaken() throws Exception {
+    final java.util.concurrent.CountDownLatch reserving =
+        new java.util.concurrent.CountDownLatch(1);
+    final java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+    final AtomicBoolean armed = new AtomicBoolean();
+    final AtomicReference<Throwable> thrown = new AtomicReference<>();
+    swap =
+        swapWith(
+            () -> {
+              if (armed.compareAndSet(true, false)) {
+                // Another release gets there first, and a new job starts making room.
+                swap.release();
+                job(thrown);
+                try {
+                  assertTrue(reserving.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                  throw new IllegalStateException(e);
+                }
+              }
+              return Optional.of(false);
+            });
+    swap.begin();
+    swap.end();
+    when(gates.reserve(url, "big", Priority.BACKGROUND))
+        .thenAnswer(
+            call -> {
+              reserving.countDown();
+              go.await();
+              return bigOut;
+            });
+    armed.set(true);
+
+    swap.release();
+
+    // Room is being made: another job waits for it rather than make it again.
+    final Thread other = job(thrown);
+    assertWaits(other);
+    verify(gates, times(2)).reserve(url, "big", Priority.BACKGROUND);
+    go.countDown();
+    other.join(5000);
+    assertEquals(null, thrown.get());
   }
 
   @Test

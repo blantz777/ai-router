@@ -209,7 +209,10 @@ class CodeChunkerTest {
         List.of(
             "class X { int a; }\nclass",
             "class X {\n  void a() {}\n  void b( {}\n}\n",
-            "class X { int a; } }\n")) {
+            "class X { int a; } }\n",
+            // These keep their type in the parser's partial tree.
+            "class X { void f() { int = 3; } }\n",
+            "class X {\n  void f() { foo(; }\n}\n")) {
       assertTrue(
           chunker.chunk("X.java", src).stream().allMatch(c -> c.kind().equals("section")), src);
     }
