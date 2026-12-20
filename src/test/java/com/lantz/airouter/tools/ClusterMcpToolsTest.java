@@ -24,6 +24,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.airouter.skills.SkillRegistry;
 import com.lantz.airouter.utils.ProgressContext;
@@ -454,6 +455,25 @@ class ClusterMcpToolsTest {
     assertEquals("internal", tools.serverOf("mine"));
     assertEquals("remote", tools.serverOf("ext"));
     assertNull(tools.serverOf("nope"));
+  }
+
+  @Test
+  @DisplayName(
+      "building the tools logs how many are the router's own and how many came from outside")
+  void buildingLogsTheCountsOfInternalAndExternalTools() {
+    when(localConfig.allToolDefinitions())
+        .thenReturn(
+            List.of(
+                ToolDefinition.of("ext", "d", List.of(), p -> false, (a, k) -> null, "remote")));
+
+    try (LogCapture log = new LogCapture(ClusterMcpTools.class)) {
+      new ClusterMcpTools(
+          List.of(tool("both", ToolMode.BOTH)), emptyRegistry, localConfig, toolConfig);
+
+      assertEquals(
+          List.of("Tools: 2 internal tool(s), 1 external tool(s) from LocalConfig"),
+          log.lines().stream().filter(l -> l.startsWith("Tools:")).toList());
+    }
   }
 
   // ── Agent Skills: activate_skill tool ─────────────────────────────────────

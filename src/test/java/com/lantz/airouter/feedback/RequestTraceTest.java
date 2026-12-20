@@ -110,6 +110,26 @@ class RequestTraceTest {
                 }));
     assertTrue(RequestTrace.find("bad").isPresent());
     assertTrue(RequestTrace.find(" ").isEmpty());
+    assertTrue(RequestTrace.find(null).isEmpty());
+    // The same when the request fails: no id, no trace, and the failure is the caller's to see.
+    for (final String noId : new String[] {null, " "}) {
+      assertEquals(
+          "x",
+          assertThrows(
+                  IllegalStateException.class,
+                  () ->
+                      RequestTrace.during(
+                          noId,
+                          "s",
+                          "OLLAMA",
+                          "m",
+                          () -> {
+                            throw new IllegalStateException("x");
+                          }))
+              .getMessage());
+    }
+    assertTrue(RequestTrace.find(" ").isEmpty());
+    assertTrue(RequestTrace.find(null).isEmpty());
     for (int i = 0; i <= RequestTrace.KEEP; i++) {
       RequestTrace.during("id" + i, "s", "OPENAI", "m", () -> {});
     }

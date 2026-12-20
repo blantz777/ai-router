@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.config.LogCapture;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.AfterAll;
@@ -135,5 +136,14 @@ class MoreReadingTest {
     assertEquals("wiki.org", MoreReading.host("https://wiki.org/x"));
     assertEquals("", MoreReading.host("no-scheme"));
     assertEquals("", MoreReading.host("http://bad host/"));
+  }
+
+  @Test
+  @DisplayName("with no SearXNG address it doesn't try a search, so nothing is logged as failed")
+  void withNoAddressNoSearchIsTried() {
+    try (LogCapture log = new LogCapture(MoreReading.class)) {
+      assertTrue(new MoreReading(" ").find("q", Set.of()).isEmpty());
+      assertEquals(java.util.List.of(), log.lines());
+    }
   }
 }

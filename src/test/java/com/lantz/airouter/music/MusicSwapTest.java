@@ -188,6 +188,10 @@ class MusicSwapTest {
   @Test
   @DisplayName("nothing is unloaded without a swap backend, or with one that isn't configured")
   void noSwapBackend() throws Exception {
+    // A backend whose id is blank, though a real one never is, still isn't what a blank setting
+    // names.
+    when(registry.allBackends())
+        .thenReturn(List.of(backend(" ", "ghost"), backend("empty", ""), code));
     props.setSwapBackend(" ");
     swap.begin();
     props.setSwapBackend("nobody");

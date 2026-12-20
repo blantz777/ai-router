@@ -33,6 +33,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.jobs.JobSpec.IssueRef;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -519,5 +520,66 @@ class JobSchedulerTest {
     when(prompts.run(any())).thenReturn(most, most + "y".repeat(10));
     assertEquals(most, scheduler.run("plain", "t").orElseThrow().answer());
     assertEquals(most + "\n[cut]", scheduler.run("plain", "t").orElseThrow().answer());
+  }
+
+  @Test
+  @DisplayName("a run is logged with its outcome, and with its result only when it has one")
+  void aRunIsLoggedWithItsResultOnlyWhenItHasOne() throws Exception {
+    scheduler.reload();
+    when(prompts.run(any())).thenReturn("RESULT: no", "");
+    try (LogCapture log = new LogCapture(JobScheduler.class)) {
+      scheduler.run("plain", "test");
+      scheduler.run("plain", "test");
+      final List<String> runs =
+          log.lines().stream().filter(l -> l.startsWith("Jobs: plain")).toList();
+      assertEquals(2, runs.size());
+      assertTrue(runs.get(0).matches("Jobs: plain \\(test\\) OK in \\d+ s: no"), runs.get(0));
+      assertTrue(runs.get(1).matches("Jobs: plain \\(test\\) OK in \\d+ s"), runs.get(1));
+    }
+  }
+
+  @Test
+  @DisplayName("a retirement is logged, and says so when the job was no longer in the file")
+  void aRetirementIsLoggedAndSaysWhenTheJobWasAlreadyGone() throws Exception {
+    scheduler.reload();
+    when(issues.state(ISSUE)).thenReturn(IssueClient.State.CLOSED);
+    try (LogCapture log = new LogCapture(JobScheduler.class)) {
+      scheduler.run("watch", "t");
+      assertTrue(
+          log.lines().contains("Jobs: retired watch (ai/Ai-router#4 closed)"),
+          log.lines().toString());
+    }
+    Files.writeString(
+        jobsFile,
+        """
+        jobs:
+          - name: gone
+            schedule: "0 0 9 * * *"
+            issue: ai/Ai-router#4
+            prompt: p
+        """);
+    scheduler.reload();
+    Files.writeString(jobsFile, "jobs: []\n");
+    try (LogCapture log = new LogCapture(JobScheduler.class)) {
+      scheduler.run("gone", "t");
+      assertTrue(
+          log.lines()
+              .contains("Jobs: retired gone (ai/Ai-router#4 closed); it was no longer in the file"),
+          log.lines().toString());
+    }
+  }
+
+  @Test
+  @DisplayName("a job with no history and no state file yet reads nothing and warns of nothing")
+  void aMissingHistoryOrStateFileIsNotAReadFailure() throws Exception {
+    scheduler.reload();
+    when(issues.state(ISSUE)).thenReturn(IssueClient.State.OPEN);
+    when(prompts.run(any())).thenReturn("RESULT: no");
+    try (LogCapture log = new LogCapture(JobScheduler.class)) {
+      assertEquals(List.of(), scheduler.history("watch", 5));
+      scheduler.run("watch", "t");
+      assertTrue(
+          log.lines().stream().noneMatch(l -> l.contains("can't read")), log.lines().toString());
+    }
   }
 }

@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lantz.airouter.config.LogCapture;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
@@ -94,6 +95,20 @@ class MusicControllerTest {
     order.verify(server).compose(any());
     order.verify(swap).end();
     assertEquals(1.0, counted("ok"));
+  }
+
+  @Test
+  @DisplayName("the song's log line says how many milliseconds it took, not a clock reading")
+  void theSongIsLoggedWithTheTimeItTook() throws Exception {
+    try (LogCapture log = new LogCapture(MusicController.class)) {
+      make(BODY + "}");
+      final String line =
+          log.lines().stream().filter(l -> l.contains("chars of lyrics")).findFirst().orElseThrow();
+      final java.util.regex.Matcher m =
+          java.util.regex.Pattern.compile(", (\\d+) ms, 6 bytes").matcher(line);
+      assertTrue(m.find(), line);
+      assertTrue(Long.parseLong(m.group(1)) < 10_000, line);
+    }
   }
 
   @Test

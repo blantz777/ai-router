@@ -24,6 +24,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.config.LogCapture;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
@@ -476,6 +477,74 @@ class GenerateImageToolTest {
     String result = tool.generateImage("  A Shared Prompt  ");
     assertEquals("dedup-result-from-first-caller", result);
     // No HTTP call should have been made by the second caller.
+    wireMock.verify(0, postRequestedFor(urlEqualTo("/api/generate")));
+  }
+
+  @Test
+  @DisplayName("a chat answer that isn't 200 is not used, even when its body reads like an answer")
+  void aNon200ChatAnswerIsNotUsedWhateverItsBodySays() throws Exception {
+    tool.setEnhancePrompt(true);
+    wireMock.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(
+                aResponse()
+                    .withStatus(503)
+                    .withBody("{\"message\":{\"content\":\"A highly detailed enhanced scene\"}}")));
+    stubGenerateOk();
+
+    String result = tool.generateImage("a sunset");
+
+    try {
+      assertTrue(result.contains("Prompt: a sunset"), result);
+      assertFalse(result.contains("enhanced scene"), result);
+    } finally {
+      cleanupGenerated(result);
+    }
+  }
+
+  @Test
+  @DisplayName("the log says whether the prompt sent to the image model was enhanced or unchanged")
+  void theLogSaysWhetherThePromptWasEnhanced() throws Exception {
+    stubGenerateOk();
+    final List<String> sent = new java.util.ArrayList<>();
+    try (LogCapture log = new LogCapture(GenerateImageTool.class)) {
+      tool.setEnhancePrompt(true);
+      wireMock.stubFor(
+          post(urlEqualTo("/api/chat"))
+              .willReturn(
+                  aResponse()
+                      .withStatus(200)
+                      .withBody(
+                          "{\"message\":{\"content\":\"A highly detailed enhanced scene\"}}")));
+      cleanupGenerated(tool.generateImage("a cat"));
+      wireMock.stubFor(
+          post(urlEqualTo("/api/chat")).willReturn(aResponse().withStatus(500).withBody("x")));
+      cleanupGenerated(tool.generateImage("a dog"));
+      log.lines().stream().filter(l -> l.contains("sending to model")).forEach(sent::add);
+    }
+    assertEquals(
+        List.of(
+            "GenerateImageTool.generateImage: sending to model='flux-test' (enhanced)",
+            "GenerateImageTool.generateImage: sending to model='flux-test' (unchanged)"),
+        sent);
+  }
+
+  @Test
+  @DisplayName("dedup key of a reference image is its own: a pre-seeded ref key short-circuits")
+  void dedupKeyOfAReferenceImageIsItsOwn() {
+    tool.setEnhancePrompt(false);
+    @SuppressWarnings("unchecked")
+    java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<String>>
+        inProgress =
+            (java.util.concurrent.ConcurrentHashMap<
+                    String, java.util.concurrent.CompletableFuture<String>>)
+                ReflectionTestUtils.getField(tool, "inProgressImages");
+    inProgress.put(
+        "ref:http://ref.test/prev.png|tweak it",
+        java.util.concurrent.CompletableFuture.completedFuture("dedup-ref-result"));
+
+    assertEquals(
+        "dedup-ref-result", tool.generateImage("Tweak It", "http://ref.test/prev.png", null));
     wireMock.verify(0, postRequestedFor(urlEqualTo("/api/generate")));
   }
 

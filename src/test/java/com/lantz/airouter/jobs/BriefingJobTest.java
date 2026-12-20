@@ -34,6 +34,7 @@ import static org.mockito.Mockito.when;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.gate.NodeGates;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
@@ -459,5 +460,35 @@ class BriefingJobTest {
     assertEquals("x".repeat(900), BriefingJob.tidy("x".repeat(900)));
     assertEquals("x".repeat(900) + " …", BriefingJob.tidy("x".repeat(901)));
     assertEquals(902, BriefingJob.tidy("x".repeat(1000)).length());
+  }
+
+  @Test
+  @DisplayName("a run is logged with its counts, and with its detail only when it has one")
+  void aRunIsLoggedWithItsDetailOnlyWhenItHasOne() throws Exception {
+    try (LogCapture log = new LogCapture(BriefingJob.class)) {
+      job.run(false);
+      mailer.answer = new Mailer.Result(Mailer.Outcome.FAILED, "refused");
+      job.run(true);
+      assertEquals(2, log.lines().size());
+      assertTrue(
+          log.lines().get(0).endsWith("2 stories in 1 topics, mail NOT_ASKED"), log.lines().get(0));
+      assertTrue(
+          log.lines().get(1).endsWith("2 stories in 1 topics, mail FAILED (refused)"),
+          log.lines().get(1));
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "with no sorting model nothing is sent to sort, and no sent mark is not a read failure")
+  void withNoSortingModelAndNoSentMarkNothingIsLogged() throws Exception {
+    try (LogCapture sorting = new LogCapture(TopicClassifier.class);
+        LogCapture briefing = new LogCapture(BriefingJob.class)) {
+      assertEquals(2, job.run(false).items());
+      assertEquals(List.of(), sorting.lines());
+      assertTrue(
+          briefing.lines().stream().noneMatch(l -> l.contains("can't read")),
+          briefing.lines().toString());
+    }
   }
 }

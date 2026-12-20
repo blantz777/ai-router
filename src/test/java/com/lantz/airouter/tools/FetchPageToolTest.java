@@ -193,6 +193,17 @@ class FetchPageToolTest {
     }
 
     @Test
+    @DisplayName("a failure while reading the page, a negative max-chars here, is a message")
+    void aFailureWhileReadingThePageIsAMessageNotAnException() {
+      html("/page", 200, "<html><body><article><p>some words</p></article></body></html>");
+
+      final String result = local(-1, 5).fetch(baseUrl + "/page");
+
+      assertTrue(result.startsWith("Unable to fetch this page: "), result);
+      assertTrue(result.length() > "Unable to fetch this page: ".length(), result);
+    }
+
+    @Test
     @DisplayName("a page is read in the charset its Content-Type names")
     void aPageIsReadInTheCharsetItsContentTypeNames() {
       wireMock.stubFor(

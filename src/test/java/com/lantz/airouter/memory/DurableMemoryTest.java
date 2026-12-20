@@ -17,6 +17,7 @@ package com.lantz.airouter.memory;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.rag.RagModels;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
@@ -134,11 +135,28 @@ class DurableMemoryTest {
         List.of("fact number 2", "fact number 3", "fact number 4"),
         memory.all().stream().map(DurableMemory.Fact::text).toList());
     assertEquals(60, memory.add("x".repeat(100)).text().length());
-    assertThrows(IllegalArgumentException.class, () -> memory.add(" . "));
-    assertThrows(IllegalArgumentException.class, () -> memory.add(null));
+    assertEquals(
+        "nothing to remember",
+        assertThrows(IllegalArgumentException.class, () -> memory.add(" . ")).getMessage());
+    assertEquals(
+        "nothing to remember",
+        assertThrows(IllegalArgumentException.class, () -> memory.add(null)).getMessage());
     String id = memory.all().get(0).id();
     assertTrue(memory.delete(id));
     assertFalse(memory.delete(id));
+  }
+
+  @Test
+  @DisplayName(
+      "a store with no file yet opens empty without a word; a blank prompt matches nothing")
+  void aMissingFileIsNotAReadFailureAndABlankPromptMatchesNothing() {
+    try (LogCapture log = new LogCapture(DurableMemory.class)) {
+      DurableMemory memory = open();
+      assertEquals(List.of(), log.lines());
+      memory.add("My cat is called Tribble");
+      assertEquals(List.of(), memory.relevant(""));
+      assertEquals(List.of(), memory.relevant("   "));
+    }
   }
 
   @Test

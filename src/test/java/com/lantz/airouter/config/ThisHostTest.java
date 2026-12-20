@@ -36,6 +36,8 @@ class ThisHostTest {
   void rule() {
     assertTrue(ThisHost.is("127.0.0.1"));
     assertTrue(ThisHost.is("::1"));
+    // Every 127.x address is loopback, though none but 127.0.0.1 is bound to this machine.
+    assertTrue(ThisHost.is("127.9.8.7"));
     assertFalse(ThisHost.is("10.255.255.254"));
     assertFalse(ThisHost.is("example.com"));
     assertFalse(ThisHost.is(null));

@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.gate.GateProperties;
 import com.lantz.airouter.gate.NodeGate;
 import com.lantz.airouter.gate.NodeGates;
@@ -105,6 +106,33 @@ class ProxyServiceTest {
     RuntimeException ex =
         assertThrows(RuntimeException.class, () -> service.forward("hi", dead, "gpt-4", "s"));
     assertTrue(ex.getMessage().contains("OpenAI proxy"));
+  }
+
+  @Test
+  @DisplayName("each forward is logged with the milliseconds it took, not a clock reading")
+  void forwardsAreLoggedWithTheTimeTheyTook() throws Exception {
+    wireMock.stubFor(
+        post(urlEqualTo("/v1/chat/completions"))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withBody("{\"choices\":[{\"message\":{\"content\":\"hi\"}}]}")));
+    final com.fasterxml.jackson.databind.node.ObjectNode body =
+        new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();
+    body.putArray("messages");
+    try (LogCapture log = new LogCapture(ProxyService.class)) {
+      service.forward("hi", backend(BackendType.OPENAI, "30s"), "gpt-4", "s");
+      service.forwardRawOpenAi(body, backend(BackendType.OPENAI, "30s"));
+      final java.util.List<String> timed =
+          log.lines().stream().filter(l -> l.contains("responded in")).toList();
+      assertEquals(2, timed.size(), log.lines().toString());
+      for (final String line : timed) {
+        final java.util.regex.Matcher m =
+            java.util.regex.Pattern.compile("responded in (-?\\d+)ms").matcher(line);
+        assertTrue(m.find(), line);
+        assertTrue(Long.parseLong(m.group(1)) >= 0 && Long.parseLong(m.group(1)) < 10_000, line);
+      }
+    }
   }
 
   // ── Anthropic ───────────────────────────────────────────────────────────

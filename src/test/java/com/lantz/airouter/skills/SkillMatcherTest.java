@@ -81,11 +81,14 @@ class SkillMatcherTest {
   @Test
   @DisplayName("a skill is embedded as 'name: description', a missing description as empty")
   void aSkillIsEmbeddedAsItsNameAndDescription() {
-    // Loaded skills always have a description, if an empty one; only a stubbed registry can hold
-    // a skill without any.
+    // Loaded skills always have a description, if an empty one; the builder gives a skill with none
+    // an empty one too, so only the constructor can make one without any.
     final SkillRegistry registry = Mockito.mock(SkillRegistry.class);
     Mockito.when(registry.skills())
-        .thenReturn(List.of(skill("alpha", "First skill"), skill("beta", null)));
+        .thenReturn(
+            List.of(
+                skill("alpha", "First skill"),
+                new Skill("beta", null, "Do beta", List.of(), List.of())));
 
     new SkillMatcher(registry, embeddings, true, 0.5, 1, 8000);
 

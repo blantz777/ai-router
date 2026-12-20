@@ -177,6 +177,28 @@ class ClassPathSkillLoaderTest {
     void slashesTrimmed() {
       assertEquals(2, ClassPathSkillLoader.loadSkills("/skills-fixtures/").size());
     }
+
+    @Test
+    @DisplayName("resources found under a pattern that isn't their literal path belong to no skill")
+    void resourcesOutsideTheBasePathBelongToNoSkill() {
+      // "skills-fixtures/*" finds every fixture file, but none lies under a directory of that name.
+      final ch.qos.logback.classic.Logger logger =
+          (ch.qos.logback.classic.Logger)
+              org.slf4j.LoggerFactory.getLogger(ClassPathSkillLoader.class);
+      final ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs =
+          new ch.qos.logback.core.read.ListAppender<>();
+      logs.start();
+      logger.addAppender(logs);
+      try {
+        assertTrue(ClassPathSkillLoader.loadSkills("skills-fixtures/*").isEmpty());
+      } finally {
+        logger.detachAppender(logs);
+      }
+      // Nor does any of them make a directory that is then skipped for want of a SKILL.md.
+      assertTrue(
+          logs.list.stream().noneMatch(e -> e.getFormattedMessage().contains("skipping")),
+          () -> logs.list.toString());
+    }
   }
 
   // ── Edge cases (mutation tests) ────────────────────────────────────────────

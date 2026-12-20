@@ -22,11 +22,13 @@ import static org.mockito.Mockito.*;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.gate.NodeGates;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendHealthMonitor;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendType;
+import com.lantz.airouter.registry.ModelSwap;
 import com.lantz.airouter.registry.ModelWarmupService;
 import java.net.http.HttpClient;
 import java.time.Clock;
@@ -185,16 +187,24 @@ class ArtSwapTest {
   @Test
   @DisplayName("without an image model's server or name only the backends are unloaded")
   void backendsOnly() throws Exception {
-    props.setUnloadUrl(" ");
-    swap.begin();
-    props.setUnloadUrl(url);
-    props.setUnloadModel("");
-    swap.end();
-    when(server.loaded()).thenReturn(Optional.of(false));
-    swap.release();
-    swap.begin();
-    verifyUnloaded(2, "big");
-    verifyUnloaded(0, "flux");
+    try (LogCapture log = new LogCapture(ModelSwap.class)) {
+      props.setUnloadUrl(" ");
+      swap.begin();
+      props.setUnloadUrl(url);
+      props.setUnloadModel("");
+      swap.end();
+      when(server.loaded()).thenReturn(Optional.of(false));
+      swap.release();
+      swap.begin();
+      verifyUnloaded(2, "big");
+      verifyUnloaded(0, "flux");
+      // Two backends each time and nothing else: no blank model was asked for, and no blank
+      // address was tried (it would be logged as a failure).
+      assertEquals(4, ollama.findAll(postRequestedFor(urlEqualTo("/api/generate"))).size());
+      assertTrue(
+          log.lines().stream().noneMatch(l -> l.contains("couldn't unload")),
+          log.lines().toString());
+    }
   }
 
   @Test
