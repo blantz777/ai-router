@@ -22,6 +22,7 @@ import static org.mockito.Mockito.*;
 import com.lantz.airouter.TestTokenStream;
 import com.lantz.airouter.classifier.FollowUp;
 import com.lantz.airouter.classifier.PromptClassifier;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.memory.PendingToolCallStore;
 import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.protocol.backend.ChatTurn;
@@ -113,6 +114,27 @@ class RouteResolverTest {
           () -> assertFalse(d.publishedSince().isBefore(before)),
           () -> assertEquals(d.publishedSince(), d.searchParams().get(FollowUp.PUBLISHED_SINCE)),
           () -> assertEquals(d.publishedSince(), d.afterToolStep().publishedSince()));
+    }
+
+    @Test
+    @DisplayName(
+        "a news question answered from recent items says so in the log; one that isn't, not")
+    void theLogSaysWhenRecentItemsAnswer() {
+      f.probe().build();
+      when(f.mcpTools.findMcpTool(NEWS)).thenReturn("web_search");
+      final List<String> lines;
+      try (LogCapture log = new LogCapture(RouteResolver.class)) {
+        when(f.ragProbe.hasRecentDocuments(anyString(), any())).thenReturn(false);
+        f.resolver.resolve(NEWS, "auto", "s");
+        assertTrue(
+            log.lines().stream().noneMatch(l -> l.contains("recent items")), "no recent items");
+        when(f.ragProbe.hasRecentDocuments(anyString(), any())).thenReturn(true);
+        f.resolver.resolve(NEWS, "auto", "s");
+        lines = log.lines().stream().filter(l -> l.contains("recent items")).toList();
+      }
+      assertEquals(1, lines.size());
+      assertTrue(
+          lines.get(0).startsWith("Route: a news question with recent items since "), lines.get(0));
     }
 
     @Test
@@ -482,6 +504,22 @@ class RouteResolverTest {
       final RouteDecision d =
           resolved("and go?", "prev question\nand go?", "and go?", verdict("fast", true));
       assertEquals("code", f.resolver.classified(d).category());
+    }
+
+    @Test
+    @DisplayName("a follow-up is logged as one, a fresh prompt isn't")
+    void theLogSaysWhenAPromptIsAFollowUp() {
+      f.decides("prev question\nand go?", "code").decides("typed prompt", "code").build();
+      try (LogCapture log = new LogCapture(RouteResolver.class)) {
+        f.resolver.classified(
+            resolved("typed prompt", "typed prompt", "typed prompt", verdict("code", false)));
+        assertTrue(log.lines().stream().noneMatch(l -> l.contains("follow-up")), "a fresh prompt");
+        f.resolver.classified(
+            resolved("and go?", "prev question\nand go?", "and go?", verdict("code", false)));
+        assertEquals(
+            List.of("Dispatch: follow-up — routing with the previous question session=s"),
+            log.lines().stream().filter(l -> l.contains("follow-up")).toList());
+      }
     }
 
     @Test

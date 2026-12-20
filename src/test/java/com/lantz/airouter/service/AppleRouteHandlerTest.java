@@ -27,6 +27,7 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.provider.ProxyService;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
@@ -132,6 +133,30 @@ class AppleRouteHandlerTest {
     content.addObject().put("type", "image_url").putObject("image_url").put("url", "data:…");
     assertThat(AppleRouteHandler.estimatedTokens(parts))
         .isEqualTo(1000 + AppleRouteHandler.REPLY_RESERVE_TOKENS);
+  }
+
+  @Test
+  @DisplayName("content that is neither text nor parts adds no bytes to the estimate")
+  void aNumberAsContentCountsNothing() {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.putArray("messages").addObject().put("content", 123456789012L);
+    assertThat(AppleRouteHandler.estimatedTokens(body))
+        .isEqualTo(AppleRouteHandler.REPLY_RESERVE_TOKENS);
+  }
+
+  @Test
+  @DisplayName("the log line says [advanced] only for apple-advanced")
+  void theLogMarksTheAdvancedAlias() {
+    when(proxy.forwardRawChat(any(), any(), any())).thenReturn(reply("ok"));
+    try (LogCapture log = new LogCapture(AppleRouteHandler.class)) {
+      handler.passthrough(request("apple", "hi"), "apple");
+      handler.passthrough(request("apple-advanced", "hi"), "apple-advanced");
+      assertThat(log.lines())
+          .filteredOn(l -> l.startsWith("Apple: ~"))
+          .satisfiesExactly(
+              plain -> assertThat(plain).endsWith("context)"),
+              advanced -> assertThat(advanced).endsWith("context) [advanced]"));
+    }
   }
 
   @Test

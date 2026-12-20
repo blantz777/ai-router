@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.lantz.airouter.TestTokenStream;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendType;
 import java.util.List;
@@ -347,5 +348,71 @@ class RegistryDispatcherTest {
     when(f.backendRegistry.resolve("unknown")).thenReturn(List.of());
     stream("hi", "unknown", "s");
     assertEquals("fast says", pieces.get(2));
+  }
+
+  // ── what it logs ──────────────────────────────────────────────────────────
+
+  private List<String> logged(final Runnable call) {
+    try (LogCapture log = new LogCapture(RegistryDispatcher.class)) {
+      call.run();
+      return log.lines();
+    }
+  }
+
+  private static boolean has(final List<String> lines, final String text) {
+    return lines.stream().anyMatch(l -> l.contains(text));
+  }
+
+  @Test
+  @DisplayName("a failed backend is logged as unreachable only when it could not be reached")
+  void theLogSaysWhetherTheBackendWasUnreachable() {
+    BackendEntry down = cloudBackend("down", BackendType.OPENAI);
+    BackendEntry bad = cloudBackend("bad", BackendType.OPENAI);
+    BackendEntry good = cloudBackend("good", BackendType.OPENAI);
+    when(f.backendRegistry.resolve("m")).thenReturn(List.of(down, bad, good));
+    when(f.proxyService.forward(any(), eq(down), any(), any()))
+        .thenThrow(new RuntimeException(new java.net.ConnectException("refused")));
+    when(f.proxyService.forward(any(), eq(bad), any(), any()))
+        .thenThrow(new RuntimeException("prompt too long"));
+    when(f.proxyService.forward(any(), eq(good), any(), any())).thenReturn("ok");
+
+    final List<String> whole = logged(() -> dispatch("hi", "m", "s"));
+    final List<String> streamed = logged(() -> stream("hi", "m", "s"));
+    for (final List<String> lines : List.of(whole, streamed)) {
+      assertAll(
+          () ->
+              assertTrue(
+                  has(
+                      lines,
+                      "backend='down' failed for model='m' (unreachable, marked unhealthy),")),
+          () -> assertTrue(has(lines, "backend='bad' failed for model='m', trying next")));
+    }
+  }
+
+  @Test
+  @DisplayName("falling back to FastAgent logs why: every backend failed, or none is registered")
+  void theLogSaysWhyFastAgentAnswered() {
+    BackendEntry bad = cloudBackend("bad", BackendType.OPENAI);
+    when(f.backendRegistry.resolve("m")).thenReturn(List.of(bad));
+    when(f.proxyService.forward(any(), eq(bad), any(), any()))
+        .thenThrow(new RuntimeException("down"));
+    when(f.backendRegistry.resolve("unknown")).thenReturn(List.of());
+    BackendEntry img = ollamaBackend("img", "qwen2.5:7b", "fast");
+    when(f.backendRegistry.resolve("flux")).thenReturn(List.of(img));
+    when(f.proxyService.forward(any(), eq(img), eq("flux"), any()))
+        .thenThrow(new RuntimeException("model flux does not support chat"));
+    fastFallback("s", "hi", "fast says");
+
+    final List<String> failed = logged(() -> dispatch("hi", "m", "s"));
+    final List<String> unknown = logged(() -> dispatch("hi", "unknown", "s"));
+    final List<String> image = logged(() -> dispatch("hi", "flux", "s"));
+    assertAll(
+        () -> assertTrue(has(failed, "all backends for model='m' failed")),
+        () -> assertFalse(has(failed, "not in registry")),
+        () -> assertFalse(has(unknown, "all backends")),
+        () -> assertTrue(has(unknown, "model='unknown' not in registry")),
+        () -> assertTrue(has(image, "does not support chat")),
+        () -> assertFalse(has(image, "all backends")),
+        () -> assertFalse(has(image, "not in registry")));
   }
 }

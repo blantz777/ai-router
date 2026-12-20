@@ -24,6 +24,7 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.lantz.airouter.TestTokenStream;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.feedback.RequestTrace;
 import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.airouter.skills.SkillMatcher;
@@ -486,6 +487,74 @@ class CategoryRouterTest {
       RouteDecision d = f.resolver.resolve("draw a cat", null, "sid");
       assertTrue(f.router.fast(d, "sid", "draw a cat").contains("http://host/img.png"));
       verifyNoInteractions(f.fastAgent);
+    }
+  }
+
+  @Nested
+  @DisplayName("what it logs")
+  class Logging {
+
+    private List<dev.langchain4j.rag.content.Content> noMatch() {
+      return List.of(
+          dev.langchain4j.rag.content.Content.from(
+              com.lantz.airouter.rag.RagSources.NO_MATCHING_DOCUMENTS));
+    }
+
+    private long elapsedMs(final List<String> lines, final String marker) {
+      return lines.stream()
+          .filter(l -> l.contains(marker))
+          .map(l -> l.replaceAll(".* in (\\d+)ms.*", "$1"))
+          .mapToLong(Long::parseLong)
+          .findFirst()
+          .orElseThrow();
+    }
+
+    @Test
+    @DisplayName("a whole answer logs the milliseconds it took, not a sum of two clocks")
+    void routeLogsItsDuration() {
+      f.build();
+      when(f.fastAgent.chat("s", "hello")).thenReturn("fast out");
+      try (LogCapture log = new LogCapture(CategoryRouter.class)) {
+        f.router.route(plain("hello", "s"), "other", "s", "hello");
+        assertTrue(elapsedMs(log.lines(), "completed in") < 10_000);
+      }
+    }
+
+    @Test
+    @DisplayName("a streamed answer logs the milliseconds it took")
+    void streamLogsItsDuration() {
+      f.build();
+      when(f.ragAgent.answerStream(eq("sid"), eq("q"), any())).thenReturn(TestTokenStream.of("a"));
+      try (LogCapture log = new LogCapture(CategoryRouter.class)) {
+        f.router.stream(plain("q", "sid"), "rag", "sid", "q", pieces::add);
+        assertTrue(elapsedMs(log.lines(), "(streamed)") < 10_000);
+      }
+    }
+
+    @Test
+    @DisplayName("a RAG miss says so, whole or streamed")
+    void aRagMissIsLogged() {
+      f.provider("local").build();
+      when(f.ragAgent.answerStream(eq("s"), eq("What is JPA"), any()))
+          .thenReturn(TestTokenStream.grounded(noMatch(), List.of(), "No document matched."));
+      when(f.strongAgent.chatStream(eq("s"), eq("What is JPA"), any()))
+          .thenReturn(TestTokenStream.of("JPA."));
+      when(f.ragAgent.answer(eq("s2"), eq("What is JPA"), any()))
+          .thenReturn(
+              dev.langchain4j.service.Result.<String>builder()
+                  .content("No document matched.")
+                  .sources(noMatch())
+                  .build());
+      when(f.strongAgent.chat(eq("s2"), eq("What is JPA"), any())).thenReturn(strongResult("JPA."));
+      try (LogCapture log = new LogCapture(CategoryRouter.class)) {
+        f.router.stream(plain("What is JPA", "s"), "rag", "s", "What is JPA", pieces::add);
+        f.router.route(plain("What is JPA", "s2"), "rag", "s2", "What is JPA");
+        assertEquals(
+            2,
+            log.lines().stream()
+                .filter(l -> l.contains("RAG found nothing after reranking"))
+                .count());
+      }
     }
   }
 }

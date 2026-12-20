@@ -20,7 +20,9 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.lantz.airouter.agents.Critic1Agent;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.memory.SessionMemoryStore;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -265,6 +267,67 @@ class AnswerVerifierTest {
       assertEquals(
           "orig", new AnswerVerifier(groq, critic1Agent, noMemory, true).apply("g", "q", "orig"));
       verify(groq, never()).verify(anyString());
+    }
+  }
+
+  @Nested
+  @DisplayName("what it logs")
+  class Logging {
+
+    private List<String> lines(final Runnable run) {
+      try (LogCapture log = new LogCapture(AnswerVerifier.class)) {
+        run.run();
+        return log.lines();
+      }
+    }
+
+    @Test
+    @DisplayName("a flagged answer names the verifier that corrects it: Groq or critic1")
+    void namesTheVerifier() {
+      when(critic1Agent.verify(anyString(), anyString())).thenReturn("bad claim");
+      when(critic1Agent.correct(anyString(), anyString())).thenReturn("fixed");
+      final List<String> viaCritic = lines(() -> critic1Verifier().apply("l1", "q", "a"));
+      final AnswerVerifier groqVerifier = groqVerifier();
+      when(groq.verify(anyString())).thenReturn("bad claim");
+      when(groq.correct(anyString())).thenReturn("fixed");
+      final List<String> viaGroq = lines(() -> groqVerifier.apply("l2", "q", "a"));
+      assertAll(
+          () -> assertTrue(viaCritic.stream().anyMatch(l -> l.endsWith("correcting via critic1"))),
+          () -> assertTrue(viaGroq.stream().anyMatch(l -> l.endsWith("correcting via Groq"))));
+    }
+
+    @Test
+    @DisplayName("no escalation, or one that answers nothing, goes to the correction quietly")
+    void blankEscalationIsNotAFailure() {
+      when(critic1Agent.verify(anyString(), anyString())).thenReturn("bad claim");
+      when(critic1Agent.correct(anyString(), anyString())).thenReturn("fixed");
+      final List<String> none = lines(() -> critic1Verifier().apply("l3", "q", "a", null));
+      final List<String> nothing = lines(() -> critic1Verifier().apply("l4", "q", "a", f -> null));
+      assertAll(
+          () -> assertTrue(none.stream().noneMatch(l -> l.contains("escalation"))),
+          () -> assertTrue(nothing.stream().anyMatch(l -> l.contains("escalation answered blank"))),
+          () -> assertTrue(nothing.stream().noneMatch(l -> l.contains("escalation failed"))));
+    }
+
+    @Test
+    @DisplayName("a null verdict is a pass, not a failed verification")
+    void nullVerdictIsVerified() {
+      when(critic1Agent.verify(anyString(), anyString())).thenReturn(null);
+      final List<String> lines = lines(() -> critic1Verifier().apply("l5", "q", "a"));
+      assertAll(
+          () -> assertTrue(lines.stream().anyMatch(l -> l.startsWith("Verification: VERIFIED"))),
+          () -> assertTrue(lines.stream().noneMatch(l -> l.contains("verify pass failed"))));
+    }
+
+    @Test
+    @DisplayName("a null correction is an empty one, not a failed one")
+    void nullCorrectionIsEmpty() {
+      when(critic1Agent.verify(anyString(), anyString())).thenReturn("bad claim");
+      when(critic1Agent.correct(anyString(), anyString())).thenReturn(null);
+      final List<String> lines = lines(() -> critic1Verifier().apply("l6", "q", "a"));
+      assertAll(
+          () -> assertTrue(lines.stream().anyMatch(l -> l.contains("correction returned empty"))),
+          () -> assertTrue(lines.stream().noneMatch(l -> l.contains("correction failed"))));
     }
   }
 }

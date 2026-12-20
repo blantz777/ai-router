@@ -35,6 +35,7 @@ import static org.mockito.Mockito.when;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.gate.BackgroundChat;
 import com.lantz.airouter.gate.NodeGates;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -213,6 +214,30 @@ class SearchRewriterTest {
                   "Conversation so far:\nUser: What is new in JDK 28?\nAssistant: JDK 28 adds..."
                       + "\n\nLatest message: And what about 27?",
                   seen.get()));
+    }
+
+    @Test
+    @DisplayName("the log shows the query or the refusal, and how many milliseconds it took")
+    void logsWhatCameBack() {
+      try (LogCapture log = new LogCapture(SearchRewriter.class)) {
+        new SearchRewriter((s, u) -> "JDK 27 features", 5_000).rewrite("and 27?", JAVA).query();
+        new SearchRewriter((s, u) -> "NONE\nbecause", 5_000).rewrite("thanks", JAVA).query();
+        final List<String> lines = log.lines();
+        assertAll(
+            () -> assertEquals(2, lines.size()),
+            () ->
+                assertTrue(
+                    lines.get(0).startsWith("Rewrite: 'and 27?' → 'JDK 27 features' ("),
+                    lines.get(0)),
+            () ->
+                assertTrue(
+                    lines.get(1).startsWith("Rewrite: 'thanks' → none (NONE) ("), lines.get(1)),
+            () ->
+                lines.forEach(
+                    l ->
+                        assertTrue(
+                            Long.parseLong(l.replaceAll(".*\\((\\d+) ms\\)$", "$1")) < 5_000, l)));
+      }
     }
 
     @Test

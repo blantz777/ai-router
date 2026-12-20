@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.lantz.airouter.TestTokenStream;
+import com.lantz.airouter.config.LogCapture;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.tool.ToolExecution;
@@ -388,6 +389,28 @@ class StrongAnswerServiceTest {
     }
 
     @Test
+    @DisplayName("the skipped verification is logged only for a grounded answer, with its counts")
+    void groundingIsLogged() {
+      f.provider("local").verifyStrong().build();
+      final ToolExecution ok = tool(false);
+      final ToolExecution failed = tool(true);
+      when(f.strongAgent.chat(eq("g"), eq("hi"), any()))
+          .thenReturn(result("grounded", List.of(chunk()), List.of(ok, failed)));
+      when(f.strongAgent.chat(eq("u"), eq("hi"), any())).thenReturn(strongResult("guess"));
+      when(f.critic1Agent.verify(startsWith("u:verify:"), anyString())).thenReturn("VERIFIED");
+      try (LogCapture log = new LogCapture(StrongAnswerService.class)) {
+        generate("u");
+        assertTrue(log.lines().stream().noneMatch(l -> l.contains("skipped")), "ungrounded");
+        generate("g");
+        assertEquals(
+            List.of(
+                "Verification: skipped — answer grounded in 1 chunk(s) and 1 tool result(s)"
+                    + " session=g"),
+            log.lines().stream().filter(l -> l.contains("skipped")).toList());
+      }
+    }
+
+    @Test
     @DisplayName("with verification off a grounded answer is not reported as grounded")
     void verificationOff() {
       f.provider("local").build();
@@ -610,6 +633,15 @@ class StrongAnswerServiceTest {
       f.strong.stream(plain("q", "s"), "s", "q", pieces::add);
       f.strong.stream(plain("q", "s"), "s", "q", pieces::add);
       assertEquals(4, pieces.size(), "a blank or failed second opinion adds nothing");
+
+      // A second opinion that answers nothing is not a failed one.
+      doReturn(null).when(f.anthropic).generate("q");
+      try (LogCapture log = new LogCapture(StrongAnswerService.class)) {
+        pieces.clear();
+        f.strong.stream(plain("q", "s"), "s", "q", pieces::add);
+        assertEquals(2, pieces.size());
+        assertTrue(log.lines().stream().noneMatch(l -> l.contains("Escalation:")), "no failure");
+      }
 
       RoutingFixture none = new RoutingFixture().provider("local").verifyStrong();
       none.build();

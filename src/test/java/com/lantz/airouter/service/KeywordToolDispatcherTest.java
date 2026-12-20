@@ -22,6 +22,7 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.memory.PendingToolCallStore;
 import com.lantz.airouter.memory.SessionMemoryStore;
 import com.lantz.airouter.tools.ClusterToolDefinition;
@@ -246,6 +247,16 @@ class KeywordToolDispatcherTest {
       f.build();
       assertTrue(step(f.resolver.resolve("hello there", "fast", "s"), "s").isEmpty());
       verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("no context tool: nothing is logged as matched through the context")
+    void noContextMatchIsNotLogged() {
+      f.build();
+      try (LogCapture log = new LogCapture(KeywordToolDispatcher.class)) {
+        assertTrue(step(naming("hello there", "s", null, null), "s").isEmpty());
+        assertTrue(log.lines().stream().noneMatch(l -> l.contains("matched via context")));
+      }
     }
 
     @Test

@@ -38,6 +38,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.feedback.RequestTrace;
 import com.lantz.airouter.gate.NodeGates;
 import com.lantz.airouter.registry.BackendEntry;
@@ -227,6 +228,24 @@ class StructuredOutputServiceTest {
             .withRequestBody(matchingJsonPath("$.messages[2].role", equalTo("assistant")))
             .withRequestBody(matchingJsonPath("$.messages[3].content", equalTo("Extract it"))));
     assertFalse(service.handles(req(Protocol.ANTHROPIC, "claude-x", "{}")));
+  }
+
+  @Test
+  @DisplayName("the log names the format asked for: json, or a schema")
+  void theLogNamesTheFormat() throws Exception {
+    ollama.stubFor(
+        post(urlEqualTo("/api/chat"))
+            .willReturn(aResponse().withBody("{\"message\":{\"content\":\"{}\"}}")));
+    service.setNodeGates(NodeGates.ungated());
+    try (LogCapture log = new LogCapture(StructuredOutputService.class)) {
+      service.answer(req(Protocol.OLLAMA, "m", "{\"format\":\"json\"}"), e -> {});
+      service.answer(req(Protocol.OLLAMA, "m", "{\"format\":{\"type\":\"object\"}}"), e -> {});
+      final List<String> lines =
+          log.lines().stream().filter(l -> l.startsWith("StructuredOutput →")).toList();
+      assertEquals(2, lines.size());
+      assertTrue(lines.get(0).endsWith("format=json"), lines.get(0));
+      assertTrue(lines.get(1).endsWith("format=schema"), lines.get(1));
+    }
   }
 
   @Test

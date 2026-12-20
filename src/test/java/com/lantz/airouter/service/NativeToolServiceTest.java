@@ -35,6 +35,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.airouter.registry.BackendEntry;
 import com.lantz.airouter.registry.BackendRegistry;
 import com.lantz.airouter.registry.BackendType;
@@ -204,6 +205,39 @@ class NativeToolServiceTest {
         "{\"message\":{\"content\":\"\"},\"done\":true,\"eval_count\":3,\"prompt_eval_count\":40000}");
     service.answer(request(null), events::add);
     assertEquals(List.of(new ChatEvent.Text("Done."), new ChatEvent.Done(3, 40_000)), events);
+  }
+
+  @Test
+  @DisplayName("the window warning is for a prompt over num_ctx only, not one that fills it")
+  void theWindowWarningNeedsAnOverflow() throws Exception {
+    final List<String> lines = new ArrayList<>();
+    for (final int prompt : new int[] {100, 32_768, 32_769}) {
+      ollama.resetAll();
+      stub(
+          "{\"message\":{\"content\":\"ok\"},\"done\":false}",
+          "{\"message\":{\"content\":\"\"},\"done\":true,\"prompt_eval_count\":" + prompt + "}");
+      try (LogCapture log = new LogCapture(NativeToolService.class)) {
+        service.answer(request(null), events::add);
+        lines.add(
+            log.lines().stream().filter(l -> l.contains("over")).findFirst().orElse("no warning"));
+      }
+    }
+    assertAll(
+        () -> assertEquals("no warning", lines.get(0)),
+        () -> assertEquals("no warning", lines.get(1)),
+        () -> assertTrue(lines.get(2).contains("prompt of 32769 tokens"), lines.get(2)));
+  }
+
+  @Test
+  @DisplayName("the call's duration is logged in milliseconds")
+  void theDurationIsLogged() throws Exception {
+    stub("{\"message\":{\"content\":\"ok\"},\"done\":true}");
+    try (LogCapture log = new LogCapture(NativeToolService.class)) {
+      service.answer(request(null), events::add);
+      final String line =
+          log.lines().stream().filter(l -> l.startsWith("NativeTools ←")).findFirst().orElseThrow();
+      assertTrue(Long.parseLong(line.replaceAll(".* in (\\d+)ms$", "$1")) < 10_000, line);
+    }
   }
 
   @Test

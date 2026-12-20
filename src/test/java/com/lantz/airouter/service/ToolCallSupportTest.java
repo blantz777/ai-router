@@ -338,7 +338,9 @@ class ToolCallSupportTest {
       assertAll(
           () -> assertEquals("dallas", location.apply("weather in miami?\nwhat about dallas?")),
           () -> assertEquals("Boston\n?", location.apply("weather in Boston\n? ")),
-          () -> assertEquals("Use foo: ", location.apply("Use foo: ")));
+          () -> assertEquals("Use foo: ", location.apply("Use foo: ")),
+          // One line only: the trailing "." isn't stripped from it the way a last line's is.
+          () -> assertEquals("Boston.", location.apply("weather Boston. ?")));
     }
   }
 

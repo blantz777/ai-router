@@ -34,6 +34,7 @@ import static org.mockito.Mockito.when;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.lantz.airouter.config.LocalConfig;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.protocol.backend.ChatTurn;
 import com.lantz.protocol.backend.ClientDisconnectedException;
 import java.util.ArrayList;
@@ -370,6 +371,65 @@ class FastStreamServiceTest {
                             new ChatTurn("assistant", "b"),
                             new ChatTurn("user", "c")))
                     .size()));
+  }
+
+  private List<String> streamLog(final String body) {
+    respond(200, body);
+    try (LogCapture log = new LogCapture(FastStreamService.class)) {
+      stream(List.of(), null);
+      return log.lines();
+    }
+  }
+
+  /** The line a stream logs when it ends. */
+  private static String summary(final List<String> lines) {
+    return lines.stream().filter(l -> l.startsWith("FastStream ←")).findFirst().orElseThrow();
+  }
+
+  @Test
+  @DisplayName("the log counts tokens by eval_count when Ollama sends it, else by chunks")
+  void theLogSaysWhereTheCountCameFrom() {
+    final String done = "{\"message\":{\"content\":\"\"},\"done\":true";
+    final List<String> eval = streamLog(line("a", false) + done + ",\"eval_count\":7}\n");
+    final List<String> chunks = streamLog(line("a", false) + line("b", false) + done + "}\n");
+    final List<String> zero = streamLog(line("a", false) + done + ",\"eval_count\":0}\n");
+    assertAll(
+        () ->
+            assertTrue(
+                summary(zero).startsWith("FastStream ← 0 tokens (eval_count), "), summary(zero)),
+        () ->
+            assertTrue(
+                summary(eval).startsWith("FastStream ← 7 tokens (eval_count), "), summary(eval)),
+        () ->
+            assertTrue(
+                summary(chunks).startsWith("FastStream ← 2 tokens (chunks), "), summary(chunks)));
+  }
+
+  @Test
+  @DisplayName("the log gives the prompt's token count, 0 included, or ? when Ollama sent none")
+  void theLogGivesThePromptCount() {
+    final String done = "{\"message\":{\"content\":\"\"},\"done\":true,\"eval_count\":1";
+    final List<String> zero = streamLog(done + ",\"prompt_eval_count\":0}\n");
+    final List<String> some = streamLog(done + ",\"prompt_eval_count\":42}\n");
+    final List<String> none = streamLog(done + "}\n");
+    assertAll(
+        () -> assertTrue(summary(zero).contains(", prompt 0 tokens, in "), summary(zero)),
+        () -> assertTrue(summary(some).contains(", prompt 42 tokens, in "), summary(some)),
+        () -> assertTrue(summary(none).contains(", prompt ? tokens, in "), summary(none)));
+  }
+
+  @Test
+  @DisplayName("the log gives the duration in milliseconds")
+  void theLogGivesTheDuration() {
+    final String line = summary(streamLog(line("a", true)));
+    assertTrue(Long.parseLong(line.replaceAll(".* in (\\d+)ms$", "$1")) < 10_000, line);
+  }
+
+  @Test
+  @DisplayName("a blank line is skipped, not logged as a chunk that failed to parse")
+  void aBlankLineIsNotAParseFailure() {
+    final List<String> lines = streamLog("\n   \n" + line("good", false) + line("", true));
+    assertTrue(lines.stream().noneMatch(l -> l.contains("failed to parse")), lines.toString());
   }
 
   @Test

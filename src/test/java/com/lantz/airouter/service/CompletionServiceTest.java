@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.lantz.airouter.config.LogCapture;
 import com.lantz.protocol.backend.ChatEvent;
 import com.lantz.protocol.backend.ClientDisconnectedException;
 import com.lantz.protocol.backend.CompletionRequest;
@@ -199,6 +200,18 @@ class CompletionServiceTest {
                 IllegalStateException.class,
                 () -> service.complete(fim("a", "b", null, null, false), events::add))
             .getMessage());
+  }
+
+  @Test
+  @DisplayName("the call's duration is logged in milliseconds")
+  void theDurationIsLogged() {
+    stub(200, "{\"response\":\"a\",\"done\":true,\"eval_count\":1}");
+    try (LogCapture log = new LogCapture(CompletionService.class)) {
+      service.complete(fim("a", "b", null, null, false), events::add);
+      final String line =
+          log.lines().stream().filter(l -> l.startsWith("Completion ←")).findFirst().orElseThrow();
+      assertTrue(Long.parseLong(line.replaceAll(".* tokens in (\\d+)ms .*", "$1")) < 10_000, line);
+    }
   }
 
   @Test

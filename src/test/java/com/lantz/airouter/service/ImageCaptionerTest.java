@@ -26,6 +26,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lantz.airouter.config.LogCapture;
 import java.util.Base64;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
@@ -114,6 +115,26 @@ class ImageCaptionerTest {
     AppleRouteHandler none = mock(AppleRouteHandler.class);
     when(none.passthrough(any(), any())).thenReturn(Optional.empty());
     assertEquals(Optional.empty(), new ImageCaptioner(none, true).caption(PNG));
+  }
+
+  @Test
+  @DisplayName("the log says whether a caption came back, and how many milliseconds it took")
+  void theLogSaysWhatCameBack() throws Exception {
+    AppleRouteHandler blank = mock(AppleRouteHandler.class);
+    when(blank.passthrough(any(), any())).thenReturn(Optional.of(answer("  ")));
+    when(apple.passthrough(any(), any())).thenReturn(Optional.of(answer("A cat.")));
+    try (LogCapture log = new LogCapture(ImageCaptioner.class)) {
+      new ImageCaptioner(apple, true).caption(PNG);
+      new ImageCaptioner(blank, true).caption(PNG);
+      assertEquals(2, log.lines().size());
+      assertTrue(
+          log.lines().get(0).startsWith("ImageCaptioner: captioned in "), log.lines().get(0));
+      assertTrue(
+          log.lines().get(1).startsWith("ImageCaptioner: no caption in "), log.lines().get(1));
+      for (final String line : log.lines()) {
+        assertTrue(Long.parseLong(line.replaceAll(".* in (\\d+)ms$", "$1")) < 10_000, line);
+      }
+    }
   }
 
   @Test
