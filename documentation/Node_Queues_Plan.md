@@ -7,7 +7,7 @@ settings, the router's gates with its own calls through them, the pass-through, 
 dashboard and the docs. Step 5 (git-agent through the pass-through at `background`) is built in
 git-agent; left: its deploy and the live check during a `create_app`. Step 7 moved to Ai-router#8
 (fixed and closed). The code is `com.lantz.airouter.gate`; see "Node
-gates" in Ai-router/CLAUDE.md. The router gates every Ollama call, and git-agent goes through it
+gates" in `documentation/reference/backends.md`. The router gates every Ollama call, and git-agent goes through it
 too.
 Changed in the revision: the limit is per model on a node, not per node. Only defiant gets more
 than one slot per model. The M1 Ultra 64 and the M2 Max stay at one request per model. The M2 Max

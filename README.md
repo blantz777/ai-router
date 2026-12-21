@@ -20,7 +20,7 @@ Deploy with `./deploy.sh` (checks, builds, copies to `~/ai-env/router`, installs
 then `./restart.sh`); restart alone with `./restart.sh`.
 
 Always use `run.sh` (not a bare `java -jar`) — two embedded native libraries (ONNX Runtime,
-gRPC Netty shaded) need JVM flags that can't live in the JAR manifest. See **CLAUDE.md**.
+gRPC Netty shaded) need JVM flags that can't live in the JAR manifest. See **CLAUDE.md**, "Build & run".
 
 ## Architecture (at a glance)
 
@@ -35,7 +35,7 @@ gRPC Netty shaded) need JVM flags that can't live in the JAR manifest. See **CLA
   `~/git/ai/mealie-helper`); the router only redirects `/chat` and `/mealie` to them.
 - **Agent Skills** dropped under `src/main/resources/skills/<name>/SKILL.md` are loaded at
   startup, advertised in the chat system prompt, and exposed via an `activate_skill` MCP tool
-  (dormant when no skills are present). See **CLAUDE.md** for the activation caveat.
+  (dormant when no skills are present). See `documentation/reference/tools.md`, "Agent Skills", for the activation caveat.
   git-agent keeps its own copies of the skills it uses
   (`git-agent/src/main/resources/skills/`): **a change to a skill in one location must be made in
   both.**
