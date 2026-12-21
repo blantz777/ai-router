@@ -93,6 +93,8 @@ class PropertiesEncodingTest {
             "maze_maker",
             "bible",
             "spot_the_difference",
-            "trivia_quiz");
+            "trivia_quiz",
+            "resume_tailor",
+            "java_tips");
   }
 }
