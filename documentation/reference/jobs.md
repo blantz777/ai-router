@@ -5,7 +5,7 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
 
 ## Scheduled jobs (cluster-build#9)
 
-Package `com.lantz.airouter.jobs`, settings `cluster.jobs.*` in `jobs.properties`. The jobs are
+Package `net.blantz.airouter.jobs`, settings `cluster.jobs.*` in `jobs.properties`. The jobs are
 data: `~/ai-env/router/jobs.yaml` (`cluster.jobs.file`; the bundled `resources/jobs/jobs.yaml`,
 whose header documents every key, is copied there when it is missing). `JobScheduler` reads it at
 startup and on `POST /api/jobs/reload`, and runs each enabled job on its Spring cron on its own

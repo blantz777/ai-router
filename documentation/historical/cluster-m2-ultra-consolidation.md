@@ -211,7 +211,7 @@ curl http://10.0.1.246:11434/api/generate -d '{
 
 Two files need edits. The `/no_think` and `/think` directives must be the **first line** of the system message.
 
-**`src/main/java/com/lantz/airouter/agents/StrongAgent.java`** — prepend `/no_think`:
+**`src/main/java/net/blantz/airouter/agents/StrongAgent.java`** — prepend `/no_think`:
 ```java
 @SystemMessage(
     """
@@ -231,7 +231,7 @@ Two files need edits. The `/no_think` and `/think` directives must be the **firs
         """)
 ```
 
-**`src/main/java/com/lantz/airouter/agents/PlannerAgent.java`** — prepend `/think`:
+**`src/main/java/net/blantz/airouter/agents/PlannerAgent.java`** — prepend `/think`:
 ```java
 @SystemMessage(
     """

@@ -244,7 +244,7 @@ ingest-watcher/
 +-- build.gradle
 +-- settings.gradle
 +-- run.sh
-+-- src/main/java/com/lantz/ingest/
++-- src/main/java/net/blantz/ingest/
 |   +-- IngestWatcherApplication.java
 |   +-- watcher/
 |   |   +-- StagingDirectoryWatcher.java
@@ -266,7 +266,7 @@ plugins {
     id 'io.spring.dependency-management' version '1.1.7'
     id 'java'
 }
-group = 'com.lantz'
+group = 'net.blantz'
 version = '0.0.1-SNAPSHOT'
 java.sourceCompatibility = JavaVersion.VERSION_21
 repositories { mavenCentral() }
@@ -293,7 +293,7 @@ ingest.staging-dir=${user.home}/ingest/staging
 qdrant.host=10.0.0.254
 qdrant.port=6334
 qdrant.collection=documents
-logging.level.com.lantz=INFO
+logging.level.net.blantz=INFO
 ```
 
 ### run.sh
@@ -698,7 +698,7 @@ docker compose pull && docker compose up -d   # upgrade
 # Section 3: SearXNG Self-Hosted Search Engine
 
 > **Status: Ai-Router integration IMPLEMENTED.** `searxng.url` is set in `application.properties`,
-> `WebSearchTool` exists in `com.lantz.airouter.tools`, and `web_search` is registered in
+> `WebSearchTool` exists in `net.blantz.airouter.tools`, and `web_search` is registered in
 > `ClusterMcpTools`. Two deltas from the plan below: (1) the `isWebSearchRequest(...)` keyword
 > predicate lives on **`WebSearchTool`** (a static method referenced from `ClusterMcpTools`), not on
 > `ClusterMcpTools`; (2) it **deliberately does NOT match weather/forecast prompts** — those route

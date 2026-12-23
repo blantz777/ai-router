@@ -29,7 +29,7 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
 
 ## Node gates (per-model queues, enhancement #9)
 
-Every Ollama call goes through a gate (package `com.lantz.airouter.gate`; plan and measurements:
+Every Ollama call goes through a gate (package `net.blantz.airouter.gate`; plan and measurements:
 `documentation/Node_Queues_Plan.md`). `NodeGates` holds one `NodeGate` per `cluster.ollama.<id>`
 node. A node runs at most `cluster.node.<id>.slots-per-model` requests per model; the rest wait in
 line, best first: `interactive` > `vision` > `background`, then arrival. A free model's request

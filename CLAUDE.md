@@ -1,9 +1,9 @@
 # Private AI Cluster — LangChain4j Router
 
 Spring Boot 4.2.0 application that acts as the single entry point for all AI clients on the LAN.
-Accepts OpenAI, Anthropic, Ollama, and Gemini wire formats (via `com.lantz:frontend-protocols`);
+Accepts OpenAI, Anthropic, Ollama, and Gemini wire formats (via `net.blantz:frontend-protocols`);
 routes to the correct LangChain4j agent on the correct cluster node (or proxies to a cloud
-backend); exposes MCP tools via the `com.lantz:mcpserver` library.
+backend); exposes MCP tools via the `net.blantz:mcpserver` library.
 
 Dated change history and incident write-ups live in
 [`documentation/HISTORY.md`](documentation/HISTORY.md); this file describes the code as it is.
@@ -18,7 +18,7 @@ and redirects `/chat` there (`config/SpockWebConfig`), and redirects `/mealie` t
 
 ## Build & run
 
-Build through the composite build in `~/git/ai/cluster-build`, which substitutes every `com.lantz:*`
+Build through the composite build in `~/git/ai/cluster-build`, which substitutes every `net.blantz:*`
 library with its sibling's source (no publish step):
 
 ```bash
@@ -188,9 +188,9 @@ before working in its area**; a section this file or the code comments name in q
 | File | Read it when | Sections |
 |---|---|---|
 | `documentation/reference/backends.md` | changing how a model call reaches a node: backend health and failover, the per-model queues, the `apple` route, gpt-oss effort, the startup warmup | Failover and backend health (Ai-router#17); Node gates (per-model queues, enhancement #9); Apple on-device model (`apple`, `apple-advanced`); Reasoning effort (gpt-oss); Warmup |
-| `documentation/reference/routing.md` | changing how a request is routed: aliases, the classifiers, the RAG probe, keyword tools' place in it, native tool calling, structured output | Routing logic (Routing classes (`com.lantz.airouter.service`)); Native tool calling; Structured output (Ai-router#14) |
+| `documentation/reference/routing.md` | changing how a request is routed: aliases, the classifiers, the RAG probe, keyword tools' place in it, native tool calling, structured output | Routing logic (Routing classes (`net.blantz.airouter.service`)); Native tool calling; Structured output (Ai-router#14) |
 | `documentation/reference/streaming.md` | changing `ClusterService.chat`, what streams and what arrives in one piece, or tool narration | Streaming (One chat flow) |
-| `documentation/reference/tools.md` | adding or changing a router tool, an MCP server, a skill or a plugin, or what an agent is wired to | Tools (MCP tools (via `com.lantz:mcpserver`), Image prompt enhancement, Image serving, Claude Code MCP configuration, How MCP tool invocation works); Agent Skills; Plugins; Agent wiring |
+| `documentation/reference/tools.md` | adding or changing a router tool, an MCP server, a skill or a plugin, or what an agent is wired to | Tools (MCP tools (via `net.blantz:mcpserver`), Image prompt enhancement, Image serving, Claude Code MCP configuration, How MCP tool invocation works); Agent Skills; Plugins; Agent wiring |
 | `documentation/reference/rag.md` | changing retrieval, the reranker, citations, the code index or search, FIM completion or the embeddings endpoints | RAG pipeline; Code search; Code autocomplete and embeddings |
 | `documentation/reference/memory.md` | changing session ids, session history, follow-up handling, the search rewrite, summaries or remembered facts | Chat memory; Durable memory (Ai-router#15) |
 | `documentation/reference/observability.md` | adding or reading a metric, a span, the feedback log, the access log, or the temp-directory cleanup | Feedback on answers (spock#12); Metrics (Ai-router#1 phase D) (Traces (Ai-router#1 phase G)); Access logging; Temp-directory housekeeping |
@@ -222,7 +222,7 @@ easy without having read its file.
 ## Source layout
 
 ```
-src/main/java/com/lantz/airouter/
+src/main/java/net/blantz/airouter/
 ├── AiRouterApplication.java
 ├── agents/                        AI service interfaces, built in wiring/AgentBeans
 │   ├── PlannerAgent.java          plannerModel (role=plan), plannerRetriever
@@ -298,7 +298,7 @@ src/main/java/com/lantz/airouter/
 │   ├── ProxyService.java          forwards requests to non-Ollama (cloud) backends + vision passthrough
 │   └── ChatTurns.java             session history → cloud-chat ChatTurns
 │   (CloudChatProvider, OpenAiCompatibleChatProvider, AnthropicMessagesChatProvider,
-│    CloudChatRequest/Response/Exception, CloudHttp → com.lantz:cloud-chat, ../cloud-chat)
+│    CloudChatRequest/Response/Exception, CloudHttp → net.blantz:cloud-chat, ../cloud-chat)
 ├── rag/
 │   ├── RagProbe.java              top-1 Qdrant check: does an auto factual question go to RAG?
 │   ├── QdrantDirectRetriever.java Qdrant stage 1, probe gate, source scope, reranker stage 2
@@ -364,9 +364,9 @@ src/main/resources/
 
 The generic wire-format protocol layer (Anthropic/OpenAI/Ollama/Gemini controllers, services,
 stream writers and error advice, FormatAdapter, SessionIdExtractor, the `ChatBackend` SPI) lives in
-**`com.lantz:frontend-protocols:3.3.2-SNAPSHOT`** (`../frontend-protocols`, package `com.lantz.protocol`).
-It is component-scanned via `scanBasePackages = {"com.lantz.airouter", "com.lantz.protocol"}`.
-The external MCP client (`ExternalMcpRegistry`, `McpClientSupport`) lives in `com.lantz.mcpclient`.
+**`net.blantz:frontend-protocols:3.3.2-SNAPSHOT`** (`../frontend-protocols`, package `net.blantz.protocol`).
+It is component-scanned via `scanBasePackages = {"net.blantz.airouter", "net.blantz.protocol"}`.
+The external MCP client (`ExternalMcpRegistry`, `McpClientSupport`) lives in `net.blantz.mcpclient`.
 
 ## Build quality gates
 

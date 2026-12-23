@@ -4,7 +4,7 @@ plugins {
     id 'lantz.app-conventions'    // Java 27, Spotless, PMD, JaCoCo 95% gate (../build-logic)
 }
 
-group = 'com.lantz'
+group = 'net.blantz'
 version = '0.0.1-SNAPSHOT'
 
 java {
@@ -49,7 +49,7 @@ dependencyManagement {
 
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
-    // Boot 4 defaults to Jackson 3; our code, the com.lantz libraries (JsonNode/ObjectNode in
+    // Boot 4 defaults to Jackson 3; our code, the net.blantz libraries (JsonNode/ObjectNode in
     // frontend-protocols' controllers) and LangChain4j are Jackson 2. This module plus
     // spring.http.converters.preferred-json-mapper=jackson2 keeps Spring MVC and the ObjectMapper
     // bean on Jackson 2 (build-logic README, "Spring Boot 4 and Jackson").
@@ -65,12 +65,12 @@ dependencies {
     // No langchain4j-qdrant: RAG and code search use the Qdrant gRPC client, which rag-common
     // brings at the version that module used (Ai-router#34).
     implementation 'com.fasterxml.jackson.core:jackson-databind'
-    implementation 'com.lantz:mcpserver:2.1.1-SNAPSHOT'
-    implementation 'com.lantz:mcpclient:2.0.1-SNAPSHOT'    // external MCP servers (ExternalMcpRegistry)
-    implementation 'com.lantz:frontend-protocols:3.3.2-SNAPSHOT'
-    implementation 'com.lantz:rag-common:1.0.1-SNAPSHOT'    // Qdrant contract shared with ingest-watcher
-    implementation 'com.lantz:cloud-chat:1.0.1-SNAPSHOT'    // OpenAI-compatible + Anthropic Messages clients
-    implementation 'com.lantz:app-commons:1.0.0-SNAPSHOT'   // GuardedFetcher: model-chosen URLs (Ai-router#42)
+    implementation 'net.blantz:mcpserver:2.1.1-SNAPSHOT'
+    implementation 'net.blantz:mcpclient:2.0.1-SNAPSHOT'    // external MCP servers (ExternalMcpRegistry)
+    implementation 'net.blantz:frontend-protocols:3.3.2-SNAPSHOT'
+    implementation 'net.blantz:rag-common:1.0.1-SNAPSHOT'    // Qdrant contract shared with ingest-watcher
+    implementation 'net.blantz:cloud-chat:1.0.1-SNAPSHOT'    // OpenAI-compatible + Anthropic Messages clients
+    implementation 'net.blantz:app-commons:1.0.0-SNAPSHOT'   // GuardedFetcher: model-chosen URLs (Ai-router#42)
     // langchain4j-mcp (and with it langchain4j-http-client-jdk, the one HttpClientBuilderFactory
     // langchain4j-ollama needs) comes through mcpclient, which exports it as api (Ai-router#34).
     implementation 'org.jsoup:jsoup:1.20.1'

@@ -27,7 +27,7 @@ knows what to exclude.
 ## Wiring a new plugin
 
 1. Drop `SKILL.md` (+ any bundled resources) under `plugins/<name>/`, and/or drop a stdio jar at
-   `plugins/<name>.jar` (built with `com.lantz:mcpserver`, stdio transport — same shape as
+   `plugins/<name>.jar` (built with `net.blantz:mcpserver`, stdio transport — same shape as
    `src/main/resources/mcp/*.jar`).
 2. Add an entry in `tools.properties`:
    ```properties

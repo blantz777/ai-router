@@ -21,7 +21,7 @@ The cluster can already generate images (`generate_image` via flux2-klein on the
 
 ## 2. Architecture: Built Into the Router
 
-These tools live in the router's `ClusterMcpTools` (new `ToolDefinition` entries + implementation classes in `com.lantz.airouter.tools`), **not** as a standalone MCP server.
+These tools live in the router's `ClusterMcpTools` (new `ToolDefinition` entries + implementation classes in `net.blantz.airouter.tools`), **not** as a standalone MCP server.
 
 **Why not a standalone server:**
 - Both tools are fully stateless — no workspace, no state between calls (unlike git-agent, which maintains bare clone caches across calls)
@@ -192,7 +192,7 @@ public OllamaChatModel visionModel() {
 ### 6.1 Source layout
 
 ```
-src/main/java/com/lantz/airouter/tools/
+src/main/java/net/blantz/airouter/tools/
 ├── DescribeImageTool.java        describe_image — URL fetch → base64 → moondream2
 └── GenerateDescribedImageTool.java  generate_described_image — generate_image + describe_image
 ```

@@ -10,7 +10,7 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
   is `org.springframework.boot.tomcat.servlet` now. Tomcat is pinned to `11.0.29` by
   `build-logic`'s `lantz.app-conventions` (Boot 4.2.0 manages 11.0.27).
 - **Jackson 2 everywhere in our code, Jackson 3 only inside Boot.** Boot 4 defaults to Jackson 3
-  (`tools.jackson.*`); the router, the `com.lantz` libraries (`JsonNode`/`ObjectNode` in
+  (`tools.jackson.*`); the router, the `net.blantz` libraries (`JsonNode`/`ObjectNode` in
   frontend-protocols' controllers) and LangChain4j are Jackson 2. `spring-boot-jackson2` (in
   `build.gradle`) plus `spring.http.converters.preferred-json-mapper=jackson2` keep Spring MVC's
   converters and the injected `ObjectMapper` bean (`CloudGate`, `GeminiCloudService`) on Jackson 2
@@ -67,17 +67,17 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
   Sonnet 5.5 it retries only `cyber` and `frontier_llm` declines). It still sends
   `anthropic-version: 2023-06-01`; moving to `2026-10-21` is a header change, since it sends no
   sampling parameters or documents.
-- **`com.lantz:mcpserver:2.1.1-SNAPSHOT`** — the MCP server library (see `../mcpserver`), on the official
-  MCP Java SDK. **`com.lantz:mcpclient:2.0.1-SNAPSHOT`** — the external MCP client (`ExternalMcpRegistry`),
+- **`net.blantz:mcpserver:2.1.1-SNAPSHOT`** — the MCP server library (see `../mcpserver`), on the official
+  MCP Java SDK. **`net.blantz:mcpclient:2.0.1-SNAPSHOT`** — the external MCP client (`ExternalMcpRegistry`),
   on `langchain4j-mcp`.
-- **`com.lantz:cloud-chat:1.0.1-SNAPSHOT`** — the OpenAI-compatible and Anthropic Messages chat clients
+- **`net.blantz:cloud-chat:1.0.1-SNAPSHOT`** — the OpenAI-compatible and Anthropic Messages chat clients
   (see `../cloud-chat`) used by `ProxyService`, `GroqService`, `GeminiCloudService` and
   `AnthropicCloudService`; also used by mealie-helper. History is passed as `ChatTurn`s
   (`provider/ChatTurns.of` maps LangChain4j messages).
-- **`com.lantz:app-commons:1.0.0-SNAPSHOT`** — only for `GuardedFetcher` (`fetch_page`, image source
+- **`net.blantz:app-commons:1.0.0-SNAPSHOT`** — only for `GuardedFetcher` (`fetch_page`, image source
   URLs; Ai-router#42), which brings Apache HttpClient 5 (Boot's managed version).
-- **`com.lantz:frontend-protocols:3.3.2-SNAPSHOT`** — the wire-format protocol layer (see
-  `../frontend-protocols`). **`com.lantz:rag-common:1.0.1-SNAPSHOT`** — the Qdrant contract shared with
+- **`net.blantz:frontend-protocols:3.3.2-SNAPSHOT`** — the wire-format protocol layer (see
+  `../frontend-protocols`). **`net.blantz:rag-common:1.0.1-SNAPSHOT`** — the Qdrant contract shared with
   ingest-watcher. All four libraries come from source when built through `~/git/ai/cluster-build`.
 - **Lombok `1.18.48`** (the first release that supports JDK 27) (`compileOnly` + `annotationProcessor`, plus the test-scope equivalents)
   generates simple accessors (e.g. `BackendConfig`, `RerankerConfig`). The root `lombok.config`
@@ -92,7 +92,7 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
 
 ## Protocol package design
 
-`com.lantz:frontend-protocols` contains generic wire-format protocol code with no dependency on
+`net.blantz:frontend-protocols` contains generic wire-format protocol code with no dependency on
 the private cluster and no LLM calls — the one seam is `ChatBackend` (implemented by
 `ClusterService`). To change the protocol layer, edit that library and check both with
 `cd ~/git/ai/cluster-build && ./check-all.sh frontend-protocols`.

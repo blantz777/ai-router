@@ -135,7 +135,7 @@ response.
 The project is a standard Spring Boot 3.5.3 application. The source tree splits into two
 top-level packages:
 
-**`com.lantz.airouter`** — cluster-specific code:
+**`net.blantz.airouter`** — cluster-specific code:
 
 | Package / File | Responsibility |
 |---|---|
@@ -158,10 +158,10 @@ top-level packages:
 | `controller/ImageController.java` | `GET /images/{filename}` — serves generated images |
 | `warmup/ModelWarmupService.java` | Fires on startup; pre-loads all models; sets `keep_alive=-1` |
 
-**`com.lantz.protocol`** — generic protocol layer, now extracted into the
-**`com.lantz:frontend-protocols:1.0.0`** library (`../frontend-protocols`; package name unchanged).
+**`net.blantz.protocol`** — generic protocol layer, now extracted into the
+**`net.blantz:frontend-protocols:1.0.0`** library (`../frontend-protocols`; package name unchanged).
 Ai-router pulls it in as a dependency and component-scans it
-(`scanBasePackages = {"com.lantz.airouter", "com.lantz.protocol"}`); `ClusterService` implements the
+(`scanBasePackages = {"net.blantz.airouter", "net.blantz.protocol"}`); `ClusterService` implements the
 `DispatchService` seam and `ClusterConfig` implements `LocalConfig`. The classes below live in that
 library, **not** in Ai-router:
 
@@ -183,7 +183,7 @@ library, **not** in Ai-router:
 | `gemini/GeminiController.java`, `GeminiService.java`, `GeminiAdapter.java` | Gemini CLI inbound surface — see `Gemini_Inbound_Design.md` |
 
 The **MCP client** layer (`ExternalMcpRegistry`, `McpClientSupport`) was likewise extracted, into
-the **`com.lantz:mcpclient`** library (`../mcpclient`); Ai-router reaches it through the
+the **`net.blantz:mcpclient`** library (`../mcpclient`); Ai-router reaches it through the
 `LocalConfig` seam (`ClusterConfig` autowires `ExternalMcpRegistry`). See
 `External_MCP_Integration.md`.
 
@@ -208,7 +208,7 @@ plugins {
     id 'java'
 }
 
-group = 'com.lantz'
+group = 'net.blantz'
 version = '0.0.1-SNAPSHOT'
 java.sourceCompatibility = JavaVersion.VERSION_21
 

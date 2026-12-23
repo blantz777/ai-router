@@ -91,7 +91,7 @@ returns `probe` for short questions (under 30 chars, ending in `?` or starting w
 not an image ask) and for longer questions that match no stronger signal and either contain "what
 is / who was / when did / how do I…" or start with what/who/when/where/which/how/define. Long
 "why…" and "explain…" prompts still go to brainiac. `RouteResolver.classified` then asks `RagProbe`
-(`com.lantz.airouter.rag`): one top-1 Qdrant search on `documents`, no reranker, about a second.
+(`net.blantz.airouter.rag`): one top-1 Qdrant search on `documents`, no reranker, about a second.
 A best chunk at or above `cluster.routing.rag-probe-min-score` (0.60) routes to `rag`, anything
 else (or a Qdrant error) to `fast`; `0` disables the probe.
 
@@ -118,7 +118,7 @@ survives the reranker, `ragRetriever` hands RagAgent the line "No document in th
 matched this question." (`RagBeans.NO_MATCHING_DOCUMENTS`) so it says so instead of answering
 from memory.
 
-### Routing classes (`com.lantz.airouter.service`)
+### Routing classes (`net.blantz.airouter.service`)
 
 | Class | Responsibility |
 |---|---|

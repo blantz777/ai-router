@@ -156,7 +156,7 @@ reranker scores are true relevance probabilities and do not need calibration adj
 ### 5.1 New class: `TeiScoringModel`
 
 ```
-src/main/java/com/lantz/airouter/rag/TeiScoringModel.java
+src/main/java/net/blantz/airouter/rag/TeiScoringModel.java
 ```
 
 Implements LangChain4j's `ScoringModel`. Calls the TEI `/rerank` endpoint and returns scores

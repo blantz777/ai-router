@@ -52,7 +52,7 @@ for current hosts and models see `~/git/ai/cluster-build/config/cluster.properti
   (`brainiac`) and `/v1/chat/completions` (`vision`) from its backend, so it needs no CORS entry;
   the router only redirects `/mealie` there (`config/MealieHelperWebConfig`) and shows its
   dashboard card. The generic chat clients it shared with the router moved to `~/git/ai/cloud-chat`
-  (`com.lantz:cloud-chat`, package `com.lantz.cloudchat`).
+  (`net.blantz:cloud-chat`, package `net.blantz.cloudchat`).
 - **2026-11 — Spock moved out.** The chat web app and its saved-conversation API became the
   separate `~/git/ai/spock` service (`cluster.spock.url`, port 8083). The router only allows Spock's
   origin on `/v1/**` (CORS) and redirects `/chat` there (`config/SpockWebConfig`).

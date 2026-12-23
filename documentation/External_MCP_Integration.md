@@ -16,7 +16,7 @@ add new ones.
                  │          implements McpToolProvider          │
                  │                                              │
                  │  ┌──────────────────────────────────────┐   │
-                 │  │  Internal tools (com.lantz.airouter. │   │
+                 │  │  Internal tools (net.blantz.airouter. │   │
                  │  │  tools.* classes)                    │   │
                  │  │  • generate_image                    │   │
                  │  │  • deep_code_review                  │   │
@@ -36,11 +36,11 @@ add new ones.
                  └──────────────────────────────────────────────┘
 ```
 
-**`ClusterMcpTools`** (`com.lantz.airouter.utils`, formerly `McpTools`) implements
+**`ClusterMcpTools`** (`net.blantz.airouter.utils`, formerly `McpTools`) implements
 `McpToolProvider` and combines both layers into the single `List<ToolDefinition>` that
 `McpController` serves to MCP clients.
 
-**Internal tools** are implemented as individual classes under `com.lantz.airouter.tools`
+**Internal tools** are implemented as individual classes under `net.blantz.airouter.tools`
 (`GenerateImageTool`, `DeepCodeReviewTool`, `ReviewFileTool`, `ReviewDirectoryTool`,
 `GenerateWithPlanTool`, `WebSearchTool`); `ClusterMcpTools` wires them together and registers each
 as a `ToolDefinition`. They call the cluster's own Ollama models, generate images, walk
@@ -48,7 +48,7 @@ directories, and search the web (via SearXNG). An `activate_skill` tool is also 
 any Agent Skills are bundled under `src/main/resources/skills/` (see `Skills_Activation_Design.md`).
 
 **External tools** run as separate subprocesses (stdio) or HTTP services. They are discovered by
-`ExternalMcpRegistry` (in the `com.lantz:mcpclient` library, exposed to the router via the
+`ExternalMcpRegistry` (in the `net.blantz:mcpclient` library, exposed to the router via the
 `LocalConfig` seam — `ClusterConfig` autowires the registry) and appended to the internal list.
 The router launches/connects them, discovers their tools automatically, and delegates calls to them.
 
@@ -57,17 +57,17 @@ The router launches/connects them, discovers their tools automatically, and dele
 ## Key classes
 
 The MCP **client** layer (`McpClientSupport`, `ExternalMcpRegistry`) was extracted into the
-reusable **`com.lantz:mcpclient`** library (`../mcpclient`, package `com.lantz.mcpclient`); it is
-a direct dependency of Ai-router (`com.lantz:mcpclient:2.0.1-SNAPSHOT`). Ai-router consumes it through the `LocalConfig`
+reusable **`net.blantz:mcpclient`** library (`../mcpclient`, package `net.blantz.mcpclient`); it is
+a direct dependency of Ai-router (`net.blantz:mcpclient:2.0.1-SNAPSHOT`). Ai-router consumes it through the `LocalConfig`
 seam: `ClusterConfig` autowires `ExternalMcpRegistry` and exposes its tools via
 `allToolDefinitions()` / `buildPromptMessage()`.
 
 | Class | Module | Role |
 |---|---|---|
-| `McpClientSupport` | `com.lantz:mcpclient` | Connects to one MCP server (stdio or HTTP), fetches its tool list, executes calls |
-| `ExternalMcpRegistry` | `com.lantz:mcpclient` | Spring `@Component` (auto-configured) — scans `classpath:/mcp/*.jar` at `@PostConstruct`, launches each as a stdio subprocess, then connects each enabled `mcp.http.servers[*]` entry, aggregates tools |
+| `McpClientSupport` | `net.blantz:mcpclient` | Connects to one MCP server (stdio or HTTP), fetches its tool list, executes calls |
+| `ExternalMcpRegistry` | `net.blantz:mcpclient` | Spring `@Component` (auto-configured) — scans `classpath:/mcp/*.jar` at `@PostConstruct`, launches each as a stdio subprocess, then connects each enabled `mcp.http.servers[*]` entry, aggregates tools |
 | `ClusterConfig` | Ai-router | Implements `LocalConfig`; autowires `ExternalMcpRegistry` and surfaces its tools to the protocol layer |
-| `ClusterMcpTools` | Ai-router (`com.lantz.airouter.utils`) | Spring `@Component` — combines internal `ToolDefinition` list with `localConfig.allToolDefinitions()` |
+| `ClusterMcpTools` | Ai-router (`net.blantz.airouter.utils`) | Spring `@Component` — combines internal `ToolDefinition` list with `localConfig.allToolDefinitions()` |
 
 ---
 
@@ -90,7 +90,7 @@ Spring startup
   │     3. Logs total tools registered
   │
   ├── ClusterMcpTools(tool beans…, SkillRegistry, LocalConfig) constructor
-  │     • Internal ToolDefinition list built from the com.lantz.airouter.tools.* beans
+  │     • Internal ToolDefinition list built from the net.blantz.airouter.tools.* beans
   │     • activate_skill tool added if any skills are bundled
   │     • localConfig.allToolDefinitions() (external tools) appended
   │     • Combined list stored as immutable List<ToolDefinition>
@@ -136,7 +136,7 @@ The server must:
 - Write JSON-RPC 2.0 responses to stdout
 - Implement `initialize`, `tools/list`, and `tools/call`
 
-Use `com.lantz:mcpserver` to build one quickly — see `../mcpsample` for a complete
+Use `net.blantz:mcpserver` to build one quickly — see `../mcpsample` for a complete
 Spring Boot example. Any other MCP-compatible process works too.
 
 ### Step 2 — Drop the JAR into resources
@@ -190,7 +190,7 @@ ExternalMcpRegistry: [my-service] unavailable — tools not registered
 
 ## HTTP transport
 
-HTTP transport is now fully implemented in `com.lantz:mcpclient` —
+HTTP transport is now fully implemented in `net.blantz:mcpclient` —
 `McpClientSupport.forHttp(name, baseUrl, timeout, headers)` builds a `StreamableHttpMcpClient`
 (Streamable HTTP / JSON-RPC over `POST /mcp`, negotiating `application/json, text/event-stream`
 and capturing the `Mcp-Session-Id`). No code changes are needed to add an HTTP MCP server — it is
@@ -209,7 +209,7 @@ mcp.http.servers[1].headers[0]=X-API-Key: my-secret-key
 
 `ExternalMcpRegistry.init()` connects each enabled `mcp.http.servers[*]` entry after the stdio
 JAR loop. `buildToolDefinitions()`, `executeAsContent()`, and `ToolDefinition` wiring work
-identically for HTTP and stdio — only the transport changes. See the `com.lantz:mcpclient`
+identically for HTTP and stdio — only the transport changes. See the `net.blantz:mcpclient`
 docs for the full property table.
 
 ---
@@ -220,12 +220,12 @@ docs for the full property table.
 Ai-router/src/main/resources/mcp/
 └── mcpsample-1.0.0.jar              ← bundled weather service subprocess
 
-Ai-router/src/main/java/com/lantz/airouter/
+Ai-router/src/main/java/net/blantz/airouter/
 ├── utils/ClusterMcpTools.java       ← combines internal + external ToolDefinitions
 ├── tools/*.java                     ← internal tool implementations
 └── config/ClusterConfig.java        ← LocalConfig seam; surfaces ExternalMcpRegistry tools
 
-../mcpclient/src/main/java/com/lantz/mcpclient/   ← MCP CLIENT library (extracted)
+../mcpclient/src/main/java/net/blantz/mcpclient/   ← MCP CLIENT library (extracted)
 ├── McpClientSupport.java             ← connects, discovers, executes (stdio + HTTP)
 ├── ExternalMcpRegistry.java          ← scans JARs + HTTP servers, aggregates tools
 ├── StreamableHttpMcpClient.java      ← Streamable HTTP transport / handshake

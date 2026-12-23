@@ -165,7 +165,7 @@ mcp.http.servers[0].timeout-seconds=600
 # mcp.http.servers[0].headers[0]=X-API-Key: <secret>   # if the service requires auth
 ```
 
-The router's `ExternalMcpRegistry` (in the `com.lantz:mcpclient` library) connects each enabled
+The router's `ExternalMcpRegistry` (in the `net.blantz:mcpclient` library) connects each enabled
 `mcp.http.servers[*]` entry at startup, discovers the tools via `listTools()`, and surfaces them
 to `ClusterMcpTools` through the `LocalConfig` seam (`ClusterConfig.allToolDefinitions()`); they
 are then advertised to Claude Code in every `/v1/messages` response. No router code changes are
@@ -193,7 +193,7 @@ mcp__private-cluster__generate_with_plan
 All tools accept a git reference in the form `repo:branch:filepath`. The `filepath` is
 relative to the repository root.
 
-**Example:** `Ai-router:main:src/main/java/com/lantz/airouter/service/ClusterService.java`
+**Example:** `Ai-router:main:src/main/java/net/blantz/airouter/service/ClusterService.java`
 
 ---
 
@@ -289,7 +289,7 @@ Discard: git push origin --delete git-agent/add-unit-tests/{branch}/{timestamp}
                Use JUnit 5 and Mockito. Output only the Java source — no explanation."
       → test class source
    c. Derive test file path from source path
-      (e.g. src/main/java/com/lantz/Foo.java → src/test/java/com/lantz/FooTest.java)
+      (e.g. src/main/java/net/blantz/Foo.java → src/test/java/net/blantz/FooTest.java)
    d. Write test file to working directory
    e. git add {test file path}
 6. git commit -m "Add unit tests [{n} files] [git-agent]"
@@ -725,12 +725,12 @@ mcp.http.servers[0].timeout-seconds=600
 git-agent/
 ├── build.gradle
 │     Spring Boot 3.5.x
-│     com.lantz:mcpserver          ← MCP server library (same as router)
+│     net.blantz:mcpserver          ← MCP server library (same as router)
 │     langchain4j-ollama           ← Ollama chat model
 │     spring-boot-starter-web
 │     spring-boot-starter-actuator
 │
-└── src/main/java/com/lantz/gitagent/
+└── src/main/java/net/blantz/gitagent/
     ├── GitAgentApplication.java
     ├── config/
     │   ├── GitAgentProperties.java  @ConfigurationProperties(prefix="git-agent"); workspace, sshKey, repos map, commitName, commitEmail
@@ -782,14 +782,14 @@ git-agent/
 
 ### Removing the replaced tools from the router (Phase 7)
 
-In `ClusterMcpTools.java` (`src/main/java/com/lantz/airouter/utils/ClusterMcpTools.java`):
+In `ClusterMcpTools.java` (`src/main/java/net/blantz/airouter/utils/ClusterMcpTools.java`):
 
 1. Delete the four `ToolDefinition.of(...)` blocks for `review_file`, `review_directory`,
    `deep_code_review`, and `generate_with_plan` from the `internal` list in the constructor.
 2. Delete the four corresponding `case` arms from the `dispatch()` switch statement that
    builds a keyword string for prompt detection (`"Please review file: ..."`, etc.).
 3. Delete the now-unused `ReviewFileTool`, `ReviewDirectoryTool`, `DeepCodeReviewTool`, and
-   `GenerateWithPlanTool` classes from `src/main/java/com/lantz/airouter/tools/`.
+   `GenerateWithPlanTool` classes from `src/main/java/net/blantz/airouter/tools/`.
 4. Remove any unused imports from `ClusterMcpTools.java`.
 5. Build and verify: `./gradlew build -x test`
 

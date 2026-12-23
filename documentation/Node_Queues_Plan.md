@@ -6,7 +6,7 @@ Plan, 2026-11-15; revised 2026-11-20 after measuring the nodes (see "What the no
 settings, the router's gates with its own calls through them, the pass-through, metrics, the
 dashboard and the docs. Step 5 (git-agent through the pass-through at `background`) is built in
 git-agent; left: its deploy and the live check during a `create_app`. Step 7 moved to Ai-router#8
-(fixed and closed). The code is `com.lantz.airouter.gate`; see "Node
+(fixed and closed). The code is `net.blantz.airouter.gate`; see "Node
 gates" in `documentation/reference/backends.md`. The router gates every Ollama call, and git-agent goes through it
 too.
 Changed in the revision: the limit is per model on a node, not per node. Only defiant gets more

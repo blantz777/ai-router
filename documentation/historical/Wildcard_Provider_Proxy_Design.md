@@ -5,7 +5,7 @@
 > **Backend Registry** (`Backend_Registry_Design.md`): cloud providers are first-class
 > `backends[*]` entries with `type=openai|anthropic|gemini` and are resolved by plain model name
 > with ordered failover — there is no `groq/…` prefix convention, no `ProviderRegistry`, and no
-> `ProviderConfig`. The surviving piece is **`ProxyService`** (in `com.lantz.airouter.provider`),
+> `ProviderConfig`. The surviving piece is **`ProxyService`** (in `net.blantz.airouter.provider`),
 > but its real signature is `forward(String prompt, BackendConfig backend, String modelHint,
 > String sessionId)` — it forwards to a `BackendConfig`, not the `ProviderConfig` shown below.
 > Gemini *inbound* support was later added natively (see `Gemini_Inbound_Design.md`), so §2.3's
@@ -121,7 +121,7 @@ Providers whose API key is empty are silently ignored when resolving a request.
 #### `ProviderConfig.java` (record)
 
 ```java
-package com.lantz.airouter.provider;
+package net.blantz.airouter.provider;
 
 public record ProviderConfig(
     String alias,
@@ -139,7 +139,7 @@ public record ProviderConfig(
 #### `ProviderRegistry.java`
 
 ```java
-package com.lantz.airouter.provider;
+package net.blantz.airouter.provider;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
@@ -177,7 +177,7 @@ public class ProviderRegistry {
 #### `ProxyService.java`
 
 ```java
-package com.lantz.airouter.provider;
+package net.blantz.airouter.provider;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;

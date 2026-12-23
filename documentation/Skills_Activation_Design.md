@@ -5,11 +5,11 @@ are surfaced to the models, and why the initial "tool mode" implementation does 
 
 ## What is already built (loader + model — keep regardless of activation choice)
 
-- `com.lantz.airouter.skills.override.*` — lightweight stand-ins for `dev.langchain4j.skills.*`
+- `net.blantz.airouter.skills.override.*` — lightweight stand-ins for `dev.langchain4j.skills.*`
   (swap on a LangChain4j 1.11.x upgrade, then delete the `override` package):
   - `Skill` (record: `name`, `description`, `content`, `resources`, `tools`), `SkillResource`,
     `Skills` (facade: `find`, `formatAvailableSkills`, …), `ClassPathSkillLoader.loadSkills("skills")`.
-- `com.lantz.airouter.skills.SkillRegistry` (`@Component`) — loads skills at startup; exposes
+- `net.blantz.airouter.skills.SkillRegistry` (`@Component`) — loads skills at startup; exposes
   `skills()`, `isEmpty()`, `catalogForSystemPrompt()`, `activate(name)`.
 - `SKILL.md` format = Anthropic Agent-Skills (YAML front matter `name`/`description` + instruction body).
 

@@ -5,13 +5,13 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
 
 ## Tools
 
-### MCP tools (via `com.lantz:mcpserver`)
+### MCP tools (via `net.blantz:mcpserver`)
 
-The MCP server is provided by the **`com.lantz:mcpserver`** library (see `../mcpserver`), built on
+The MCP server is provided by the **`net.blantz:mcpserver`** library (see `../mcpserver`), built on
 the official MCP Java SDK (`io.modelcontextprotocol.sdk`); `mcp.server.http=true` in
 `mcp.properties` serves Streamable HTTP on `/mcp`. `ClusterMcpTools` implements `McpToolProvider`
 with the internal cluster tools plus any tools discovered from external MCP servers
-(`com.lantz.mcpclient.ExternalMcpRegistry`) and plugins. It advertises `mcpServerName()` →
+(`net.blantz.mcpclient.ExternalMcpRegistry`) and plugins. It advertises `mcpServerName()` →
 `"private-cluster"` (from `mcp.server.name`) so the MCP `initialize` handshake presents a
 meaningful identity to Claude Code and other MCP clients. **Late MCP servers:** when a server that was unreachable at startup
 connects (git-agent after a network outage), `tools/McpToolRefresher` hears it from
@@ -22,7 +22,7 @@ replaces them when they differ, so a git-agent deploy that adds a tool reaches `
 30 s (git-agent's restart keeps the router's session through session recovery, so it never looked
 like a reconnect). Agents built at startup keep their LLM tools.
 
-Internal tools are `RouterTool` beans in `com.lantz.airouter.tools`, one class per tool, converted
+Internal tools are `RouterTool` beans in `net.blantz.airouter.tools`, one class per tool, converted
 to `ClusterToolDefinition`s. Each declares a `ToolMode`: `MCP` (exposed over `/mcp` and keyword
 dispatch), `LLM` (callable by StrongAgent through LangChain4j tool-use, via `LlmToolAdapter`), or
 `BOTH`.
@@ -133,7 +133,7 @@ instruction body. Sibling files load as bundled resources (a `scripts/` subdirec
 excluded); `src/main/resources/skills/README.md` documents the format and is itself ignored
 (no `SKILL.md`).
 
-`SkillRegistry` (`com.lantz.airouter.skills`, a `@Component`) loads the skills at startup via
+`SkillRegistry` (`net.blantz.airouter.skills`, a `@Component`) loads the skills at startup via
 `ClassPathSkillLoader` and wires them into two places:
 
 - **Local chat — `SkillMatcher` (match and inject, since 2026-11-10).** The local agents can't call
@@ -160,7 +160,7 @@ empty registry use a base path with no skills (`NO_SKILLS`), not `skills`.
 — see the **Plugins** section below for the full picture of how skills, plugins, and
 `mcp.properties` relate.
 
-The `com.lantz.airouter.skills.override` package (`Skill`, `SkillResource`, `Skills`,
+The `net.blantz.airouter.skills.override` package (`Skill`, `SkillResource`, `Skills`,
 `ClassPathSkillLoader`) is a **permanent, intentional divergence** from `dev.langchain4j.skills.*`,
 not a stand-in awaiting a swap. The official `langchain4j-skills` module exists in the BOM, with
 matching type names, but it is not behavior-compatible (verified against the fat-jar packaging
@@ -200,7 +200,7 @@ or the built-in `skills/` directory (unchanged).
 
 **Configuration — three files, three independent concerns:**
 
-- **`tools.properties`** (`com.lantz.airouter.plugins.PluginProperties`) — defines what plugins
+- **`tools.properties`** (`net.blantz.airouter.plugins.PluginProperties`) — defines what plugins
   exist. `plugins.entries[N].name` + an optional `mcp-url` (HTTP) and/or `stdio-jar` (bundled jar,
   classpath-relative, e.g. `plugins/weather-plugin.jar`) + `enabled` (default `true` — gates the
   tool connection only; connecting has real cost, spawning a process or opening an HTTP client).
@@ -209,13 +209,13 @@ or the built-in `skills/` directory (unchanged).
   full schema and `src/main/resources/plugins/README.md` for the on-disk layout convention (the
   stdio jar must be a **sibling** of the skill directory, not nested inside it, or
   `ClassPathSkillLoader` will misread it as a skill resource).
-- **`tools.properties`** (`com.lantz.airouter.config.SkillsConfig`) — `disabled-names[*]` and
+- **`tools.properties`** (`net.blantz.airouter.config.SkillsConfig`) — `disabled-names[*]` and
   `disabled-plugins[*]`, unioned into one exclusion set `SkillRegistry` applies to every skill it
   finds, built-in or plugin-sourced. Skills are opt-out: present (and, for plugin skills, listed in
   `tools.properties`) means active unless named here. By convention a plugin's skill name equals
   its plugin name (don't override `name:` in a plugin `SKILL.md`'s front matter), so
   `disabled-plugins` and `disabled-names` are the same exclusion set, just organized two ways.
-- **`tools.properties`** (`com.lantz.airouter.tools.ToolConfig`) — `disabled-names[*]`, checked
+- **`tools.properties`** (`net.blantz.airouter.tools.ToolConfig`) — `disabled-names[*]`, checked
   **universally** by `ClusterMcpTools` against the fully assembled tool list (internal router
   tools, `activate_skill`, external MCP servers, and plugins) — a tool can be turned off by name
   regardless of source. `ToolConfig.filterTools()` (narration flags + `TOOL_MODE_MAP` usage-mode
@@ -224,7 +224,7 @@ or the built-in `skills/` directory (unchanged).
 
 **Wiring, for orientation when tracing tool/skill flow:**
 
-- `PluginRegistry` (`com.lantz.airouter.plugins`) mirrors `ExternalMcpRegistry`'s shape
+- `PluginRegistry` (`net.blantz.airouter.plugins`) mirrors `ExternalMcpRegistry`'s shape
   (`@PostConstruct init()`, `allToolDefinitions()`, `clients()`, `@PreDestroy closeAll()`,
   protected `createStdioClient`/`createHttpClient` test seams) but does **not** auto-discover
   anything from the classpath — each entry explicitly supplies its own `name` and connection

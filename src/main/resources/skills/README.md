@@ -63,6 +63,6 @@ When a production alert fires:
 
 ## Why not the official module
 
-The classes under `com.lantz.airouter.skills.override` are a permanent divergence from
+The classes under `net.blantz.airouter.skills.override` are a permanent divergence from
 `dev.langchain4j.skills.*`, which rejects a `SKILL.md` without front matter, throws on zero skills
 and has a different integration model; see "Agent Skills" in the router's `CLAUDE.md`.

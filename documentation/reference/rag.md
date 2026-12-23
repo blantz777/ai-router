@@ -7,7 +7,7 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
 
 The Qdrant contract shared with ingest-watcher (payload keys, collection settings, embedding
 model, payload decoding, search and the startup collection check) lives in `~/git/ai/rag-common`
-(`com.lantz:rag-common`); `QdrantDirectRetriever`, `RagProbe` and `QdrantCollectionCheck` delegate
+(`net.blantz:rag-common`); `QdrantDirectRetriever`, `RagProbe` and `QdrantCollectionCheck` delegate
 to it, so change the contract there, not here.
 
 The retrieval pipeline has two stages:
@@ -19,7 +19,7 @@ the payload over the gRPC client (rag-common's `QdrantSearcher`) instead of Lang
 `QdrantEmbeddingStore`, whose search needed the vectors back for its own scoring. The retrievers
 are built in `wiring/RagBeans`, which builds the reranker client once for all of them.
 
-**Stage 2 — Cross-encoder reranker:** `TeiScoringModel` (`com.lantz.airouter.rag`) calls
+**Stage 2 — Cross-encoder reranker:** `TeiScoringModel` (`net.blantz.airouter.rag`) calls
 `POST /rerank` on the `reranker` service (`../reranker`, `bge-reranker-v2-m3`, TEI-compatible API)
 at `cluster.reranker.url`. The cross-encoder sees the full query + each chunk together, producing
 true relevance probabilities in [0, 1]. Any chunk scoring below `cluster.reranker.min-score` (0.7
@@ -88,7 +88,7 @@ alias names.
 
 ## Code search
 
-Semantic search over the user's own repos (package `com.lantz.airouter.code`, settings
+Semantic search over the user's own repos (package `net.blantz.airouter.code`, settings
 `cluster.code-search.*`; `enabled=false` removes every bean below).
 
 - **Index** (`CodeIndexer`): each root in `roots` (default `~/git/ai`) is a git repo or a folder of

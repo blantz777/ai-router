@@ -107,5 +107,5 @@ plain "who is X?" or "what happened at Y?" is left to the classifier and RAG pro
 **Claude Code `<system-reminder>` stripping:** Claude Code injects its own meta-content
 (`<system-reminder>` blocks, `<session>` wrappers) into every user message. The Anthropic
 protocol layer (`AnthropicService`/`AnthropicUtils.stripSystemReminders()` in
-`com.lantz:frontend-protocols`) removes these before the prompt reaches any model to prevent
+`net.blantz:frontend-protocols`) removes these before the prompt reaches any model to prevent
 20 KB+ prompt bloat.

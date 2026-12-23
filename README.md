@@ -25,12 +25,12 @@ gRPC Netty shaded) need JVM flags that can't live in the JAR manifest. See **CLA
 ## Architecture (at a glance)
 
 - **Wire protocols** (Anthropic/OpenAI/Ollama/Gemini controllers + services) come from the
-  `com.lantz:frontend-protocols` library; routing is implemented here by `ClusterService`
+  `net.blantz:frontend-protocols` library; routing is implemented here by `ClusterService`
   (the library's `ChatBackend` SPI) and `ClusterConfig` (the router's own `LocalConfig`).
-- **MCP** server/client come from `com.lantz:mcpserver` (on the official MCP Java SDK) /
-  `com.lantz:mcpclient` (on `langchain4j-mcp`).
+- **MCP** server/client come from `net.blantz:mcpserver` (on the official MCP Java SDK) /
+  `net.blantz:mcpclient` (on `langchain4j-mcp`).
 - Agents (Planner, Coder, Critics, RAG, Fast, Strong) are LangChain4j `@AiService`s wired to
-  Ollama nodes; RAG retrieval is backed by Qdrant (contract shared via `com.lantz:rag-common`).
+  Ollama nodes; RAG retrieval is backed by Qdrant (contract shared via `net.blantz:rag-common`).
 - The Spock chat app and the Mealie recipe helper are separate services (`~/git/ai/spock`,
   `~/git/ai/mealie-helper`); the router only redirects `/chat` and `/mealie` to them.
 - **Agent Skills** dropped under `src/main/resources/skills/<name>/SKILL.md` are loaded at

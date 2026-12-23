@@ -3,12 +3,12 @@
 > **Status: IMPLEMENTED (Approach B).** The native `GeminiController` described here was built and
 > the Gemini CLI integration works end-to-end. The wire-format and DTO descriptions below remain
 > accurate, but note the following corrections to the "where it lives" details:
-> - The Gemini classes now live in the **`com.lantz:frontend-protocols`** library, package
->   **`com.lantz.protocol.gemini`** (`GeminiController`, `GeminiService`, `GeminiAdapter`,
->   `GeminiRequest`, `GeminiResponse`) — **not** `com.lantz.airouter.gemini` /
->   `com.lantz.airouter.controller` as the code samples show. The controller is gated by
+> - The Gemini classes now live in the **`net.blantz:frontend-protocols`** library, package
+>   **`net.blantz.protocol.gemini`** (`GeminiController`, `GeminiService`, `GeminiAdapter`,
+>   `GeminiRequest`, `GeminiResponse`) — **not** `net.blantz.airouter.gemini` /
+>   `net.blantz.airouter.controller` as the code samples show. The controller is gated by
 >   `wire.enable.gemini.controller`.
-> - Session-ID handling lives in `com.lantz.protocol.utils.SessionIdExtractor`; Gemini scorer
+> - Session-ID handling lives in `net.blantz.protocol.utils.SessionIdExtractor`; Gemini scorer
 >   (complexity-rubric) sessions use a `{id}:scorer` suffix so MCP tool detection is skipped for them.
 > - **Approach A (the OpenAI-shim / `ProviderRegistry` route in §3.1) was never built** — the
 >   `Wildcard_Provider_Proxy_Design.md` it references is itself superseded. Ignore the
@@ -158,7 +158,7 @@ The model name is in the path, not the request body.
 #### `GeminiRequest.java` (DTO)
 
 ```java
-package com.lantz.airouter.gemini;
+package net.blantz.airouter.gemini;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
@@ -180,7 +180,7 @@ public record GeminiRequest(
 #### `GeminiResponse.java` (DTO)
 
 ```java
-package com.lantz.airouter.gemini;
+package net.blantz.airouter.gemini;
 
 import java.util.List;
 
@@ -209,7 +209,7 @@ Translates between Gemini and the internal prompt string that `DispatchService.d
 expects. (Mirrors the role `FormatAdapter` plays for OpenAI ↔ Anthropic.)
 
 ```java
-package com.lantz.airouter.gemini;
+package net.blantz.airouter.gemini;
 
 import org.springframework.stereotype.Component;
 import java.util.stream.Collectors;
@@ -238,11 +238,11 @@ For full multi-turn memory: pass the full conversation to `ChatMemory` via
 #### `GeminiController.java`
 
 ```java
-package com.lantz.airouter.controller;
+package net.blantz.airouter.controller;
 
-import com.lantz.airouter.gemini.*;
-import com.lantz.protocol.interfaces.DispatchService;
-import com.lantz.airouter.memory.SessionIdExtractor;
+import net.blantz.airouter.gemini.*;
+import net.blantz.protocol.interfaces.DispatchService;
+import net.blantz.airouter.memory.SessionIdExtractor;
 import org.springframework.web.bind.annotation.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -394,7 +394,7 @@ gemini -m gemini-2.5-pro                  # specific model
 echo "What is RAG?" | gemini             # single-shot pipe
 
 # File context — similar to Claude Code's file attachment
-gemini "@src/main/java/com/lantz/airouter/tools/DispatchService.java review this interface"
+gemini "@src/main/java/net/blantz/airouter/tools/DispatchService.java review this interface"
 ```
 
 ### 5.4 Capturing the wire format for development
