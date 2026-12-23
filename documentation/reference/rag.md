@@ -71,7 +71,7 @@ Tuned via `retriever.*` (`rag.properties`) and `cluster.reranker.*`
   the chunks it retrieved (`StrongAnswerService`, whole or streamed; Ai-router#28).
 
 **Reranker service** (`bge-reranker-v2-m3`):
-- Runs as the launchd login agent `com.lantz.reranker` on defiant, on its GPU (`--device mps`) —
+- Runs as the launchd login agent `net.blantz.reranker` on defiant, on its GPU (`--device mps`) —
   see `../reranker/README.md`; restart with `../reranker/restart.sh`.
 - Health: `/usr/bin/curl http://defiant.blantz.net:8090/health`
 - Config: `cluster.reranker.*` in `rag.properties`; `cluster.reranker.enabled=false` bypasses

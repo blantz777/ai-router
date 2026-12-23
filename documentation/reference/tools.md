@@ -57,7 +57,7 @@ images get slow (`0` = the model's default size).
 **Flux runs on its own image-only Ollama 0.32.5 instance** (`cluster.ollama.image.url`, port
 11435 on defiant, with its own models directory), because Ollama 0.32.6+ removed image generation
 (`image generation models are not currently supported`). Install steps and stop/start commands are
-in `deploy/com.lantz.ollama-image.plist`; restart with `deploy/restart-ollama-image.sh`. When a
+in `deploy/net.blantz.ollama-image.plist`; restart with `deploy/restart-ollama-image.sh`. When a
 current Ollama supports image models again, move Flux to the main instance and retire this one.
 
 Controlled by `image.properties`:

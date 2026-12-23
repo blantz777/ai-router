@@ -29,7 +29,7 @@ cd ~/git/ai/cluster-build
 ```
 
 `./gradlew bootJar` inside this directory also works; it then resolves the library snapshots from
-the `ai` org's Maven registry on Forgejo (repository from `lantz.app-conventions`, credentials
+the `ai` org's Maven registry on Forgejo (repository from `net.blantz.app-conventions`, credentials
 `forgejoMavenUser` / `forgejoMavenToken` in `~/.gradle/gradle.properties`), where CI publishes each
 library after a passing push to its master.
 
@@ -59,7 +59,7 @@ langchain4j-mcp issue, not ours — the flag is a stopgap, not a fix; watch upst
 the router and its libraries, builds mcpsample + the router through `~/git/ai/cluster-build`, copies
 the jar and `run.sh` to `~/ai-env/router`, installs `cluster-build/config/cluster.properties` as
 `~/ai-env/cluster/cluster.properties`, then calls `./restart.sh`. `restart.sh` restarts the launchd system
-daemon `com.lantz.ai-router` (`deploy/com.lantz.ai-router.plist`; one-time install steps are in
+daemon `net.blantz.ai-router` (`deploy/net.blantz.ai-router.plist`; one-time install steps are in
 its header) through `cluster-build/ops/restart-service.sh` and waits for `/api/status`. Redirect
 their output to a file; never pipe it. Do **not** start the router with `ssh host ./run.sh` —
 macOS Local Network privacy drops the JVM's LAN connections ("No route to host", kernel log
@@ -370,7 +370,7 @@ The external MCP client (`ExternalMcpRegistry`, `McpClientSupport`) lives in `ne
 
 ## Build quality gates
 
-Conventions come from the `lantz.app-conventions` plugin in `../build-logic`. `./gradlew check`
+Conventions come from the `net.blantz.app-conventions` plugin in `../build-logic`. `./gradlew check`
 (and therefore `build`) runs three gates:
 
 - **Spotless** (google-java-format) — `compileJava` depends on `spotlessApply`, so sources are

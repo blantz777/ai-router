@@ -13,20 +13,20 @@
   quit with "User canceled", -128), then to its server if that is still up after 10 s, then
   `open -g … hidden` as its login item does. Processes are matched by path under
   /Applications/Ollama.app: the image-only Ollama in ~/ollama-image has the same bundle id. The image instance pins its own
-  OLLAMA_NUM_PARALLEL / OLLAMA_MAX_LOADED_MODELS in com.lantz.ollama-image.plist.
+  OLLAMA_NUM_PARALLEL / OLLAMA_MAX_LOADED_MODELS in net.blantz.ollama-image.plist.
 
   Install (as brian, on defiant). Loading restarts the main Ollama: in-flight chats fail.
     launchctl unload ~/Library/LaunchAgents/ollama_env.plist && rm ~/Library/LaunchAgents/ollama_env.plist
-    cp deploy/com.lantz.ollama-env.plist ~/Library/LaunchAgents/
-    launchctl load ~/Library/LaunchAgents/com.lantz.ollama-env.plist
+    cp deploy/net.blantz.ollama-env.plist ~/Library/LaunchAgents/
+    launchctl load ~/Library/LaunchAgents/net.blantz.ollama-env.plist
   Check:
     grep -oE "OLLAMA_(NUM_PARALLEL|MAX_LOADED_MODELS|KEEP_ALIVE):[^ ]*" ~/.ollama/logs/server.log | tail -3
-  Re-run after editing: launchctl kickstart gui/$(id -u)/com.lantz.ollama-env
+  Re-run after editing: launchctl kickstart gui/$(id -u)/net.blantz.ollama-env
 -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.lantz.ollama-env</string>
+  <string>net.blantz.ollama-env</string>
   <key>ProgramArguments</key>
   <array>
     <string>/bin/sh</string>
@@ -36,8 +36,8 @@
   <key>RunAtLoad</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>/tmp/com.lantz.ollama-env.log</string>
+  <string>/tmp/net.blantz.ollama-env.log</string>
   <key>StandardErrorPath</key>
-  <string>/tmp/com.lantz.ollama-env.log</string>
+  <string>/tmp/net.blantz.ollama-env.log</string>
 </dict>
 </plist>

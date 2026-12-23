@@ -41,7 +41,7 @@ doesn't wait behind another model's line. The settings, in `cluster.properties`:
 - `cluster.gate.max-hold` (PT1H): a slot held this long is taken back with a warning.
 
 Slots must match what each node runs. Defiant's llama-server takes `OLLAMA_NUM_PARALLEL=4`
-(`deploy/com.lantz.ollama-env.plist`), so `ultra128=4`. The MLX runner on `ultra64` and `m2max`
+(`deploy/net.blantz.ollama-env.plist`), so `ultra128=4`. The MLX runner on `ultra64` and `m2max`
 takes one request per model whatever that variable says, so those are 1, as is `image`.
 
 - **The router's own calls**: `NodeGates.acquire(url, model, priority)` returns a `Permit`, closed
@@ -77,7 +77,7 @@ takes one request per model whatever that variable says, so those are 1, as is `
 ## Apple on-device model (`apple`, `apple-advanced`)
 
 Apple's Foundation Model, served by `fm serve` (macOS 27.2+) as an OpenAI Chat Completions API on
-each Mac that runs it — login agent `com.lantz.fm-serve`, installed with
+each Mac that runs it — login agent `net.blantz.fm-serve`, installed with
 `cluster-build/ops/fm-serve/install.sh` (README there). For short jobs that would otherwise take an
 Ollama slot: Spock's titles and summaries, mealie-helper's recipe tags. `AppleRouteHandler` (a
 `PassthroughRoute`, like vision) forwards the whole OpenAI body — system message,
@@ -131,7 +131,7 @@ this, so it's only ever observed right after a reboot.
 
 `OLLAMA_KEEP_ALIVE=-1` on the fast node stops LangChain4j's real inference calls from setting the
 keep-alive timer back to 5 minutes. On defiant it comes from the login agent
-`deploy/com.lantz.ollama-env.plist`, along with `OLLAMA_NUM_PARALLEL=4` and
+`deploy/net.blantz.ollama-env.plist`, along with `OLLAMA_NUM_PARALLEL=4` and
 `OLLAMA_MAX_LOADED_MODELS=3`. A bare `launchctl setenv` is not enough: the Ollama app starts at
 login before such an agent runs, so the agent sets the variables and then restarts the app (install
 steps in its header). Check `grep -oE "OLLAMA_(NUM_PARALLEL|MAX_LOADED_MODELS|KEEP_ALIVE):[^ ]*"

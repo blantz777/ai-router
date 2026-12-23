@@ -43,7 +43,7 @@
 #   ./run.sh -d --server.port=9090    # combine debug and Spring Boot properties
 #
 # Foreground mode (ROUTER_FOREGROUND=1) — used by the launchd daemon
-#   deploy/com.lantz.ai-router.plist. Execs java in the foreground (launchd supervises it), skips
+#   deploy/net.blantz.ai-router.plist. Execs java in the foreground (launchd supervises it), skips
 #   the pid-file kill logic, and sends stdout+stderr to router.log.
 #
 #   Why launchd: macOS Local Network privacy exempts launchd daemons and processes attached to a

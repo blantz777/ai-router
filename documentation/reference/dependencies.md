@@ -8,7 +8,7 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
 - **Spring Boot `4.2.0`** (Spring Framework 7.1, Tomcat 11 / Servlet 6.1; since 2026-11-21).
   `spring-boot-starter-webmvc` (Boot 4's name for the web starter); `TomcatServletWebServerFactory`
   is `org.springframework.boot.tomcat.servlet` now. Tomcat is pinned to `11.0.29` by
-  `build-logic`'s `lantz.app-conventions` (Boot 4.2.0 manages 11.0.27).
+  `build-logic`'s `net.blantz.app-conventions` (Boot 4.2.0 manages 11.0.27).
 - **Jackson 2 everywhere in our code, Jackson 3 only inside Boot.** Boot 4 defaults to Jackson 3
   (`tools.jackson.*`); the router, the `net.blantz` libraries (`JsonNode`/`ObjectNode` in
   frontend-protocols' controllers) and LangChain4j are Jackson 2. `spring-boot-jackson2` (in

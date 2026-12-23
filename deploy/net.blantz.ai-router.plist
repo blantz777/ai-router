@@ -9,21 +9,21 @@
   by the kernel (NECP → "No route to host"). See the note at the top of run.sh.
 
   Install (once, on the router host):
-    sudo cp ~/git/ai/Ai-router/deploy/com.lantz.ai-router.plist /Library/LaunchDaemons/
-    sudo chown root:wheel /Library/LaunchDaemons/com.lantz.ai-router.plist
-    sudo chmod 644 /Library/LaunchDaemons/com.lantz.ai-router.plist
+    sudo cp ~/git/ai/Ai-router/deploy/net.blantz.ai-router.plist /Library/LaunchDaemons/
+    sudo chown root:wheel /Library/LaunchDaemons/net.blantz.ai-router.plist
+    sudo chmod 644 /Library/LaunchDaemons/net.blantz.ai-router.plist
     kill "$(cat ~/ai-env/router/pid)"; rm -f ~/ai-env/router/pid     # stop any run.sh-started instance first
-    sudo launchctl bootstrap system /Library/LaunchDaemons/com.lantz.ai-router.plist
+    sudo launchctl bootstrap system /Library/LaunchDaemons/net.blantz.ai-router.plist
 
   Deploy (builds, copies to ~/ai-env/router, restarts): ~/git/ai/Ai-router/deploy.sh
-  Restart: ~/git/ai/Ai-router/restart.sh  (or sudo launchctl kickstart -k system/com.lantz.ai-router)
+  Restart: ~/git/ai/Ai-router/restart.sh  (or sudo launchctl kickstart -k system/net.blantz.ai-router)
   Stop / uninstall:
-    sudo launchctl bootout system/com.lantz.ai-router
+    sudo launchctl bootout system/net.blantz.ai-router
 -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.lantz.ai-router</string>
+  <string>net.blantz.ai-router</string>
 
   <key>UserName</key>
   <string>brian</string>

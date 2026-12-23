@@ -7,7 +7,7 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
 
 `POST /v1/audio/speech` `{"input", "voice"?}` (`speech/SpeechController`, settings in
 `tts.properties` as `tts.*`) speaks the input with the mlx-audio server on defiant's loopback
-(`cluster.tts.url`, launchd agent `com.lantz.tts`, set up by `cluster-build/ops/tts/install.sh`).
+(`cluster.tts.url`, launchd agent `net.blantz.tts`, set up by `cluster-build/ops/tts/install.sh`).
 The router adds the model (Qwen3-TTS Base) and the voice's reference clip and transcript
 (`tts.voices.<name>.ref-audio`/`ref-text`); an unknown or missing voice gets `tts.default-voice`
 (`spock`), so OpenAI clients' "alloy" works. `model` and `response_format` are ignored: the answer
@@ -23,7 +23,7 @@ the server queues its own requests.
 the style (genre, instruments, voice, mood), `lyrics` the words with `[Verse 1]`-style tags,
 `duration` seconds (10 to `music.max-seconds`, default 60), `bpm` 30–300 or left to the model.
 Music Maker is the caller. The song is made by ACE-Step 1.5 on the 64 GB Studio (`cluster.music.url`,
-launchd agent `com.lantz.music`, set up by `cluster-build/ops/music/install.sh`) through its job API
+launchd agent `net.blantz.music`, set up by `cluster-build/ops/music/install.sh`) through its job API
 (`music/MusicServer`: `/release_task`, `/query_result`, `/v1/audio`). 400 for a missing or too long
 prompt or lyrics or an unknown format; 503 when `cluster.music.url` is blank, the server doesn't
 answer `/health` within `music.ready-timeout`, or the job fails or outlasts `music.timeout`. Counts
@@ -63,7 +63,7 @@ minute for a slide, five to six minutes for a cover, longer when other pictures 
 model has to load. `kind` is `slide` (Z-Image Turbo, default 1280x720) or `cover` (Qwen-Image 2512,
 default 1024x1024); `width` and `height` are multiples of 16 from 256 to 1536; without a `seed` the
 router picks a random one. Music Maker is the caller. The picture is made by the art server on
-the 64 GB Studio (`cluster.art.url`, launchd agent `com.lantz.art`, set up over ssh by
+the 64 GB Studio (`cluster.art.url`, launchd agent `net.blantz.art`, set up over ssh by
 `cluster-build/ops/art/install.sh`) through its `POST /generate` (`art/ArtServer`); it keeps one
 model in memory, makes one picture at a time and ends itself after five idle minutes to free the
 memory. 400 for an unknown kind, a missing or too long prompt (`art.max-prompt-chars`, 2000) or a

@@ -141,11 +141,11 @@ Node ids are the existing `cluster.ollama.<id>.url` names: `ultra128`, `ultra64`
 
 1. **Defiant's capacity (done 2026-11-20).** `OLLAMA_NUM_PARALLEL=4`,
    `OLLAMA_MAX_LOADED_MODELS=3` and `OLLAMA_KEEP_ALIVE=-1` for the Ollama app, from the login agent
-   `Ai-router/deploy/com.lantz.ollama-env.plist`. It sets the variables and then restarts the app,
+   `Ai-router/deploy/net.blantz.ollama-env.plist`. It sets the variables and then restarts the app,
    because a plain `setenv` agent loses the race with the app's own login start. That's why the old
    `ollama_env.plist` (replaced) never got KEEP_ALIVE through. The app refuses an AppleScript quit,
    so the agent sends SIGTERM. After the restart: gpt-oss:120b on llama-server `-c 131072 -np 4`,
-   64 GB at 100% GPU, no swap. The image instance pins itself to 1 (`com.lantz.ollama-image.plist`).
+   64 GB at 100% GPU, no swap. The image instance pins itself to 1 (`net.blantz.ollama-image.plist`).
    **No change on the M1 Ultra 64 or the M2 Max.**
 2. **`NodeGate` in the router**: per-model gates, the priority line, max wait, starvation
    promotion, the optional node cap; cancellation frees the slot (a client that disconnects while

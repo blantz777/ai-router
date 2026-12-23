@@ -16,18 +16,18 @@
     mkdir -p ~/ollama-image/models ~/ollama-image/logs
     unzip ~/Downloads/Ollama-darwin.zip -d ~/ollama-image
     xattr -dr com.apple.quarantine ~/ollama-image/Ollama.app
-    cp deploy/com.lantz.ollama-image.plist ~/Library/LaunchAgents/
-    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.lantz.ollama-image.plist
+    cp deploy/net.blantz.ollama-image.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/net.blantz.ollama-image.plist
     OLLAMA_HOST=127.0.0.1:11435 ~/ollama-image/Ollama.app/Contents/Resources/ollama pull x/flux2-klein:4b
 
   Stop / start:
-    launchctl bootout gui/$(id -u)/com.lantz.ollama-image
-    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.lantz.ollama-image.plist
+    launchctl bootout gui/$(id -u)/net.blantz.ollama-image
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/net.blantz.ollama-image.plist
 -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.lantz.ollama-image</string>
+  <string>net.blantz.ollama-image</string>
 
   <key>ProgramArguments</key>
   <array>
@@ -43,7 +43,7 @@
     <string>/Users/brian/ollama-image/models</string>
     <key>OLLAMA_KEEP_ALIVE</key>
     <string>-1</string>
-    <!-- Pinned so the launchctl setenv values for the main Ollama (com.lantz.ollama-env.plist:
+    <!-- Pinned so the launchctl setenv values for the main Ollama (net.blantz.ollama-env.plist:
          4 parallel, 3 models) never reach this instance: Flux runs one image at a time. -->
     <key>OLLAMA_NUM_PARALLEL</key>
     <string>1</string>

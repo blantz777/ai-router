@@ -5,7 +5,7 @@ Spring Boot 4.2.0 application that is the single entry point for all AI clients 
 LangChain4j agent on the right cluster node, and exposes MCP tools to Claude Code.
 
 Runs on the M1 Ultra 128GB Mac Studio at `defiant.blantz.net:8080` as the launchd system daemon
-`com.lantz.ai-router`. Hosts and models per role come from `~/git/ai/cluster-build/config/cluster.properties`.
+`net.blantz.ai-router`. Hosts and models per role come from `~/git/ai/cluster-build/config/cluster.properties`.
 
 ## Run
 
