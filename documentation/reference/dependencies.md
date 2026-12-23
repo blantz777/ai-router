@@ -67,7 +67,7 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
   Sonnet 5.5 it retries only `cyber` and `frontier_llm` declines). It still sends
   `anthropic-version: 2023-06-01`; moving to `2026-10-21` is a header change, since it sends no
   sampling parameters or documents.
-- **`net.blantz:mcpserver:2.1.1-SNAPSHOT`** — the MCP server library (see `../mcpserver`), on the official
+- **`net.blantz:mcpserver:2.1.2`** — the MCP server library (see `../mcpserver`), on the official
   MCP Java SDK. **`net.blantz:mcpclient:2.0.1-SNAPSHOT`** — the external MCP client (`ExternalMcpRegistry`),
   on `langchain4j-mcp`.
 - **`net.blantz:cloud-chat:1.0.1-SNAPSHOT`** — the OpenAI-compatible and Anthropic Messages chat clients

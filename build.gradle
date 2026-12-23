@@ -65,7 +65,7 @@ dependencies {
     // No langchain4j-qdrant: RAG and code search use the Qdrant gRPC client, which rag-common
     // brings at the version that module used (Ai-router#34).
     implementation 'com.fasterxml.jackson.core:jackson-databind'
-    implementation 'net.blantz:mcpserver:2.1.1-SNAPSHOT'
+    implementation 'net.blantz:mcpserver:2.1.2'
     implementation 'net.blantz:mcpclient:2.0.1-SNAPSHOT'    // external MCP servers (ExternalMcpRegistry)
     implementation 'net.blantz:frontend-protocols:3.3.2-SNAPSHOT'
     implementation 'net.blantz:rag-common:1.0.1-SNAPSHOT'    // Qdrant contract shared with ingest-watcher
