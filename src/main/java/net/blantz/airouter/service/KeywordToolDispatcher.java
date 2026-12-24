@@ -28,6 +28,7 @@ import net.blantz.airouter.agents.FastAgent;
 import net.blantz.airouter.memory.PendingToolCallStore;
 import net.blantz.airouter.tools.ClusterToolDefinition;
 import net.blantz.airouter.tools.MissingToolArgumentsException;
+import net.blantz.mcp.api.ToolErrors;
 import net.blantz.mcpserver.config.McpToolProvider;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -92,12 +93,16 @@ public class KeywordToolDispatcher {
           "okay",
           "sure");
 
+  /** The source of the router's own tools. */
+  private static final String INTERNAL = "internal";
+
   private final McpToolProvider mcpTools;
   private final ToolCallSupport toolCalls;
   private final ObjectMapper objectMapper;
   private final FastAgent fastAgent;
   private final ConversationMemoryService memory;
   private final @Nullable PendingToolCallStore pendingToolCallStore;
+  private final @Nullable ToolArgumentReader argumentReader;
 
   /**
    * Creates the dispatcher.
@@ -117,6 +122,31 @@ public class KeywordToolDispatcher {
       final FastAgent fastAgent,
       final ConversationMemoryService memory,
       @Nullable final PendingToolCallStore pendingToolCallStore) {
+    this(mcpTools, toolCalls, objectMapper, fastAgent, memory, pendingToolCallStore, null);
+  }
+
+  /**
+   * Creates the dispatcher with a model to read a tool's arguments from a request the patterns
+   * can't be relied on for (Ai-router#50).
+   *
+   * @param mcpTools the tool catalog
+   * @param toolCalls the argument patterns and the narration prompt
+   * @param objectMapper builds the argument objects
+   * @param fastAgent narrates tool results
+   * @param memory the conversation memory
+   * @param pendingToolCallStore where a call waits for the user's "yes"; may be {@code null}
+   * @param argumentReader reads arguments with the fast model; {@code null}: patterns only
+   */
+  @org.springframework.beans.factory.annotation.Autowired
+  public KeywordToolDispatcher(
+      final McpToolProvider mcpTools,
+      final ToolCallSupport toolCalls,
+      final ObjectMapper objectMapper,
+      final FastAgent fastAgent,
+      final ConversationMemoryService memory,
+      @Nullable final PendingToolCallStore pendingToolCallStore,
+      @Nullable final ToolArgumentReader argumentReader) {
+    this.argumentReader = argumentReader;
     this.mcpTools = mcpTools;
     this.toolCalls = toolCalls;
     this.objectMapper = objectMapper;
@@ -234,28 +264,39 @@ public class KeywordToolDispatcher {
   Optional<String> dispatchMcpTool(
       final String toolName, final RouteDecision decision, final String sid) {
     log.info("Dispatch: MCP tool='{}' session={}", toolName, sid);
-    final ObjectNode args;
+    // A web search for a follow-up ("who is famous for completing it?") searches with the
+    // question it refers back to; other tools read their arguments from the prompt alone.
+    final String argsText =
+        WEB_SEARCH.equals(toolName) ? decision.routingText() : decision.prompt();
+    final boolean confirm = requiresConfirmation(toolName);
+    ObjectNode args;
     try {
-      // A web search for a follow-up ("who is famous for completing it?") searches with the
-      // question it refers back to; other tools read their arguments from the prompt alone.
-      final String argsText =
-          WEB_SEARCH.equals(toolName) ? decision.routingText() : decision.prompt();
       args = toolCalls.buildToolArguments(objectMapper, mcpTools, toolName, argsText);
+      // The patterns always produce something. For a request that is more than a plain line, what
+      // they cut out is a guess, so a tool about to run unasked gets its arguments from a model.
+      if (!confirm && !ToolCallSupport.plain(argsText)) {
+        args = readByModel(toolName, argsText).orElse(args);
+      }
     } catch (MissingToolArgumentsException e) {
-      log.info(
-          "Dispatch: MCP tool='{}' missing required params {} session={}",
-          toolName,
-          e.missingParameters(),
-          sid);
-      return Optional.of(
-          "This looks like a request to use the '"
-              + toolName
-              + "' tool, but I'm missing required information: "
-              + String.join(", ", e.missingParameters())
-              + ". Please include those details and I'll try again.");
+      final Optional<ObjectNode> read = readByModel(toolName, argsText);
+      if (read.isPresent()) {
+        args = read.get();
+      } else {
+        log.info(
+            "Dispatch: MCP tool='{}' missing required params {} session={}",
+            toolName,
+            e.missingParameters(),
+            sid);
+        return Optional.of(
+            "This looks like a request to use the '"
+                + toolName
+                + "' tool, but I'm missing required information: "
+                + String.join(", ", e.missingParameters())
+                + ". Please include those details and I'll try again.");
+      }
     }
 
-    if (requiresConfirmation(toolName)) {
+    if (confirm) {
       if (pendingToolCallStore != null) {
         pendingToolCallStore.put(sid, toolName, args);
       }
@@ -269,7 +310,7 @@ public class KeywordToolDispatcher {
     }
 
     try {
-      return Optional.of(executeMcpTool(toolName, args, sid, decision.prompt()));
+      return Optional.of(executeMcpTool(toolName, args, sid, decision.prompt(), true));
     } catch (Exception e) {
       log.error("Dispatch: MCP tool='{}' failed: {}", toolName, e.getMessage(), e);
       return Optional.empty(); // fall through to normal routing
@@ -291,11 +332,17 @@ public class KeywordToolDispatcher {
       final String toolName,
       final ObjectNode args,
       final String sid,
-      final @Nullable String question)
+      final @Nullable String question,
+      final boolean failOnError)
       throws Exception {
     net.blantz.airouter.feedback.RequestTrace.tool(toolName);
     final var result = mcpTools.dispatchToolCall(toolName, args, sid);
+    // A tool that reports a failure on arguments it was never asked for by name (a location the
+    // patterns cut wrong, say) is no answer: the request goes on to normal routing, where the
+    // model can make the call itself. A call the user confirmed shows its failure as it is.
+    final boolean failed = ToolErrors.takeError(result);
     final String toolText = toolCalls.extractTextFromToolResult(result);
+    if (failed && failOnError) throw new IllegalStateException(toolText);
     if (toolText.contains("Image generated successfully")) {
       String url = "";
       // The caption (Ai-router#6) is the image's alt text, for screen readers and Spock's <img
@@ -323,6 +370,18 @@ public class KeywordToolDispatcher {
           narrationEx.getMessage());
       return toolText;
     }
+  }
+
+  // The arguments as the fast model reads them, for a tool that isn't the router's own: the
+  // router's tools (image, web search, page fetch) take the request as it is and read it
+  // themselves.
+  private Optional<ObjectNode> readByModel(final String toolName, final String text) {
+    if (argumentReader == null) return Optional.empty();
+    return mcpTools.toolDefinitions().stream()
+        .filter(t -> t.name().equalsIgnoreCase(toolName))
+        .findFirst()
+        .filter(t -> !INTERNAL.equals(t.source()))
+        .flatMap(t -> argumentReader.read(t, text));
   }
 
   /**
@@ -366,7 +425,7 @@ public class KeywordToolDispatcher {
     }
     log.info("Dispatch: pending MCP tool='{}' confirmed session={}", call.toolName(), sid);
     try {
-      return Optional.of(executeMcpTool(call.toolName(), call.args(), sid, null));
+      return Optional.of(executeMcpTool(call.toolName(), call.args(), sid, null, false));
     } catch (Exception e) {
       log.error("Dispatch: confirmed MCP tool='{}' failed: {}", call.toolName(), e.getMessage(), e);
       return Optional.of("Sorry, running '" + call.toolName() + "' failed: " + e.getMessage());

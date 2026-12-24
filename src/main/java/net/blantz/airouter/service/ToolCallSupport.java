@@ -90,6 +90,27 @@ public class ToolCallSupport {
 
   // ── MCP tool argument construction ────────────────────────────────────────
 
+  private static final Pattern MORE_THAN_ONE_SENTENCE = Pattern.compile("[.!?;:]\\s+\\S");
+
+  /** The most words a request may have and still be read by the patterns alone. */
+  static final int PLAIN_WORDS = 12;
+
+  /**
+   * Whether a request is plain enough for the patterns here to read a tool's arguments from it: its
+   * last line (the question now, when an earlier turn was put before it) is one sentence of at most
+   * {@value #PLAIN_WORDS} words. "weather in Boston tomorrow?" is; a paragraph that mentions the
+   * weather along the way is not, and its arguments are read by a model (Ai-router#50, {@link
+   * ToolArgumentReader}).
+   *
+   * @param prompt the request
+   * @return whether the patterns can be relied on
+   */
+  public static boolean plain(final String prompt) {
+    final String text = prompt.strip();
+    final String line = text.substring(text.lastIndexOf('\n') + 1).strip();
+    return line.split("\\s+").length <= PLAIN_WORDS && !MORE_THAN_ONE_SENTENCE.matcher(line).find();
+  }
+
   /**
    * Builds the tool input JSON for the given tool name by extracting the relevant content from the
    * natural-language prompt.

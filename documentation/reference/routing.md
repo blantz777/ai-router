@@ -35,6 +35,20 @@ repo name, `port` = the number after "port", `type` = react / react-native|mobil
 `location` = the place asked about, any other first parameter = the whole prompt. A required one
 that can't be filled is asked for (`MissingToolArgumentsException`).
 
+Those patterns are relied on only for a plain request: its last line is one sentence of at most 12
+words (`ToolCallSupport.plain`). For anything longer they cut the wrong piece (2026-12-24: "…for a
+picnic, then check the forecast for Boston…" became the location), so the arguments of a tool that
+isn't the router's own and runs without the user's "yes" are then read by the fast model
+(`ToolArgumentReader`, Ai-router#50): it is shown the tool's parameters and the text and answers
+with one JSON object, of which only the tool's own parameter names and values of at most 300
+characters are kept. The model is also asked when the patterns can't fill a required parameter.
+No usable answer: the patterns' arguments, or the question for the missing ones, as before. A tool
+held for confirmation keeps the patterns' arguments, which the user sees before saying yes. The
+router's own tools (`generate_image`, `web_search`, `fetch_page`, …) read the request themselves.
+When a tool run this way reports a failure (`ToolErrors`), nothing is narrated: the request goes on
+to normal routing, where the model can make the call itself; a call the user confirmed still shows
+its failure.
+
 **Step 1 — Short role aliases.** A static map (`RouteResolver.SHORT_ALIASES`) —
 `planner`/`coder`/`critic`/`review`/`rag`/`documents`/`brainiac`/`fast`/`vision`/`apple`/
 `apple-advanced`/`groq`/`gemini`/`anthropic`/`auto` — maps a model hint directly to a routing category (`groq`/`gemini`/`anthropic`
@@ -129,6 +143,7 @@ from memory.
 | `ToolCallSupport` | tool arguments from free text (locations, paths, code, image URLs, the image-edit marker), image-edit follow-ups, narration prompts |
 | `RouteResolver` / `RouteDecision` | `SHORT_ALIASES`; one decision per request (routing + search text, tool match, pending-confirmation flag; `auto` classification + RAG probe via `classified()`) |
 | `KeywordToolDispatcher` | tool detection (direct + context), arguments, confirmation gate (`PendingToolCallStore`), execution + narration |
+| `ToolArgumentReader` | a tool's arguments read from a longer request by the fast model (Ai-router#50) |
 | `CategoryRouter` + `RouteHandler`s | category → handler (`Plan`/`Code`/`Review`/`Rag`/`Fast`/`Strong`/`Vision`/`Apple`/`Cloud`×3), tool step, timing logs, the default fast/auto-upgrade route |
 | `PassthroughRoute` | routes that take a whole OpenAI body (`VisionRouteHandler`, `AppleRouteHandler`); `ClusterService.passthrough` asks each |
 | `RegistryDispatcher` | registry models: agent vs proxy, failover, unhealthy marking, image-only note |

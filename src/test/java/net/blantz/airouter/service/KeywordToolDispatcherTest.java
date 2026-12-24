@@ -34,6 +34,8 @@ import net.blantz.airouter.tools.ClusterToolDefinition;
 import net.blantz.airouter.tools.MissingToolArgumentsException;
 import net.blantz.airouter.utils.ToolMode;
 import net.blantz.mcp.api.ToolDefinition;
+import net.blantz.mcp.api.ToolErrors;
+import net.blantz.mcp.api.ToolParameter;
 import net.blantz.protocol.backend.ChatTurn;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -639,6 +641,240 @@ class KeywordToolDispatcherTest {
       assertTrue(
           f.tools.toolStep(f.resolver.resolve("weather", null, "s"), "s", "weather").isEmpty());
       assertTrue(store.getMessages("s").isEmpty());
+    }
+  }
+
+  @Nested
+  @DisplayName("arguments read by the fast model (Ai-router#50)")
+  class ArgumentsByModel {
+
+    private static final String LONG =
+        "First reason about what matters for a picnic, then check the forecast for Boston,"
+            + " Massachusetts with your weather tool and tell me whether tomorrow works.";
+
+    private final ToolArgumentReader reader = mock(ToolArgumentReader.class);
+    private final ObjectNode guessed = MAPPER.createObjectNode().put("location", "a picnic, then");
+    private final ObjectNode read = MAPPER.createObjectNode().put("location", "Boston");
+
+    private KeywordToolDispatcher dispatcher(final PendingToolCallStore store) {
+      f.build();
+      return new KeywordToolDispatcher(
+          f.mcpTools, f.toolCalls, MAPPER, f.fastAgent, f.memory, store, reader);
+    }
+
+    private ClusterToolDefinition weather(final String source, final boolean confirm) {
+      final ClusterToolDefinition tool =
+          new ClusterToolDefinition(
+              "get_weather_forecast",
+              "Forecast",
+              List.of(new ToolParameter("location", "City")),
+              p -> true,
+              (args, key) -> null,
+              false,
+              ToolMode.BOTH,
+              source,
+              confirm);
+      doReturn(List.of(tool)).when(f.mcpTools).toolDefinitions();
+      return tool;
+    }
+
+    private void patternsGuess() {
+      when(f.toolCalls.buildToolArguments(any(), any(), eq("get_weather_forecast"), any()))
+          .thenReturn(guessed);
+    }
+
+    private void toolAnswers(final ObjectNode args, final ArrayNode result, final String text)
+        throws Exception {
+      when(f.mcpTools.dispatchToolCall(eq("get_weather_forecast"), eq(args), any()))
+          .thenReturn(result);
+      when(f.toolCalls.extractTextFromToolResult(result)).thenReturn(text);
+    }
+
+    @Test
+    @DisplayName("a request longer than a plain line gets its arguments from the model")
+    void longRequest() throws Exception {
+      final KeywordToolDispatcher d = dispatcher(null);
+      final ClusterToolDefinition tool = weather("mcpsample", false);
+      patternsGuess();
+      when(reader.read(tool, LONG)).thenReturn(Optional.of(read));
+      toolAnswers(read, MAPPER.createArrayNode(), "Rain, 60F");
+      when(f.fastAgent.chat(eq("s"), contains("Rain, 60F"))).thenReturn("Rain tomorrow.");
+
+      assertEquals(
+          Optional.of("Rain tomorrow."),
+          d.dispatchMcpTool("get_weather_forecast", naming(LONG, "s", null, null), "s"));
+      verify(f.mcpTools, never()).dispatchToolCall(any(), eq(guessed), any());
+    }
+
+    @Test
+    @DisplayName("a plain one-line request keeps the patterns' arguments and asks no model")
+    void plainRequest() throws Exception {
+      final KeywordToolDispatcher d = dispatcher(null);
+      weather("mcpsample", false);
+      patternsGuess();
+      toolAnswers(guessed, MAPPER.createArrayNode(), "Sunny");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Sunny.");
+
+      assertEquals(
+          Optional.of("Sunny."),
+          d.dispatchMcpTool(
+              "get_weather_forecast", naming("weather in Boston?", "s", null, null), "s"));
+      verifyNoInteractions(reader);
+    }
+
+    @Test
+    @DisplayName("when the model has no usable answer the patterns' arguments are used")
+    void modelHasNoAnswer() throws Exception {
+      final KeywordToolDispatcher d = dispatcher(null);
+      final ClusterToolDefinition tool = weather("mcpsample", false);
+      patternsGuess();
+      when(reader.read(tool, LONG)).thenReturn(Optional.empty());
+      toolAnswers(guessed, MAPPER.createArrayNode(), "Sunny");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Sunny.");
+
+      assertEquals(
+          Optional.of("Sunny."),
+          d.dispatchMcpTool("get_weather_forecast", naming(LONG, "s", null, null), "s"));
+    }
+
+    @Test
+    @DisplayName("the router's own tools, and a tool with no definition, never go to the model")
+    void internalTools() throws Exception {
+      final KeywordToolDispatcher d = dispatcher(null);
+      weather("internal", false);
+      patternsGuess();
+      toolAnswers(guessed, MAPPER.createArrayNode(), "Sunny");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Sunny.");
+
+      assertEquals(
+          Optional.of("Sunny."),
+          d.dispatchMcpTool("get_weather_forecast", naming(LONG, "s", null, null), "s"));
+
+      doReturn(List.of()).when(f.mcpTools).toolDefinitions();
+      assertEquals(
+          Optional.of("Sunny."),
+          d.dispatchMcpTool("get_weather_forecast", naming(LONG, "s", null, null), "s"));
+      verifyNoInteractions(reader);
+    }
+
+    @Test
+    @DisplayName("the tool is found by its name among the others, whatever the case")
+    void foundByName() throws Exception {
+      final KeywordToolDispatcher d = dispatcher(null);
+      final ClusterToolDefinition tool = weather("mcpsample", false);
+      doReturn(List.of(confirmRequiredTool("add_comment"), tool))
+          .when(f.mcpTools)
+          .toolDefinitions();
+      when(reader.read(tool, LONG)).thenReturn(Optional.of(read));
+      when(f.toolCalls.buildToolArguments(any(), any(), eq("GET_WEATHER_FORECAST"), any()))
+          .thenReturn(guessed);
+      final ArrayNode result = MAPPER.createArrayNode();
+      when(f.mcpTools.dispatchToolCall(eq("GET_WEATHER_FORECAST"), eq(read), any()))
+          .thenReturn(result);
+      when(f.toolCalls.extractTextFromToolResult(result)).thenReturn("Rain");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Rain.");
+
+      assertEquals(
+          Optional.of("Rain."),
+          d.dispatchMcpTool("GET_WEATHER_FORECAST", naming(LONG, "s", null, null), "s"));
+      verify(reader, never()).read(argThat(t -> t.name().equals("add_comment")), any());
+    }
+
+    @Test
+    @DisplayName("with no reader wired, a long request runs on the patterns' arguments")
+    void noReader() throws Exception {
+      f.build();
+      weather("mcpsample", false);
+      patternsGuess();
+      toolAnswers(guessed, MAPPER.createArrayNode(), "Sunny");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Sunny.");
+
+      assertEquals(
+          Optional.of("Sunny."),
+          f.tools.dispatchMcpTool("get_weather_forecast", naming(LONG, "s", null, null), "s"));
+    }
+
+    @Test
+    @DisplayName(
+        "a tool held for the user's yes keeps the patterns' arguments, which the user sees")
+    void heldTool() {
+      final PendingToolCallStore store = new PendingToolCallStore(10);
+      final KeywordToolDispatcher d = dispatcher(store);
+      weather("mcpsample", true);
+      patternsGuess();
+
+      final String answer =
+          d.dispatchMcpTool("get_weather_forecast", naming(LONG, "s", null, null), "s").get();
+
+      assertTrue(answer.contains("a picnic, then"), answer);
+      assertTrue(store.hasPending("s"));
+      verifyNoInteractions(reader);
+    }
+
+    @Test
+    @DisplayName("arguments the patterns couldn't find are read by the model, even on a plain line")
+    void missingFilledByTheModel() throws Exception {
+      final KeywordToolDispatcher d = dispatcher(null);
+      final ClusterToolDefinition tool = weather("mcpsample", false);
+      when(f.toolCalls.buildToolArguments(any(), any(), eq("get_weather_forecast"), any()))
+          .thenThrow(
+              new MissingToolArgumentsException("get_weather_forecast", List.of("location")));
+      when(reader.read(tool, "forecast please")).thenReturn(Optional.of(read));
+      toolAnswers(read, MAPPER.createArrayNode(), "Rain");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Rain.");
+
+      assertEquals(
+          Optional.of("Rain."),
+          d.dispatchMcpTool(
+              "get_weather_forecast", naming("forecast please", "s", null, null), "s"));
+    }
+
+    @Test
+    @DisplayName("arguments neither the patterns nor the model find are asked for")
+    void missingAndNoAnswer() {
+      final KeywordToolDispatcher d = dispatcher(null);
+      final ClusterToolDefinition tool = weather("mcpsample", false);
+      when(f.toolCalls.buildToolArguments(any(), any(), eq("get_weather_forecast"), any()))
+          .thenThrow(
+              new MissingToolArgumentsException("get_weather_forecast", List.of("location")));
+      when(reader.read(tool, "forecast please")).thenReturn(Optional.empty());
+
+      final String answer =
+          d.dispatchMcpTool("get_weather_forecast", naming("forecast please", "s", null, null), "s")
+              .get();
+
+      assertTrue(answer.contains("missing required information: location"), answer);
+      verifyNoInteractions(f.fastAgent);
+    }
+
+    @Test
+    @DisplayName("a tool that reports a failure is no answer: routing goes on, nothing is narrated")
+    void failureFallsThrough() throws Exception {
+      final KeywordToolDispatcher d = dispatcher(null);
+      weather("mcpsample", false);
+      patternsGuess();
+      toolAnswers(guessed, ToolErrors.errorContent("Location not found"), "Location not found");
+
+      assertEquals(
+          Optional.empty(),
+          d.dispatchMcpTool(
+              "get_weather_forecast", naming("weather in Bostn?", "s", null, null), "s"));
+      verifyNoInteractions(f.fastAgent);
+    }
+
+    @Test
+    @DisplayName("a confirmed call's failure is still shown to the user")
+    void confirmedFailureIsShown() throws Exception {
+      final PendingToolCallStore store = new PendingToolCallStore(10);
+      f.pending(store).build();
+      final ObjectNode args = MAPPER.createObjectNode();
+      store.put("s", "add_comment", args);
+      final ArrayNode failed = ToolErrors.errorContent("403 forbidden");
+      when(f.mcpTools.dispatchToolCall(eq("add_comment"), any(), eq("s"))).thenReturn(failed);
+      when(f.toolCalls.extractTextFromToolResult(failed)).thenReturn("403 forbidden");
+      when(f.fastAgent.chat(eq("s"), contains("403 forbidden"))).thenReturn("It was refused.");
+
+      assertEquals(Optional.of("It was refused."), step(f.resolver.resolve("yes", null, "s"), "s"));
     }
   }
 }

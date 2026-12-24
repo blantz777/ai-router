@@ -609,4 +609,48 @@ class ToolCallSupportTest {
               List.of(new ChatTurn("user", "hi"), new ChatTurn("assistant", "Hello!"))));
     }
   }
+
+  @Nested
+  @DisplayName("plain")
+  class Plain {
+
+    @Test
+    @DisplayName("one short sentence is plain; a long one, or two sentences, is not")
+    void plainOrNot() {
+      assertAll(
+          () -> assertTrue(ToolCallSupport.plain("weather in Boston tomorrow?")),
+          () -> assertTrue(ToolCallSupport.plain("  what's the weather in Saint Louis  ")),
+          // An abbreviation's full stop reads as a sentence end: the model reads this one.
+          () -> assertFalse(ToolCallSupport.plain("what's the weather in St. Louis")),
+          () ->
+              assertTrue(
+                  ToolCallSupport.plain(
+                      "one two three four five six seven eight nine ten eleven twelve")),
+          () ->
+              assertFalse(
+                  ToolCallSupport.plain(
+                      "one two three four five six seven eight nine ten eleven twelve thirteen")),
+          () -> assertFalse(ToolCallSupport.plain("I am planning a walk. Check Boston's weather")),
+          () -> assertFalse(ToolCallSupport.plain("plan a picnic; check the weather")),
+          () -> assertFalse(ToolCallSupport.plain("do this: check the weather")),
+          () -> assertFalse(ToolCallSupport.plain("is it nice? check Boston")),
+          () -> assertFalse(ToolCallSupport.plain("wow! check Boston")));
+    }
+
+    @Test
+    @DisplayName("only the last line counts, since an earlier turn may be put before the question")
+    void lastLine() {
+      assertAll(
+          () ->
+              assertTrue(
+                  ToolCallSupport.plain(
+                      "First think about a picnic. Then tell me a lot of things, at length, please."
+                          + "\nwhat about dallas?")),
+          () ->
+              assertFalse(
+                  ToolCallSupport.plain(
+                      "weather in miami?\nI am planning a walk. Check Boston's weather")),
+          () -> assertTrue(ToolCallSupport.plain("weather in miami?\nwhat about dallas?\n")));
+    }
+  }
 }
