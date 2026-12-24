@@ -51,6 +51,30 @@ When a tool run this way reports a failure (`ToolErrors`), nothing is narrated: 
 to normal routing, where the model can make the call itself; a call the user confirmed still shows
 its failure.
 
+**The user's place (Ai-router#51).** A request can need a place and name none: "should I wear a
+coat today?", "weather around me". For a tool with a parameter named `location`, `city`, `place`,
+`address` or `where` (one a model reads arguments for, run without a "yes"), `UserPlace` stands in:
+
+- The patterns' place is relied on only when the plain request's last line ends "in …" or
+  "for …", or is a "what about …" follow-up (`ToolCallSupport.namesPlace`). Any other request is
+  read by the model, which may leave the place out (an answer it can't put as JSON counts as
+  "names nothing", not as a failure; a failed call still stops the tool).
+- A place that is missing, or that points at the user or at nothing ("near me", "here", "my area",
+  "home", "today"; `UserPlace.meansTheUser`), becomes the user's place: the one given earlier in
+  the conversation, else `router.user-place`. The answer then ends "(Place used: ….)", so a wrong
+  one is seen at once.
+- With neither, the router asks "Where are you?" and holds the call for ten minutes. The reply's
+  place ("Boston", "I'm in St. Louis, Missouri.") runs the call, answers the first question and is
+  kept for the session (in memory only, 2,000 sessions). A bare "no" drops the call. A reply that
+  is a question, runs over eight words, or that the tool fails for, is handled as a message of its
+  own. Such a reply counts as a confirmation reply for routing (`isConfirmationReply`).
+- `web_search` is not asked about: when a place is known, "near me", "around here", "nearby" and
+  "in my area" in its query become "near <place>"; otherwise the query is left alone.
+
+`router.user-place` is blank in the repository, which is public: set it in
+`~/.config/ai-secrets/router.user-place`. Nothing is guessed from the client's address. Only the
+keyword tool step does this; a request the classifier never sends to a tool is unchanged.
+
 **Step 1 — Short role aliases.** A static map (`RouteResolver.SHORT_ALIASES`) —
 `planner`/`coder`/`critic`/`review`/`rag`/`documents`/`brainiac`/`fast`/`vision`/`apple`/
 `apple-advanced`/`groq`/`gemini`/`anthropic`/`auto` — maps a model hint directly to a routing category (`groq`/`gemini`/`anthropic`
@@ -146,6 +170,7 @@ from memory.
 | `RouteResolver` / `RouteDecision` | `SHORT_ALIASES`; one decision per request (routing + search text, tool match, pending-confirmation flag; `auto` classification + RAG probe via `classified()`) |
 | `KeywordToolDispatcher` | tool detection (direct + context), arguments, confirmation gate (`PendingToolCallStore`), execution + narration |
 | `ToolArgumentReader` | a tool's arguments read from a longer request by the fast model (Ai-router#50) |
+| `UserPlace` | where the user is, for a request that needs a place and names none: per session, else `router.user-place`, else asked once (Ai-router#51) |
 | `CategoryRouter` + `RouteHandler`s | category → handler (`Plan`/`Code`/`Review`/`Rag`/`Fast`/`Strong`/`Vision`/`Apple`/`Cloud`×3), tool step, timing logs, the default fast/auto-upgrade route |
 | `PassthroughRoute` | routes that take a whole OpenAI body (`VisionRouteHandler`, `AppleRouteHandler`); `ClusterService.passthrough` asks each |
 | `RegistryDispatcher` | registry models: agent vs proxy, failover, unhealthy marking, image-only note |

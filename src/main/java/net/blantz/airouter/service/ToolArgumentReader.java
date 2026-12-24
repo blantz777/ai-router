@@ -30,6 +30,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.blantz.mcp.api.ToolDefinition;
 import net.blantz.mcp.api.ToolParameter;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -137,6 +138,22 @@ public class ToolArgumentReader {
    *     used or the call fails
    */
   public Optional<ObjectNode> read(final ToolDefinition tool, final String text) {
+    return read(tool, text, null);
+  }
+
+  /**
+   * The tool's arguments as the model reads them from the text, when one of them may be filled in
+   * afterwards (the user's own place, Ai-router#51).
+   *
+   * @param tool the tool about to be called
+   * @param text what the user wrote
+   * @param spare a parameter that may be missing; then an answer that names nothing is an empty
+   *     object, not "no answer". {@code null}: every required parameter must be there
+   * @return the arguments; empty when the call fails, or a required parameter other than {@code
+   *     spare} is missing
+   */
+  public Optional<ObjectNode> read(
+      final ToolDefinition tool, final String text, final @Nullable String spare) {
     final List<ToolParameter> parameters = tool.parameters();
     if (parameters.isEmpty()) return Optional.empty();
     final String answer;
@@ -150,7 +167,7 @@ public class ToolArgumentReader {
       log.warn("ToolArgumentReader: {} -- the model call failed: {}", tool.name(), e.toString());
       return Optional.empty();
     }
-    final Optional<ObjectNode> args = parse(parameters, answer);
+    final Optional<ObjectNode> args = parse(parameters, answer, spare);
     log.info(
         "ToolArgumentReader: {} -> {}",
         tool.name(),
@@ -175,16 +192,17 @@ public class ToolArgumentReader {
   // The JSON object in the answer (a model may wrap it in a code fence or a few words), cut down
   // to the tool's own parameters.
   static Optional<ObjectNode> parse(final List<ToolParameter> parameters, final String answer) {
-    if (answer == null) return Optional.empty();
-    final Matcher object = JSON_OBJECT.matcher(answer);
-    if (!object.find()) return Optional.empty();
-    final JsonNode read;
-    try {
-      read = MAPPER.readTree(object.group());
-    } catch (JsonProcessingException e) {
-      return Optional.empty();
-    }
+    return parse(parameters, answer, null);
+  }
+
+  // With a spare parameter, an answer that can't be read names nothing ("{no_input}" for "should
+  // I wear a coat today?", 2026-12-24): the arguments are empty and the spare one is filled in.
+  static Optional<ObjectNode> parse(
+      final List<ToolParameter> parameters, final String answer, final @Nullable String spare) {
     final ObjectNode args = MAPPER.createObjectNode();
+    final Optional<JsonNode> object = object(answer);
+    if (object.isEmpty()) return spare == null ? Optional.empty() : Optional.of(args);
+    final JsonNode read = object.get();
     for (final ToolParameter p : parameters) {
       // An object or an array has no text; a JSON null reads as "null", which names nothing.
       final String text = read.path(p.name()).asText("").strip();
@@ -193,10 +211,21 @@ public class ToolArgumentReader {
           && HAS_A_LETTER_OR_DIGIT.matcher(text).find()
           && !NAMES_NOTHING.contains(text.toLowerCase(Locale.ROOT))) {
         args.put(p.name(), text);
-      } else if (!p.optional()) {
+      } else if (!p.optional() && !p.name().equals(spare)) {
         return Optional.empty();
       }
     }
-    return args.isEmpty() ? Optional.empty() : Optional.of(args);
+    return args.isEmpty() && spare == null ? Optional.empty() : Optional.of(args);
+  }
+
+  private static Optional<JsonNode> object(final @Nullable String answer) {
+    if (answer == null) return Optional.empty();
+    final Matcher object = JSON_OBJECT.matcher(answer);
+    if (!object.find()) return Optional.empty();
+    try {
+      return Optional.of(MAPPER.readTree(object.group()));
+    } catch (JsonProcessingException e) {
+      return Optional.empty();
+    }
   }
 }

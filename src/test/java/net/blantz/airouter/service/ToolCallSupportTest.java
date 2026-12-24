@@ -642,6 +642,38 @@ class ToolCallSupportTest {
   }
 
   @Nested
+  @DisplayName("namesPlace")
+  class NamesPlace {
+
+    @Test
+    @DisplayName("\"in …\", \"for …\" at the end of the last line, or a \"what about …\"")
+    void named() {
+      assertAll(
+          () -> assertTrue(ToolCallSupport.namesPlace("weather in Boston tomorrow?")),
+          () ->
+              assertTrue(ToolCallSupport.namesPlace("  forecast for Saint Louis this weekend.  ")),
+          () -> assertTrue(ToolCallSupport.namesPlace("weather in miami?\nwhat about dallas?")),
+          () -> assertTrue(ToolCallSupport.namesPlace("And  what about Tampa")),
+          () -> assertTrue(ToolCallSupport.namesPlace("what's the weather?\nin Boston!")));
+    }
+
+    @Test
+    @DisplayName("a request with no such form names none")
+    void notNamed() {
+      assertAll(
+          () -> assertFalse(ToolCallSupport.namesPlace("what's the weather?")),
+          () -> assertFalse(ToolCallSupport.namesPlace("weather around me")),
+          // A full stop inside the name stops the pattern: the model reads this one.
+          () -> assertFalse(ToolCallSupport.namesPlace("forecast for St. Louis this weekend")),
+          () -> assertFalse(ToolCallSupport.namesPlace("should I wear a coat today?")),
+          () -> assertFalse(ToolCallSupport.namesPlace("weather in Boston?\nand tomorrow?")),
+          () -> assertFalse(ToolCallSupport.namesPlace("so what about")),
+          () -> assertFalse(ToolCallSupport.namesPlace("tell me what about it matters")),
+          () -> assertFalse(ToolCallSupport.namesPlace("")));
+    }
+  }
+
+  @Nested
   @DisplayName("plain")
   class Plain {
 

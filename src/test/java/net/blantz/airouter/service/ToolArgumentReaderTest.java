@@ -208,4 +208,45 @@ class ToolArgumentReaderTest {
             ToolArgumentReader.parse(
                 List.of(new ToolParameter("days", "How many days", true)), "{}")));
   }
+
+  @Test
+  @DisplayName("with a spare parameter, an answer that names nothing is an empty object")
+  void spareParameter() {
+    assertEquals("{}", json(ToolArgumentReader.parse(PARAMETERS, "{}", "location")));
+    assertEquals("{}", json(ToolArgumentReader.parse(PARAMETERS, "{no_input}", "location")));
+    assertEquals("{}", json(ToolArgumentReader.parse(PARAMETERS, "no idea", "location")));
+    assertEquals("{}", json(ToolArgumentReader.parse(PARAMETERS, null, "location")));
+    assertEquals(
+        "{}", json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\"today\"}", "location")));
+    assertEquals(
+        "{\"days\":\"3\"}",
+        json(ToolArgumentReader.parse(PARAMETERS, "{\"days\":\"3\"}", "location")));
+    assertEquals(
+        "{\"location\":\"Boston\"}",
+        json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\"Boston\"}", "location")));
+  }
+
+  @Test
+  @DisplayName("a required parameter other than the spare one must still be there")
+  void spareIsOnlyOne() {
+    final List<ToolParameter> two =
+        List.of(new ToolParameter("location", "City"), new ToolParameter("date", "Day"));
+    assertEquals("none", json(ToolArgumentReader.parse(two, "{}", "location")));
+    assertEquals(
+        "{\"date\":\"Friday\"}",
+        json(ToolArgumentReader.parse(two, "{\"date\":\"Friday\"}", "location")));
+    assertEquals("none", json(ToolArgumentReader.parse(two, "{\"date\":\"Friday\"}", null)));
+    assertEquals("none", json(ToolArgumentReader.parse(two, "no idea", null)));
+  }
+
+  @Test
+  @DisplayName("read passes the spare parameter on; a failed call is still no answer")
+  void readWithSpare() {
+    modelSays("{no_input}");
+    assertEquals("{}", json(reader.read(tool(PARAMETERS), "coat today?", "location")));
+    assertEquals("none", json(reader.read(tool(PARAMETERS), "coat today?")));
+    when(model.chat(any(ChatMessage.class), any(ChatMessage.class)))
+        .thenThrow(new IllegalStateException("down"));
+    assertEquals("none", json(reader.read(tool(PARAMETERS), "coat today?", "location")));
+  }
 }

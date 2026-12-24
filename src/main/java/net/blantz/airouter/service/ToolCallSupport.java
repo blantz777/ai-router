@@ -256,6 +256,28 @@ public class ToolCallSupport {
 
   // ── Private helpers ───────────────────────────────────────────────────────
 
+  private static final Pattern IN_A_PLACE =
+      Pattern.compile(
+          "(?i)\\b(?:in|for)\\s+([A-Z][\\w \\t,'-]+?)(?:\\s+(?:today|tonight|this\\s+\\w+|tomorrow|next\\s+\\w+))?$");
+
+  private static final Pattern WHAT_ABOUT = Pattern.compile("(?i)^(?:and\\s+)?what about\\s+\\S");
+
+  /**
+   * Whether the patterns can tell where a plain request's place is: its last line ends "in …" or
+   * "for …" ("weather in Boston tomorrow?"), or is a "what about …" follow-up. Anything else
+   * ("what's the weather?", "weather around me") the patterns cut on a guess, so a tool that takes
+   * a place has its arguments read by a model (Ai-router#51).
+   *
+   * @param prompt the request
+   * @return whether the patterns' place can be relied on
+   */
+  public static boolean namesPlace(final String prompt) {
+    final String text = prompt.strip();
+    final String line =
+        text.substring(text.lastIndexOf('\n') + 1).replaceAll("[?!.,]+$", "").strip();
+    return IN_A_PLACE.matcher(line).find() || WHAT_ABOUT.matcher(line).find();
+  }
+
   private String extractLocation(String prompt) {
     String clean = prompt.replaceAll("[?!.,]+$", "").strip();
     clean = clean.replaceAll("(?i)^Use [\\w_]+:\\s*", "");
@@ -267,10 +289,7 @@ public class ToolCallSupport {
       String last = clean.substring(nl + 1).replaceAll("[?!.,]+$", "").strip();
       if (!last.isEmpty()) clean = last;
     }
-    Matcher m =
-        Pattern.compile(
-                "(?i)\\b(?:in|for)\\s+([A-Z][\\w \\t,'-]+?)(?:\\s+(?:today|tonight|this\\s+\\w+|tomorrow|next\\s+\\w+))?$")
-            .matcher(clean);
+    Matcher m = IN_A_PLACE.matcher(clean);
     if (m.find()) return m.group(1).replaceAll(",+$", "").strip();
     String stripped =
         clean

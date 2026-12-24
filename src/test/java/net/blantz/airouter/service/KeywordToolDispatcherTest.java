@@ -696,7 +696,7 @@ class KeywordToolDispatcherTest {
       final KeywordToolDispatcher d = dispatcher(null);
       final ClusterToolDefinition tool = weather("mcpsample", false);
       patternsGuess();
-      when(reader.read(tool, LONG)).thenReturn(Optional.of(read));
+      when(reader.read(tool, LONG, null)).thenReturn(Optional.of(read));
       toolAnswers(read, MAPPER.createArrayNode(), "Rain, 60F");
       when(f.fastAgent.chat(eq("s"), contains("Rain, 60F"))).thenReturn("Rain tomorrow.");
 
@@ -728,7 +728,7 @@ class KeywordToolDispatcherTest {
       final KeywordToolDispatcher d = dispatcher(null);
       final ClusterToolDefinition tool = weather("mcpsample", false);
       patternsGuess();
-      when(reader.read(tool, LONG)).thenReturn(Optional.empty());
+      when(reader.read(tool, LONG, null)).thenReturn(Optional.empty());
 
       assertEquals(
           Optional.empty(),
@@ -765,7 +765,7 @@ class KeywordToolDispatcherTest {
       doReturn(List.of(confirmRequiredTool("add_comment"), tool))
           .when(f.mcpTools)
           .toolDefinitions();
-      when(reader.read(tool, LONG)).thenReturn(Optional.of(read));
+      when(reader.read(tool, LONG, null)).thenReturn(Optional.of(read));
       when(f.toolCalls.buildToolArguments(any(), any(), eq("GET_WEATHER_FORECAST"), any()))
           .thenReturn(guessed);
       final ArrayNode result = MAPPER.createArrayNode();
@@ -819,7 +819,7 @@ class KeywordToolDispatcherTest {
       when(f.toolCalls.buildToolArguments(any(), any(), eq("get_weather_forecast"), any()))
           .thenThrow(
               new MissingToolArgumentsException("get_weather_forecast", List.of("location")));
-      when(reader.read(tool, "forecast please")).thenReturn(Optional.of(read));
+      when(reader.read(tool, "forecast please", null)).thenReturn(Optional.of(read));
       toolAnswers(read, MAPPER.createArrayNode(), "Rain");
       when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Rain.");
 
@@ -837,7 +837,7 @@ class KeywordToolDispatcherTest {
       when(f.toolCalls.buildToolArguments(any(), any(), eq("get_weather_forecast"), any()))
           .thenThrow(
               new MissingToolArgumentsException("get_weather_forecast", List.of("location")));
-      when(reader.read(tool, "forecast please")).thenReturn(Optional.empty());
+      when(reader.read(tool, "forecast please", null)).thenReturn(Optional.empty());
 
       final String answer =
           d.dispatchMcpTool("get_weather_forecast", naming("forecast please", "s", null, null), "s")
@@ -875,6 +875,334 @@ class KeywordToolDispatcherTest {
       when(f.fastAgent.chat(eq("s"), contains("403 forbidden"))).thenReturn("It was refused.");
 
       assertEquals(Optional.of("It was refused."), step(f.resolver.resolve("yes", null, "s"), "s"));
+    }
+  }
+
+  @Nested
+  @DisplayName("the user's place (Ai-router#51)")
+  class UsersPlace {
+
+    private static final String TOOL = "get_weather_forecast";
+    private static final String LOCATION = "location";
+
+    private final ToolArgumentReader reader = mock(ToolArgumentReader.class);
+    private final PendingToolCallStore pending = mock(PendingToolCallStore.class);
+
+    private KeywordToolDispatcher dispatcher(final UserPlace place) {
+      f.build();
+      return new KeywordToolDispatcher(
+          f.mcpTools, f.toolCalls, MAPPER, f.fastAgent, f.memory, pending, reader, place);
+    }
+
+    private ClusterToolDefinition tool(
+        final String name, final String parameter, final String source, final boolean confirm) {
+      final ClusterToolDefinition tool =
+          new ClusterToolDefinition(
+              name,
+              "A tool",
+              List.of(new ToolParameter(parameter, "What")),
+              p -> true,
+              (args, key) -> null,
+              false,
+              ToolMode.BOTH,
+              source,
+              confirm);
+      doReturn(List.of(tool)).when(f.mcpTools).toolDefinitions();
+      return tool;
+    }
+
+    private ClusterToolDefinition weather() {
+      return tool(TOOL, LOCATION, "mcpsample", false);
+    }
+
+    private void patterns(final String tool, final ObjectNode args) {
+      when(f.toolCalls.buildToolArguments(any(), any(), eq(tool), any())).thenReturn(args);
+    }
+
+    private ObjectNode args(final String name, final String value) {
+      return MAPPER.createObjectNode().put(name, value);
+    }
+
+    private void answers(final String tool, final ObjectNode args, final String text)
+        throws Exception {
+      final ArrayNode result = MAPPER.createArrayNode();
+      when(f.mcpTools.dispatchToolCall(eq(tool), eq(args), any())).thenReturn(result);
+      when(f.toolCalls.extractTextFromToolResult(result)).thenReturn(text);
+    }
+
+    @Test
+    @DisplayName("a plain request that names no place is read by the model, then gets the place")
+    void noPlaceNamed() throws Exception {
+      final KeywordToolDispatcher d = dispatcher(new UserPlace("St. Louis"));
+      final ClusterToolDefinition tool = weather();
+      patterns(TOOL, args(LOCATION, "weather"));
+      when(reader.read(tool, "what's the weather?", LOCATION))
+          .thenReturn(Optional.of(MAPPER.createObjectNode()));
+      answers(TOOL, args(LOCATION, "St. Louis"), "Cold, 30F");
+      when(f.fastAgent.chat(eq("s"), contains("Question: what's the weather?")))
+          .thenReturn("Cold.");
+
+      assertEquals(
+          Optional.of("Cold.\n\n(Place used: St. Louis.)"),
+          d.dispatchMcpTool(TOOL, naming("what's the weather?", "s", null, null), "s"));
+    }
+
+    @Test
+    @DisplayName("a place the request names is used as it is, with no note and no model")
+    void placeNamed() throws Exception {
+      final KeywordToolDispatcher d = dispatcher(new UserPlace("St. Louis"));
+      weather();
+      patterns(TOOL, args(LOCATION, "Boston"));
+      answers(TOOL, args(LOCATION, "Boston"), "Rain");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Rain.");
+
+      assertEquals(
+          Optional.of("Rain."),
+          d.dispatchMcpTool(TOOL, naming("weather in Boston?", "s", null, null), "s"));
+      verifyNoInteractions(reader);
+    }
+
+    @Test
+    @DisplayName("\"in my area\" from the patterns means the user's place")
+    void patternsPointAtTheUser() throws Exception {
+      final KeywordToolDispatcher d = dispatcher(new UserPlace("St. Louis"));
+      weather();
+      patterns(TOOL, args(LOCATION, "my area"));
+      answers(TOOL, args(LOCATION, "St. Louis"), "Cold");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Cold.");
+
+      assertEquals(
+          Optional.of("Cold.\n\n(Place used: St. Louis.)"),
+          d.dispatchMcpTool(TOOL, naming("weather in my area?", "s", null, null), "s"));
+      verifyNoInteractions(reader);
+    }
+
+    @Test
+    @DisplayName("a long request whose place the model reads keeps that place")
+    void modelReadsAPlace() throws Exception {
+      final String text =
+          "First think about what a picnic needs. Then check the forecast for Boston.";
+      final KeywordToolDispatcher d = dispatcher(new UserPlace("St. Louis"));
+      final ClusterToolDefinition tool = weather();
+      patterns(TOOL, args(LOCATION, "a picnic"));
+      when(reader.read(tool, text, LOCATION)).thenReturn(Optional.of(args(LOCATION, "Boston")));
+      answers(TOOL, args(LOCATION, "Boston"), "Rain");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Rain.");
+
+      assertEquals(
+          Optional.of("Rain."), d.dispatchMcpTool(TOOL, naming(text, "s", null, null), "s"));
+    }
+
+    @Test
+    @DisplayName("when the model call fails the tool is not run for the user's place")
+    void modelFails() throws Exception {
+      final KeywordToolDispatcher d = dispatcher(new UserPlace("St. Louis"));
+      final ClusterToolDefinition tool = weather();
+      patterns(TOOL, args(LOCATION, "weather"));
+      when(reader.read(tool, "what's the weather?", LOCATION)).thenReturn(Optional.empty());
+
+      assertEquals(
+          Optional.empty(),
+          d.dispatchMcpTool(TOOL, naming("what's the weather?", "s", null, null), "s"));
+      verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("with no place known the user is asked, and the call waits")
+    void asks() throws Exception {
+      final UserPlace place = new UserPlace("");
+      final KeywordToolDispatcher d = dispatcher(place);
+      final ClusterToolDefinition tool = weather();
+      patterns(TOOL, args(LOCATION, "weather"));
+      when(reader.read(tool, "what's the weather?", LOCATION))
+          .thenReturn(Optional.of(MAPPER.createObjectNode().put("days", "2")));
+
+      assertEquals(
+          Optional.of(KeywordToolDispatcher.WHERE_ARE_YOU),
+          d.dispatchMcpTool(TOOL, naming("what's the weather?", "s", null, null), "s"));
+      verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any());
+      assertTrue(d.isConfirmationReply("Boston", "s"));
+      assertTrue(d.isConfirmationReply("no", "s"));
+      assertFalse(d.isConfirmationReply("why do you ask?", "s"));
+      assertFalse(d.isConfirmationReply("Boston", "other"));
+      final UserPlace.Asked call = place.take("s").orElseThrow();
+      assertEquals(TOOL, call.tool());
+      assertEquals(LOCATION, call.parameter());
+      assertEquals("what's the weather?", call.question());
+      assertEquals("{\"days\":\"2\"}", call.args().toString());
+      assertTrue(KeywordToolDispatcher.WHERE_ARE_YOU.startsWith("Where are you?"));
+    }
+
+    @Test
+    @DisplayName("the reply's place runs the held call, answers the first question, and is kept")
+    void replyWithAPlace() throws Exception {
+      final UserPlace place = new UserPlace("");
+      f.store(new SessionMemoryStore(30));
+      final KeywordToolDispatcher d = dispatcher(place);
+      weather();
+      final ObjectNode held = args("days", "2");
+      place.ask("s", TOOL, held, LOCATION, "should I wear a coat?");
+      answers(TOOL, MAPPER.createObjectNode().put("days", "2").put(LOCATION, "Boston"), "Cold");
+      when(f.fastAgent.chat(eq("s"), contains("Question: should I wear a coat?")))
+          .thenReturn("Yes, wear one.");
+
+      assertEquals(
+          Optional.of("Yes, wear one."),
+          d.toolStep(naming("I'm in Boston.", "s", null, null), "s", "I'm in Boston."));
+      assertEquals(Optional.of("Boston"), place.of("s"));
+      assertFalse(place.asked("s"));
+      assertEquals("{\"days\":\"2\"}", held.toString());
+      assertEquals(2, f.memory.history("s").size());
+      verifyNoInteractions(pending);
+    }
+
+    @Test
+    @DisplayName("a bare no drops the held call with a short note")
+    void replyNo() throws Exception {
+      final UserPlace place = new UserPlace("");
+      final KeywordToolDispatcher d = dispatcher(place);
+      place.ask("s", TOOL, args("days", "2"), LOCATION, "coat?");
+
+      assertEquals(
+          Optional.of("OK, I won't look that up."),
+          d.toolStep(naming("never mind", "s", null, null), "s", "never mind"));
+      assertFalse(place.asked("s"));
+      assertEquals(Optional.empty(), place.of("s"));
+      verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("a reply that names no place is a message of its own; the call waits no longer")
+    void replyWithoutAPlace() throws Exception {
+      final UserPlace place = new UserPlace("");
+      final KeywordToolDispatcher d = dispatcher(place);
+      place.ask("s", TOOL, args("days", "2"), LOCATION, "coat?");
+
+      assertEquals(Optional.empty(), d.resolvePlaceAnswer("why do you ask?", "s"));
+      assertFalse(place.asked("s"));
+      verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("a place the tool fails for is not kept, and the reply goes on as a message")
+    void toolFailsForThePlace() throws Exception {
+      final UserPlace place = new UserPlace("");
+      final KeywordToolDispatcher d = dispatcher(place);
+      place.ask("s", TOOL, MAPPER.createObjectNode(), LOCATION, "coat?");
+      when(f.mcpTools.dispatchToolCall(eq(TOOL), any(), any()))
+          .thenThrow(new IllegalStateException("Location not found"));
+
+      assertEquals(Optional.empty(), d.resolvePlaceAnswer("tell me a joke", "s"));
+      assertEquals(Optional.empty(), place.of("s"));
+    }
+
+    @Test
+    @DisplayName("nothing held: a reply is not an answer to where")
+    void nothingHeld() {
+      final KeywordToolDispatcher d = dispatcher(new UserPlace(""));
+      assertEquals(Optional.empty(), d.resolvePlaceAnswer("Boston", "s"));
+      assertFalse(d.isConfirmationReply("Boston", "s"));
+    }
+
+    @Test
+    @DisplayName("a tool held for a yes is not given the user's place")
+    void confirmedToolsAreLeftAlone() {
+      final KeywordToolDispatcher d = dispatcher(new UserPlace("St. Louis"));
+      tool("book_table", "city", "bookings", true);
+      final ObjectNode guess = args("city", "near me");
+      patterns("book_table", guess);
+
+      final String answer =
+          d.dispatchMcpTool("book_table", naming("book a table near me", "s", null, null), "s")
+              .orElseThrow();
+      assertTrue(answer.contains("near me"), answer);
+      verify(pending).put("s", "book_table", guess);
+      verifyNoInteractions(reader);
+    }
+
+    @Test
+    @DisplayName("a tool that takes no place keeps the patterns for a plain request")
+    void noPlaceParameter() throws Exception {
+      final KeywordToolDispatcher d = dispatcher(new UserPlace("St. Louis"));
+      tool("list_things", "kind", "things", false);
+      final ObjectNode guess = args("kind", "near me");
+      patterns("list_things", guess);
+      answers("list_things", guess, "Three");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Three.");
+
+      assertEquals(
+          Optional.of("Three."),
+          d.dispatchMcpTool("list_things", naming("list things near me", "s", null, null), "s"));
+      verifyNoInteractions(reader);
+    }
+
+    @Test
+    @DisplayName("a required place the patterns can't fill is asked for, not reported missing")
+    void missingArgumentIsThePlace() throws Exception {
+      final UserPlace place = new UserPlace("");
+      final KeywordToolDispatcher d = dispatcher(place);
+      final ClusterToolDefinition tool = tool("find_shops", "city", "shops", false);
+      when(f.toolCalls.buildToolArguments(any(), any(), eq("find_shops"), any()))
+          .thenThrow(new MissingToolArgumentsException("find_shops", List.of("city")));
+      when(reader.read(tool, "find shops", "city"))
+          .thenReturn(Optional.of(MAPPER.createObjectNode()));
+
+      assertEquals(
+          Optional.of(KeywordToolDispatcher.WHERE_ARE_YOU),
+          d.dispatchMcpTool("find_shops", naming("find shops", "s", null, null), "s"));
+      assertTrue(place.asked("s"));
+    }
+
+    @Test
+    @DisplayName("a web search \"near me\" names the user's place when one is known")
+    void webSearchNearMe() throws Exception {
+      final KeywordToolDispatcher d = dispatcher(new UserPlace("St. Louis"));
+      patterns("web_search", args("query", "pizza near me"));
+      answers("web_search", args("query", "pizza near St. Louis"), "Three places");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Three.");
+
+      assertEquals(
+          Optional.of("Three."),
+          d.dispatchMcpTool("web_search", naming("pizza near me", "s", null, null), "s"));
+    }
+
+    @Test
+    @DisplayName("with no place known a web search is left as it was and nobody is asked")
+    void webSearchWithoutAPlace() throws Exception {
+      final UserPlace place = new UserPlace("");
+      final KeywordToolDispatcher d = dispatcher(place);
+      final ObjectNode query = args("query", "pizza near me");
+      patterns("web_search", query);
+      answers("web_search", query, "Three places");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Three.");
+
+      assertEquals(
+          Optional.of("Three."),
+          d.dispatchMcpTool("web_search", naming("pizza near me", "s", null, null), "s"));
+      assertFalse(place.asked("s"));
+    }
+
+    @Test
+    @DisplayName("only web search's query is rewritten, and only when it is text")
+    void otherToolsQueriesAreLeft() throws Exception {
+      final KeywordToolDispatcher d = dispatcher(new UserPlace("St. Louis"));
+      final ObjectNode query = args("query", "pizza near me");
+      patterns("search_code", query);
+      answers("search_code", query, "None");
+      final ObjectNode odd = MAPPER.createObjectNode();
+      odd.putObject("query");
+      patterns("web_search", odd);
+      answers("web_search", odd, "None");
+      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("None.");
+
+      assertEquals(
+          Optional.of("None."),
+          d.dispatchMcpTool("search_code", naming("pizza near me", "s", null, null), "s"));
+      assertEquals(
+          Optional.of("None."),
+          d.dispatchMcpTool("web_search", naming("pizza near me", "s", null, null), "s"));
+      assertEquals("{\"query\":\"pizza near me\"}", query.toString());
+      assertEquals("{\"query\":{}}", odd.toString());
     }
   }
 }

@@ -56,6 +56,7 @@ public class KeywordToolDispatcher {
   private static final Logger log = LoggerFactory.getLogger(KeywordToolDispatcher.class);
 
   private static final String WEB_SEARCH = "web_search";
+  private static final String QUERY = "query";
 
   /** Replies that only cancel a held tool: answered with a short note, not sent to a model. */
   private static final Set<String> NEGATIVE_REPLIES =
@@ -104,6 +105,12 @@ public class KeywordToolDispatcher {
   private final ConversationMemoryService memory;
   private final @Nullable PendingToolCallStore pendingToolCallStore;
   private final @Nullable ToolArgumentReader argumentReader;
+  private final @Nullable UserPlace userPlace;
+
+  /** What the user is asked when a request needs their place and none is known. */
+  static final String WHERE_ARE_YOU =
+      "Where are you? Tell me the place (a city is enough) and I'll use it for the rest of this"
+          + " conversation.";
 
   /**
    * Creates the dispatcher.
@@ -138,7 +145,6 @@ public class KeywordToolDispatcher {
    * @param pendingToolCallStore where a call waits for the user's "yes"; may be {@code null}
    * @param argumentReader reads arguments with the fast model; {@code null}: patterns only
    */
-  @org.springframework.beans.factory.annotation.Autowired
   public KeywordToolDispatcher(
       final McpToolProvider mcpTools,
       final ToolCallSupport toolCalls,
@@ -147,7 +153,42 @@ public class KeywordToolDispatcher {
       final ConversationMemoryService memory,
       @Nullable final PendingToolCallStore pendingToolCallStore,
       @Nullable final ToolArgumentReader argumentReader) {
+    this(
+        mcpTools,
+        toolCalls,
+        objectMapper,
+        fastAgent,
+        memory,
+        pendingToolCallStore,
+        argumentReader,
+        null);
+  }
+
+  /**
+   * Creates the dispatcher that also knows where the user is, for a request that needs a place and
+   * names none (Ai-router#51).
+   *
+   * @param mcpTools the tool catalog
+   * @param toolCalls the argument patterns and the narration prompt
+   * @param objectMapper builds the argument objects
+   * @param fastAgent narrates tool results
+   * @param memory the conversation memory
+   * @param pendingToolCallStore where a call waits for the user's "yes"; may be {@code null}
+   * @param argumentReader reads arguments with the fast model; {@code null}: patterns only
+   * @param userPlace the user's place; {@code null}: a request without a place is left as it was
+   */
+  @org.springframework.beans.factory.annotation.Autowired
+  public KeywordToolDispatcher(
+      final McpToolProvider mcpTools,
+      final ToolCallSupport toolCalls,
+      final ObjectMapper objectMapper,
+      final FastAgent fastAgent,
+      final ConversationMemoryService memory,
+      @Nullable final PendingToolCallStore pendingToolCallStore,
+      @Nullable final ToolArgumentReader argumentReader,
+      @Nullable final UserPlace userPlace) {
     this.argumentReader = argumentReader;
+    this.userPlace = userPlace;
     this.mcpTools = mcpTools;
     this.toolCalls = toolCalls;
     this.objectMapper = objectMapper;
@@ -205,9 +246,17 @@ public class KeywordToolDispatcher {
    * @return {@code true} when the reply runs or cancels a held tool
    */
   public boolean isConfirmationReply(final String prompt, final String sid) {
-    return pendingToolCallStore != null
-        && pendingToolCallStore.hasPending(sid)
-        && (isAffirmativeReply(prompt) || isNegativeReply(prompt));
+    return answersWhere(prompt, sid)
+        || (pendingToolCallStore != null
+            && pendingToolCallStore.hasPending(sid)
+            && (isAffirmativeReply(prompt) || isNegativeReply(prompt)));
+  }
+
+  // Whether the reply answers "where are you?" for this session: a place, or a bare "no".
+  private boolean answersWhere(final String prompt, final String sid) {
+    return userPlace != null
+        && userPlace.asked(sid)
+        && (isNegativeReply(prompt) || UserPlace.placeIn(prompt).isPresent());
   }
 
   // ── Execution ─────────────────────────────────────────────────────────────
@@ -228,6 +277,11 @@ public class KeywordToolDispatcher {
   public Optional<String> toolStep(
       final RouteDecision decision, final String sid, final String prompt) {
     if (decision.isScorer() || decision.toolStepDone()) return Optional.empty();
+    final Optional<String> placed = resolvePlaceAnswer(prompt, sid);
+    if (placed.isPresent()) {
+      memory.recordToMemory(prompt, placed.get(), sid);
+      return placed;
+    }
     final boolean hadPending = pendingToolCallStore != null && pendingToolCallStore.hasPending(sid);
     final Optional<String> confirmed = resolvePendingConfirmation(prompt, sid);
     if (confirmed.isPresent()) {
@@ -270,6 +324,11 @@ public class KeywordToolDispatcher {
     final String argsText =
         WEB_SEARCH.equals(toolName) ? decision.routingText() : decision.prompt();
     final boolean confirm = requiresConfirmation(toolName);
+    // A tool that takes a place: when the request names none, the user's own is meant (#51).
+    final String placeParameter = confirm ? null : placeParameter(toolName);
+    final boolean byPatterns =
+        ToolCallSupport.plain(argsText)
+            && (placeParameter == null || ToolCallSupport.namesPlace(argsText));
     ObjectNode args;
     try {
       args = toolCalls.buildToolArguments(objectMapper, mcpTools, toolName, argsText);
@@ -277,8 +336,8 @@ public class KeywordToolDispatcher {
       // they cut out is a guess, so a tool about to run unasked gets its arguments from a model;
       // when the model finds none in the text either, the tool isn't run on the guess and the
       // request goes on to normal routing.
-      if (!confirm && !ToolCallSupport.plain(argsText) && readable(toolName)) {
-        final Optional<ObjectNode> read = readByModel(toolName, argsText);
+      if (!confirm && !byPatterns && readable(toolName)) {
+        final Optional<ObjectNode> read = readByModel(toolName, argsText, placeParameter);
         if (read.isEmpty()) {
           log.info(
               "Dispatch: MCP tool='{}' not run, no arguments found in a long request session={}",
@@ -289,7 +348,7 @@ public class KeywordToolDispatcher {
         args = read.get();
       }
     } catch (MissingToolArgumentsException e) {
-      final Optional<ObjectNode> read = readByModel(toolName, argsText);
+      final Optional<ObjectNode> read = readByModel(toolName, argsText, placeParameter);
       if (read.isPresent()) {
         args = read.get();
       } else {
@@ -320,8 +379,27 @@ public class KeywordToolDispatcher {
               + "\n\nReply \"yes\" to run it, or anything else to cancel.");
     }
 
+    String usedPlace = null;
+    final UserPlace where = userPlace;
+    if (where != null) {
+      final Optional<String> place = where.of(sid);
+      if (WEB_SEARCH.equals(toolName) && place.isPresent() && args.path(QUERY).isTextual()) {
+        args.put(QUERY, UserPlace.nearMe(args.path(QUERY).asText(), place.get()));
+      }
+      if (placeParameter != null && UserPlace.meansTheUser(args.path(placeParameter).asText(""))) {
+        if (place.isEmpty()) {
+          where.ask(sid, toolName, args, placeParameter, decision.prompt());
+          log.info("Dispatch: MCP tool='{}' waits for the user's place session={}", toolName, sid);
+          return Optional.of(WHERE_ARE_YOU);
+        }
+        usedPlace = place.get();
+        args.put(placeParameter, usedPlace);
+      }
+    }
+
     try {
-      return Optional.of(executeMcpTool(toolName, args, sid, decision.prompt(), true));
+      final String answer = executeMcpTool(toolName, args, sid, decision.prompt(), true);
+      return Optional.of(usedPlace == null ? answer : answer + placeNote(usedPlace));
     } catch (Exception e) {
       log.error("Dispatch: MCP tool='{}' failed: {}", toolName, e.getMessage(), e);
       return Optional.empty(); // fall through to normal routing
@@ -386,10 +464,55 @@ public class KeywordToolDispatcher {
   // The arguments as the fast model reads them, for a tool that isn't the router's own: the
   // router's tools (image, web search, page fetch) take the request as it is and read it
   // themselves.
-  private Optional<ObjectNode> readByModel(final String toolName, final String text) {
+  private Optional<ObjectNode> readByModel(
+      final String toolName, final String text, final @Nullable String spare) {
     final ToolArgumentReader reader = argumentReader;
     if (reader == null) return Optional.empty();
-    return readableTool(toolName).flatMap(t -> reader.read(t, text));
+    return readableTool(toolName).flatMap(t -> reader.read(t, text, spare));
+  }
+
+  // The parameter a place goes in, for a tool whose arguments a model reads; null when the tool
+  // takes no place or the user's place isn't kept here.
+  private @Nullable String placeParameter(final String toolName) {
+    if (userPlace == null) return null;
+    return readableTool(toolName).flatMap(UserPlace::parameter).orElse(null);
+  }
+
+  // Said under an answer for a place the user didn't name, so a wrong one is seen at once.
+  private static String placeNote(final String place) {
+    return "\n\n(Place used: " + place + ".)";
+  }
+
+  /**
+   * Answers a reply to "where are you?": the held tool runs for the place, which is then kept for
+   * the session. The held call is consumed either way.
+   *
+   * @return the tool's answer, a short note for a bare "no"; empty when nothing was held, the reply
+   *     names no place, or the tool fails for it (the reply is then a message of its own)
+   */
+  Optional<String> resolvePlaceAnswer(final String prompt, final String sid) {
+    final UserPlace where = userPlace;
+    if (where == null) return Optional.empty();
+    final Optional<UserPlace.Asked> held = where.take(sid);
+    if (held.isEmpty()) return Optional.empty();
+    final UserPlace.Asked call = held.get();
+    if (isNegativeReply(prompt)) return Optional.of("OK, I won't look that up.");
+    final Optional<String> place = UserPlace.placeIn(prompt);
+    if (place.isEmpty()) return Optional.empty();
+    final ObjectNode args = call.args().deepCopy().put(call.parameter(), place.get());
+    try {
+      final String answer = executeMcpTool(call.tool(), args, sid, call.question(), true);
+      where.remember(sid, place.get());
+      log.info("Dispatch: MCP tool='{}' ran for the user's place session={}", call.tool(), sid);
+      return Optional.of(answer);
+    } catch (Exception e) {
+      log.info(
+          "Dispatch: MCP tool='{}' failed for the place given: {} session={}",
+          call.tool(),
+          e.getMessage(),
+          sid);
+      return Optional.empty();
+    }
   }
 
   // Whether a model reads this tool's arguments: there is a reader, and the tool is not the
