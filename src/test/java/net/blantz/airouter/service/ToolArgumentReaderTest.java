@@ -179,6 +179,20 @@ class ToolArgumentReaderTest {
   }
 
   @Test
+  @DisplayName("a value of punctuation alone is no value; one letter or digit is enough")
+  void punctuationAlone() {
+    assertEquals("none", json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\"{}\"}")));
+    assertEquals("none", json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\"?\"}")));
+    assertEquals(
+        "{\"location\":\"A\"}", json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\"A\"}")));
+    assertEquals(
+        "{\"location\":\"7\"}", json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\"7\"}")));
+    assertEquals(
+        "{\"location\":\"\u6771\u4eac\"}",
+        json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\"\u6771\u4eac\"}")));
+  }
+
+  @Test
   @DisplayName("a tool whose parameters are all optional and all absent gets no arguments")
   void allOptionalAndAbsent() {
     assertEquals(
