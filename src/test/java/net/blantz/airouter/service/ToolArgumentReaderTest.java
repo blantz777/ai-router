@@ -169,6 +169,13 @@ class ToolArgumentReaderTest {
     assertEquals("none", json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\" Here \"}")));
     assertEquals("none", json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\"N/A\"}")));
     assertEquals(
+        "none", json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\"Current Location\"}")));
+    assertEquals(
+        "none", json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\"my location\"}")));
+    assertEquals(
+        "none",
+        json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\"the user's location\"}")));
+    assertEquals(
         "{\"location\":\"Boston\"}",
         json(
             ToolArgumentReader.parse(
