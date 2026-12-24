@@ -23,7 +23,9 @@ import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import net.blantz.mcp.api.ToolDefinition;
 import net.blantz.mcp.api.ToolParameter;
 import org.slf4j.Logger;
@@ -53,6 +55,29 @@ public class ToolArgumentReader {
 
   /** The longest value kept: an argument read this way is a name or a phrase, not a document. */
   static final int MAX_VALUE = 300;
+
+  /**
+   * Words that point at something without naming it. The fast model gives one of these when the
+   * text names nothing for a parameter ("should I wear a coat today?" gave the location "today",
+   * which the weather service then found as a place, 2026-12-24), so as a whole value they count as
+   * no value.
+   */
+  static final Set<String> NAMES_NOTHING =
+      Set.of(
+          "today",
+          "tonight",
+          "tomorrow",
+          "yesterday",
+          "now",
+          "here",
+          "there",
+          "it",
+          "this",
+          "that",
+          "none",
+          "unknown",
+          "n/a",
+          "null");
 
   /**
    * The instruction. Tried on the fast model (qwen3.5:4b) on 2026-12-24 with long requests, a
@@ -141,9 +166,11 @@ public class ToolArgumentReader {
     }
     final ObjectNode args = MAPPER.createObjectNode();
     for (final ToolParameter p : parameters) {
-      final JsonNode value = read.path(p.name());
-      final String text = value.isValueNode() && !value.isNull() ? value.asText().strip() : "";
-      if (!text.isEmpty() && text.length() <= MAX_VALUE) {
+      // An object or an array has no text; a JSON null reads as "null", which names nothing.
+      final String text = read.path(p.name()).asText("").strip();
+      if (!text.isEmpty()
+          && text.length() <= MAX_VALUE
+          && !NAMES_NOTHING.contains(text.toLowerCase(Locale.ROOT))) {
         args.put(p.name(), text);
       } else if (!p.optional()) {
         return Optional.empty();

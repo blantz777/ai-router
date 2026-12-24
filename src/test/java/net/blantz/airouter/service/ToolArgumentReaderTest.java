@@ -162,6 +162,23 @@ class ToolArgumentReaderTest {
   }
 
   @Test
+  @DisplayName(
+      "a word that names nothing is no value, whatever its case; inside a phrase it is fine")
+  void wordsThatNameNothing() {
+    assertEquals("none", json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\"today\"}")));
+    assertEquals("none", json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\" Here \"}")));
+    assertEquals("none", json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\"N/A\"}")));
+    assertEquals(
+        "{\"location\":\"Boston\"}",
+        json(
+            ToolArgumentReader.parse(
+                PARAMETERS, "{\"location\":\"Boston\",\"days\":\"tomorrow\"}")));
+    assertEquals(
+        "{\"location\":\"Here Be Dragons Pub\"}",
+        json(ToolArgumentReader.parse(PARAMETERS, "{\"location\":\"Here Be Dragons Pub\"}")));
+  }
+
+  @Test
   @DisplayName("a tool whose parameters are all optional and all absent gets no arguments")
   void allOptionalAndAbsent() {
     assertEquals(

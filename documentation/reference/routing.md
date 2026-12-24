@@ -42,7 +42,9 @@ isn't the router's own and runs without the user's "yes" are then read by the fa
 (`ToolArgumentReader`, Ai-router#50): it is shown the tool's parameters and the text and answers
 with one JSON object, of which only the tool's own parameter names and values of at most 300
 characters are kept. The model is also asked when the patterns can't fill a required parameter.
-No usable answer: the patterns' arguments, or the question for the missing ones, as before. A tool
+A value that names nothing ("today", "here", "it", …) counts as no value. With no usable answer
+for a long request the tool isn't run on the patterns' guess: the request goes on to normal
+routing (for a missing required parameter, the question for it, as before). A tool
 held for confirmation keeps the patterns' arguments, which the user sees before saying yes. The
 router's own tools (`generate_image`, `web_search`, `fetch_page`, …) read the request themselves.
 When a tool run this way reports a failure (`ToolErrors`), nothing is narrated: the request goes on

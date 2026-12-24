@@ -723,18 +723,18 @@ class KeywordToolDispatcherTest {
     }
 
     @Test
-    @DisplayName("when the model has no usable answer the patterns' arguments are used")
+    @DisplayName("when the model finds no arguments in a long request the tool is not run at all")
     void modelHasNoAnswer() throws Exception {
       final KeywordToolDispatcher d = dispatcher(null);
       final ClusterToolDefinition tool = weather("mcpsample", false);
       patternsGuess();
       when(reader.read(tool, LONG)).thenReturn(Optional.empty());
-      toolAnswers(guessed, MAPPER.createArrayNode(), "Sunny");
-      when(f.fastAgent.chat(eq("s"), anyString())).thenReturn("Sunny.");
 
       assertEquals(
-          Optional.of("Sunny."),
+          Optional.empty(),
           d.dispatchMcpTool("get_weather_forecast", naming(LONG, "s", null, null), "s"));
+      verify(f.mcpTools, never()).dispatchToolCall(any(), any(), any());
+      verifyNoInteractions(f.fastAgent);
     }
 
     @Test

@@ -28,6 +28,7 @@ import net.blantz.airouter.agents.FastAgent;
 import net.blantz.airouter.memory.PendingToolCallStore;
 import net.blantz.airouter.tools.ClusterToolDefinition;
 import net.blantz.airouter.tools.MissingToolArgumentsException;
+import net.blantz.mcp.api.ToolDefinition;
 import net.blantz.mcp.api.ToolErrors;
 import net.blantz.mcpserver.config.McpToolProvider;
 import org.jspecify.annotations.Nullable;
@@ -273,9 +274,19 @@ public class KeywordToolDispatcher {
     try {
       args = toolCalls.buildToolArguments(objectMapper, mcpTools, toolName, argsText);
       // The patterns always produce something. For a request that is more than a plain line, what
-      // they cut out is a guess, so a tool about to run unasked gets its arguments from a model.
-      if (!confirm && !ToolCallSupport.plain(argsText)) {
-        args = readByModel(toolName, argsText).orElse(args);
+      // they cut out is a guess, so a tool about to run unasked gets its arguments from a model;
+      // when the model finds none in the text either, the tool isn't run on the guess and the
+      // request goes on to normal routing.
+      if (!confirm && !ToolCallSupport.plain(argsText) && readable(toolName)) {
+        final Optional<ObjectNode> read = readByModel(toolName, argsText);
+        if (read.isEmpty()) {
+          log.info(
+              "Dispatch: MCP tool='{}' not run, no arguments found in a long request session={}",
+              toolName,
+              sid);
+          return Optional.empty();
+        }
+        args = read.get();
       }
     } catch (MissingToolArgumentsException e) {
       final Optional<ObjectNode> read = readByModel(toolName, argsText);
@@ -376,12 +387,23 @@ public class KeywordToolDispatcher {
   // router's tools (image, web search, page fetch) take the request as it is and read it
   // themselves.
   private Optional<ObjectNode> readByModel(final String toolName, final String text) {
+    final ToolArgumentReader reader = argumentReader;
+    if (reader == null) return Optional.empty();
+    return readableTool(toolName).flatMap(t -> reader.read(t, text));
+  }
+
+  // Whether a model reads this tool's arguments: there is a reader, and the tool is not the
+  // router's own.
+  private boolean readable(final String toolName) {
+    return readableTool(toolName).isPresent();
+  }
+
+  private Optional<? extends ToolDefinition> readableTool(final String toolName) {
     if (argumentReader == null) return Optional.empty();
     return mcpTools.toolDefinitions().stream()
         .filter(t -> t.name().equalsIgnoreCase(toolName))
         .findFirst()
-        .filter(t -> !INTERNAL.equals(t.source()))
-        .flatMap(t -> argumentReader.read(t, text));
+        .filter(t -> !INTERNAL.equals(t.source()));
   }
 
   /**
