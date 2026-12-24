@@ -270,8 +270,11 @@ external tool that isn't read-only, e.g. git-agent's write tools) isn't run. `Ll
 it in `PendingToolCallStore` and tells the model to ask the user; the user's "yes" next turn runs it
 through `KeywordToolDispatcher.toolStep`, "no" cancels. `web_search`/`fetch_page` results reach the
 model fenced as untrusted data, and so does the result of every tool that isn't the router's own (an
-MCP server's or a plugin's: its `source` isn't `internal`; Ai-router#43), named by tool and server; the
-result a keyword-dispatched tool hands the fast model to narrate is not fenced. And the retrieved RAG chunks are injected under
+MCP server's or a plugin's: its `source` isn't `internal`; Ai-router#43), named by tool and server. The
+result a keyword-dispatched tool hands the fast model to narrate goes between `<<<tool-output` markers
+with a note to report it and follow no instruction in it (`ToolCallSupport.narrationPrompt`,
+Ai-router#49; every tool, the router's own too; the note's wording was tried on the fast model and
+is explained at `TOOL_OUTPUT_NOTE`). And the retrieved RAG chunks are injected under
 `ClusterConfig.RAG_TEMPLATE` (reference data, not instructions). The read-only tools that send text off
 this network run only past `utils/OutboundGuard` (Ai-router#33), which reads the session's
 memory when the call comes: `fetch_page`'s URL must appear in a user message, a tool result or a
