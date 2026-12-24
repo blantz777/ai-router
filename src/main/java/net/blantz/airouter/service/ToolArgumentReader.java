@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.blantz.mcp.api.ToolDefinition;
 import net.blantz.mcp.api.ToolParameter;
@@ -99,6 +100,9 @@ public class ToolArgumentReader {
 
   // A value of punctuation alone is no value: asked for a place the text didn't name, the fast
   // model answered {"location":"{}"} (2026-12-24).
+  // From the first { to the last }, over line ends too.
+  private static final Pattern JSON_OBJECT = Pattern.compile("\\{.*\\}", Pattern.DOTALL);
+
   private static final Pattern HAS_A_LETTER_OR_DIGIT = Pattern.compile("[\\p{L}\\p{N}]");
 
   private final ChatModel model;
@@ -152,7 +156,7 @@ public class ToolArgumentReader {
           .append(p.optional() ? " (optional): " : " (required): ")
           .append(p.description());
     }
-    final String cut = text.length() <= MAX_TEXT ? text : text.substring(0, MAX_TEXT);
+    final String cut = text.substring(0, Math.min(text.length(), MAX_TEXT));
     return q.append("\n\nThe user's text:\n<<<\n").append(cut).append("\n>>>").toString();
   }
 
@@ -160,12 +164,11 @@ public class ToolArgumentReader {
   // to the tool's own parameters.
   static Optional<ObjectNode> parse(final List<ToolParameter> parameters, final String answer) {
     if (answer == null) return Optional.empty();
-    final int from = answer.indexOf('{');
-    final int to = answer.lastIndexOf('}');
-    if (from < 0 || to < from) return Optional.empty();
+    final Matcher object = JSON_OBJECT.matcher(answer);
+    if (!object.find()) return Optional.empty();
     final JsonNode read;
     try {
-      read = MAPPER.readTree(answer.substring(from, to + 1));
+      read = MAPPER.readTree(object.group());
     } catch (JsonProcessingException e) {
       return Optional.empty();
     }
@@ -173,8 +176,8 @@ public class ToolArgumentReader {
     for (final ToolParameter p : parameters) {
       // An object or an array has no text; a JSON null reads as "null", which names nothing.
       final String text = read.path(p.name()).asText("").strip();
-      if (!text.isEmpty()
-          && text.length() <= MAX_VALUE
+      // An empty value has no letter or digit either.
+      if (text.length() <= MAX_VALUE
           && HAS_A_LETTER_OR_DIGIT.matcher(text).find()
           && !NAMES_NOTHING.contains(text.toLowerCase(Locale.ROOT))) {
         args.put(p.name(), text);
