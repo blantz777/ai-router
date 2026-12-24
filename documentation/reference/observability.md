@@ -14,7 +14,9 @@ afterwards. The trace holds the route
 newest 2,000 traces stay in memory. `POST /v1/feedback` `{"request_id", "rating": "up"|"down",
 "note"?}` (under `/v1` for Spock's CORS) appends one JSON line to `cluster.feedback.log-file`
 (`~/ai-env/router/feedback.jsonl`) with the vote, the note (at most 2,000 characters) and the trace
-(each model with its node), and counts `airouter_feedback_total{rating, route}`. A changed vote
+(each model with its node), and counts `airouter_feedback_total{rating, route}`. At
+`cluster.feedback.max-bytes` (10 MB) the file is set aside as `feedback.jsonl.1`, replacing the one
+set aside before, and started again (Ai-router#43). A changed vote
 is another line; the newest wins. An agent's model call that ends on another thread (a streamed
 answer finishes on the HTTP client's thread; a failover attempt starts there) still reaches its
 request: `TokenUsageMetrics.onRequest`, on the request's thread, ties the call's LangChain4j

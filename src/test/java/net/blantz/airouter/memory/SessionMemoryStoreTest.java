@@ -211,4 +211,50 @@ class SessionMemoryStoreTest {
             .toList();
     assertAll(() -> assertEquals(1, started.size()), () -> assertTrue(started.get(0).isDaemon()));
   }
+
+  @Test
+  @DisplayName("past the cap, the session used longest ago goes and the listener hears of it")
+  void capDropsLeastRecentlyUsed() throws Exception {
+    final SessionMemoryStore capped = new SessionMemoryStore(30, 2);
+    final List<Object> removed = new java.util.ArrayList<>();
+    capped.setOnRemove(removed::add);
+    capped.updateMessages("a", List.of(UserMessage.from("1")));
+    Thread.sleep(5);
+    capped.updateMessages("b", List.of(UserMessage.from("2")));
+    assertEquals(List.of(), removed, "at the cap nothing goes");
+    Thread.sleep(5);
+    capped.getMessages("a"); // a is now the more recently used
+    Thread.sleep(5);
+
+    capped.append("c", List.of(UserMessage.from("3")));
+
+    assertEquals(List.of("b"), removed);
+    assertEquals(2, capped.activeSessionCount());
+    assertEquals(1, capped.getMessages("a").size());
+    assertEquals(1, capped.getMessages("c").size());
+    assertTrue(capped.getMessages("b").isEmpty());
+  }
+
+  @Test
+  @DisplayName("the session just written is never the one dropped, even with a cap of one")
+  void capKeepsTheSessionJustWritten() throws Exception {
+    final SessionMemoryStore capped = new SessionMemoryStore(30, 1);
+    capped.updateMessages("a", List.of(UserMessage.from("1")));
+    Thread.sleep(5);
+
+    capped.updateMessages("b", List.of(UserMessage.from("2")));
+
+    assertEquals(1, capped.activeSessionCount());
+    assertEquals(1, capped.getMessages("b").size());
+  }
+
+  @Test
+  @DisplayName("a cap of zero is no cap, and the default is 2000")
+  void noCap() {
+    final SessionMemoryStore open = new SessionMemoryStore(30, 0);
+    for (int i = 0; i < 5; i++) open.updateMessages("s" + i, List.of(UserMessage.from("x")));
+
+    assertEquals(5, open.activeSessionCount());
+    assertEquals(2000, SessionMemoryStore.DEFAULT_MAX_SESSIONS);
+  }
 }

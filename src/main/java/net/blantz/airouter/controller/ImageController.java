@@ -66,11 +66,12 @@ public class ImageController {
    * @param evictionDays number of days after which generated images are deleted (default: 14,
    *     configurable via {@code image.eviction-days})
    * @param imageDir directory the generated images are served from and evicted in (default {@code
-   *     /tmp/ai-router-images}; application.properties sets {@code image.dir})
+   *     ai-router-images} in the user's temporary folder; application.properties sets {@code
+   *     image.dir})
    */
   public ImageController(
       @Value("${image.eviction-days:14}") final long evictionDays,
-      @Value("${image.dir:/tmp/ai-router-images}") final String imageDir) {
+      @Value("${image.dir:${java.io.tmpdir}/ai-router-images}") final String imageDir) {
     this.evictionDays = evictionDays;
     this.imageDir = Path.of(imageDir);
 

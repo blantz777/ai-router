@@ -5,6 +5,9 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
 
 ## Client connection settings
 
+Every client: a request body over `router.max-request-bytes` (64 MB) is refused with 413 and a JSON
+error (`config/RequestSizeFilter`, Ai-router#43); a chunked one fails once it passes the cap.
+
 **Claude Code:**
 ```bash
 export ANTHROPIC_BASE_URL=http://defiant.blantz.net:8080

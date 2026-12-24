@@ -30,6 +30,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 import net.blantz.airouter.jobs.JobSpec.Input;
 import net.blantz.airouter.tools.ClusterToolDefinition;
@@ -79,13 +85,21 @@ class PromptJobRunner {
     Agent create(ChatModel model, String system, Map<ToolSpecification, ToolExecutor> tools);
   }
 
-  static final AgentFactory LANGCHAIN4J =
-      (model, system, tools) -> {
-        final AiServices<Agent> b =
-            AiServices.builder(Agent.class).chatModel(model).systemMessageProvider(id -> system);
-        if (!tools.isEmpty()) b.tools(tools);
-        return b.build();
-      };
+  /**
+   * The real agents, on LangChain4j.
+   *
+   * @param maxToolRounds how many times in a row the model may call tools before the run fails
+   *     ({@code cluster.jobs.max-tool-rounds}; LangChain4j's own limit is 100)
+   * @return the factory
+   */
+  static AgentFactory langchain4j(final int maxToolRounds) {
+    return (model, system, tools) -> {
+      final AiServices<Agent> b =
+          AiServices.builder(Agent.class).chatModel(model).systemMessageProvider(id -> system);
+      if (!tools.isEmpty()) b.tools(tools).maxSequentialToolsInvocations(maxToolRounds);
+      return b.build();
+    };
+  }
 
   private final Map<String, ChatModel> models;
   private final Supplier<Map<ToolSpecification, ToolExecutor>> llmTools;
@@ -94,6 +108,7 @@ class PromptJobRunner {
   private final WebSearchTool webSearch;
   private final HttpClient http;
   private final AgentFactory agents;
+  private final Duration timeout;
 
   PromptJobRunner(
       final Map<String, ChatModel> models,
@@ -102,7 +117,8 @@ class PromptJobRunner {
       final FetchPageTool fetchPage,
       final WebSearchTool webSearch,
       final HttpClient http,
-      final AgentFactory agents) {
+      final AgentFactory agents,
+      final Duration timeout) {
     this.models = models;
     this.llmTools = llmTools;
     this.allTools = allTools;
@@ -110,6 +126,7 @@ class PromptJobRunner {
     this.webSearch = webSearch;
     this.http = http;
     this.agents = agents;
+    this.timeout = timeout;
   }
 
   /**
@@ -172,14 +189,39 @@ class PromptJobRunner {
               if (job.tools().contains(spec.name())) tools.put(spec, exec);
             });
     final String system = job.system().isBlank() ? DEFAULT_SYSTEM : job.system();
-    final String answer =
-        agents
-            .create(
-                Objects.requireNonNull(models.get(job.role()), "a model for the job role"),
-                system,
-                tools)
-            .run(message.toString());
+    final Agent agent =
+        agents.create(
+            Objects.requireNonNull(models.get(job.role()), "a model for the job role"),
+            system,
+            tools);
+    final String text = message.toString();
+    final String answer = within(job.name(), () -> agent.run(text));
     return answer == null ? "" : answer.strip();
+  }
+
+  // The model's part of a run has a time limit of its own (cluster.jobs.run-timeout, Ai-router#43):
+  // a model that keeps calling tools, or a node that never answers, fails the run rather than
+  // holding the job's lock for hours. The call runs on a thread of its own, interrupted at the
+  // limit.
+  private String within(final String name, final Callable<String> call)
+      throws InterruptedException {
+    final ExecutorService one =
+        Executors.newSingleThreadExecutor(
+            r -> {
+              final Thread t = new Thread(r, "job-" + name + "-model");
+              t.setDaemon(true);
+              return t;
+            });
+    try {
+      return one.submit(call).get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (TimeoutException e) {
+      throw new IllegalStateException(
+          name + ": stopped, the model's part ran longer than " + timeout.toSeconds() + " s", e);
+    } catch (ExecutionException e) {
+      throw e.getCause() instanceof RuntimeException cause ? cause : new IllegalStateException(e);
+    } finally {
+      one.shutdownNow();
+    }
   }
 
   private String fetch(final Input input) throws InterruptedException {

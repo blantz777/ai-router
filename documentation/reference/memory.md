@@ -80,7 +80,10 @@ a routing change.
 Memory limits (`memory.properties`): Planner, Coder, RAG and Strong use `TokenWindowChatMemory`
 at 8 192 tokens (`memory.token-limit.planner` / `.coder` / `.default`); Critics use 3 072
 (`memory.token-limit.critic`); FastAgent uses `MessageWindowChatMemory` (40 messages,
-`memory.message-limit.fast`). Idle eviction is `memory.session-timeout-minutes` (30).
+`memory.message-limit.fast`). Idle eviction is `memory.session-timeout-minutes` (30). At most
+`memory.max-sessions` (2,000) sessions are kept at once: past it the ones used longest ago go first
+(Ai-router#43), so a client that opens a session with every request can't fill the heap inside the
+idle timeout.
 
 **Rolling summary of lost turns** (Ai-router#21, `memory/ConversationSummaries`). A conversation
 loses turns in three places: a shared window drops its oldest (`SummarizingMemoryStore`, the

@@ -199,8 +199,13 @@ public class GenerateImageTool implements RouterTool {
 
   private static final Logger log = LoggerFactory.getLogger(GenerateImageTool.class);
 
-  /** Where generated images are saved when {@code image.dir} isn't set. Created on first use. */
-  public static final Path IMAGE_DIR = Path.of("/tmp/ai-router-images");
+  /**
+   * Where generated images are saved when {@code image.dir} isn't set (application.properties sets
+   * it; this is for a bare start and the tests): a folder in the user's own temporary folder, not
+   * the shared {@code /tmp} (Ai-router#43). Created on first use.
+   */
+  public static final Path IMAGE_DIR =
+      Path.of(System.getProperty("java.io.tmpdir"), "ai-router-images");
 
   /** Where images are written: {@code image.dir}, the folder ImageController serves. */
   private Path imageDir = IMAGE_DIR;
@@ -211,7 +216,8 @@ public class GenerateImageTool implements RouterTool {
    * @param dir the folder
    */
   @Autowired(required = false)
-  public void setImageDir(@Value("${image.dir:/tmp/ai-router-images}") final String dir) {
+  public void setImageDir(
+      @Value("${image.dir:${java.io.tmpdir}/ai-router-images}") final String dir) {
     this.imageDir = Path.of(dir);
   }
 

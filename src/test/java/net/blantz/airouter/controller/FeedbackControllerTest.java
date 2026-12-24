@@ -16,6 +16,7 @@
 package net.blantz.airouter.controller;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -164,5 +165,36 @@ class FeedbackControllerTest {
             .feedback(M.readTree("{\"request_id\":\"x\",\"rating\":\"up\"}"))
             .getStatusCode()
             .value());
+  }
+
+  @Test
+  @DisplayName("a full file is set aside as .1, replacing the last one, and a new file started")
+  void rotatesAtTheLimit(@TempDir final Path dir) throws Exception {
+    final Path log = dir.resolve("feedback.jsonl");
+    final Path aside = dir.resolve("feedback.jsonl.1");
+    final FeedbackController capped = new FeedbackController(registry, log.toString(), 20);
+    final ObjectMapper mapper = new ObjectMapper();
+    final JsonNode vote = mapper.readTree("{\"request_id\":\"r1\",\"rating\":\"up\"}");
+
+    Files.writeString(log, "x".repeat(19));
+    capped.feedback(vote);
+    assertFalse(Files.exists(aside), "one byte under the limit: nothing set aside");
+    final String first = Files.readString(log);
+    assertTrue(first.startsWith("x".repeat(19) + "{"));
+
+    Files.writeString(aside, "older");
+    capped.feedback(vote);
+    assertEquals(first, Files.readString(aside));
+    assertEquals(1, Files.readAllLines(log).size());
+
+    Files.writeString(log, "y".repeat(20));
+    capped.feedback(vote);
+    assertEquals("y".repeat(20), Files.readString(aside), "exactly at the limit");
+
+    final Path free = dir.resolve("free.jsonl");
+    Files.writeString(free, "z".repeat(50) + "\n");
+    new FeedbackController(registry, free.toString(), 0).feedback(vote);
+    assertEquals(2, Files.readAllLines(free).size(), "zero: never set aside");
+    assertFalse(Files.exists(dir.resolve("free.jsonl.1")));
   }
 }

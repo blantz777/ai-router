@@ -24,6 +24,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.Map;
@@ -63,18 +64,38 @@ public class FeedbackController {
   private final Path logFile;
   private final ObjectMapper mapper = new ObjectMapper();
 
+  private final long maxBytes;
+  private final Object writing = new Object();
+
+  /**
+   * Creates the controller with the default size limit.
+   *
+   * @param registry the backends (a model's node)
+   * @param logFile where votes go
+   */
+  public FeedbackController(final BackendRegistry registry, final String logFile) {
+    this(registry, logFile, 10L * 1024 * 1024);
+  }
+
   /**
    * Creates the controller.
    *
    * @param registry the backends (a model's node)
    * @param logFile where votes go ({@code cluster.feedback.log-file})
+   * @param maxBytes the size at which the file is set aside as {@code <name>.1}, replacing the one
+   *     set aside before, and a new file started ({@code cluster.feedback.max-bytes}, default 10
+   *     MB), so votes never take more than about twice this on disk (Ai-router#43). Zero or less:
+   *     never
    */
+  @org.springframework.beans.factory.annotation.Autowired
   public FeedbackController(
       final BackendRegistry registry,
       @Value("${cluster.feedback.log-file:${user.home}/ai-env/router/feedback.jsonl}")
-          final String logFile) {
+          final String logFile,
+      @Value("${cluster.feedback.max-bytes:10485760}") final long maxBytes) {
     this.registry = registry;
     this.logFile = Path.of(logFile);
+    this.maxBytes = maxBytes;
   }
 
   /**
@@ -103,13 +124,22 @@ public class FeedbackController {
             .put("note", note);
     trace.ifPresent(t -> describe(line, t));
     try {
-      Files.createDirectories(logFile.toAbsolutePath().getParent());
-      Files.writeString(
-          logFile,
-          mapper.writeValueAsString(line) + "\n",
-          StandardCharsets.UTF_8,
-          StandardOpenOption.CREATE,
-          StandardOpenOption.APPEND);
+      final String text = mapper.writeValueAsString(line) + "\n";
+      synchronized (writing) {
+        Files.createDirectories(logFile.toAbsolutePath().getParent());
+        if (maxBytes > 0 && Files.exists(logFile) && Files.size(logFile) >= maxBytes) {
+          Files.move(
+              logFile,
+              logFile.resolveSibling(logFile.getFileName() + ".1"),
+              StandardCopyOption.REPLACE_EXISTING);
+        }
+        Files.writeString(
+            logFile,
+            text,
+            StandardCharsets.UTF_8,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.APPEND);
+      }
     } catch (IOException e) {
       log.warn("Feedback: can't write {} -- {}", logFile, e.toString());
       return ResponseEntity.internalServerError().body(Map.of("error", "not logged"));

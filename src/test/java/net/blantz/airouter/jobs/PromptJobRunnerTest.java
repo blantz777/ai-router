@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.ChatModel;
@@ -35,11 +36,15 @@ import java.io.IOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.blantz.airouter.jobs.JobSpec.Comment;
 import net.blantz.airouter.jobs.JobSpec.Input;
 import net.blantz.airouter.jobs.JobSpec.Kind;
@@ -93,7 +98,8 @@ class PromptJobRunnerTest {
                 seen.add(message);
                 return "  RESULT: no\nnothing yet  ";
               };
-            });
+            },
+            Duration.ofSeconds(30));
     when(http.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
         .thenReturn(response);
   }
@@ -195,7 +201,8 @@ class PromptJobRunnerTest {
             fetchPage,
             webSearch,
             http,
-            (m, s, t) -> message -> null);
+            (m, s, t) -> message -> null,
+            Duration.ofSeconds(30));
     assertEquals("", r.run(job(List.of(), List.of(), "")));
   }
 
@@ -206,16 +213,119 @@ class PromptJobRunnerTest {
     when(brainiac.chat(any(ChatRequest.class)))
         .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("answer")).build());
     final PromptJobRunner.Agent plain =
-        PromptJobRunner.LANGCHAIN4J.create(brainiac, "sys", Map.of());
+        PromptJobRunner.langchain4j(3).create(brainiac, "sys", Map.of());
     assertEquals("answer", plain.run("hi"));
     final PromptJobRunner.Agent withTools =
-        PromptJobRunner.LANGCHAIN4J.create(
-            brainiac,
-            "sys",
-            Map.of(
-                ToolSpecification.builder().name("web_search").description("d").build(),
-                (req, mem) -> "r"));
+        PromptJobRunner.langchain4j(3)
+            .create(
+                brainiac,
+                "sys",
+                Map.of(
+                    ToolSpecification.builder().name("web_search").description("d").build(),
+                    (req, mem) -> "r"));
     assertNotNull(withTools);
     assertEquals("answer", withTools.run("hi"));
+  }
+
+  private PromptJobRunner runnerWith(
+      final PromptJobRunner.AgentFactory agents, final Duration timeout) {
+    return new PromptJobRunner(
+        Map.of("brainiac", brainiac),
+        () -> llmTools,
+        () -> allTools,
+        fetchPage,
+        webSearch,
+        http,
+        agents,
+        timeout);
+  }
+
+  @Test
+  @DisplayName("a model that takes longer than the run's limit fails the run and is interrupted")
+  void timesOut() throws Exception {
+    final CountDownLatch interrupted = new CountDownLatch(1);
+    final PromptJobRunner r =
+        runnerWith(
+            (m, s, t) ->
+                message -> {
+                  try {
+                    Thread.sleep(60_000);
+                  } catch (InterruptedException e) {
+                    interrupted.countDown();
+                  }
+                  return "late";
+                },
+            Duration.ofMillis(50));
+
+    final IllegalStateException e =
+        assertThrows(IllegalStateException.class, () -> r.run(job(List.of(), List.of(), "")));
+
+    assertEquals("j: stopped, the model's part ran longer than 0 s", e.getMessage());
+    assertTrue(interrupted.await(5, TimeUnit.SECONDS), "the model's thread was interrupted");
+  }
+
+  @Test
+  @DisplayName("the model's own failure reaches the caller as it was thrown")
+  void modelFailure() {
+    final IllegalArgumentException thrown = new IllegalArgumentException("over the window");
+    final PromptJobRunner r =
+        runnerWith(
+            (m, s, t) ->
+                message -> {
+                  throw thrown;
+                },
+            Duration.ofSeconds(30));
+
+    assertEquals(
+        thrown,
+        assertThrows(IllegalArgumentException.class, () -> r.run(job(List.of(), List.of(), ""))));
+  }
+
+  @Test
+  @DisplayName("an error that is not a runtime exception is wrapped")
+  void modelError() {
+    final PromptJobRunner r =
+        runnerWith(
+            (m, s, t) ->
+                message -> {
+                  throw new LinkageError("broken");
+                },
+            Duration.ofSeconds(30));
+
+    final IllegalStateException e =
+        assertThrows(IllegalStateException.class, () -> r.run(job(List.of(), List.of(), "")));
+
+    assertTrue(e.getCause().getCause() instanceof LinkageError);
+  }
+
+  @Test
+  @DisplayName("a model that keeps calling tools is stopped at the round limit")
+  void toolRoundLimit() {
+    final AtomicInteger calls = new AtomicInteger();
+    when(brainiac.chat(any(ChatRequest.class)))
+        .thenAnswer(
+            inv -> {
+              calls.incrementAndGet();
+              return ChatResponse.builder()
+                  .aiMessage(
+                      AiMessage.from(
+                          ToolExecutionRequest.builder()
+                              .id("c" + calls.get())
+                              .name("web_search")
+                              .arguments("{}")
+                              .build()))
+                  .build();
+            });
+    final PromptJobRunner.Agent agent =
+        PromptJobRunner.langchain4j(3)
+            .create(
+                brainiac,
+                "sys",
+                Map.of(
+                    ToolSpecification.builder().name("web_search").description("d").build(),
+                    (req, mem) -> "r"));
+
+    assertThrows(RuntimeException.class, () -> agent.run("hi"));
+    assertTrue(calls.get() >= 3 && calls.get() <= 5, "stopped after " + calls.get() + " calls");
   }
 }

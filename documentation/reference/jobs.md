@@ -18,8 +18,10 @@ two-thread scheduler (`JobsConfig`; not a bean, so Boot's `@Scheduled` scheduler
   then the prompt goes to `brainiac` or `fast` (`jobStrongModel` / `jobFastModel` in `ModelBeans`:
   the role's first backend at `background` priority in the node gates). The model may call only
   the `tools` the job names, and only tools that need no confirmation (`PromptJobRunner.check`;
-  a job has no one to confirm, so its untrusted inputs never meet a write tool). `${...}` in the
-  file is resolved from the router's settings.
+  a job has no one to confirm, so its untrusted inputs never meet a write tool). The model may
+  call tools `cluster.jobs.max-tool-rounds` (12) times in a row, and its part of a run may take
+  `cluster.jobs.run-timeout` (30 minutes); past either the run fails, and the model's thread is
+  interrupted (Ai-router#43). `${...}` in the file is resolved from the router's settings.
 - **Tied to an issue** (`issue: owner/repo#n`): each run first reads the issue's state from
   Forgejo (`IssueClient`, `cluster.jobs.forgejo-url`, git-agent's token file, so comments appear
   as git-agent). Closed: the job is **retired**, cut from `jobs.yaml` as text (its comments with

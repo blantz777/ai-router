@@ -78,7 +78,8 @@ public class JobsConfig {
             fetchPage,
             webSearch,
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(),
-            PromptJobRunner.LANGCHAIN4J);
+            PromptJobRunner.langchain4j(props.getMaxToolRounds()),
+            props.getRunTimeout());
     return new JobScheduler(
         props,
         env::resolvePlaceholders,

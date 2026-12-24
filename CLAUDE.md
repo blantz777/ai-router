@@ -264,6 +264,7 @@ src/main/java/net/blantz/airouter/
 │   ├── MealieHelperWebConfig.java /mealie redirect
 │   ├── TomcatDirectoriesConfig.java  fixed Tomcat base/docbase dirs
 │   ├── RequestLoggingFilter.java  inbound request logging filter
+│   ├── RequestSizeFilter.java     413 for a body over router.max-request-bytes (64 MB)
 │   ├── RequestTokens.java / TokenUsageMetrics.java  per-request and per-model token counts
 │   └── SkillsConfig.java          @ConfigurationProperties("skills") — disabled-names/-plugins
 ├── controller/

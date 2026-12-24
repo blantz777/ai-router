@@ -15,6 +15,7 @@
  */
 package net.blantz.airouter.jobs;
 
+import java.time.Duration;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -54,4 +55,13 @@ public class JobsProperties {
 
   /** The label a job adds to its issue when its result is the job's {@code attention} value. */
   private String attentionLabel = "needs-you";
+
+  /**
+   * How many times in a row a prompt job's model may call tools; one more fails the run
+   * (Ai-router#43).
+   */
+  private int maxToolRounds = 12;
+
+  /** How long the model's part of a prompt job's run may take before the run fails. */
+  private Duration runTimeout = Duration.ofMinutes(30);
 }

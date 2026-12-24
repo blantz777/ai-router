@@ -19,6 +19,7 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -50,14 +51,35 @@ public class SessionMemoryStore implements ChatMemoryStore {
   private final long timeoutMinutes;
   private volatile java.util.function.Consumer<Object> onRemove = id -> {};
 
+  /** How many sessions are kept when nothing says otherwise. */
+  static final int DEFAULT_MAX_SESSIONS = 2000;
+
+  private final int maxSessions;
+
+  /**
+   * Creates the store with the default size cap.
+   *
+   * @param timeoutMinutes idle timeout in minutes before a session is evicted
+   */
+  public SessionMemoryStore(final long timeoutMinutes) {
+    this(timeoutMinutes, DEFAULT_MAX_SESSIONS);
+  }
+
   /**
    * Creates the store and starts the background eviction scheduler.
    *
    * @param timeoutMinutes idle timeout in minutes before a session is evicted (property: {@code
    *     memory.session-timeout-minutes}, default: {@code 30})
+   * @param maxSessions how many sessions are kept at once (property: {@code memory.max-sessions},
+   *     default: {@code 2000}); past it the ones used longest ago go first, so a client that opens
+   *     a new session with every request can't fill the heap inside the idle timeout
+   *     (Ai-router#43). Zero or less: no cap
    */
+  @org.springframework.beans.factory.annotation.Autowired
   public SessionMemoryStore(
-      @Value("${memory.session-timeout-minutes:30}") final long timeoutMinutes) {
+      @Value("${memory.session-timeout-minutes:30}") final long timeoutMinutes,
+      @Value("${memory.max-sessions:2000}") final int maxSessions) {
+    this.maxSessions = maxSessions;
     this.timeoutMinutes = timeoutMinutes;
     final ScheduledExecutorService evictionScheduler =
         Executors.newSingleThreadScheduledExecutor(
@@ -103,6 +125,7 @@ public class SessionMemoryStore implements ChatMemoryStore {
           next.addAll(messages);
           return new Session(next, Instant.now());
         });
+    trim(memoryId);
   }
 
   /**
@@ -114,6 +137,7 @@ public class SessionMemoryStore implements ChatMemoryStore {
   @Override
   public void updateMessages(final Object memoryId, final List<ChatMessage> messages) {
     store.put(memoryId, new Session(new ArrayList<>(messages), Instant.now()));
+    trim(memoryId);
   }
 
   /**
@@ -144,6 +168,22 @@ public class SessionMemoryStore implements ChatMemoryStore {
    */
   public int activeSessionCount() {
     return store.size();
+  }
+
+  // Past the cap, drops the sessions used longest ago until the store fits again; never the one
+  // just written. A scan of the map, but only when the store is over its cap.
+  private void trim(final Object justWritten) {
+    while (maxSessions > 0 && store.size() > maxSessions) {
+      final Object oldest =
+          store.entrySet().stream()
+              .filter(e -> !e.getKey().equals(justWritten))
+              .min(Map.Entry.comparingByValue(Comparator.comparing(Session::lastAccess)))
+              .map(Map.Entry::getKey)
+              .orElse(null);
+      if (oldest == null) return;
+      store.remove(oldest);
+      onRemove.accept(oldest);
+    }
   }
 
   private void evictExpiredSessions() {
