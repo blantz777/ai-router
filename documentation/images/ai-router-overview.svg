@@ -1,0 +1,207 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 840" width="1320" height="840" role="img" aria-labelledby="t d">
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Copyright (C) 2026 Brian Lantz -->
+  <title id="t">Ai-router overview</title>
+  <desc id="d">AI clients speaking the Anthropic, OpenAI, Ollama and Gemini wire formats call Ai-router. The router matches tools, resolves the route, runs the right agent with memory, tools and skills, and queues each call at a node gate before it reaches the model nodes, the knowledge stores, the tool servers and, when allowed, cloud models.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#64748B"/>
+    </marker>
+    <marker id="arrow-in" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#6366F1"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0F172A; }
+      .h1 { font-size: 28px; font-weight: 700; }
+      .sub { font-size: 15px; fill: #475569; }
+      .col { font-size: 12px; font-weight: 700; letter-spacing: 1.6px; fill: #64748B; }
+      .name { font-size: 15px; font-weight: 600; }
+      .fmt { font-size: 12.5px; fill: #334155; }
+      .path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; fill: #475569; }
+      .band { font-size: 13px; font-weight: 700; fill: #312E81; }
+      .note { font-size: 11.5px; fill: #64748B; }
+      .pill { font-size: 11.5px; font-weight: 600; fill: #3730A3; text-anchor: middle; }
+      .row { font-size: 13px; font-weight: 600; }
+      .det { font-size: 12px; fill: #475569; }
+      .client { fill: #EFF6FF; stroke: #BFDBFE; }
+      .inner { fill: #FFFFFF; stroke: #C7D2FE; }
+      .chip { fill: #E0E7FF; }
+      .flow { stroke: #64748B; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+      .step { stroke: #6366F1; stroke-width: 1.6; fill: none; marker-end: url(#arrow-in); }
+    </style>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="1319" height="839" rx="18" fill="#FFFFFF" stroke="#E2E8F0"/>
+
+  <!-- Heading -->
+  <text x="40" y="52" class="h1">Ai-router</text>
+  <text x="40" y="80" class="sub">One entry point for every AI client on the LAN: it speaks four wire formats, picks the agent and model for each request, and queues every call to the cluster.</text>
+
+  <text x="40" y="118" class="col">CLIENTS</text>
+  <text x="400" y="118" class="col">AI-ROUTER</text>
+  <text x="980" y="118" class="col">CLUSTER</text>
+
+  <!-- Clients -->
+  <g>
+    <rect class="client" x="40" y="130" width="280" height="104" rx="12"/>
+    <rect x="40" y="142" width="4" height="80" rx="2" fill="#3B82F6"/>
+    <text x="60" y="160" class="name">Claude Code</text>
+    <text x="60" y="184" class="fmt">Anthropic format + MCP tools</text>
+    <text x="60" y="204" class="path">/v1/messages</text>
+    <text x="60" y="220" class="path">/mcp</text>
+
+    <rect class="client" x="40" y="254" width="280" height="104" rx="12"/>
+    <rect x="40" y="266" width="4" height="80" rx="2" fill="#3B82F6"/>
+    <text x="60" y="284" class="name">Spock · Continue.dev · web apps</text>
+    <text x="60" y="308" class="fmt">OpenAI format</text>
+    <text x="60" y="328" class="path">/v1/chat/completions</text>
+    <text x="60" y="344" class="path">/v1/completions · /v1/embeddings</text>
+
+    <rect class="client" x="40" y="378" width="280" height="104" rx="12"/>
+    <rect x="40" y="390" width="4" height="80" rx="2" fill="#3B82F6"/>
+    <text x="60" y="408" class="name">OpenWebUI · Ollama CLI</text>
+    <text x="60" y="432" class="fmt">Ollama format</text>
+    <text x="60" y="452" class="path">/api/chat · /api/generate</text>
+    <text x="60" y="468" class="path">/api/embed · /api/tags</text>
+
+    <rect class="client" x="40" y="502" width="280" height="104" rx="12"/>
+    <rect x="40" y="514" width="4" height="80" rx="2" fill="#3B82F6"/>
+    <text x="60" y="532" class="name">Gemini CLI</text>
+    <text x="60" y="556" class="fmt">Gemini format</text>
+    <text x="60" y="576" class="path">/v1beta/models/{model}</text>
+    <text x="60" y="592" class="path">:generateContent, plain or streamed</text>
+
+    <rect class="client" x="40" y="626" width="280" height="104" rx="12"/>
+    <rect x="40" y="638" width="4" height="80" rx="2" fill="#3B82F6"/>
+    <text x="60" y="656" class="name">Cluster apps · git-agent</text>
+    <text x="60" y="680" class="fmt">Media and gated model access</text>
+    <text x="60" y="700" class="path">/v1/images/art · /v1/audio/music</text>
+    <text x="60" y="716" class="path">/ollama/{node}/api/*</text>
+  </g>
+
+  <!-- Clients to router -->
+  <path class="flow" d="M320 182 H398"/>
+  <path class="flow" d="M320 306 H398"/>
+  <path class="flow" d="M320 430 H398"/>
+  <path class="flow" d="M320 554 H398"/>
+  <path class="flow" d="M320 678 H398"/>
+
+  <!-- Router -->
+  <rect x="400" y="130" width="500" height="600" rx="16" fill="#EEF2FF" stroke="#6366F1" stroke-width="2"/>
+
+  <!-- Wire protocols -->
+  <rect class="inner" x="420" y="150" width="460" height="84" rx="10"/>
+  <text x="436" y="174" class="band">1 · Wire protocols</text>
+  <text x="864" y="174" class="note" text-anchor="end">one chat flow behind four formats</text>
+  <g>
+    <rect class="chip" x="436" y="188" width="98" height="30" rx="15"/><text x="485" y="207" class="pill">Anthropic</text>
+    <rect class="chip" x="546" y="188" width="98" height="30" rx="15"/><text x="595" y="207" class="pill">OpenAI</text>
+    <rect class="chip" x="656" y="188" width="98" height="30" rx="15"/><text x="705" y="207" class="pill">Ollama</text>
+    <rect class="chip" x="766" y="188" width="98" height="30" rx="15"/><text x="815" y="207" class="pill">Gemini</text>
+  </g>
+  <path class="step" d="M650 236 V260"/>
+
+  <!-- Routing -->
+  <rect class="inner" x="420" y="262" width="460" height="84" rx="10"/>
+  <text x="436" y="286" class="band">2 · Routing</text>
+  <text x="864" y="286" class="note" text-anchor="end">first match wins</text>
+  <g>
+    <rect class="chip" x="436" y="300" width="98" height="30" rx="15"/><text x="485" y="319" class="pill">Tool match</text>
+    <rect class="chip" x="546" y="300" width="98" height="30" rx="15"/><text x="595" y="319" class="pill">Role alias</text>
+    <rect class="chip" x="656" y="300" width="98" height="30" rx="15"/><text x="705" y="319" class="pill">Named model</text>
+    <rect class="chip" x="766" y="300" width="98" height="30" rx="15"/><text x="815" y="319" class="pill">Auto-classify</text>
+    <path d="M536 315 h8 M646 315 h8 M756 315 h8" stroke="#818CF8" stroke-width="1.6"/>
+  </g>
+  <path class="step" d="M650 348 V372"/>
+
+  <!-- Agents -->
+  <rect class="inner" x="420" y="374" width="460" height="84" rx="10"/>
+  <text x="436" y="398" class="band">3 · Agents</text>
+  <text x="864" y="398" class="note" text-anchor="end">LangChain4j AI services, one per role</text>
+  <g>
+    <rect class="chip" x="436" y="412" width="54" height="30" rx="15"/><text x="463" y="431" class="pill">Planner</text>
+    <rect class="chip" x="498" y="412" width="54" height="30" rx="15"/><text x="525" y="431" class="pill">Coder</text>
+    <rect class="chip" x="560" y="412" width="54" height="30" rx="15"/><text x="587" y="431" class="pill">Critic 1</text>
+    <rect class="chip" x="622" y="412" width="54" height="30" rx="15"/><text x="649" y="431" class="pill">Critic 2</text>
+    <rect class="chip" x="684" y="412" width="54" height="30" rx="15"/><text x="711" y="431" class="pill">RAG</text>
+    <rect class="chip" x="746" y="412" width="54" height="30" rx="15"/><text x="773" y="431" class="pill">Fast</text>
+    <rect class="chip" x="808" y="412" width="56" height="30" rx="15"/><text x="836" y="431" class="pill">Strong</text>
+  </g>
+  <path class="step" d="M650 460 V484"/>
+
+  <!-- Memory, tools -->
+  <rect class="inner" x="420" y="486" width="222" height="92" rx="10"/>
+  <text x="436" y="510" class="band">Memory</text>
+  <text x="436" y="532" class="det">Session history and summaries</text>
+  <text x="436" y="550" class="det">Remembered facts</text>
+  <text x="436" y="568" class="det">Follow-up handling</text>
+
+  <rect class="inner" x="658" y="486" width="222" height="92" rx="10"/>
+  <text x="674" y="510" class="band">Tools and skills</text>
+  <text x="674" y="532" class="det">MCP server and MCP client</text>
+  <text x="674" y="550" class="det">Images, web search, code search</text>
+  <text x="674" y="568" class="det">Agent Skills and plugins</text>
+  <path class="step" d="M650 580 V604"/>
+
+  <!-- Gates -->
+  <rect class="inner" x="420" y="606" width="222" height="104" rx="10"/>
+  <text x="436" y="630" class="band">4 · Node gates</text>
+  <text x="436" y="652" class="det">A queue per node and model</text>
+  <text x="436" y="670" class="det">Chats ahead of background work</text>
+  <text x="436" y="688" class="det">Health checks and failover</text>
+
+  <rect class="inner" x="658" y="606" width="222" height="104" rx="10" stroke-dasharray="5 4"/>
+  <text x="674" y="630" class="band">Cloud gate</text>
+  <text x="674" y="652" class="det">Off unless switched on</text>
+  <text x="674" y="670" class="det">Daily budget</text>
+  <text x="674" y="688" class="det">Every call logged</text>
+
+  <!-- Router to cluster -->
+  <path class="flow" d="M900 228 H978"/>
+  <path class="flow" d="M900 388 H978"/>
+  <path class="flow" d="M900 496 H978" marker-start="url(#arrow)"/>
+  <path class="flow" d="M900 597 H978" stroke-dasharray="5 4"/>
+  <path class="flow" d="M900 691 H978"/>
+
+  <!-- Model nodes -->
+  <rect x="980" y="130" width="300" height="196" rx="12" fill="#ECFDF5" stroke="#A7F3D0"/>
+  <rect x="980" y="142" width="4" height="172" rx="2" fill="#10B981"/>
+  <text x="1000" y="158" class="name" fill="#065F46">Model nodes (Ollama)</text>
+  <text x="1000" y="186" class="row">Mac Studio, 128 GB</text>
+  <text x="1000" y="203" class="det">strong · fast · image</text>
+  <text x="1000" y="228" class="row">Mac Studio, 64 GB</text>
+  <text x="1000" y="245" class="det">plan · code · songs · pictures</text>
+  <text x="1000" y="270" class="row">Mac Studio, M2 Max</text>
+  <text x="1000" y="287" class="det">two critics · vision</text>
+  <text x="1000" y="312" class="det">plus Apple's on-device model</text>
+
+  <!-- Knowledge -->
+  <rect x="980" y="342" width="300" height="92" rx="12" fill="#FFFBEB" stroke="#FDE68A"/>
+  <rect x="980" y="354" width="4" height="68" rx="2" fill="#F59E0B"/>
+  <text x="1000" y="370" class="name">Knowledge</text>
+  <text x="1000" y="394" class="det">Qdrant: documents and the code index</text>
+  <text x="1000" y="414" class="det">Reranker: cross-encoder and embeddings</text>
+
+  <!-- Tool servers -->
+  <rect x="980" y="450" width="300" height="92" rx="12" fill="#FAF5FF" stroke="#E9D5FF"/>
+  <rect x="980" y="462" width="4" height="68" rx="2" fill="#A855F7"/>
+  <text x="1000" y="478" class="name">Tool servers (MCP)</text>
+  <text x="1000" y="502" class="det">git-agent: coding agent, pull requests</text>
+  <text x="1000" y="522" class="det">Web search · weather · your own servers</text>
+
+  <!-- Cloud -->
+  <rect x="980" y="558" width="300" height="78" rx="12" fill="#F8FAFC" stroke="#94A3B8" stroke-dasharray="5 4"/>
+  <text x="1000" y="586" class="name">Cloud models (optional)</text>
+  <text x="1000" y="610" class="det">Groq · Gemini · Anthropic · OpenAI</text>
+
+  <!-- Observability -->
+  <rect x="980" y="652" width="300" height="78" rx="12" fill="#F1F5F9" stroke="#CBD5E1"/>
+  <rect x="980" y="664" width="4" height="54" rx="2" fill="#64748B"/>
+  <text x="1000" y="680" class="name">Observability</text>
+  <text x="1000" y="704" class="det">Metrics, traces and logs to Grafana</text>
+
+  <!-- Footer -->
+  <rect x="40" y="754" width="1240" height="52" rx="12" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="60" y="785" class="row">Also in the router</text>
+  <text x="196" y="785" class="det">Cluster dashboard  ·  scheduled jobs and the morning briefing  ·  text to speech  ·  code autocomplete  ·  answers stream back in the caller's own format</text>
+</svg>

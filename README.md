@@ -4,6 +4,8 @@ Spring Boot 4.2.0 application that is the single entry point for all AI clients 
 **OpenAI, Anthropic, Ollama, and Gemini** wire formats, routes each request to the right
 LangChain4j agent on the right cluster node, and exposes MCP tools to Claude Code.
 
+![Ai-router overview: clients in four wire formats call the router, which routes each request to an agent and queues every call to the cluster's model nodes, knowledge stores and tool servers](documentation/images/ai-router-overview.svg)
+
 Runs on the M1 Ultra 128GB Mac Studio at `defiant.blantz.net:8080` as the launchd system daemon
 `net.blantz.ai-router`. Hosts and models per role come from `~/git/ai/cluster-build/config/cluster.properties`.
 
