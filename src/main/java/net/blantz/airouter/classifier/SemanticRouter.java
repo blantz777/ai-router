@@ -81,10 +81,10 @@ import org.springframework.stereotype.Component;
  * Battle of Scarif?" is not web-searched for its "what happened"), and an unconfident result keeps
  * the keyword match. One exception (Ai-router#52): a tool route that scores at least {@code
  * tool-min-score} and is held under the bar by small talk in the same prompt (the runner-up is
- * {@code fast}) picks its tool over a different keyword tool when it leads that tool's own route
- * by {@code tool-margin}, since a tool runs either way ("tell me a joke, then whether I should wear
- * a coat today" reaches the weather tool, not a web search for its "today"). Every decision is
- * logged in one INFO line.
+ * {@code fast}) picks its tool over a different keyword tool when it leads that tool's own route by
+ * {@code tool-margin}, since a tool runs either way ("tell me a joke, then whether I should wear a
+ * coat today" reaches the weather tool, not a web search for its "today"). Every decision is logged
+ * in one INFO line.
  *
  * <p>The router never calls an LLM: {@code FastAgent.classify} was considered as a tie-breaker, but
  * a round trip to the fast model costs hundreds of milliseconds against a few for an embedding.
