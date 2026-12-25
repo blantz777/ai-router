@@ -79,7 +79,12 @@ import org.springframework.stereotype.Component;
  * tool-margin} 0.15) picks the tool (so "will it rain in Seattle?" reaches the weather tool, which
  * no keyword names), a confident non-tool route drops a keyword match (so "what happened at the
  * Battle of Scarif?" is not web-searched for its "what happened"), and an unconfident result keeps
- * the keyword match. Every decision is logged in one INFO line.
+ * the keyword match. One exception (Ai-router#52): a tool route that scores at least {@code
+ * tool-min-score} and is held under the bar by small talk in the same prompt (the runner-up is
+ * {@code fast}) picks its tool over a different keyword tool when it leads that tool's own route
+ * by {@code tool-margin}, since a tool runs either way ("tell me a joke, then whether I should wear
+ * a coat today" reaches the weather tool, not a web search for its "today"). Every decision is
+ * logged in one INFO line.
  *
  * <p>The router never calls an LLM: {@code FastAgent.classify} was considered as a tie-breaker, but
  * a round trip to the fast model costs hundreds of milliseconds against a few for an embedding.
@@ -103,9 +108,10 @@ public class SemanticRouter {
   static final int CACHE_SIZE = 64;
 
   private static final String PROBE = "probe";
+  private static final String FAST = "fast";
 
   /** Routes the RAG probe arbitrates between. */
-  private static final Set<String> KNOWLEDGE = Set.of("fast", PROBE, "rag");
+  private static final Set<String> KNOWLEDGE = Set.of(FAST, PROBE, "rag");
 
   /**
    * Routes that act on code or a plan rather than answer a question: only a confident match picks
@@ -371,6 +377,12 @@ public class SemanticRouter {
               Objects.requireNonNull(m.route(), "a tool route").substring(TOOL_PREFIX.length()),
               false);
       why = "tool route";
+    } else if (leadsKeywordTool(prompt, m, keywordTool)) {
+      choice =
+          new ToolChoice(
+              Objects.requireNonNull(m.route(), "a tool route").substring(TOOL_PREFIX.length()),
+              false);
+      why = "tool route over the keyword's tool";
     } else if (m.isTool() || !confident(m)) {
       choice = new ToolChoice(keywordTool, false);
       why = m.isTool() ? "tool route below the tool bar, keyword kept" : "unsure, keyword kept";
@@ -389,6 +401,29 @@ public class SemanticRouter {
     return choice;
   }
 
+  // A tool route held under the tool bar by small talk in the same prompt (runner-up fast), while
+  // the keywords name another tool: some tool runs either way, so what counts is the leader's
+  // margin over the keyword's tool, not over the small talk. "Tell me a joke and then tell me
+  // whether I
+  // should wear a coat today" led with the weather tool, 0.03 over fast (the joke), and was web
+  // searched for its "today" (Ai-router#52). A keyword tool with no route of its own is kept.
+  private boolean leadsKeywordTool(
+      final String prompt, final Match m, final @Nullable String keywordTool) {
+    if (!m.isTool() || keywordTool == null || m.score() < toolBar.minScore()) return false;
+    // Only when it is small talk that holds the leader back: a factual runner-up (probe,
+    // brainiac) means a question the keyword's tool may well be right for ("what's the current
+    // temperature record for Death Valley?" is a web search, not a forecast).
+    if (!FAST.equals(m.runnerUp())) return false;
+    final Double keywordScore = routeScores(prompt).get(TOOL_PREFIX + keywordTool);
+    return keywordScore != null && m.score() - keywordScore >= toolBar.margin();
+  }
+
+  private Map<String, Double> routeScores(final String text) {
+    // The end of a long text: a follow-up joined to its previous question ends with the prompt.
+    final String key = text.length() > MAX_CHARS ? text.substring(text.length() - MAX_CHARS) : text;
+    return cache.computeIfAbsent(key, this::scores);
+  }
+
   /**
    * Scores a prompt against every route (embedding it, or reusing the scores of a recent call with
    * the same text) and returns the two best.
@@ -398,9 +433,7 @@ public class SemanticRouter {
    * @return the best route and runner-up
    */
   public Match match(final String text, final boolean includeTools) {
-    // The end of a long text: a follow-up joined to its previous question ends with the prompt.
-    final String key = text.length() > MAX_CHARS ? text.substring(text.length() - MAX_CHARS) : text;
-    final Map<String, Double> scores = cache.computeIfAbsent(key, this::scores);
+    final Map<String, Double> scores = routeScores(text);
     String best = null;
     String second = null;
     double bestScore = Double.NEGATIVE_INFINITY;

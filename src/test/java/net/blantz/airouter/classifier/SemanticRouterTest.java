@@ -292,6 +292,60 @@ class SemanticRouterTest {
                 r.tool("delta alpha", "fetch_page")));
   }
 
+  /**
+   * For the prompt "delta", top-k 4: the weather tool scores 1, {@code heldBy} 0.75 (so the tool
+   * bar's margin of 0.5 is missed) and web search {@code webSearch} quarters.
+   */
+  private SemanticRouter heldBack(
+      final String heldBy, final int webSearch, final SemanticRouter.Bar toolBar) {
+    final List<String[]> examples = new java.util.ArrayList<>();
+    for (int i = 0; i < 4; i++) {
+      examples.add(new String[] {heldBy, i < 3 ? "delta" : "alpha"});
+      examples.add(new String[] {"tool:web_search", i < webSearch ? "delta" : "alpha"});
+      examples.add(new String[] {"tool:get_weather_forecast", "delta"});
+    }
+    return new SemanticRouter(model, examples, ROUTE_BAR, toolBar, 4);
+  }
+
+  @Test
+  @DisplayName(
+      "a tool route held back by small talk beats the keyword's tool by the tool margin over it")
+  void toolRouteOverTheKeywordsTool() {
+    final SemanticRouter.Bar bar = new SemanticRouter.Bar(1.0, 0.5);
+    final SemanticRouter.ToolChoice weather =
+        new SemanticRouter.ToolChoice("get_weather_forecast", false);
+    final SemanticRouter.ToolChoice search = new SemanticRouter.ToolChoice("web_search", false);
+    final SemanticRouter r = heldBack("fast", 2, bar);
+    final SemanticRouter.Match m = r.match("delta", true);
+    assertAll(
+        () -> assertEquals("tool:get_weather_forecast", m.route()),
+        () -> assertEquals("fast", m.runnerUp()),
+        () -> assertEquals(0.25, m.margin()),
+        // Exactly the bar's score, exactly its margin over web search's 0.5.
+        () -> assertEquals(weather, r.tool("delta", "web_search")),
+        // The keyword's tool is too close (0.75).
+        () -> assertEquals(search, heldBack("fast", 3, bar).tool("delta", "web_search")),
+        // Held back by a factual route, not small talk.
+        () -> assertEquals(search, heldBack("probe", 2, bar).tool("delta", "web_search")),
+        // Under the tool bar's score.
+        () ->
+            assertEquals(
+                search,
+                heldBack("fast", 2, new SemanticRouter.Bar(1.25, 0.5)).tool("delta", "web_search")),
+        // A keyword tool with no route of its own is kept, and no keyword means no tool.
+        () ->
+            assertEquals(
+                new SemanticRouter.ToolChoice("fetch_page", false), r.tool("delta", "fetch_page")),
+        () -> assertEquals(new SemanticRouter.ToolChoice(null, false), r.tool("delta", null)));
+    final List<String> lines =
+        logged(() -> r.tool("delta", "web_search")).stream()
+            .map(ILoggingEvent::getFormattedMessage)
+            .toList();
+    assertEquals(1, lines.size(), lines::toString);
+    assertTrue(lines.get(0).endsWith("(tool route over the keyword's tool)"), lines.get(0));
+    assertTrue(lines.get(0).contains("→ get_weather_forecast"), lines.get(0));
+  }
+
   @Test
   @DisplayName("the tool choice is logged with its reason, and only for a tool route or a keyword")
   void theToolChoiceIsLoggedWithItsReason() {

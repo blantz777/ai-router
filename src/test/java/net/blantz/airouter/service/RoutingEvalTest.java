@@ -213,6 +213,29 @@ class RoutingEvalTest {
     return result;
   }
 
+  /**
+   * Ai-router#52: a weather question beside small talk led with the weather tool by too little over
+   * {@code fast} and was web searched for its "today". These prompts are not in the eval sets.
+   */
+  @Test
+  void aWeatherQuestionBesideSmallTalkReachesTheWeatherTool() {
+    final String weather = "tool:get_weather_forecast";
+    final String search = "tool:web_search";
+    assertThat(
+            route(semantic, "Tell me a joke and then tell me whether I should wear a coat today"))
+        .isEqualTo(weather);
+    assertThat(route(semantic, "Tell me a joke, then tell me if I need an umbrella tonight"))
+        .isEqualTo(weather);
+    assertThat(route(semantic, "should I wear a coat today?")).isEqualTo(weather);
+    assertThat(route(semantic, "is it cold out?")).isEqualTo(weather);
+    // Not weather: shopping, news, a record.
+    assertThat(route(semantic, "which coat should I buy?")).doesNotStartWith("tool:");
+    assertThat(route(semantic, "what happened in the markets today?")).isEqualTo(search);
+    assertThat(route(semantic, "what's on TV tonight?")).isEqualTo(search);
+    assertThat(route(semantic, "what's the current temperature record for Death Valley?"))
+        .isEqualTo(search);
+  }
+
   @Test
   void classificationLatency() {
     final List<String> prompts = rows.stream().map(r -> r[1]).toList();

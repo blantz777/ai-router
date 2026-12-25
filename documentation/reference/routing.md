@@ -118,7 +118,12 @@ leave-one-out over the examples, not the eval); a fast/probe/rag near-tie goes t
 RagProbe arbitrates); a keyword no-signal default yields to the semantic leader; otherwise the
 `PromptClassifier` decision stands. Tools: a tool route must pass a stricter bar (score ≥ 0.30,
 margin ≥ 0.15, `tool-min-score`/`tool-margin`) to set the tool; a confident non-tool route drops a
-keyword match (and skips the context match); otherwise the keyword match stands. `routes.tsv` ends
+keyword match (and skips the context match); otherwise the keyword match stands, with one
+exception (Ai-router#52): a tool route at score ≥ 0.30 whose runner-up is `fast` (small talk in the
+same prompt holds it under the bar) picks its tool over a different keyword tool when it leads that
+tool's own route by the tool margin, since a tool runs either way ("tell me a joke, then whether I
+should wear a coat today" goes to the weather tool, not to a web search for its "today"; a factual
+runner-up such as `probe` keeps the keyword). `routes.tsv` ends
 with confusable negatives (unit conversions, time zones, climate explanations, "what does X
 mean"). One INFO line per decision (`SemanticRouter: … route= score= margin= runnerUp= …`).
 `RoutingEvalTest` runs both classifiers through `RouteResolver` over
