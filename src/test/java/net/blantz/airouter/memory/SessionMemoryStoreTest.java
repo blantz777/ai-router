@@ -249,6 +249,29 @@ class SessionMemoryStoreTest {
   }
 
   @Test
+  @DisplayName("of sessions used at the same instant, the one just written still stays")
+  void capKeepsTheSessionJustWrittenOnATie() {
+    final java.time.Instant now = java.time.Instant.parse("2026-12-27T10:00:00Z");
+    try (org.mockito.MockedStatic<java.time.Instant> clock =
+        org.mockito.Mockito.mockStatic(
+            java.time.Instant.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+      clock.when(() -> java.util.Objects.requireNonNull(java.time.Instant.now())).thenReturn(now);
+      // Whichever of two sessions comes first in the store, the one written last is kept.
+      for (final String[] order : new String[][] {{"a", "b"}, {"b", "a"}}) {
+        final SessionMemoryStore capped = new SessionMemoryStore(30, 1);
+        final List<Object> removed = new java.util.ArrayList<>();
+        capped.setOnRemove(removed::add);
+        capped.updateMessages(order[0], List.of(UserMessage.from("1")));
+
+        capped.updateMessages(order[1], List.of(UserMessage.from("2")));
+
+        assertEquals(List.of(order[0]), removed);
+        assertEquals(1, capped.getMessages(order[1]).size());
+      }
+    }
+  }
+
+  @Test
   @DisplayName("a cap of zero is no cap, and the default is 2000")
   void noCap() {
     final SessionMemoryStore open = new SessionMemoryStore(30, 0);

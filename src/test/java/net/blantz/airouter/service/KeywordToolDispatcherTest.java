@@ -1121,6 +1121,25 @@ class KeywordToolDispatcherTest {
     }
 
     @Test
+    @DisplayName("a tool held for a yes has its missing arguments read without a spare place")
+    void confirmedToolsReadWithoutASparePlace() {
+      final KeywordToolDispatcher d = dispatcher(new UserPlace("St. Louis"));
+      final ClusterToolDefinition table = tool("book_table", "city", "bookings", true);
+      when(f.toolCalls.buildToolArguments(any(), any(), eq("book_table"), any()))
+          .thenThrow(new MissingToolArgumentsException("book_table", List.of("city")));
+      final ObjectNode read = args("city", "Lyon");
+      // The place parameter is spared only for a tool that runs unasked: here it is asked for.
+      when(reader.read(table, "book a table", null)).thenReturn(Optional.of(read));
+
+      final String answer =
+          d.dispatchMcpTool("book_table", naming("book a table", "s", null, null), "s")
+              .orElseThrow();
+
+      assertTrue(answer.contains("Lyon"), answer);
+      verify(pending).put("s", "book_table", read);
+    }
+
+    @Test
     @DisplayName("a tool that takes no place keeps the patterns for a plain request")
     void noPlaceParameter() throws Exception {
       final KeywordToolDispatcher d = dispatcher(new UserPlace("St. Louis"));

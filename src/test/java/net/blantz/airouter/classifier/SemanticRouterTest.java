@@ -308,6 +308,27 @@ class SemanticRouterTest {
   }
 
   @Test
+  @DisplayName("a leader that is no tool never stands in for the keyword's tool")
+  void aRouteThatIsNoToolIsNotATool() {
+    // "delta", top-k 4: probe scores 1, fast 0.75 and web search 0.5: everything a tool route
+    // would need to beat the keyword's tool, but the leader is a route.
+    final List<String[]> examples = new java.util.ArrayList<>();
+    for (int i = 0; i < 4; i++) {
+      examples.add(new String[] {"probe", "delta"});
+      examples.add(new String[] {"fast", i < 3 ? "delta" : "alpha"});
+      examples.add(new String[] {"tool:web_search", i < 2 ? "delta" : "alpha"});
+    }
+    final SemanticRouter r =
+        new SemanticRouter(model, examples, ROUTE_BAR, new SemanticRouter.Bar(1.0, 0.5), 4);
+    final SemanticRouter.Match m = r.match("delta", true);
+    assertAll(
+        () -> assertEquals("probe", m.route()),
+        () -> assertEquals("fast", m.runnerUp()),
+        () ->
+            assertEquals(new SemanticRouter.ToolChoice(null, true), r.tool("delta", "web_search")));
+  }
+
+  @Test
   @DisplayName(
       "a tool route held back by small talk beats the keyword's tool by the tool margin over it")
   void toolRouteOverTheKeywordsTool() {

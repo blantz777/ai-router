@@ -282,6 +282,28 @@ class PromptJobRunnerTest {
   }
 
   @Test
+  @DisplayName("the model's part runs on a daemon thread named for the job")
+  void modelThread() throws Exception {
+    final java.util.concurrent.atomic.AtomicReference<Thread> ran =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    final PromptJobRunner r =
+        runnerWith(
+            (m, s, t) ->
+                message -> {
+                  ran.set(Thread.currentThread());
+                  return "done";
+                },
+            Duration.ofSeconds(30));
+    final JobSpec job = job(List.of(), List.of(), "");
+
+    assertEquals("done", r.run(job));
+
+    // A daemon, so a model that never answers can't keep the router from stopping.
+    assertTrue(ran.get().isDaemon());
+    assertEquals("job-" + job.name() + "-model", ran.get().getName());
+  }
+
+  @Test
   @DisplayName("an error that is not a runtime exception is wrapped")
   void modelError() {
     final PromptJobRunner r =
