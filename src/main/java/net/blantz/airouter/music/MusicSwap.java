@@ -34,9 +34,9 @@ import org.springframework.stereotype.Component;
  * about 23 GB while a song is made, and beside both of the 64 GB Studio's models that pushes the
  * machine into swap, so the model of {@code music.swap-backend} leaves memory for as long as songs
  * are being made (about 3 s to unload, the same to load again). It comes back once no song is in
- * flight and the music server has given its memory back (it restarts itself when idle, see {@code
- * cluster-build/ops/music}), or {@code music.release-after} has passed since the last song. See
- * {@link ModelSwap}.
+ * flight and the music server has given its memory back (it restarts itself when idle, and when
+ * asked to because a request waits for the model, see {@code cluster-build/ops/music}), or {@code
+ * music.release-after} has passed since the last song. See {@link ModelSwap}.
  */
 @Component
 public class MusicSwap {
@@ -95,7 +95,7 @@ public class MusicSwap {
                 props::getReleaseAfter,
                 props::getMaxHold,
                 server::loaded,
-                () -> {}),
+                server::unload),
             registry,
             monitor,
             warmup,

@@ -254,4 +254,32 @@ class MusicSwapTest {
         .leaveOut(org.mockito.ArgumentMatchers.eq(url), org.mockito.ArgumentMatchers.anyString());
     ollama.verify(0, postRequestedFor(urlEqualTo("/api/generate")));
   }
+
+  @Test
+  @DisplayName("a request waits for the model after a song: the server is asked for its memory")
+  void asksTheServerToLetGo() throws Exception {
+    final NodeGates gates = mock(NodeGates.class);
+    when(gates.reserve(url, "coder", net.blantz.airouter.gate.Priority.BACKGROUND))
+        .thenReturn(mock(net.blantz.airouter.gate.NodeGate.Permit.class));
+    final MusicSwap gated =
+        new MusicSwap(
+            props,
+            server,
+            registry,
+            monitor,
+            warmup,
+            gates,
+            HttpClient.newHttpClient(),
+            Clock.systemUTC());
+    when(server.loaded()).thenReturn(Optional.of(true));
+    gated.begin();
+    gated.end();
+    gated.release();
+    verify(server, never()).unload();
+
+    when(gates.queued(url, "coder")).thenReturn(1);
+    gated.release();
+    verify(server).unload();
+    assertTrue(gated.holding(), "until the server says its models are gone");
+  }
 }

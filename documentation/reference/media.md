@@ -33,7 +33,8 @@ ACE-Step's models take about 23 GB while a song is made, which doesn't fit besid
 Studio's chat models, so `music/MusicSwap` unloads the model of `music.swap-backend` (`ultra-code`)
 before the first song (`keep_alive` 0, about 3 s) and tells `BackendHealthMonitor` to leave it
 unloaded (`hold`). ACE-Step can't unload its models, so its wrapper on the Studio restarts it after
-two idle minutes; `MusicSwap.release` (every `music.release-check-ms`) loads the chat model again
+eight idle minutes (loading them costs the first song 23 to 43 s, so they are kept between the
+songs of a sitting; cluster-build#92); `MusicSwap.release` (every `music.release-check-ms`) loads the chat model again
 once no song is in flight and `/health` reports no models loaded or doesn't answer, or
 `music.release-after` (10 min) after the last song regardless.
 
@@ -52,8 +53,10 @@ Since Ai-router#41 the swap goes through the node's gate (`registry/ModelSwap`, 
   probes leave the chat models unloaded until it is done. The hold itself is in memory only; the
   server's `/health` is what it is rebuilt from. The caller's request is still lost with the
   restart, and nothing cancels the job on the server.
-The music server has no call to give its memory back early, so a waiting request waits for the
-song and the wrapper's two idle minutes.
+When a request waits for the model and no song is in flight, the router asks the wrapper for the
+memory (`MusicServer.unload`: `POST /unload` at `music.control-url`, the wrapper's own port), so
+the request waits for the song and a few seconds more, not the wrapper's idle time. With a blank
+`music.control-url`, or a wrapper from before cluster-build#92, it waits out the idle time.
 
 ## Picture generation
 

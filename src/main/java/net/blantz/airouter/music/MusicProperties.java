@@ -37,6 +37,12 @@ public class MusicProperties {
   /** The ACE-Step server; blank turns {@code /v1/audio/music} off (503). */
   private String url = "";
 
+  /**
+   * The port of the program that runs the server ({@code music-server.py}), which gives the models'
+   * memory back when asked; blank: it comes back after the server's own idle time only.
+   */
+  private String controlUrl = "";
+
   /** The audio format asked for when a request names none: mp3, wav or flac. */
   private String format = "mp3";
 

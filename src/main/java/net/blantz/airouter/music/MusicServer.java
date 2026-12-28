@@ -33,7 +33,8 @@ import org.springframework.stereotype.Component;
 /**
  * The ACE-Step 1.5 server's job API ({@code music.url}): {@code POST /release_task} queues a song,
  * {@code POST /query_result} tells how it is doing, {@code GET /v1/audio} hands over the file, and
- * {@code GET /health} says whether the server has its models in memory.
+ * {@code GET /health} says whether the server has its models in memory. The program that runs it
+ * has a port of its own ({@code music.control-url}) for {@code POST /unload}.
  */
 @Component
 public class MusicServer {
@@ -102,8 +103,35 @@ public class MusicServer {
   }
 
   /**
+   * Asks the program that runs the server to give the models' memory back now ({@code POST /unload}
+   * at {@code music.control-url}; cluster-build#92). It refuses while a song is made or waits, and
+   * with no control URL nothing is asked: either way the memory comes back when the server has been
+   * idle for a while.
+   */
+  public void unload() {
+    if (props.getControlUrl().isBlank()) return;
+    try {
+      final HttpResponse<String> res =
+          http.send(
+              HttpRequest.newBuilder(URI.create(props.getControlUrl() + "/unload"))
+                  .timeout(Duration.ofSeconds(40))
+                  .POST(HttpRequest.BodyPublishers.noBody())
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      log.info(
+          "Music: asked {} to give its memory back: HTTP {}",
+          props.getControlUrl(),
+          res.statusCode());
+    } catch (IOException | IllegalArgumentException e) {
+      log.debug("Music: {}/unload unreachable -- {}", props.getControlUrl(), e.toString());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  /**
    * Waits for the server to answer {@code /health}: it restarts to give its memory back after a
-   * song, and takes about a minute to come up.
+   * song, and takes about 5 s to come up.
    *
    * @return false when it didn't answer within {@code music.ready-timeout}
    * @throws InterruptedException if interrupted while waiting

@@ -104,6 +104,28 @@ class MusicServerTest {
   }
 
   @Test
+  @DisplayName("unload asks the control port for the memory, whatever it answers")
+  void unload() {
+    server.unload();
+    wireMock.verify(0, postRequestedFor(urlEqualTo("/unload")));
+    props.setControlUrl(props.getUrl());
+    wireMock.stubFor(post("/unload").willReturn(okJson("{\"unloaded\":true}")));
+    server.unload();
+    wireMock.verify(1, postRequestedFor(urlEqualTo("/unload")).withoutHeader("Upgrade"));
+    wireMock.stubFor(post("/unload").willReturn(aResponse().withStatus(409)));
+    server.unload();
+    wireMock.verify(2, postRequestedFor(urlEqualTo("/unload")));
+    Thread.currentThread().interrupt();
+    server.unload();
+    assertTrue(Thread.interrupted(), "the interrupt is kept");
+    props.setControlUrl("not a url");
+    server.unload();
+    wireMock.stop();
+    props.setControlUrl("http://" + LOOPBACK + ":1");
+    server.unload();
+  }
+
+  @Test
   @DisplayName("awaitReady waits for a restarting server to answer")
   void awaitsReady() throws InterruptedException {
     wireMock.stubFor(
