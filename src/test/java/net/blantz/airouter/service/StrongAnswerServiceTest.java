@@ -47,6 +47,14 @@ class StrongAnswerServiceTest {
     return f.strong.generate(plain("hi", sid), sid, "hi");
   }
 
+  /** None of these providers was asked for an answer (a chain reads their names when built). */
+  private static void noCloudAnswer(final net.blantz.airouter.cloud.CloudModel... models) {
+    for (final net.blantz.airouter.cloud.CloudModel model : models) {
+      verify(model, never()).generate(any(), anyString(), any());
+      verify(model, never()).instruct(any(), anyString(), anyString(), anyInt());
+    }
+  }
+
   private static Content chunk() {
     return Content.from(dev.langchain4j.data.segment.TextSegment.from("6 modules, 36 lessons"));
   }
@@ -125,7 +133,7 @@ class StrongAnswerServiceTest {
       assertAll(
           () -> assertEquals("local only answer", generate("sid")),
           () -> assertTrue(f.strong.streams()));
-      verifyNoInteractions(f.gemini, f.anthropic);
+      noCloudAnswer(f.gemini, f.anthropic);
     }
 
     @Test
@@ -139,7 +147,7 @@ class StrongAnswerServiceTest {
           () -> assertEquals("local via unknown provider", generate("sid")),
           () -> assertEquals("local", f.strong.provider()),
           () -> assertTrue(f.strong.streams()));
-      verifyNoInteractions(f.groqMock, f.gemini, f.anthropic);
+      noCloudAnswer(f.groqMock, f.gemini, f.anthropic);
     }
 
     @Test
@@ -152,7 +160,48 @@ class StrongAnswerServiceTest {
       assertAll(
           () -> assertEquals("local via null default", generate("sid")),
           () -> assertEquals("local", f.strong.provider()));
-      verifyNoInteractions(f.groqMock, f.gemini, f.anthropic);
+      noCloudAnswer(f.groqMock, f.gemini, f.anthropic);
+    }
+
+    @Test
+    @DisplayName("provider can be a chain: the next provider answers when the first fails")
+    void providerChain() {
+      f.groq().provider(" groq:Some/Model , anthropic ").build();
+      when(f.groqMock.isEnabled()).thenReturn(true);
+      when(f.anthropic.isEnabled()).thenReturn(true);
+      when(f.groqMock.generate(eq("Some/Model"), eq("hi"), eq("sid")))
+          .thenThrow(new RuntimeException("groq busy"));
+      when(f.anthropic.generate("hi", "sid")).thenReturn("claude answer");
+      assertAll(
+          () -> assertEquals("claude answer", generate("sid")),
+          () -> assertEquals("groq:Some/Model , anthropic", f.strong.provider(), "case kept"),
+          () -> assertFalse(f.strong.streams()),
+          () -> verifyNoInteractions(f.strongAgent));
+    }
+
+    @Test
+    @DisplayName("a chain that names an unknown provider anywhere is local")
+    void providerChainWithUnknown() {
+      for (final String bad : new String[] {"groq,mistral", "mistral:x,groq", "groq,", ":groq"}) {
+        final RoutingFixture x = new RoutingFixture().groq().provider(bad);
+        x.build();
+        assertEquals("local", x.strong.provider(), bad);
+      }
+      final RoutingFixture ok = new RoutingFixture().provider("openrouter:a/b:free,GEMINI:x");
+      ok.build();
+      assertEquals("openrouter:a/b:free,GEMINI:x", ok.strong.provider());
+    }
+
+    @Test
+    @DisplayName("a cloud provider without any chain wired answers locally")
+    void providerWithoutChain() {
+      f.provider("local").build();
+      final StrongAnswerService service =
+          new StrongAnswerService(f.strongAgent, null, f.verifier, "groq");
+      when(f.strongAgent.chat(eq("sid"), eq("hi"), any())).thenReturn(strongResult("local"));
+      assertAll(
+          () -> assertEquals("groq", service.provider()),
+          () -> assertEquals("local", service.generate(plain("hi", "sid"), "sid", "hi")));
     }
 
     @Test
@@ -216,12 +265,15 @@ class StrongAnswerServiceTest {
       when(f.groqMock.generate("hi", "g3")).thenThrow(new RuntimeException("rate limit"));
       when(f.strongAgent.chat(eq("g3"), eq("hi"), any()))
           .thenReturn(strongResult("Entropy is disorder."));
-      when(f.groqMock.verify(anyString())).thenReturn("VERIFIED");
+      f.groqVerdict("VERIFIED");
 
       assertAll(
           () -> assertEquals("Entropy is disorder.", generate("g3")),
           () -> verify(f.strongAgent).chat(eq("g3"), eq("hi"), any()),
-          () -> verify(f.groqMock).verify(anyString()),
+          () ->
+              verify(f.groqMock)
+                  .instruct(
+                      eq("groq-model"), eq(CloudPrompts.VERIFY_SYSTEM), anyString(), anyInt()),
           () -> verifyNoInteractions(f.critic1Agent));
     }
 
@@ -292,8 +344,12 @@ class StrongAnswerServiceTest {
           .thenReturn(strongResult("local"));
       lenient().when(fx.critic1Agent.verify(anyString(), anyString())).thenReturn("wrong date");
       lenient().when(fx.critic1Agent.correct(anyString(), anyString())).thenReturn("corrected");
-      lenient().when(fx.groqMock.verify(anyString())).thenReturn("wrong date");
-      lenient().when(fx.groqMock.correct(anyString())).thenReturn("corrected");
+      fx.groqVerdict("wrong date");
+      lenient()
+          .when(
+              fx.groqMock.instruct(
+                  eq("groq-model"), eq(CloudPrompts.CORRECT_SYSTEM), anyString(), anyInt()))
+          .thenReturn("corrected");
       return fx.strong.generate(plain("hi", "s"), "s", "hi");
     }
 
@@ -382,7 +438,7 @@ class StrongAnswerServiceTest {
       when(off.apply(anyString(), anyString(), anyString(), any())).thenReturn("passed on");
       f.provider("local").build();
       final StrongAnswerService service =
-          new StrongAnswerService(f.strongAgent, null, null, null, off, "local", "none");
+          new StrongAnswerService(f.strongAgent, null, off, "local");
       when(f.strongAgent.chat(eq("g"), eq("hi"), any()))
           .thenReturn(result("grounded", List.of(chunk()), List.of()));
       assertEquals("passed on", service.generate(plain("hi", "g"), "g", "hi"));
@@ -495,7 +551,7 @@ class StrongAnswerServiceTest {
     void streamedGroqVerifier() {
       f.groq().provider("local").verifyStrong().build();
       when(f.groqMock.isEnabled()).thenReturn(true);
-      when(f.groqMock.verify(anyString())).thenReturn("Check the year.");
+      f.groqVerdict("Check the year.");
       when(f.strongAgent.chatStream(eq("gq"), eq("q"), any())).thenReturn(TestTokenStream.of("A."));
       stream("gq");
       assertTrue(pieces.get(1).contains("Check the year."));
@@ -537,7 +593,7 @@ class StrongAnswerServiceTest {
     void geminiAndGroq() {
       f.groq().provider("local").verifyStrong().escalateTo("gemini").build();
       when(f.strongAgent.chat(anyString(), eq("hi"), any())).thenReturn(strongResult("local"));
-      when(f.groqMock.verify(anyString())).thenReturn("Wrong.");
+      f.groqVerdict("Wrong.");
       when(f.groqMock.isEnabled()).thenReturn(true);
       when(f.gemini.isEnabled()).thenReturn(true);
       when(f.gemini.generate("hi")).thenReturn("gemini answer");
@@ -548,7 +604,7 @@ class StrongAnswerServiceTest {
       g.build();
       when(g.strongAgent.chat(anyString(), eq("hi"), any())).thenReturn(strongResult("local"));
       when(g.groqMock.isEnabled()).thenReturn(true);
-      when(g.groqMock.verify(anyString())).thenReturn("Wrong.");
+      g.groqVerdict("Wrong.");
       when(g.groqMock.generate("hi")).thenReturn("groq answer");
       assertEquals("groq answer", g.strong.generate(plain("hi", "e"), "e", "hi"));
     }
@@ -570,7 +626,7 @@ class StrongAnswerServiceTest {
       when(blocked.strongAgent.chat(anyString(), eq("hi"), any())).thenReturn(strongResult("l"));
       when(blocked.critic1Agent.verify(anyString(), anyString())).thenReturn("Wrong.");
       when(blocked.critic1Agent.correct(anyString(), anyString())).thenReturn("fixed");
-      when(blocked.anthropic.isEnabled()).thenReturn(true);
+      lenient().when(blocked.anthropic.isEnabled()).thenReturn(true);
       when(blocked.anthropic.isBlocked()).thenReturn(true);
       assertEquals("fixed", blocked.strong.generate(plain("hi", "b"), "b", "hi"));
       verify(blocked.anthropic, never()).generate(anyString());
@@ -581,7 +637,7 @@ class StrongAnswerServiceTest {
       when(gemBlocked.strongAgent.chat(anyString(), eq("hi"), any())).thenReturn(strongResult("l"));
       when(gemBlocked.critic1Agent.verify(anyString(), anyString())).thenReturn("Wrong.");
       when(gemBlocked.critic1Agent.correct(anyString(), anyString())).thenReturn("fixed");
-      when(gemBlocked.gemini.isEnabled()).thenReturn(true);
+      lenient().when(gemBlocked.gemini.isEnabled()).thenReturn(true);
       when(gemBlocked.gemini.isBlocked()).thenReturn(true);
       assertEquals("fixed", gemBlocked.strong.generate(plain("hi", "b"), "b", "hi"));
 
@@ -590,7 +646,7 @@ class StrongAnswerServiceTest {
       groqBlocked.build();
       when(groqBlocked.strongAgent.chat(anyString(), eq("hi"), any()))
           .thenReturn(strongResult("l"));
-      when(groqBlocked.groqMock.isEnabled()).thenReturn(true);
+      lenient().when(groqBlocked.groqMock.isEnabled()).thenReturn(true);
       when(groqBlocked.groqMock.isBlocked()).thenReturn(true);
       when(groqBlocked.critic1Agent.verify(anyString(), anyString())).thenReturn("Wrong.");
       when(groqBlocked.critic1Agent.correct(anyString(), anyString())).thenReturn("fixed");
@@ -610,8 +666,7 @@ class StrongAnswerServiceTest {
         when(none.critic1Agent.correct(anyString(), anyString())).thenReturn("fixed");
         assertEquals("fixed", none.strong.generate(plain("hi", "m"), "m", "hi"));
       }
-      assertNotNull(
-          new StrongAnswerService(null, null, null, null, null, "local", null).provider());
+      assertNotNull(new StrongAnswerService(null, null, null, "local").provider());
     }
 
     @Test
@@ -633,6 +688,22 @@ class StrongAnswerServiceTest {
       f.strong.stream(plain("q", "s"), "s", "q", pieces::add);
       f.strong.stream(plain("q", "s"), "s", "q", pieces::add);
       assertEquals(4, pieces.size(), "a blank or failed second opinion adds nothing");
+
+      // The gate shutting between the check and the call is a failure, and is said.
+      doThrow(new net.blantz.airouter.cloud.CloudBlockedException("budget spent"))
+          .when(f.anthropic)
+          .generate("q");
+      try (LogCapture log = new LogCapture(StrongAnswerService.class)) {
+        pieces.clear();
+        f.strong.stream(plain("q", "s"), "s", "q", pieces::add);
+        assertEquals(2, pieces.size());
+        assertTrue(
+            log.lines().stream()
+                .anyMatch(
+                    l ->
+                        l.startsWith("Escalation: failed session=s") && l.contains("budget spent")),
+            log.lines().toString());
+      }
 
       // A second opinion that answers nothing is not a failed one.
       doReturn(null).when(f.anthropic).generate("q");

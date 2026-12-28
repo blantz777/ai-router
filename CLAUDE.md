@@ -171,7 +171,8 @@ Notes that still matter when changing models:
 | `/api/jobs/{name}/run`, `/api/jobs/reload` | POST | JSON | Run a job now; read `jobs.yaml` again; this host only |
 | `/api/jobs/briefing/run` | POST | JSON                | Build the briefing now (`send=true` mails it); this host only |
 | `/api/jobs/briefing/latest` | GET | HTML               | The newest briefing |
-| `/api/cloud/status`    | GET    | JSON                | Cloud gate: on/off, why blocked, today's spend and calls, escalation target, latest calls |
+| `/api/cloud/status`    | GET    | JSON                | Cloud gate: on/off, why blocked, today's spend and calls, escalation target, latest calls, each model's answered calls and tokens today, what is parked |
+| `/api/cloud/chains`    | GET    | JSON                | The verify and escalate chains: each member in order, whether it would be asked now and why not (see "Cloud chains") |
 | `/ollama/{node}/api/*` | GET/POST | Ollama (pass-through) | One node's Ollama, inside its gate: body and NDJSON stream passed through; `X-Cluster-Priority` header; 503 when busy — see "Node gates" |
 | `/api/gates`           | GET    | JSON                | Each node's gate: slots per model, in flight, each model's line (dashboard) |
 | `/chat`, `/mealie`     | GET    | redirect            | To Spock / mealie-helper |
@@ -196,7 +197,7 @@ before working in its area**; a section this file or the code comments name in q
 | `documentation/reference/observability.md` | adding or reading a metric, a span, the feedback log, the access log, or the temp-directory cleanup | Feedback on answers (spock#12); Metrics (Ai-router#1 phase D) (Traces (Ai-router#1 phase G)); Access logging; Temp-directory housekeeping |
 | `documentation/reference/media.md` | changing `/v1/audio/speech`, `/v1/audio/music`, `/v1/images/art` or the model swaps that make room for them | Text to speech (cluster-build#19); Song generation; Picture generation |
 | `documentation/reference/jobs.md` | changing `jobs.yaml` handling, a job kind, issue-tied jobs or the briefing | Scheduled jobs (cluster-build#9) (The morning briefing (cluster-build#11)) |
-| `documentation/reference/cloud.md` | touching anything that can call a model off the LAN: the privacy switch, the budget, the call log, escalation | Cloud gate: privacy switch, budget, escalation |
+| `documentation/reference/cloud.md` | touching anything that can call a model off the LAN: the privacy switch, the budget, the call log, escalation, the chains of cloud providers and what parks one | Cloud gate: privacy switch, budget, escalation; Cloud chains: failover, cooldowns, free allowances; OpenRouter |
 | `documentation/reference/dependencies.md` | changing a dependency or its version, the HTTP client, Jackson, cloud providers' settings, or the protocol layer | Key dependency notes; Protocol package design |
 | `documentation/reference/clients.md` | setting up a client (Claude Code, Continue.dev, OpenWebUI, Ollama CLI, a React app) against the router | Client connection settings |
 
@@ -238,10 +239,13 @@ src/main/java/net/blantz/airouter/
 │   └── FollowUp.java              follow-up routing/search text
 ├── cloud/                         Cloud gate (see "Cloud gate")
 │   ├── CloudGate.java             privacy switch, daily budget, JSONL call log, LAN check, guard()
-│   ├── GatedChatProvider.java     CloudChatProvider wrapper: check, call, record
+│   ├── GatedChatProvider.java     CloudChatProvider wrapper: check, call, record, report to CloudLimits
+│   ├── CloudChain.java            asks a chain of providers in order (verify, escalate, brainiac)
+│   ├── CloudLimits.java           which models are parked after a failure, until when
+│   ├── CloudModel.java            a provider as a chain uses it (the four cloud services)
 │   ├── CloudBlockedException.java / CloudProperties.java (cluster.cloud.*)
 │   ├── CloudMetrics.java          router.cloud.budget.remaining.usd gauge
-│   └── CloudStatusController.java GET /api/cloud/status
+│   └── CloudStatusController.java GET /api/cloud/status, /api/cloud/chains
 ├── code/                          Code search (see "Code search")
 │   ├── CodeIndexer.java           git ls-files → chunk → embed → code_v3; timer + POST /api/code/index
 │   ├── CodeChunker.java / CodeChunk.java   JavaParser methods/types; sections for other languages
@@ -316,7 +320,8 @@ src/main/java/net/blantz/airouter/
 │   ├── FailoverChatModel.java / FailoverStreamingChatModel.java  a role over several hosts
 │   └── ModelWarmupService.java    pre-loads all models at startup, sets keep_alive=-1
 ├── service/                       see "Routing classes"; plus Role, RouteHandler impls,
-│                                  GroqService / GeminiCloudService / AnthropicCloudService,
+│                                  GroqService / GeminiCloudService / AnthropicCloudService /
+│                                  OpenRouterService,
 │                                  CloudPrompts, StreamAwait
 ├── skills/                        Agent Skills (see "Agent Skills" and "Plugins")
 │   ├── SkillRegistry.java         @Component — loads skills, catalogue + activate_skill

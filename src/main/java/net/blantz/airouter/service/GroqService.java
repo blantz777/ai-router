@@ -20,6 +20,7 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.List;
 import net.blantz.airouter.cloud.CloudGate;
+import net.blantz.airouter.cloud.CloudModel;
 import net.blantz.airouter.memory.SessionMemoryStore;
 import net.blantz.airouter.provider.ChatTurns;
 import net.blantz.cloudchat.ChatTurn;
@@ -27,6 +28,7 @@ import net.blantz.cloudchat.CloudChatProvider;
 import net.blantz.cloudchat.CloudChatRequest;
 import net.blantz.cloudchat.CloudHttp;
 import net.blantz.cloudchat.OpenAiCompatibleChatProvider;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,15 +39,15 @@ import org.springframework.stereotype.Service;
  * Fact-verification service backed by Groq's OpenAI-compatible API (an {@link
  * OpenAiCompatibleChatProvider}).
  *
- * <p>Uses a Llama model (different training lineage from Qwen) to cross-check StrongAgent
- * responses. Different model families have different blind spots, so Llama verifying Qwen output
- * catches hallucinations that a second Qwen model would miss.
+ * <p>A member of the cloud chains ({@link net.blantz.airouter.cloud.CloudChain}): the verification
+ * pass asks it to cross-check StrongAgent responses with a model of another family than the one
+ * that answered, since different families have different blind spots.
  *
  * <p>Disabled automatically when {@code groq.api-key} is blank — {@link #isEnabled()} returns
- * {@code false} and {@link AnswerVerifier} falls back to the {@code critic1Agent} verifier.
+ * {@code false} and a chain passes it over.
  */
 @Service
-public class GroqService {
+public class GroqService implements CloudModel {
 
   private static final Logger log = LoggerFactory.getLogger(GroqService.class);
 
@@ -69,47 +71,16 @@ public class GroqService {
           uncertain facts as definitive truth.
           """;
 
-  private static final String VERIFY_SYSTEM =
-      """
-          You are a critical fact-checker. Your job is to identify claims in a response that are
-          likely wrong, outdated, invented, or unverifiable.
-
-          Rules:
-          - Be skeptical by default. A confident tone is not evidence of accuracy.
-          - Flag any specific claim (name, date, version, statistic, URL, fact) you cannot
-            independently confirm from your training knowledge.
-          - If you are uncertain whether a claim is correct, flag it — do not give it the benefit
-            of the doubt.
-          - Reply with ONLY:
-            - The single word VERIFIED if every specific claim appears accurate and well-grounded
-            - Or a short bulleted list of the specific claims that should be double-checked
-          - Do not explain your reasoning. Do not add preamble. Just the verdict or the list.
-          """;
-
-  private static final String CORRECT_SYSTEM =
-      """
-          You are a response editor. You will be given an original question, a response that
-          contains one or more questionable factual claims, and a list of those specific claims.
-
-          Your job:
-          - Rewrite the response to fix or qualify each flagged claim.
-          - If you can confirm the correct fact, replace the wrong claim with the right one.
-          - If you cannot confirm the correct fact, rewrite the claim to express uncertainty
-            (e.g. "I believe", "typically", "you may want to verify this").
-          - Do not change anything that was not flagged. Keep the tone, structure, and length
-            of the original response as close as possible.
-          - Return only the corrected response. No preamble, no commentary.
-          """;
+  private static final String NAME = "Groq API";
 
   /** Sampling temperature for every Groq call. */
   static final double TEMPERATURE = 0.1;
 
-  private static final int VERIFY_MAX_TOKENS = 512;
   private static final int LONG_MAX_TOKENS = 4096;
 
   private final String apiKey;
   private final String model;
-  private final String baseUrl;
+  private final OpenAiCompatibleChatProvider direct;
   private CloudChatProvider provider;
   private String providerUrl;
 
@@ -132,7 +103,8 @@ public class GroqService {
   @Autowired(required = false)
   void setCloudGate(final CloudGate gate) {
     this.cloudGate = gate;
-    this.provider = gate.wrap(provider, providerUrl);
+    this.provider =
+        gate.wrap(direct.withFirstTokenTimeout(gate.firstTokenFor(providerUrl)), providerUrl);
   }
 
   /**
@@ -156,7 +128,7 @@ public class GroqService {
   @Autowired
   public GroqService(
       @Value("${groq.api-key:}") String apiKey,
-      @Value("${groq.verify-model:llama-3.3-70b-versatile}") String model,
+      @Value("${groq.verify-model:qwen/qwen3.8-27b}") String model,
       @Value("${groq.base-url:https://api.groq.com/openai/v1}") String baseUrl,
       @Value("${groq.timeout-seconds:60}") int timeoutSeconds,
       ObjectMapper objectMapper) {
@@ -187,10 +159,10 @@ public class GroqService {
       String apiKey, String model, String baseUrl, Duration timeout, CloudHttp http) {
     this.apiKey = apiKey;
     this.model = model;
-    this.baseUrl = baseUrl;
-    this.provider =
+    this.direct =
         new OpenAiCompatibleChatProvider(
-            "Groq API", baseUrl + "/chat/completions", apiKey, timeout, http);
+            NAME, baseUrl + "/chat/completions", apiKey, timeout, http);
+    this.provider = direct;
     this.providerUrl = baseUrl + "/chat/completions";
     log.info(
         "GroqService: initialized — enabled={} model={} baseUrl={}",
@@ -204,6 +176,7 @@ public class GroqService {
    *
    * @return {@code true} if this service can be used to make live calls
    */
+  @Override
   public boolean isEnabled() {
     return hasKey(apiKey);
   }
@@ -212,27 +185,47 @@ public class GroqService {
     return apiKey != null && !apiKey.isBlank();
   }
 
-  /**
-   * Asks Groq to fact-check a StrongAgent response.
-   *
-   * @param verifyPrompt pre-formatted prompt containing the question and response to check
-   * @return {@code "VERIFIED"} or a bulleted list of flagged claims
-   */
-  public String verify(String verifyPrompt) {
-    log.debug("GroqService.verify: calling {} model={}", baseUrl, model);
-    return chat(VERIFY_SYSTEM, List.of(), verifyPrompt, VERIFY_MAX_TOKENS);
+  @Override
+  public String key() {
+    return "groq";
   }
 
-  /**
-   * Asks Groq to rewrite a response to fix or qualify specific flagged claims.
-   *
-   * @param correctionPrompt pre-formatted prompt containing the original question, response, and
-   *     flagged claims
-   * @return the corrected full response
-   */
-  public String correct(String correctionPrompt) {
-    log.debug("GroqService.correct: calling {} model={}", baseUrl, model);
-    return chat(CORRECT_SYSTEM, List.of(), correctionPrompt, LONG_MAX_TOKENS);
+  @Override
+  public String label() {
+    return "Groq";
+  }
+
+  @Override
+  public String providerName() {
+    return NAME;
+  }
+
+  @Override
+  public String model() {
+    return model;
+  }
+
+  @Override
+  public String generate(
+      final @Nullable String chosen, final String prompt, final @Nullable String sid) {
+    final String use = chosen == null ? model : chosen;
+    log.info("GroqService: generating response model={} session={}", use, sid);
+    return sid == null
+        ? chat(use, GENERATE_SYSTEM, List.of(), prompt, LONG_MAX_TOKENS)
+        : ChatTurns.withSessionHistory(
+            sessionMemoryStore,
+            sid,
+            prompt,
+            history -> chat(use, GENERATE_SYSTEM, history, prompt, LONG_MAX_TOKENS));
+  }
+
+  @Override
+  public String instruct(
+      final @Nullable String chosen,
+      final String system,
+      final String prompt,
+      final int maxTokens) {
+    return chat(chosen == null ? model : chosen, system, List.of(), prompt, maxTokens);
   }
 
   /**
@@ -243,8 +236,7 @@ public class GroqService {
    * @return Groq's response
    */
   public String generate(String prompt) {
-    log.info("GroqService: generating response model={}", model);
-    return chat(GENERATE_SYSTEM, List.of(), prompt, LONG_MAX_TOKENS);
+    return generate(null, prompt, null);
   }
 
   /**
@@ -257,18 +249,17 @@ public class GroqService {
    * @return Groq's response
    */
   public String generate(String prompt, String sid) {
-    log.info("GroqService: generating response with history model={} session={}", model, sid);
-    return ChatTurns.withSessionHistory(
-        sessionMemoryStore,
-        sid,
-        prompt,
-        history -> chat(GENERATE_SYSTEM, history, prompt, LONG_MAX_TOKENS));
+    return generate(null, prompt, sid);
   }
 
   private String chat(
-      String systemMessage, List<ChatTurn> history, String userPrompt, int maxTokens) {
+      String useModel,
+      String systemMessage,
+      List<ChatTurn> history,
+      String userPrompt,
+      int maxTokens) {
     return provider.answer(
-        CloudChatRequest.of(model, systemMessage, history, userPrompt)
+        CloudChatRequest.of(useModel, systemMessage, history, userPrompt)
             .withMaxTokens(maxTokens)
             .withTemperature(TEMPERATURE));
   }

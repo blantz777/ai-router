@@ -21,6 +21,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import net.blantz.airouter.cloud.CloudGate;
+import net.blantz.airouter.cloud.CloudModel;
 import net.blantz.airouter.memory.SessionMemoryStore;
 import net.blantz.airouter.provider.ChatTurns;
 import net.blantz.cloudchat.AnthropicMessagesChatProvider;
@@ -28,6 +29,7 @@ import net.blantz.cloudchat.ChatTurn;
 import net.blantz.cloudchat.CloudChatProvider;
 import net.blantz.cloudchat.CloudChatRequest;
 import net.blantz.cloudchat.CloudHttp;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,7 +56,9 @@ import org.springframework.stereotype.Service;
  * some decline categories on another model.
  */
 @Service
-public class AnthropicCloudService {
+public class AnthropicCloudService implements CloudModel {
+
+  private static final String NAME = "Anthropic API";
 
   private static final Logger log = LoggerFactory.getLogger(AnthropicCloudService.class);
 
@@ -159,7 +163,7 @@ public class AnthropicCloudService {
     this.effort = settings.effort();
     this.provider =
         new AnthropicMessagesChatProvider(
-            "Anthropic API",
+            NAME,
             settings.baseUrl() + "/v1/messages",
             apiKey,
             timeout,
@@ -183,12 +187,55 @@ public class AnthropicCloudService {
    *
    * @return {@code true} if this service can be used to make live calls
    */
+  @Override
   public boolean isEnabled() {
     return hasKey(apiKey);
   }
 
   private static boolean hasKey(final String apiKey) {
     return apiKey != null && !apiKey.isBlank();
+  }
+
+  @Override
+  public String key() {
+    return "anthropic";
+  }
+
+  @Override
+  public String label() {
+    return "Claude";
+  }
+
+  @Override
+  public String providerName() {
+    return NAME;
+  }
+
+  @Override
+  public String model() {
+    return model;
+  }
+
+  @Override
+  public String generate(
+      final @Nullable String chosen, final String prompt, final @Nullable String sid) {
+    final String use = chosen == null ? model : chosen;
+    log.info("AnthropicCloudService: generating response model={} session={}", use, sid);
+    return sid == null
+        ? chat(use, CloudPrompts.GENERATE_SYSTEM, List.of(), prompt, maxTokens)
+        : ChatTurns.withSessionHistory(
+            sessionMemoryStore,
+            sid,
+            prompt,
+            history -> chat(use, CloudPrompts.GENERATE_SYSTEM, history, prompt, maxTokens));
+  }
+
+  /** Claude thinks before it answers, so an instruction gets at least the configured tokens. */
+  @Override
+  public String instruct(
+      final @Nullable String chosen, final String system, final String prompt, final int tokens) {
+    return chat(
+        chosen == null ? model : chosen, system, List.of(), prompt, Math.max(tokens, maxTokens));
   }
 
   /**
@@ -198,8 +245,7 @@ public class AnthropicCloudService {
    * @return Anthropic's response
    */
   public String generate(String prompt) {
-    log.info("AnthropicCloudService: generating response model={}", model);
-    return chat(List.of(), prompt);
+    return generate(null, prompt, null);
   }
 
   /**
@@ -212,16 +258,14 @@ public class AnthropicCloudService {
    * @return Anthropic's response
    */
   public String generate(String prompt, String sid) {
-    log.info(
-        "AnthropicCloudService: generating response with history model={} session={}", model, sid);
-    return ChatTurns.withSessionHistory(
-        sessionMemoryStore, sid, prompt, history -> chat(history, prompt));
+    return generate(null, prompt, sid);
   }
 
-  private String chat(List<ChatTurn> history, String userPrompt) {
+  private String chat(
+      String useModel, String system, List<ChatTurn> history, String userPrompt, int tokens) {
     CloudChatRequest request =
-        CloudChatRequest.of(model, CloudPrompts.GENERATE_SYSTEM, history, userPrompt)
-            .withMaxTokens(maxTokens)
+        CloudChatRequest.of(useModel, system, history, userPrompt)
+            .withMaxTokens(tokens)
             .withExtra("fallbacks", "default");
     if (effort != null && !effort.isBlank()) {
       request = request.withExtra("output_config", Map.of("effort", effort));

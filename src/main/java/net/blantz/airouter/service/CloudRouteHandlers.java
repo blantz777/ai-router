@@ -60,6 +60,22 @@ public class CloudRouteHandlers {
   }
 
   /**
+   * The {@code openrouter} alias → {@link OpenRouterService}.
+   *
+   * @param service the provider (may be {@code null})
+   * @return the handler
+   */
+  @Bean
+  public CloudRouteHandler openRouterRouteHandler(final OpenRouterService service) {
+    return new CloudRouteHandler(
+        Role.OPENROUTER,
+        "OpenRouterService (direct)",
+        "openrouter.api-key",
+        () -> service != null && service.isEnabled(),
+        (prompt, sid) -> service.generate(prompt, sid));
+  }
+
+  /**
    * {@code anthropic} → {@link AnthropicCloudService}.
    *
    * @param anthropic the provider (may be {@code null})

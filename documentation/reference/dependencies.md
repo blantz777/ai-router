@@ -53,12 +53,15 @@ that isn't in this file is found through the table "Reference by topic" in `CLAU
   (`sendGenericMessageToLlmUnlessVisibleToLlm`) rather than the raw exception text, which can carry
   URLs, paths or downstream responses, so the answer still completes without that tool. To show
   the model a specific message, a tool throws `ToolErrorVisibleToLlm`.
-- **Cloud "brainiac" providers** (`GroqService`, `GeminiCloudService`, `AnthropicCloudService`;
-  `groq.*`, `gemini.*`, `anthropic-cloud.*` in `application.properties`). Every call goes through
+- **Cloud "brainiac" providers** (`GroqService`, `GeminiCloudService`, `AnthropicCloudService`,
+  `OpenRouterService`; `groq.*`, `gemini.*`, `anthropic-cloud.*`, `openrouter.*` in
+  `application.properties`; chains of them are in "Cloud chains"). Every call goes through
   `CloudGate` and is refused while `cluster.cloud.enabled=false` (the default; see "Cloud gate").
   Each is disabled while its API key is blank, and `cluster.brainiac.provider=local` keeps "brainiac" on StrongAgent (also the code default when the
   property is missing or unrecognised, so a typo never sends brainiac answers to the cloud).
-  Models are set there (`groq.verify-model`, `gemini.model`, `anthropic-cloud.model`). Current
+  Models are set there (`groq.verify-model`, `gemini.model`, `anthropic-cloud.model`,
+  `openrouter.model`). Groq no longer serves Llama models (2026-12-27); its model here is
+  `qwen/qwen3.8-27b`, of another family than the local brainiac. Current
   Gemini and Claude models reason before answering, so `max-tokens` (16000) covers reasoning plus
   the reply and an empty answer is an error, not a blank string. `AnthropicCloudService` reads only
   `text` blocks (a response can start with `thinking` blocks), raises `stop_reason: "refusal"` as

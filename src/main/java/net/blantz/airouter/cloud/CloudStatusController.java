@@ -15,6 +15,9 @@
  */
 package net.blantz.airouter.cloud;
 
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -23,14 +26,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class CloudStatusController {
 
   private final CloudGate gate;
+  private final CloudChain chain;
 
   /**
    * Creates the controller.
    *
    * @param gate the cloud gate
+   * @param chain the cloud chains
    */
-  public CloudStatusController(final CloudGate gate) {
+  public CloudStatusController(final CloudGate gate, final CloudChain chain) {
     this.gate = gate;
+    this.chain = chain;
   }
 
   /**
@@ -41,5 +47,19 @@ public class CloudStatusController {
   @GetMapping("/api/cloud/status")
   public CloudGate.Status status() {
     return gate.status();
+  }
+
+  /**
+   * The verify and escalate chains: each member in order and whether it would be asked now (no key,
+   * parked, free allowance used).
+   *
+   * @return the members by chain
+   */
+  @GetMapping("/api/cloud/chains")
+  public Map<String, List<CloudChain.MemberState>> chains() {
+    final Map<String, List<CloudChain.MemberState>> chains = new LinkedHashMap<>();
+    chains.put("verify", chain.state(chain.verifyChain()));
+    chains.put("escalate", chain.state(chain.escalateChain()));
+    return chains;
   }
 }

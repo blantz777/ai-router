@@ -81,6 +81,7 @@ public class RouteResolver {
           Map.entry(AppleRouteHandler.ADVANCED_ALIAS, Role.APPLE),
           Map.entry("groq", Role.GROQ),
           Map.entry("gemini", Role.GEMINI),
+          Map.entry("openrouter", Role.OPENROUTER),
           Map.entry("anthropic", Role.ANTHROPIC),
           Map.entry("auto", Role.AUTO));
 

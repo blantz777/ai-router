@@ -359,6 +359,29 @@ class RouteHandlersTest {
     }
 
     @Test
+    @DisplayName("openrouter calls OpenRouterService directly when enabled")
+    void openRouterCategoryDirect() {
+      when(f.openRouter.isEnabled()).thenReturn(true);
+      when(f.openRouter.generate("hi", "sid")).thenReturn("openrouter direct answer");
+      assertEquals("openrouter direct answer", answer("openrouter", "sid", "hi"));
+    }
+
+    @Test
+    @DisplayName("openrouter throws when disabled or missing, naming the key")
+    void openRouterCategoryThrowsWhenDisabled() {
+      when(f.openRouter.isEnabled()).thenReturn(false);
+      assertEquals(
+          "The 'openrouter' model requires openrouter.api-key to be configured on the router.",
+          assertThrows(IllegalStateException.class, () -> answer("openrouter", "sid", "hi"))
+              .getMessage());
+      RoutingFixture none = new RoutingFixture().noClouds();
+      none.build();
+      assertThrows(
+          IllegalStateException.class,
+          () -> none.router.handler("openrouter").answer(plain("hi", "s"), "s", "hi"));
+    }
+
+    @Test
     @DisplayName("anthropic calls AnthropicCloudService directly when enabled")
     void anthropicCategoryDirect() {
       when(f.anthropic.isEnabled()).thenReturn(true);

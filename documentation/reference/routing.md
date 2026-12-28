@@ -77,7 +77,7 @@ keyword tool step does this; a request the classifier never sends to a tool is u
 
 **Step 1 — Short role aliases.** A static map (`RouteResolver.SHORT_ALIASES`) —
 `planner`/`coder`/`critic`/`review`/`rag`/`documents`/`brainiac`/`fast`/`vision`/`apple`/
-`apple-advanced`/`groq`/`gemini`/`anthropic`/`auto` — maps a model hint directly to a routing category (`groq`/`gemini`/`anthropic`
+`apple-advanced`/`groq`/`gemini`/`openrouter`/`anthropic`/`auto` — maps a model hint directly to a routing category (`groq`/`gemini`/`openrouter`/`anthropic`
 select that cloud provider directly). `auto` invokes the `PromptClassifier` to pick the route.
 
 **Step 2 — Dynamic backend registry.** `BackendRegistry` holds the live set of models discovered
@@ -97,7 +97,8 @@ Apple's on-device model (`AppleRouteHandler`), anything else → FastAgent.
 
 > **`StrongAgent` is wired to `strongModel`** (the `role=brainiac` backend). Chain-of-thought
 > reasoning is enabled. Uncertain claims are self-qualified in the response, and a verification
-> pass (`AnswerVerifier`: Groq when enabled, otherwise Critic 1 on a one-shot memory id) runs
+> pass (`AnswerVerifier`: the first cloud provider of `cluster.cloud.verify-chain` that answers,
+> otherwise Critic 1 on a one-shot memory id; see "Cloud chains") runs
 > after each local StrongAgent answer (`cluster.routing.verify-strong`, default `true`). The pass
 > is skipped when the answer is grounded in retrieved chunks or a successful tool result
 > (`StrongAgent.chat` returns a `Result` with `sources()` and `toolExecutions()`): the verifier

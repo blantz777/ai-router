@@ -25,10 +25,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import net.blantz.airouter.agents.StrongAgent;
 import net.blantz.airouter.cloud.CloudBlockedException;
-import net.blantz.airouter.cloud.CloudGate;
+import net.blantz.airouter.cloud.CloudChain;
+import net.blantz.airouter.cloud.CloudChainException;
 import net.blantz.airouter.rag.RagSources;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -50,50 +50,33 @@ public class StrongAnswerService {
   private static final Logger log = LoggerFactory.getLogger(StrongAnswerService.class);
 
   private static final String LOCAL = "local";
-  private static final String NONE = "none";
-  private static final String GROQ = "groq";
-  private static final Set<String> PROVIDERS = Set.of(GROQ, "gemini", "anthropic", LOCAL);
-
-  /** A cloud provider a flagged local answer can be escalated to. */
-  private record Escalation(String label, Function<String, String> answer) {}
+  private static final Set<String> PROVIDERS = Set.of("groq", "gemini", "anthropic", "openrouter");
 
   private final StrongAgent strongAgent;
-  private final GroqService groqService;
-  private final GeminiCloudService geminiService;
-  private final AnthropicCloudService anthropicCloudService;
+  private final CloudChain chain;
   private final AnswerVerifier verifier;
   private final String brainiacProvider;
-  private final String escalateTo;
 
   /**
    * Creates the service.
    *
    * @param strongAgent the local strong agent ({@code role=brainiac})
-   * @param groqService Groq cloud provider (may be {@code null})
-   * @param geminiService Gemini cloud provider (may be {@code null})
-   * @param anthropicCloudService Anthropic cloud provider (may be {@code null})
+   * @param chain the cloud chains (may be {@code null}: everything stays local)
    * @param verifier the verification pass on local answers
-   * @param brainiacProvider {@code cluster.brainiac.provider}: {@code groq}, {@code gemini}, {@code
-   *     anthropic} or {@code local} (default, also for {@code null} or an unrecognised value, so a
-   *     missing or mistyped setting never sends answers off the LAN)
-   * @param escalateTo {@code cluster.cloud.escalate-to}: the cloud provider a flagged local answer
-   *     is escalated to ({@code anthropic}, {@code gemini}, {@code groq}), or {@code none}
+   * @param brainiacProvider {@code cluster.brainiac.provider}: {@code local} (default, also for
+   *     {@code null} or a value that names an unknown provider, so a missing or mistyped setting
+   *     never sends answers off the LAN), or a chain of cloud providers asked in order ({@code
+   *     groq}, {@code gemini}, {@code anthropic}, {@code openrouter:<model>}, comma-separated)
    */
   public StrongAnswerService(
       final StrongAgent strongAgent,
-      final GroqService groqService,
-      final GeminiCloudService geminiService,
-      final AnthropicCloudService anthropicCloudService,
+      final CloudChain chain,
       final AnswerVerifier verifier,
-      @Value("${cluster.brainiac.provider:local}") final String brainiacProvider,
-      @Value("${cluster.cloud.escalate-to:anthropic}") final String escalateTo) {
+      @Value("${cluster.brainiac.provider:local}") final String brainiacProvider) {
     this.strongAgent = strongAgent;
-    this.groqService = groqService;
-    this.geminiService = geminiService;
-    this.anthropicCloudService = anthropicCloudService;
+    this.chain = chain;
     this.verifier = verifier;
     this.brainiacProvider = normalizeProvider(brainiacProvider);
-    this.escalateTo = escalateTo != null ? escalateTo.strip().toLowerCase(Locale.ROOT) : NONE;
   }
 
   private static String normalizeProvider(final String configured) {
@@ -101,15 +84,24 @@ public class StrongAnswerService {
       return LOCAL;
     }
     final String provider = configured.strip().toLowerCase(Locale.ROOT);
-    if (!PROVIDERS.contains(provider)) {
-      log.warn("Unknown cluster.brainiac.provider '{}' — using the local StrongAgent", configured);
+    if (LOCAL.equals(provider)) {
       return LOCAL;
     }
-    return provider;
+    for (final String entry : provider.split(",", -1)) {
+      final int colon = entry.indexOf(':');
+      if (!PROVIDERS.contains((colon < 0 ? entry : entry.substring(0, colon)).strip())) {
+        log.warn(
+            "Unknown cluster.brainiac.provider '{}' — using the local StrongAgent", configured);
+        return LOCAL;
+      }
+    }
+    // A bare provider name is lower-cased; an entry that names a model keeps the model's case.
+    return provider.contains(":") ? configured.strip() : provider;
   }
 
   /**
-   * The configured provider, lower-cased; {@code local} when it was missing or unrecognised.
+   * The configured provider or chain of providers; {@code local} when it was missing or
+   * unrecognised.
    *
    * @return the effective {@code cluster.brainiac.provider}
    */
@@ -136,58 +128,20 @@ public class StrongAnswerService {
    * @return the answer
    */
   public String generate(final RouteDecision decision, final String sid, final String prompt) {
-    return switch (brainiacProvider) {
-      case "gemini" ->
-          generateViaCloud(
-              "Gemini",
-              geminiService != null && geminiService.isEnabled(),
-              () -> geminiService.generate(prompt, sid),
-              decision,
-              sid,
-              prompt);
-      case "anthropic" ->
-          generateViaCloud(
-              "Anthropic",
-              anthropicCloudService != null && anthropicCloudService.isEnabled(),
-              () -> anthropicCloudService.generate(prompt, sid),
-              decision,
-              sid,
-              prompt);
-      case GROQ ->
-          generateViaCloud(
-              "Groq",
-              groqService != null && groqService.isEnabled(),
-              () -> groqService.generate(prompt, sid),
-              decision,
-              sid,
-              prompt);
-      default -> localStrong(decision, sid, prompt);
-    };
-  }
-
-  /**
-   * Tries a cloud "brainiac" provider when enabled, falling back to the local StrongAgent +
-   * verification pipeline if the provider is disabled or the call throws.
-   */
-  private String generateViaCloud(
-      final String label,
-      final boolean enabled,
-      final Supplier<String> call,
-      final RouteDecision decision,
-      final String sid,
-      final String prompt) {
-    if (enabled) {
-      log.info("StrongGenerate: using {} session={}", label, sid);
+    if (!LOCAL.equals(brainiacProvider) && chain != null) {
       try {
-        return CloudGate.because("brainiac-provider", call);
+        final CloudChain.Answer answer =
+            chain.generate(brainiacProvider, "brainiac-provider", prompt, sid);
+        log.info("StrongGenerate: answered by {} session={}", answer.label(), sid);
+        return answer.text();
       } catch (CloudBlockedException e) {
-        log.info("StrongGenerate: {} skipped session={} — {}", label, sid, e.getMessage());
-      } catch (Exception e) {
+        log.info("StrongGenerate: cloud skipped session={} — {}", sid, e.getMessage());
+      } catch (RuntimeException e) {
         log.warn(
-            "StrongGenerate: {} failed session={} — falling back to local StrongAgent",
-            label,
+            "StrongGenerate: {} failed session={} — falling back to local StrongAgent: {}",
+            brainiacProvider,
             sid,
-            e);
+            e.getMessage());
       }
     }
     return localStrong(decision, sid, prompt);
@@ -207,9 +161,12 @@ public class StrongAnswerService {
     if (isGrounded(sid, result.sources(), result.toolExecutions())) {
       return result.content() + cited;
     }
-    final Escalation escalation = escalation(prompt);
+    final Function<String, CloudChain.Answer> escalation = escalation(prompt);
     return verifier.apply(
-            sid, prompt, result.content(), escalation == null ? null : escalation.answer())
+            sid,
+            prompt,
+            result.content(),
+            escalation == null ? null : flagged -> escalation.apply(flagged).text())
         + cited;
   }
 
@@ -258,55 +215,31 @@ public class StrongAnswerService {
     final String flagged = verifier.flags(sid, prompt, answer.toString());
     if (flagged == null) return;
     onText.accept("\n\n---\n**Verification notes:** " + flagged);
-    final Escalation escalation = escalation(prompt);
+    final Function<String, CloudChain.Answer> escalation = escalation(prompt);
     if (escalation == null) return;
     try {
-      final String second = escalation.answer().apply(flagged);
-      if (second != null && !second.isBlank()) {
-        onText.accept(
-            "\n\n---\n**Second opinion from "
-                + escalation.label()
-                + "** (the answer above was flagged):\n\n"
-                + second);
-      }
+      final CloudChain.Answer second = escalation.apply(flagged);
+      onText.accept(
+          "\n\n---\n**Second opinion from "
+              + second.label()
+              + "** (the answer above was flagged):\n\n"
+              + second.text());
+    } catch (CloudChainException e) {
+      log.info("Second opinion: none session={} — {}", sid, e.getMessage());
     } catch (Exception e) {
-      log.warn("Escalation: {} failed session={} — {}", escalation.label(), sid, e.toString());
+      log.warn("Escalation: failed session={} — {}", sid, e.toString());
     }
   }
 
   /**
-   * The cloud provider a flagged local answer goes to ({@code cluster.cloud.escalate-to}), when it
-   * has a key and the cloud gate lets calls out; else {@code null}. It answers the question afresh,
-   * without the session's history (the session already holds this turn with the local answer).
+   * A fresh answer from the cloud for a flagged local one: the first provider of {@code
+   * cluster.cloud.escalate-chain} (or {@code escalate-to}) that answers, when one is ready and the
+   * cloud gate lets calls out; else {@code null}. It answers the question afresh, without the
+   * session's history (the session already holds this turn with the local answer).
    */
-  private @Nullable Escalation escalation(final String prompt) {
-    switch (escalateTo) {
-      case "anthropic":
-        if (anthropicCloudService != null
-            && anthropicCloudService.isEnabled()
-            && !anthropicCloudService.isBlocked()) {
-          return new Escalation(
-              "Claude", flagged -> escalate(() -> anthropicCloudService.generate(prompt)));
-        }
-        return null;
-      case "gemini":
-        if (geminiService != null && geminiService.isEnabled() && !geminiService.isBlocked()) {
-          return new Escalation(
-              "Gemini", flagged -> escalate(() -> geminiService.generate(prompt)));
-        }
-        return null;
-      case "groq":
-        if (groqService != null && groqService.isEnabled() && !groqService.isBlocked()) {
-          return new Escalation("Groq", flagged -> escalate(() -> groqService.generate(prompt)));
-        }
-        return null;
-      default:
-        return null;
-    }
-  }
-
-  private static String escalate(final Supplier<String> call) {
-    return CloudGate.because("verification-flagged", call);
+  private @Nullable Function<String, CloudChain.Answer> escalation(final String prompt) {
+    if (chain == null || !chain.available(chain.escalateChain())) return null;
+    return flagged -> chain.generate(chain.escalateChain(), "verification-flagged", prompt, null);
   }
 
   /**

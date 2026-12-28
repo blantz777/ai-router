@@ -15,6 +15,7 @@
  */
 package net.blantz.airouter.cloud;
 
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import lombok.Data;
@@ -51,4 +52,57 @@ public class CloudProperties {
    * anthropic}, {@code gemini}, {@code groq}, or {@code none}.
    */
   private String escalateTo = "anthropic";
+
+  /**
+   * The cloud providers that check a local brainiac answer, in order: a comma-separated chain of
+   * {@code <provider>} or {@code <provider>:<model>} ({@code groq}, {@code
+   * openrouter:nvidia/nemotron-3.5-super-vl:free}). The first one that has a key, is not parked and
+   * has free quota left is asked; one that fails is followed by the next. Critic 1 on the LAN
+   * checks when none answers.
+   */
+  private String verifyChain = "groq";
+
+  /**
+   * The cloud providers a flagged local answer is sent to for a second answer, as {@link
+   * #verifyChain} is written; blank means {@link #escalateTo} alone.
+   */
+  private String escalateChain = "";
+
+  /**
+   * How long the first piece of a cloud answer may take before the provider is given up on (Groq,
+   * Gemini and OpenRouter, which then answer as a stream); zero or less: no limit, only the
+   * provider's own request timeout.
+   */
+  private Duration firstTokenTimeout = Duration.ofSeconds(20);
+
+  /**
+   * A free tier's allowance per local calendar day as {@code "requests,tokens"} ({@code 0}: not
+   * counted), by {@code <provider>:<model>} with {@code *} for any run of characters ({@code
+   * groq:*}, {@code openrouter:*:free}); the longest key that fits wins. The models that fit one
+   * key share its allowance. A chain skips a model whose allowance is used.
+   */
+  private Map<String, String> limits = new LinkedHashMap<>();
+
+  /** How long a model is left alone after a failure that did not say how long to wait. */
+  private Cooldown cooldown = new Cooldown();
+
+  /** {@code cluster.cloud.cooldown.*}. */
+  @Data
+  public static class Cooldown {
+
+    /** After "too many requests" (429) with no wait given and no word of a daily limit. */
+    private Duration busy = Duration.ofMinutes(1);
+
+    /** After a 429 that names a daily limit, with no wait given. */
+    private Duration daily = Duration.ofHours(1);
+
+    /** After a server error (5xx), a timeout, no first token in time or a broken connection. */
+    private Duration error = Duration.ofMinutes(1);
+
+    /** After a refused key (401, 403): the whole provider. */
+    private Duration refused = Duration.ofHours(1);
+
+    /** After no credit (402: the whole provider) or a model the provider no longer has (404). */
+    private Duration gone = Duration.ofHours(24);
+  }
 }

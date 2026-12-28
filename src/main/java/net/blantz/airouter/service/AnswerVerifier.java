@@ -17,7 +17,7 @@ package net.blantz.airouter.service;
 
 import java.util.function.Function;
 import net.blantz.airouter.agents.Critic1Agent;
-import net.blantz.airouter.cloud.CloudGate;
+import net.blantz.airouter.cloud.CloudChain;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,16 +26,25 @@ import org.springframework.stereotype.Component;
 
 /**
  * The verification pass on local StrongAgent answers ({@code cluster.routing.verify-strong}): a
- * check that flags uncertain claims, by Groq when it is enabled and otherwise by Critic 1 on a
- * one-shot memory id, plus a rewrite of a flagged answer (or, for a streamed answer that has
- * already been shown, just the flagged claims to append as a note).
+ * check that flags uncertain claims, by the first cloud provider of {@code
+ * cluster.cloud.verify-chain} that answers and otherwise (no provider ready, cloud calls off, or
+ * every one failed) by Critic 1 on a one-shot memory id, plus a rewrite of a flagged answer (or,
+ * for a streamed answer that has already been shown, just the flagged claims to append as a note).
  */
 @Component
 public class AnswerVerifier {
 
   private static final Logger log = LoggerFactory.getLogger(AnswerVerifier.class);
 
-  private final GroqService groqVerifier;
+  /** Room for a fact-check's verdict; the cloud models think before they answer. */
+  static final int VERIFY_MAX_TOKENS = 2000;
+
+  /** Room for a rewritten answer. */
+  static final int CORRECT_MAX_TOKENS = 4096;
+
+  private static final String REASON = "verify";
+
+  private final CloudChain chain;
   private final Critic1Agent critic1Agent;
   private final ConversationMemoryService memory;
   private final boolean verifyStrong;
@@ -43,17 +52,18 @@ public class AnswerVerifier {
   /**
    * Creates the verifier.
    *
-   * @param groqVerifier Groq, used for the check and rewrite when enabled (may be {@code null})
+   * @param chain the cloud chains; {@code cluster.cloud.verify-chain} does the check and rewrite
+   *     when a member is ready (may be {@code null})
    * @param critic1Agent the fallback verifier
    * @param memory one-shot memory ids for Critic 1's calls
    * @param verifyStrong {@code cluster.routing.verify-strong} (default {@code true})
    */
   public AnswerVerifier(
-      final GroqService groqVerifier,
+      final CloudChain chain,
       final Critic1Agent critic1Agent,
       final ConversationMemoryService memory,
       @Value("${cluster.routing.verify-strong:true}") final boolean verifyStrong) {
-    this.groqVerifier = groqVerifier;
+    this.chain = chain;
     this.critic1Agent = critic1Agent;
     this.memory = memory;
     this.verifyStrong = verifyStrong;
@@ -79,10 +89,10 @@ public class AnswerVerifier {
    */
   public @Nullable String flags(final String sid, final String prompt, final String response) {
     if (!verifyStrong) return null;
-    final boolean useGroq = useGroq();
-    log.info("Verification: starting {} pass session={}", useGroq ? "Groq" : "critic1", sid);
+    final boolean cloud = useCloud();
+    log.info("Verification: starting {} pass session={}", cloud ? "cloud" : "critic1", sid);
     try {
-      final String verdict = verdict(sid, prompt, response, useGroq);
+      final String verdict = verdict(sid, prompt, response, cloud);
       if (isVerified(verdict)) {
         log.info("Verification: VERIFIED session={}", sid);
         return null;
@@ -129,10 +139,10 @@ public class AnswerVerifier {
     if (!verifyStrong) {
       return response;
     }
-    final boolean useGroq = useGroq();
-    log.info("Verification: starting {} pass session={}", useGroq ? "Groq" : "critic1", sid);
+    final boolean cloud = useCloud();
+    log.info("Verification: starting {} pass session={}", cloud ? "cloud" : "critic1", sid);
     try {
-      final String verdict = verdict(sid, prompt, response, useGroq);
+      final String verdict = verdict(sid, prompt, response, cloud);
       if (isVerified(verdict)) {
         log.info("Verification: VERIFIED session={}", sid);
         return response;
@@ -142,8 +152,8 @@ public class AnswerVerifier {
       log.info(
           "Verification: flagged claims session={} — correcting via {}",
           sid,
-          useGroq ? "Groq" : "critic1");
-      return correct(sid, prompt, response, verdict.strip(), useGroq);
+          cloud ? "cloud" : "critic1");
+      return correct(sid, prompt, response, verdict.strip(), cloud);
     } catch (Exception e) {
       log.warn("Verification: verify pass failed session={} — returning original", sid, e);
       return response;
@@ -171,7 +181,7 @@ public class AnswerVerifier {
       final String prompt,
       final String response,
       final String flagged,
-      final boolean useGroq) {
+      final boolean cloud) {
     final String correctionPrompt =
         "Original question:\n"
             + prompt
@@ -181,9 +191,7 @@ public class AnswerVerifier {
             + flagged;
     try {
       final String corrected =
-          useGroq
-              ? CloudGate.because("verify", () -> groqVerifier.correct(correctionPrompt))
-              : memory.oneShot(sid, "correct", id -> critic1Agent.correct(id, correctionPrompt));
+          ask(sid, "correct", cloud, CloudPrompts.CORRECT_SYSTEM, correctionPrompt, false);
       if (corrected == null || corrected.isBlank()) {
         log.warn("Verification: correction returned empty — using original session={}", sid);
         return response;
@@ -196,17 +204,45 @@ public class AnswerVerifier {
     }
   }
 
-  private boolean useGroq() {
-    return groqVerifier != null && groqVerifier.isEnabled() && !groqVerifier.isBlocked();
+  private boolean useCloud() {
+    return chain != null && chain.available(chain.verifyChain());
   }
 
   private String verdict(
-      final String sid, final String prompt, final String response, final boolean useGroq) {
+      final String sid, final String prompt, final String response, final boolean cloud) {
     final String verifyPrompt =
         "Question asked:\n" + prompt + "\n\nResponse to verify:\n" + response;
-    return useGroq
-        ? CloudGate.because("verify", () -> groqVerifier.verify(verifyPrompt))
-        : memory.oneShot(sid, "verify", id -> critic1Agent.verify(id, verifyPrompt));
+    return ask(sid, REASON, cloud, CloudPrompts.VERIFY_SYSTEM, verifyPrompt, true);
+  }
+
+  /**
+   * Asks the verify chain when {@code cloud}, and Critic 1 when not or when no member of the chain
+   * answered.
+   */
+  private String ask(
+      final String sid,
+      final String what,
+      final boolean cloud,
+      final String system,
+      final String prompt,
+      final boolean check) {
+    if (cloud) {
+      try {
+        return chain
+            .instruct(
+                chain.verifyChain(),
+                REASON,
+                system,
+                prompt,
+                check ? VERIFY_MAX_TOKENS : CORRECT_MAX_TOKENS)
+            .text();
+      } catch (RuntimeException e) {
+        log.warn("Verification: cloud {} failed session={} — critic1: {}", what, sid, e.toString());
+      }
+    }
+    return check
+        ? memory.oneShot(sid, what, id -> critic1Agent.verify(id, prompt))
+        : memory.oneShot(sid, what, id -> critic1Agent.correct(id, prompt));
   }
 
   private static boolean isVerified(final String verdict) {

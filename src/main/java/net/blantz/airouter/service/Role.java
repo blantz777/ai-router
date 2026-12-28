@@ -55,6 +55,11 @@ public enum Role {
    */
   GEMINI("gemini"),
   /**
+   * Directly selects OpenRouter's configured model, bypassing {@code cluster.brainiac.provider}.
+   * See {@link OpenRouterService}.
+   */
+  OPENROUTER("openrouter"),
+  /**
    * Directly selects the Anthropic cloud provider, bypassing {@code cluster.brainiac.provider}. See
    * {@link AnthropicCloudService}.
    */

@@ -21,8 +21,8 @@ import net.blantz.cloudchat.CloudChatRequest;
 import net.blantz.cloudchat.CloudChatResponse;
 
 /**
- * A {@link CloudChatProvider} that asks the {@link CloudGate} first and records each call there. A
- * provider on the LAN passes straight through.
+ * A {@link CloudChatProvider} that asks the {@link CloudGate} first and records each call there,
+ * and tells {@link CloudLimits} how it went. A provider on the LAN passes straight through.
  */
 final class GatedChatProvider implements CloudChatProvider {
 
@@ -49,9 +49,11 @@ final class GatedChatProvider implements CloudChatProvider {
     try {
       final CloudChatResponse response = inner.send(request);
       gate.record(inner.name(), request, response, start, null);
+      gate.limits().succeeded(inner.name(), request.model(), response.rateLimit());
       return response;
     } catch (CloudChatException e) {
       gate.record(inner.name(), request, null, start, e.getMessage());
+      gate.limits().failed(inner.name(), request.model(), e);
       throw e;
     }
   }

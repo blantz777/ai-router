@@ -107,8 +107,9 @@ public class ClusterConfig implements LocalConfig {
     models.add(new String[] {"vision", "Shortcut → vision-capable passthrough"});
     models.add(new String[] {"apple", "Shortcut → Apple on-device model (short jobs)"});
     models.add(new String[] {"apple-advanced", "Shortcut → Apple on-device model, larger first"});
-    models.add(new String[] {"groq", "Shortcut → Groq cloud (Llama)"});
+    models.add(new String[] {"groq", "Shortcut → Groq cloud"});
     models.add(new String[] {"gemini", "Shortcut → Gemini cloud"});
+    models.add(new String[] {"openrouter", "Shortcut → OpenRouter cloud (its configured model)"});
     models.add(new String[] {"anthropic", "Shortcut → Anthropic cloud (Claude)"});
     models.add(new String[] {"auto", "Default — PromptClassifier selects route"});
 

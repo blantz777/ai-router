@@ -27,14 +27,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import net.blantz.airouter.feedback.RequestTrace;
@@ -58,7 +62,8 @@ import org.springframework.stereotype.Component;
  * through: one log line and one JSON line in {@code cluster.cloud.log-file} with the provider,
  * model, reason, tokens, cost and time — never the prompt or the answer. Today's spend is read back
  * from that file at startup, so a restart does not reset the budget. Calls to LAN and loopback
- * hosts pass straight through.
+ * hosts pass straight through. It also counts what each model answered today (a free tier's
+ * allowance) and keeps the {@link CloudLimits} that every gated call reports to.
  *
  * <p>The cost of a call is known only after it returns, so the last call of a day can take the
  * spend past the cap; the next one is refused. A provider that reports no token usage is charged an
@@ -83,6 +88,8 @@ public class CloudGate {
   private final Path logFile;
   private final Deque<Call> recent = new ArrayDeque<>();
   private final Object lock = new Object();
+  private final CloudLimits limits;
+  private final Map<String, long[]> used = new TreeMap<>();
   private LocalDate day;
   private double spent;
   private int calls;
@@ -123,6 +130,8 @@ public class CloudGate {
    * @param callsToday cloud calls today
    * @param escalateTo where flagged local answers go
    * @param recent the latest calls, newest first
+   * @param usage today's answered calls and their tokens, by provider and model
+   * @param parked the models and providers a chain leaves alone for now
    */
   public record Status(
       boolean enabled,
@@ -131,7 +140,19 @@ public class CloudGate {
       double spentTodayUsd,
       int callsToday,
       String escalateTo,
-      List<Call> recent) {}
+      List<Call> recent,
+      List<Usage> usage,
+      List<CloudLimits.Parked> parked) {}
+
+  /**
+   * What one model has answered today: what a free tier's daily allowance is counted against.
+   *
+   * @param provider the provider's name
+   * @param model the model
+   * @param requests the calls that were answered (a failed call is not counted)
+   * @param tokens their input and output tokens together
+   */
+  public record Usage(String provider, String model, long requests, long tokens) {}
 
   /**
    * Creates the gate and reads today's spend back from the log.
@@ -149,6 +170,7 @@ public class CloudGate {
     this.mapper = mapper;
     this.clock = clock;
     this.logFile = Path.of(props.getLogFile());
+    this.limits = new CloudLimits(props.getCooldown(), clock);
     this.day = LocalDate.now(clock);
     load();
     log.info(
@@ -230,6 +252,46 @@ public class CloudGate {
   public String escalateTo() {
     final String to = props.getEscalateTo();
     return to == null ? "none" : to.strip().toLowerCase(Locale.ROOT);
+  }
+
+  /**
+   * Which models are parked after a failure, and until when.
+   *
+   * @return the limits every gated call reports to
+   */
+  public CloudLimits limits() {
+    return limits;
+  }
+
+  /**
+   * How long the first piece of an answer from a URL may take ({@code
+   * cluster.cloud.first-token-timeout}). Only a host outside the LAN has a limit: a local model may
+   * be loading, or thinking for a minute, before its first piece.
+   *
+   * @param url the URL a provider calls
+   * @return the limit, or {@code null} for none (a LAN or loopback host, or the setting at zero)
+   */
+  public @Nullable Duration firstTokenFor(final String url) {
+    final Duration limit = props.getFirstTokenTimeout();
+    return limit == null || limit.isZero() || limit.isNegative() || isLan(url) ? null : limit;
+  }
+
+  /**
+   * What each model has answered today.
+   *
+   * @return the usage, by provider and model
+   */
+  public List<Usage> usage() {
+    synchronized (lock) {
+      rollOver();
+      final List<Usage> all = new ArrayList<>();
+      used.forEach(
+          (key, count) -> {
+            final int cut = key.indexOf('\n');
+            all.add(new Usage(key.substring(0, cut), key.substring(cut + 1), count[0], count[1]));
+          });
+      return all;
+    }
   }
 
   /** Refuses a call that may not go out. */
@@ -334,6 +396,7 @@ public class CloudGate {
       spent += cost;
       calls++;
       total = spent;
+      count(call);
       recent.addFirst(call);
       while (recent.size() > RECENT) recent.removeLast();
       append(call);
@@ -381,6 +444,7 @@ public class CloudGate {
    */
   public Status status() {
     final String blocked = blockReason();
+    final List<Usage> usage = usage();
     synchronized (lock) {
       rollOver();
       return new Status(
@@ -390,7 +454,9 @@ public class CloudGate {
           spent,
           calls,
           escalateTo(),
-          List.copyOf(recent));
+          List.copyOf(recent),
+          usage,
+          limits.parked());
     }
   }
 
@@ -470,7 +536,17 @@ public class CloudGate {
       day = today;
       spent = 0;
       calls = 0;
+      used.clear();
     }
+  }
+
+  /** Adds an answered call to its model's count for the day. */
+  private void count(final Call call) {
+    if (call.error() != null) return;
+    final long[] count =
+        used.computeIfAbsent(call.provider() + '\n' + call.model(), key -> new long[2]);
+    count[0]++;
+    count[1] += call.inputTokens() + call.outputTokens();
   }
 
   private void append(final Call call) {
@@ -529,6 +605,7 @@ public class CloudGate {
               node.path("error").isTextual() ? node.path("error").asText() : null);
       spent += call.costUsd();
       calls++;
+      count(call);
       recent.addFirst(call);
       while (recent.size() > RECENT) recent.removeLast();
     } catch (IOException | RuntimeException e) {

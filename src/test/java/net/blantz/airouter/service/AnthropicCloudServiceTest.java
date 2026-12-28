@@ -359,4 +359,35 @@ class AnthropicCloudServiceTest {
     stubCompletion("lan answer");
     assertEquals("lan answer", service.generate("q"), "the test server is on loopback");
   }
+
+  @Test
+  @DisplayName("as a chain member: its names, and a model the chain names instead of its own")
+  void chainMember() {
+    stubCompletion("checked");
+    assertAll(
+        () -> assertEquals("anthropic", service.key()),
+        () -> assertEquals("Claude", service.label()),
+        () -> assertEquals("Anthropic API", service.providerName()),
+        () -> assertEquals("claude-sonnet-5-5", service.model()));
+
+    assertEquals("checked", service.instruct("other/model", "Be strict.", "Check this.", 300));
+    wireMock.verify(
+        postRequestedFor(urlPathMatching(".*/v1/messages"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("other/model")))
+            .withRequestBody(matchingJsonPath("$.max_tokens", equalTo("16000")))
+            .withRequestBody(matchingJsonPath("$.messages[0].content", equalTo("Check this."))));
+
+    assertEquals("checked", service.instruct(null, "Be strict.", "Check this.", 99000));
+    wireMock.verify(
+        postRequestedFor(urlPathMatching(".*/v1/messages"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("claude-sonnet-5-5")))
+            .withRequestBody(matchingJsonPath("$.max_tokens", equalTo("99000"))));
+
+    assertEquals("checked", service.generate("other/model", "q", null));
+    assertEquals("checked", service.generate(null, "q", null));
+    wireMock.verify(
+        2,
+        postRequestedFor(urlPathMatching(".*/v1/messages"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("other/model"))));
+  }
 }

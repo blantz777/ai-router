@@ -20,6 +20,7 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.List;
 import net.blantz.airouter.cloud.CloudGate;
+import net.blantz.airouter.cloud.CloudModel;
 import net.blantz.airouter.memory.SessionMemoryStore;
 import net.blantz.airouter.provider.ChatTurns;
 import net.blantz.cloudchat.ChatTurn;
@@ -27,6 +28,7 @@ import net.blantz.cloudchat.CloudChatProvider;
 import net.blantz.cloudchat.CloudChatRequest;
 import net.blantz.cloudchat.CloudHttp;
 import net.blantz.cloudchat.OpenAiCompatibleChatProvider;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,15 +46,17 @@ import org.springframework.stereotype.Service;
  * {@code false}.
  */
 @Service
-public class GeminiCloudService {
+public class GeminiCloudService implements CloudModel {
 
   private static final Logger log = LoggerFactory.getLogger(GeminiCloudService.class);
 
+  private static final String NAME = "Gemini API";
   private static final double TEMPERATURE = 0.1;
 
   private final String apiKey;
   private final String model;
   private final int maxTokens;
+  private final OpenAiCompatibleChatProvider direct;
   private CloudChatProvider provider;
   private String providerUrl;
 
@@ -75,7 +79,8 @@ public class GeminiCloudService {
   @Autowired(required = false)
   void setCloudGate(final CloudGate gate) {
     this.cloudGate = gate;
-    this.provider = gate.wrap(provider, providerUrl);
+    this.provider =
+        gate.wrap(direct.withFirstTokenTimeout(gate.firstTokenFor(providerUrl)), providerUrl);
   }
 
   /**
@@ -148,9 +153,10 @@ public class GeminiCloudService {
     this.apiKey = apiKey;
     this.model = model;
     this.maxTokens = maxTokens;
-    this.provider =
+    this.direct =
         new OpenAiCompatibleChatProvider(
-            "Gemini API", baseUrl + "/chat/completions", apiKey, timeout, http);
+            NAME, baseUrl + "/chat/completions", apiKey, timeout, http);
+    this.provider = direct;
     this.providerUrl = baseUrl + "/chat/completions";
     log.info(
         "GeminiCloudService: initialized — enabled={} model={} baseUrl={}",
@@ -164,12 +170,55 @@ public class GeminiCloudService {
    *
    * @return {@code true} if this service can be used to make live calls
    */
+  @Override
   public boolean isEnabled() {
     return hasKey(apiKey);
   }
 
   private static boolean hasKey(final String apiKey) {
     return apiKey != null && !apiKey.isBlank();
+  }
+
+  @Override
+  public String key() {
+    return "gemini";
+  }
+
+  @Override
+  public String label() {
+    return "Gemini";
+  }
+
+  @Override
+  public String providerName() {
+    return NAME;
+  }
+
+  @Override
+  public String model() {
+    return model;
+  }
+
+  @Override
+  public String generate(
+      final @Nullable String chosen, final String prompt, final @Nullable String sid) {
+    final String use = chosen == null ? model : chosen;
+    log.info("GeminiCloudService: generating response model={} session={}", use, sid);
+    return sid == null
+        ? chat(use, CloudPrompts.GENERATE_SYSTEM, List.of(), prompt, maxTokens)
+        : ChatTurns.withSessionHistory(
+            sessionMemoryStore,
+            sid,
+            prompt,
+            history -> chat(use, CloudPrompts.GENERATE_SYSTEM, history, prompt, maxTokens));
+  }
+
+  /** Gemini reasons before it answers, so an instruction gets at least the configured tokens. */
+  @Override
+  public String instruct(
+      final @Nullable String chosen, final String system, final String prompt, final int tokens) {
+    return chat(
+        chosen == null ? model : chosen, system, List.of(), prompt, Math.max(tokens, maxTokens));
   }
 
   /**
@@ -179,8 +228,7 @@ public class GeminiCloudService {
    * @return Gemini's response
    */
   public String generate(String prompt) {
-    log.info("GeminiCloudService: generating response model={}", model);
-    return chat(List.of(), prompt);
+    return generate(null, prompt, null);
   }
 
   /**
@@ -193,16 +241,14 @@ public class GeminiCloudService {
    * @return Gemini's response
    */
   public String generate(String prompt, String sid) {
-    log.info(
-        "GeminiCloudService: generating response with history model={} session={}", model, sid);
-    return ChatTurns.withSessionHistory(
-        sessionMemoryStore, sid, prompt, history -> chat(history, prompt));
+    return generate(null, prompt, sid);
   }
 
-  private String chat(List<ChatTurn> history, String userPrompt) {
+  private String chat(
+      String useModel, String system, List<ChatTurn> history, String userPrompt, int tokens) {
     return provider.answer(
-        CloudChatRequest.of(model, CloudPrompts.GENERATE_SYSTEM, history, userPrompt)
-            .withMaxTokens(maxTokens)
+        CloudChatRequest.of(useModel, system, history, userPrompt)
+            .withMaxTokens(tokens)
             .withTemperature(TEMPERATURE));
   }
 }

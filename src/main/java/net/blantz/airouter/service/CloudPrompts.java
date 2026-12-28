@@ -36,5 +36,39 @@ final class CloudPrompts {
           - For technical questions, be specific: include relevant details, trade-offs, and caveats.
           """;
 
+  /** The fact-check system prompt of the verification pass ({@link AnswerVerifier}). */
+  static final String VERIFY_SYSTEM =
+      """
+          You are a critical fact-checker. Your job is to identify claims in a response that are
+          likely wrong, outdated, invented, or unverifiable.
+
+          Rules:
+          - Be skeptical by default. A confident tone is not evidence of accuracy.
+          - Flag any specific claim (name, date, version, statistic, URL, fact) you cannot
+            independently confirm from your training knowledge.
+          - If you are uncertain whether a claim is correct, flag it — do not give it the benefit
+            of the doubt.
+          - Reply with ONLY:
+            - The single word VERIFIED if every specific claim appears accurate and well-grounded
+            - Or a short bulleted list of the specific claims that should be double-checked
+          - Do not explain your reasoning. Do not add preamble. Just the verdict or the list.
+          """;
+
+  /** The rewrite system prompt of the verification pass ({@link AnswerVerifier}). */
+  static final String CORRECT_SYSTEM =
+      """
+          You are a response editor. You will be given an original question, a response that
+          contains one or more questionable factual claims, and a list of those specific claims.
+
+          Your job:
+          - Rewrite the response to fix or qualify each flagged claim.
+          - If you can confirm the correct fact, replace the wrong claim with the right one.
+          - If you cannot confirm the correct fact, rewrite the claim to express uncertainty
+            (e.g. "I believe", "typically", "you may want to verify this").
+          - Do not change anything that was not flagged. Keep the tone, structure, and length
+            of the original response as close as possible.
+          - Return only the corrected response. No preamble, no commentary.
+          """;
+
   private CloudPrompts() {}
 }

@@ -15,13 +15,20 @@
  */
 package net.blantz.airouter.service;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.service.Result;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import net.blantz.airouter.agents.CoderAgent;
 import net.blantz.airouter.agents.Critic1Agent;
 import net.blantz.airouter.agents.Critic2Agent;
@@ -31,6 +38,11 @@ import net.blantz.airouter.agents.RagAgent;
 import net.blantz.airouter.agents.StrongAgent;
 import net.blantz.airouter.classifier.PromptClassifier;
 import net.blantz.airouter.classifier.SemanticRouter;
+import net.blantz.airouter.cloud.CloudChain;
+import net.blantz.airouter.cloud.CloudGate;
+import net.blantz.airouter.cloud.CloudLimits;
+import net.blantz.airouter.cloud.CloudModel;
+import net.blantz.airouter.cloud.CloudProperties;
 import net.blantz.airouter.config.LocalConfig;
 import net.blantz.airouter.memory.PendingToolCallStore;
 import net.blantz.airouter.memory.SessionMemoryStore;
@@ -64,9 +76,11 @@ final class RoutingFixture {
   final LocalConfig localConfig = mock(LocalConfig.class);
   final BackendRegistry backendRegistry = mock(BackendRegistry.class);
   final ProxyService proxyService = mock(ProxyService.class);
-  final GroqService groqMock = mock(GroqService.class);
-  final GeminiCloudService gemini = mock(GeminiCloudService.class);
-  final AnthropicCloudService anthropic = mock(AnthropicCloudService.class);
+  final GroqService groqMock = bridged(mock(GroqService.class));
+  final GeminiCloudService gemini = bridged(mock(GeminiCloudService.class));
+  final AnthropicCloudService anthropic = bridged(mock(AnthropicCloudService.class));
+  final OpenRouterService openRouter = mock(OpenRouterService.class);
+  final CloudGate gate = mock(CloudGate.class);
   final RagProbe ragProbe = mock(RagProbe.class);
   final PromptClassifier classifier = spy(new PromptClassifier());
 
@@ -76,6 +90,7 @@ final class RoutingFixture {
   private GroqService groq;
   private GeminiCloudService geminiBean = gemini;
   private AnthropicCloudService anthropicBean = anthropic;
+  private OpenRouterService openRouterBean = openRouter;
   private boolean autoUpgrade;
   private boolean verifyStrong;
   private String provider = "groq";
@@ -83,6 +98,7 @@ final class RoutingFixture {
   private String ollamaFallback = "";
   private SemanticRouter semantic;
 
+  CloudChain chain;
   ConversationMemoryService memory;
   KeywordToolDispatcher tools;
   RouteResolver resolver;
@@ -116,16 +132,41 @@ final class RoutingFixture {
     return this;
   }
 
+  /**
+   * Makes a chain's call on a provider mock ({@code generate(model, prompt, sid)}) reach the call
+   * the tests stub: {@code generate(prompt)} without a session, {@code generate(prompt, sid)} with
+   * one.
+   */
+  private static <T extends CloudModel> T bridged(final T model) {
+    lenient()
+        .when(model.generate(any(), anyString(), any()))
+        .thenAnswer(
+            call -> {
+              final String prompt = call.getArgument(1);
+              final String sid = call.getArgument(2);
+              if (model instanceof GroqService groq) {
+                return sid == null ? groq.generate(prompt) : groq.generate(prompt, sid);
+              }
+              if (model instanceof GeminiCloudService gem) {
+                return sid == null ? gem.generate(prompt) : gem.generate(prompt, sid);
+              }
+              final AnthropicCloudService claude = (AnthropicCloudService) model;
+              return sid == null ? claude.generate(prompt) : claude.generate(prompt, sid);
+            });
+    return model;
+  }
+
   /** Wires {@link #groqMock} as the Groq bean (by default no Groq bean is wired). */
   RoutingFixture groq() {
     this.groq = groqMock;
     return this;
   }
 
-  /** Leaves the Gemini and Anthropic beans out. */
+  /** Leaves the Gemini, Anthropic and OpenRouter beans out. */
   RoutingFixture noClouds() {
     this.geminiBean = null;
     this.anthropicBean = null;
+    this.openRouterBean = null;
     return this;
   }
 
@@ -174,16 +215,59 @@ final class RoutingFixture {
     return this;
   }
 
+  /**
+   * A real chain over the wired provider mocks: {@code groq} verifies, {@link #escalateTo} takes a
+   * flagged answer. The gate lets calls out unless a wired provider says it is blocked, nothing is
+   * parked, and a chain's call reaches the provider's {@code generate(prompt[, sid])} that the
+   * tests stub.
+   */
+  private CloudChain chain() {
+    final List<CloudModel> wired = new ArrayList<>();
+    member(wired, groq, "groq", "Groq");
+    member(wired, geminiBean, "gemini", "Gemini");
+    member(wired, anthropicBean, "anthropic", "Claude");
+    lenient().when(gate.limits()).thenReturn(mock(CloudLimits.class));
+    lenient()
+        .when(gate.escalateTo())
+        .thenReturn(escalateTo == null ? "none" : escalateTo.strip().toLowerCase(Locale.ROOT));
+    lenient()
+        .when(gate.allowed())
+        .thenAnswer(
+            call ->
+                !(groq != null && groq.isBlocked())
+                    && !(geminiBean != null && geminiBean.isBlocked())
+                    && !(anthropicBean != null && anthropicBean.isBlocked()));
+    return new CloudChain(wired, gate, new CloudProperties());
+  }
+
+  private static void member(
+      final List<CloudModel> wired, final CloudModel model, final String key, final String label) {
+    if (model == null) return;
+    lenient().when(model.key()).thenReturn(key);
+    lenient().when(model.label()).thenReturn(label);
+    lenient().when(model.providerName()).thenReturn(label + " API");
+    lenient().when(model.model()).thenReturn(key + "-model");
+    wired.add(model);
+  }
+
+  /** Stubs the Groq mock's fact-check (the verify chain's first member). */
+  void groqVerdict(final String verdict) {
+    lenient()
+        .when(
+            groqMock.instruct(
+                eq("groq-model"), eq(CloudPrompts.VERIFY_SYSTEM), anyString(), anyInt()))
+        .thenReturn(verdict);
+  }
+
   ClusterService build() {
     memory = new ConversationMemoryService(store);
     tools =
         new KeywordToolDispatcher(
             mcpTools, toolCalls, new ObjectMapper(), fastAgent, memory, pending);
     resolver = new RouteResolver(classifier, withProbe ? ragProbe : null, memory, tools, semantic);
-    verifier = new AnswerVerifier(groq, critic1Agent, memory, verifyStrong);
-    strong =
-        new StrongAnswerService(
-            strongAgent, groq, geminiBean, anthropicBean, verifier, provider, escalateTo);
+    chain = chain();
+    verifier = new AnswerVerifier(chain, critic1Agent, memory, verifyStrong);
+    strong = new StrongAnswerService(strongAgent, chain, verifier, provider);
     review = new ReviewRouteHandler(critic1Agent, critic2Agent);
     vision = new VisionRouteHandler(backendRegistry, proxyService);
     apple = new AppleRouteHandler(backendRegistry, proxyService);
@@ -201,6 +285,7 @@ final class RoutingFixture {
                 apple,
                 clouds.groqRouteHandler(groq),
                 clouds.geminiRouteHandler(geminiBean),
+                clouds.openRouterRouteHandler(openRouterBean),
                 clouds.anthropicRouteHandler(anthropicBean)),
             tools,
             resolver,

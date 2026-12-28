@@ -113,7 +113,10 @@ class GroqServiceTest {
   @DisplayName("verify returns VERIFIED from Groq response")
   void verifyReturnsVerified() {
     stubCompletion("VERIFIED");
-    assertEquals("VERIFIED", service.verify("Question: x\n\nResponse to verify:\ny"));
+    assertEquals(
+        "VERIFIED",
+        service.instruct(
+            null, CloudPrompts.VERIFY_SYSTEM, "Question: x\n\nResponse to verify:\ny", 512));
     wireMock.verify(
         postRequestedFor(urlEqualTo("/openai/v1/chat/completions"))
             .withHeader("Authorization", equalTo("Bearer test-key"))
@@ -124,7 +127,9 @@ class GroqServiceTest {
   @DisplayName("verify returns flagged claims list from Groq response")
   void verifyReturnsFlaggedClaims() {
     stubCompletion("- Claim A may be wrong\\n- Claim B is unverifiable");
-    String result = service.verify("Question: x\n\nResponse to verify:\ny");
+    String result =
+        service.instruct(
+            null, CloudPrompts.VERIFY_SYSTEM, "Question: x\n\nResponse to verify:\ny", 512);
     assertTrue(result.contains("Claim A"));
   }
 
@@ -133,7 +138,11 @@ class GroqServiceTest {
   void correctReturnsRewrittenResponse() {
     stubCompletion("Fixed response with qualified claims.");
     String result =
-        service.correct("Original question:\nx\n\nOriginal response:\ny\n\nFlagged:\n- z");
+        service.instruct(
+            null,
+            CloudPrompts.CORRECT_SYSTEM,
+            "Original question:\nx\n\nOriginal response:\ny\n\nFlagged:\n- z",
+            4096);
     assertEquals("Fixed response with qualified claims.", result);
   }
 
@@ -154,7 +163,9 @@ class GroqServiceTest {
     wireMock.stubFor(
         post(urlEqualTo("/openai/v1/chat/completions"))
             .willReturn(aResponse().withStatus(429).withBody("{\"error\":\"rate limited\"}")));
-    assertThrows(RuntimeException.class, () -> service.verify("prompt"));
+    assertThrows(
+        RuntimeException.class,
+        () -> service.instruct(null, CloudPrompts.VERIFY_SYSTEM, "prompt", 512));
   }
 
   @Test
@@ -258,21 +269,28 @@ class GroqServiceTest {
     wireMock.stubFor(post(urlEqualTo("/openai/v1/chat/completions")).willReturn(okJson("{oops")));
     assertEquals(
         "Groq API error (malformed response body)",
-        assertThrows(RuntimeException.class, () -> service.verify("x")).getMessage());
+        assertThrows(
+                RuntimeException.class,
+                () -> service.instruct(null, CloudPrompts.VERIFY_SYSTEM, "x", 512))
+            .getMessage());
 
     wireMock.stubFor(
         post(urlEqualTo("/openai/v1/chat/completions"))
             .willReturn(aResponse().withStatus(500).withBody("java.lang.NullPointerException at")));
     assertEquals(
         "Groq API error (HTTP 500)",
-        assertThrows(RuntimeException.class, () -> service.correct("x")).getMessage());
+        assertThrows(
+                RuntimeException.class,
+                () -> service.instruct(null, CloudPrompts.CORRECT_SYSTEM, "x", 4096))
+            .getMessage());
   }
 
   @Test
   @DisplayName("an empty verdict is an error, not a blank flagged-claims list")
   void emptyVerdict() {
     stubCompletion("");
-    assertThrows(RuntimeException.class, () -> service.verify("x"));
+    assertThrows(
+        RuntimeException.class, () -> service.instruct(null, CloudPrompts.VERIFY_SYSTEM, "x", 512));
   }
 
   @Test
@@ -289,5 +307,37 @@ class GroqServiceTest {
     props.setEnabled(false);
     stubCompletion("lan answer");
     assertEquals("lan answer", service.generate("q"), "the test server is on loopback");
+  }
+
+  @Test
+  @DisplayName("as a chain member: its names, and a model the chain names instead of its own")
+  void chainMember() {
+    stubCompletion("checked");
+    assertAll(
+        () -> assertEquals("groq", service.key()),
+        () -> assertEquals("Groq", service.label()),
+        () -> assertEquals("Groq API", service.providerName()),
+        () -> assertEquals("llama-3.3-70b-versatile", service.model()));
+
+    assertEquals("checked", service.instruct("other/model", "Be strict.", "Check this.", 300));
+    wireMock.verify(
+        postRequestedFor(urlPathMatching(".*/chat/completions"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("other/model")))
+            .withRequestBody(matchingJsonPath("$.max_tokens", equalTo("300")))
+            .withRequestBody(matchingJsonPath("$.messages[0].content", equalTo("Be strict.")))
+            .withRequestBody(matchingJsonPath("$.messages[1].content", equalTo("Check this."))));
+
+    assertEquals("checked", service.instruct(null, "Be strict.", "Check this.", 5000));
+    wireMock.verify(
+        postRequestedFor(urlPathMatching(".*/chat/completions"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("llama-3.3-70b-versatile")))
+            .withRequestBody(matchingJsonPath("$.max_tokens", equalTo("5000"))));
+
+    assertEquals("checked", service.generate("other/model", "q", null));
+    assertEquals("checked", service.generate(null, "q", null));
+    wireMock.verify(
+        2,
+        postRequestedFor(urlPathMatching(".*/chat/completions"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("other/model"))));
   }
 }

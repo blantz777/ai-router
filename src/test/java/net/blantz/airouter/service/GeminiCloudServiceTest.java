@@ -290,4 +290,36 @@ class GeminiServiceTest {
     stubCompletion("lan answer");
     assertEquals("lan answer", service.generate("q"), "the test server is on loopback");
   }
+
+  @Test
+  @DisplayName("as a chain member: its names, and a model the chain names instead of its own")
+  void chainMember() {
+    stubCompletion("checked");
+    assertAll(
+        () -> assertEquals("gemini", service.key()),
+        () -> assertEquals("Gemini", service.label()),
+        () -> assertEquals("Gemini API", service.providerName()),
+        () -> assertEquals("gemini-3.8-flash", service.model()));
+
+    assertEquals("checked", service.instruct("other/model", "Be strict.", "Check this.", 300));
+    wireMock.verify(
+        postRequestedFor(urlPathMatching(".*/chat/completions"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("other/model")))
+            .withRequestBody(matchingJsonPath("$.max_tokens", equalTo("16000")))
+            .withRequestBody(matchingJsonPath("$.messages[0].content", equalTo("Be strict.")))
+            .withRequestBody(matchingJsonPath("$.messages[1].content", equalTo("Check this."))));
+
+    assertEquals("checked", service.instruct(null, "Be strict.", "Check this.", 20000));
+    wireMock.verify(
+        postRequestedFor(urlPathMatching(".*/chat/completions"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("gemini-3.8-flash")))
+            .withRequestBody(matchingJsonPath("$.max_tokens", equalTo("20000"))));
+
+    assertEquals("checked", service.generate("other/model", "q", null));
+    assertEquals("checked", service.generate(null, "q", null));
+    wireMock.verify(
+        2,
+        postRequestedFor(urlPathMatching(".*/chat/completions"))
+            .withRequestBody(matchingJsonPath("$.model", equalTo("other/model"))));
+  }
 }

@@ -563,12 +563,97 @@ class CloudGateTest {
     assertEquals(2, CloudGate.tokens("abcde"));
     assertEquals(
         "cloud calls are off (cluster.cloud.enabled=false)",
-        new CloudStatusController(gate()).status().blocked());
+        new CloudStatusController(gate(), null).status().blocked());
   }
 
   @Test
   @DisplayName("the Spring constructor uses the system clock")
   void springConstructor() {
     assertEquals(0, new CloudGate(props, mapper).status().callsToday());
+  }
+
+  // ── Ai-router#54: what each model answered today, parking, the first-token limit ──
+
+  @Test
+  @DisplayName("usage counts answered calls and their tokens by provider and model, not failures")
+  void usage() {
+    props.setEnabled(true);
+    final CloudGate gate = gate();
+    final Fake fake = new Fake();
+    final CloudChatProvider gated = gate.wrap(fake, CLOUD);
+    gated.send(CloudChatRequest.of("model-a", null, null, "q"));
+    gated.send(CloudChatRequest.of("model-a", null, null, "q"));
+    gated.send(CloudChatRequest.of("model-b", null, null, "q"));
+    fake.failure = new CloudChatException("Fake API error (HTTP 500)", 500, null);
+    assertThrows(
+        CloudChatException.class,
+        () -> gated.send(CloudChatRequest.of("model-a", null, null, "q")));
+
+    final List<CloudGate.Usage> expected =
+        List.of(
+            new CloudGate.Usage("Fake API", "model-a", 2, 3000),
+            new CloudGate.Usage("Fake API", "model-b", 1, 1500));
+    assertEquals(expected, gate.usage());
+    assertEquals(expected, gate.status().usage());
+    assertEquals(expected, gate().usage(), "read back from the log after a restart");
+
+    clock.advance(Duration.ofHours(12));
+    assertTrue(gate.usage().isEmpty(), "a new day starts at nothing");
+    assertTrue(gate().usage().isEmpty(), "and yesterday's lines are not read back");
+  }
+
+  @Test
+  @DisplayName("a gated call tells the limits how it went: a failure parks, an answer clears")
+  void reportsToLimits() {
+    props.setEnabled(true);
+    final CloudGate gate = gate();
+    final Fake fake = new Fake();
+    final CloudChatProvider gated = gate.wrap(fake, CLOUD);
+    fake.failure =
+        new CloudChatException(
+            "Fake API error (HTTP 429: busy)",
+            429,
+            new net.blantz.cloudchat.RateLimit(Duration.ofSeconds(30), java.util.Map.of()),
+            null);
+    assertThrows(
+        CloudChatException.class, () -> gated.send(CloudChatRequest.of("m", null, null, "q")));
+
+    final CloudLimits.Parked parked = gate.limits().parked("Fake API", "m");
+    assertEquals(clock.instant().plusSeconds(30), parked.until());
+    assertEquals(List.of(parked), gate.status().parked());
+
+    fake.failure = null;
+    gated.send(CloudChatRequest.of("m", null, null, "q"));
+    assertNull(gate.limits().parked("Fake API", "m"));
+    assertTrue(gate.status().parked().isEmpty());
+  }
+
+  @Test
+  @DisplayName("a LAN provider reports nothing: its failures park no one")
+  void lanReportsNothing() {
+    final CloudGate gate = gate();
+    final Fake fake = new Fake();
+    fake.failure = new CloudChatException("Fake API error (HTTP 500)", 500, null);
+    assertThrows(
+        CloudChatException.class,
+        () -> gate.wrap(fake, LAN).send(CloudChatRequest.of("m", null, null, "q")));
+    assertNull(gate.limits().parked("Fake API", "m"));
+    assertTrue(gate.usage().isEmpty());
+  }
+
+  @Test
+  @DisplayName("the first-token limit is for hosts outside the LAN, and off at zero or less")
+  void firstTokenFor() {
+    final CloudGate gate = gate();
+    assertEquals(Duration.ofSeconds(20), gate.firstTokenFor(CLOUD));
+    assertNull(gate.firstTokenFor(LAN));
+    props.setFirstTokenTimeout(Duration.ofSeconds(7));
+    assertEquals(Duration.ofSeconds(7), gate.firstTokenFor(CLOUD));
+    props.setFirstTokenTimeout(Duration.ofMillis(1));
+    assertEquals(Duration.ofMillis(1), gate.firstTokenFor(CLOUD));
+    for (final Duration off : new Duration[] {Duration.ZERO, Duration.ofSeconds(-1), null}) {
+      props.setFirstTokenTimeout(off);
+      assertNull(gate.firstTokenFor(CLOUD));
+    }
   }
 }
