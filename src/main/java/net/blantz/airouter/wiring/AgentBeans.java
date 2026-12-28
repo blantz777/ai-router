@@ -24,6 +24,7 @@ import net.blantz.airouter.agents.CoderAgent;
 import net.blantz.airouter.agents.Critic1Agent;
 import net.blantz.airouter.agents.Critic2Agent;
 import net.blantz.airouter.agents.FastAgent;
+import net.blantz.airouter.agents.FusionJudge;
 import net.blantz.airouter.agents.PlannerAgent;
 import net.blantz.airouter.agents.RagAgent;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -138,6 +139,18 @@ public class AgentBeans {
         .streamingChatModel(streaming)
         .chatMemoryProvider(memory)
         .build();
+  }
+
+  /**
+   * The judge of the {@code fusion} alias: the strong model, streamed, with no memory or tools.
+   *
+   * @param streaming the strong model's streaming bean
+   * @return the judge
+   */
+  @Bean
+  public FusionJudge fusionJudge(
+      @Qualifier("strongStreamingModel") final StreamingChatModel streaming) {
+    return AiServices.builder(FusionJudge.class).streamingChatModel(streaming).build();
   }
 
   /**

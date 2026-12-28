@@ -111,6 +111,7 @@ public class ClusterConfig implements LocalConfig {
     models.add(new String[] {"gemini", "Shortcut → Gemini cloud"});
     models.add(new String[] {"openrouter", "Shortcut → OpenRouter cloud (its configured model)"});
     models.add(new String[] {"anthropic", "Shortcut → Anthropic cloud (Claude)"});
+    models.add(new String[] {"fusion", "Shortcut → a panel of models, one merged answer (slow)"});
     models.add(new String[] {"auto", "Default — PromptClassifier selects route"});
 
     return models.toArray(new String[0][]);

@@ -64,6 +64,11 @@ public enum Role {
    * {@link AnthropicCloudService}.
    */
   ANTHROPIC("anthropic"),
+  /**
+   * Asks a panel of models at once and has a judge write one answer from theirs; only by name,
+   * never chosen by the classifier. See {@link FusionRouteHandler}.
+   */
+  FUSION("fusion"),
   /** Defers routing to {@link net.blantz.airouter.classifier.PromptClassifier} at dispatch time. */
   AUTO("auto");
 

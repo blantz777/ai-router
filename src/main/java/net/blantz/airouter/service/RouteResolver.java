@@ -83,6 +83,7 @@ public class RouteResolver {
           Map.entry("gemini", Role.GEMINI),
           Map.entry("openrouter", Role.OPENROUTER),
           Map.entry("anthropic", Role.ANTHROPIC),
+          Map.entry("fusion", Role.FUSION),
           Map.entry("auto", Role.AUTO));
 
   /** How long a remembered streaming decision waits for the call that uses it. */

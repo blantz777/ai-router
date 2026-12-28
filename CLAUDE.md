@@ -321,7 +321,7 @@ src/main/java/net/blantz/airouter/
 │   └── ModelWarmupService.java    pre-loads all models at startup, sets keep_alive=-1
 ├── service/                       see "Routing classes"; plus Role, RouteHandler impls,
 │                                  GroqService / GeminiCloudService / AnthropicCloudService /
-│                                  OpenRouterService,
+│                                  OpenRouterService, FusionRouteHandler / FusionPanel,
 │                                  CloudPrompts, StreamAwait
 ├── skills/                        Agent Skills (see "Agent Skills" and "Plugins")
 │   ├── SkillRegistry.java         @Component — loads skills, catalogue + activate_skill

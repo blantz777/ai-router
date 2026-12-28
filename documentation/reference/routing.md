@@ -77,8 +77,8 @@ keyword tool step does this; a request the classifier never sends to a tool is u
 
 **Step 1 — Short role aliases.** A static map (`RouteResolver.SHORT_ALIASES`) —
 `planner`/`coder`/`critic`/`review`/`rag`/`documents`/`brainiac`/`fast`/`vision`/`apple`/
-`apple-advanced`/`groq`/`gemini`/`openrouter`/`anthropic`/`auto` — maps a model hint directly to a routing category (`groq`/`gemini`/`openrouter`/`anthropic`
-select that cloud provider directly). `auto` invokes the `PromptClassifier` to pick the route.
+`apple-advanced`/`groq`/`gemini`/`openrouter`/`anthropic`/`fusion`/`auto` — maps a model hint directly to a routing category (`groq`/`gemini`/`openrouter`/`anthropic`
+select that cloud provider directly; `fusion` is the panel described under "Fusion" below). `auto` invokes the `PromptClassifier` to pick the route.
 
 **Step 2 — Dynamic backend registry.** `BackendRegistry` holds the live set of models discovered
 from all configured `backends[*]` nodes. A matching model routes to that backend's agent (Ollama)
@@ -181,6 +181,7 @@ from memory.
 | `PassthroughRoute` | routes that take a whole OpenAI body (`VisionRouteHandler`, `AppleRouteHandler`); `ClusterService.passthrough` asks each |
 | `RegistryDispatcher` | registry models: agent vs proxy, failover, unhealthy marking, image-only note |
 | `StrongAnswerService` / `AnswerVerifier` | brainiac provider switch, local StrongAgent (+ streaming), grounding; verify/correct pass |
+| `FusionRouteHandler` / `FusionPanel` / `FusionProperties` | the `fusion` alias (Ai-router#56): a panel of models asked at once, one answer written from theirs by `agents.FusionJudge` |
 | `ConversationMemoryService` | client history, recorded tool exchanges, `FollowUp` routing/search text, one-shot verifier memory |
 
 A streaming `chat()` calls `resolveStreamingCategory` and then `streamByCategory` /
@@ -188,6 +189,37 @@ A streaming `chat()` calls `resolveStreamingCategory` and then `streamByCategory
 remembered under (session, prompt) for 30 s and taken by that second call, so neither the
 classifier nor memory is read twice; a session's entries are dropped when `useClientHistory`
 changes its memory. Every protocol resolves with its session.
+
+## Fusion (Ai-router#56)
+
+`model=fusion` asks several different models the same question at once and has a judge write one
+answer from theirs. Only a request that names the alias gets it: it has no examples in
+`routing/routes.tsv`, so the classifier never chooses it. It is **off by default**
+(`cluster.fusion.enabled=false`; a request for it then fails with a message naming the setting).
+
+- **Panel** (`FusionPanel`): the roles of `cluster.fusion.panel` (default `brainiac,plan,review`),
+  each on its role's first healthy backend through `gate.BackgroundChat`, so every call waits in
+  its node's gate at `cluster.fusion.priority` (default `background`: a chat is served first). A
+  node and model named twice is asked once. Members get the question alone: no session history,
+  tools or retrieval, thinking off, at most `cluster.fusion.max-tokens` (1500).
+- **Cloud member**: `cluster.fusion.cloud-member` is a chain as in `cluster.cloud.verify-chain`
+  (`groq`, `openrouter:<model>`); it is asked only when the chain is ready, through `CloudGate`
+  like every call off the LAN (see `cloud.md`). Blank (the default): none.
+- **Left out**: a member that fails, answers nothing or has not answered within
+  `cluster.fusion.member-timeout` (PT3M, counted from the start of the panel).
+- **Judge** (`agents.FusionJudge`): the strong model's streaming bean with its own instructions and
+  no memory, tools or retrieval. It gets the question and the answers under neutral headings
+  (`=== Answer 1 ===`), writes the answer, and ends with "Where the panel disagreed". It is not
+  `AnswerVerifier`: that pass is not streamed and falls back to a critic with an 8K window.
+- **Fallbacks, each said in the answer's first line**: fewer than two answers, or the art or music
+  server holding a model (`ArtSwap.holding()` / `MusicSwap.holding()`), give the plain brainiac
+  answer (`StrongAnswerService`).
+- **Output**: streamed, a `>` line as each member answers or is left out, then the judge's answer
+  as it is written, then a note of how many answered and who. Unstreamed, the progress lines are
+  left out. The judge's answer is recorded in the session.
+
+Cost: the panel occupies every machine it names until its slowest member is done, then brainiac
+for the judge. Whether it beats brainiac alone has not been measured; it stays off until it has.
 
 ## Native tool calling
 
