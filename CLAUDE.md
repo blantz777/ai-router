@@ -140,6 +140,7 @@ Notes that still matter when changing models:
 | `/v1/messages`         | POST   | Anthropic           | Claude Code (stream:true supported) |
 | `/v1/messages/count_tokens` | POST | Anthropic        | Token-count endpoint (from `frontend-protocols`) |
 | `/v1/chat/completions` | POST   | OpenAI              | Continue.dev, Spock, React apps |
+| `/v1/responses`        | POST   | OpenAI Responses    | Codex CLI (stream and not; nothing stored, `previous_response_id` refused) |
 | `/v1/models`           | GET    | OpenAI              | Model enumeration |
 | `/v1beta/models/{model}:generateContent`       | POST | Gemini | Synchronous generation |
 | `/v1beta/models/{model}:streamGenerateContent` | POST | Gemini | Streaming generation (SSE) |
