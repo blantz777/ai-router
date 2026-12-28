@@ -9,7 +9,7 @@ Source of truth: `~/git/ai/cluster-build/config/cluster.properties` (hosts, mode
 | Node | IP | Port(s) | Role |
 |---|---|---|---|
 | Mac Studio M1 Ultra 128GB (defiant) | defiant.blantz.net (10.0.0.247) | :11434, :11435, :8090 | Router host; brainiac `gpt-oss:120b` + fast/RAG `qwen3.5:4b` (:11434); image `x/flux2-klein:4b` (:11435); reranker (:8090) |
-| Mac Studio M1 Ultra 64GB | 10.0.1.246 | :11434 | Planner `qwen3.6:35b-mlx`, Coder `qwen3.8:27b-mlx` |
+| Mac Studio M1 Ultra 64GB | 10.0.1.246 | :11434 | Planner `qwen3.6:35b-mlx`, Coder `muse-glimmer-1.5:30b` |
 | Mac Studio M2 Max | 10.0.1.247 | :11434, :9000 | Critic 1 + Critic 2 + vision `qwen3.6:35b-mlx`; Whisper (:9000) |
 | Intel Mac Mini (mini3) | 10.0.1.248 | :8081, :8888 | ingest-watcher, SearXNG |
 | Synology NAS | 10.0.0.254 | :6334 | Qdrant vector store (gRPC) |

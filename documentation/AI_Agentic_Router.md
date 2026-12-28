@@ -38,7 +38,7 @@ The router maintains a live registry of all configured backends, discovered at s
 | Node | Role | Models |
 |---|---|---|
 | Mac Studio M1 Ultra 128GB (defiant.blantz.net, 10.0.0.247) | Router host, brainiac/strong, fast chat + RAG, image generation (:11435), reranker (:8090) | `gpt-oss:120b`, `qwen3.5:4b`, `x/flux2-klein:4b`, `bge-reranker-v2-m3` |
-| Mac Studio M1 Ultra 64GB (10.0.1.246) | Planning, coding | `qwen3.6:35b-mlx` (plan), `qwen3.8:27b-mlx` (code) |
+| Mac Studio M1 Ultra 64GB (10.0.1.246) | Planning, coding | `qwen3.6:35b-mlx` (plan), `muse-glimmer-1.5:30b` (code) |
 | Mac Studio M2 Max (10.0.1.247) | Code review critics, vision, Whisper | `qwen3.6:35b-mlx` (Critic 1 + Critic 2 + vision) |
 | Intel Mac Mini (mini3, 10.0.1.248) | RAG ingest, SearXNG | ingest-watcher (:8081), SearXNG (:8888) |
 | Synology NAS (10.0.0.254) | Vector store | Qdrant (gRPC port 6334) |
