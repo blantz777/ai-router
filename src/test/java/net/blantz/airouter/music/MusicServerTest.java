@@ -192,12 +192,29 @@ class MusicServerTest {
             .withRequestBody(matchingJsonPath("$.use_cot_caption", equalTo("false")))
             .withRequestBody(matchingJsonPath("$.use_cot_language", equalTo("false")))
             .withRequestBody(matchingJsonPath("$.bpm", equalTo("96")))
+            .withRequestBody(notMatching(".*inference_steps.*"))
             // No h2c upgrade: uvicorn refuses a body that comes with one.
             .withoutHeader("Upgrade"));
     wireMock.verify(
         2,
         postRequestedFor(urlEqualTo("/query_result"))
             .withRequestBody(matchingJsonPath("$.task_id_list[0]", equalTo("t1"))));
+  }
+
+  @Test
+  @DisplayName("asks for the configured number of rendering steps")
+  void inferenceSteps() throws Exception {
+    props.setInferenceSteps(50);
+    wireMock.stubFor(post("/release_task").willReturn(okJson(QUEUED)));
+    wireMock.stubFor(post("/query_result").willReturn(okJson(DONE)));
+    wireMock.stubFor(
+        get(urlPathEqualTo("/v1/audio")).willReturn(aResponse().withStatus(200).withBody(MP3)));
+
+    server.compose(song(null));
+
+    wireMock.verify(
+        postRequestedFor(urlEqualTo("/release_task"))
+            .withRequestBody(matchingJsonPath("$.inference_steps", equalTo("50"))));
   }
 
   @Test

@@ -186,6 +186,7 @@ public class MusicServer {
             .put("use_cot_caption", false)
             .put("use_cot_language", false);
     if (song.bpm() != null) json.put("bpm", song.bpm());
+    if (props.getInferenceSteps() > 0) json.put("inference_steps", props.getInferenceSteps());
     return json;
   }
 

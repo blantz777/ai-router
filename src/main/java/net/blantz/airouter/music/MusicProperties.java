@@ -58,6 +58,12 @@ public class MusicProperties {
   /** Longest song, in seconds. */
   private int maxSeconds = 300;
 
+  /**
+   * Rendering steps asked of the server for each song: 50 for the sft model, 8 for a turbo one; 0
+   * leaves it to the server (8).
+   */
+  private int inferenceSteps;
+
   /** How long one song may take, model load included. */
   private Duration timeout = Duration.ofMinutes(15);
 
