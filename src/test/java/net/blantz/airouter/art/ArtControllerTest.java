@@ -33,6 +33,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Map;
+import net.blantz.airouter.registry.MediaTurns;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -50,7 +51,9 @@ class ArtControllerTest {
   private final ObjectMapper mapper = new ObjectMapper();
   private final ArtProperties props = new ArtProperties();
   private final ArtSwap swap = mock(ArtSwap.class);
-  private final ArtController controller = new ArtController(props, new ArtServer(props), swap);
+  private final MediaTurns turns = mock(MediaTurns.class);
+  private final ArtController controller =
+      new ArtController(props, new ArtServer(props), swap, turns);
 
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
   private final Logger logger = (Logger) LoggerFactory.getLogger(ArtController.class);
@@ -71,6 +74,7 @@ class ArtControllerTest {
     wireMock.stubFor(post("/generate").willReturn(aResponse().withStatus(200).withBody(PNG)));
     props.setUrl("http://" + LOOPBACK + ":" + wireMock.port());
     props.setTimeout(Duration.ofSeconds(5));
+    when(turns.begin(any(), any())).thenReturn(true);
   }
 
   @AfterEach
@@ -382,6 +386,64 @@ class ArtControllerTest {
     props.setUrl("");
     make(SLIDE + "}");
     verifyNoInteractions(swap);
+  }
+
+  @Test
+  @DisplayName("takes its turn before making room, and gives it back when done")
+  void takesItsTurn() throws Exception {
+    make(SLIDE + "}");
+    final org.mockito.InOrder order = inOrder(turns, swap);
+    order.verify(turns).begin(MediaTurns.Kind.PICTURE, props.getTimeout());
+    order.verify(swap).begin();
+    order.verify(swap).end();
+    order.verify(turns).end(MediaTurns.Kind.PICTURE);
+  }
+
+  @Test
+  @DisplayName("says how its server gives its memory back")
+  void registersItsUnload() {
+    verify(turns).register(eq(MediaTurns.Kind.PICTURE), any());
+  }
+
+  @Test
+  @DisplayName("503, counted busy, when the machine is still making songs; no room is made")
+  void noTurn() throws Exception {
+    when(turns.begin(any(), any())).thenReturn(false);
+    assertError(503, "art failed", make(SLIDE + "}"));
+    assertEquals(1.0, counted("busy"));
+    verifyNoInteractions(swap);
+    verify(turns, never()).end(any());
+  }
+
+  @Test
+  @DisplayName("503, counted interrupted, when interrupted while waiting for its turn")
+  void interruptedWaitingForItsTurn() throws Exception {
+    when(turns.begin(any(), any())).thenThrow(new InterruptedException("stop"));
+    assertError(503, "art failed", make(SLIDE + "}"));
+    assertTrue(Thread.interrupted());
+    assertEquals(1.0, counted("interrupted"));
+    verifyNoInteractions(swap);
+  }
+
+  @Test
+  @DisplayName("gives its turn back when no room could be made")
+  void turnGivenBackWithoutRoom() throws Exception {
+    org.mockito.Mockito.doThrow(
+            new net.blantz.airouter.gate.NodeBusyException(
+                "n", "m", 1, java.time.Duration.ofMinutes(10)))
+        .when(swap)
+        .begin();
+    make(SLIDE + "}");
+    verify(turns).end(MediaTurns.Kind.PICTURE);
+  }
+
+  @Test
+  @DisplayName("gives its turn back when interrupted while room is made")
+  void turnGivenBackWhenInterrupted() throws Exception {
+    org.mockito.Mockito.doThrow(new InterruptedException("stop")).when(swap).begin();
+    make(SLIDE + "}");
+    assertTrue(Thread.interrupted());
+    verify(turns).end(MediaTurns.Kind.PICTURE);
   }
 
   @Test

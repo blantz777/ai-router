@@ -22,6 +22,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 import net.blantz.airouter.gate.NodeBusyException;
+import net.blantz.airouter.registry.MediaTurns;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -54,6 +55,7 @@ public class ArtController {
   private final ArtProperties props;
   private final ArtServer server;
   private final ArtSwap swap;
+  private final MediaTurns turns;
 
   /**
    * Creates the controller.
@@ -61,11 +63,18 @@ public class ArtController {
    * @param props the {@code art.*} settings
    * @param server the art server
    * @param swap makes room for the art server's models
+   * @param turns pictures and songs take turns where one machine can't hold both
    */
-  public ArtController(final ArtProperties props, final ArtServer server, final ArtSwap swap) {
+  public ArtController(
+      final ArtProperties props,
+      final ArtServer server,
+      final ArtSwap swap,
+      final MediaTurns turns) {
     this.props = props;
     this.server = server;
     this.swap = swap;
+    this.turns = turns;
+    turns.register(MediaTurns.Kind.PICTURE, server::unload);
   }
 
   /**
@@ -117,12 +126,24 @@ public class ArtController {
         body.path("seed").asInt(ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE));
     final long start = System.nanoTime();
     try {
+      if (!turns.begin(MediaTurns.Kind.PICTURE, props.getTimeout())) {
+        // The other kind's work on the same machine wasn't done in time.
+        log.warn("Art: no turn -- the machine is still making songs");
+        return failed("busy");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return failed("interrupted");
+    }
+    try {
       swap.begin();
     } catch (NodeBusyException e) {
+      turns.end(MediaTurns.Kind.PICTURE);
       // The chat models' requests in flight weren't done in time: nothing was unloaded.
       log.warn("Art: no room -- {}", e.getMessage());
       return failed("busy");
     } catch (InterruptedException e) {
+      turns.end(MediaTurns.Kind.PICTURE);
       Thread.currentThread().interrupt();
       return failed("interrupted");
     }
@@ -148,6 +169,7 @@ public class ArtController {
       return failed("interrupted");
     } finally {
       swap.end();
+      turns.end(MediaTurns.Kind.PICTURE);
     }
   }
 

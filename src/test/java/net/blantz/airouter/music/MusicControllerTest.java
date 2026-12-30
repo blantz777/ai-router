@@ -25,6 +25,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.util.Map;
 import net.blantz.airouter.config.LogCapture;
+import net.blantz.airouter.registry.MediaTurns;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -43,7 +44,8 @@ class MusicControllerTest {
   private final MusicProperties props = new MusicProperties();
   private final MusicServer server = mock(MusicServer.class);
   private final MusicSwap swap = mock(MusicSwap.class);
-  private final MusicController controller = new MusicController(props, server, swap);
+  private final MediaTurns turns = mock(MediaTurns.class);
+  private final MusicController controller = new MusicController(props, server, swap, turns);
 
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
 
@@ -60,6 +62,7 @@ class MusicControllerTest {
   void setUp() throws Exception {
     Metrics.addRegistry(meters);
     props.setUrl("http://music");
+    when(turns.begin(any(), any())).thenReturn(true);
     when(server.awaitReady()).thenReturn(true);
     when(server.compose(any())).thenReturn(MP3);
   }
@@ -212,6 +215,64 @@ class MusicControllerTest {
     assertEquals(1.0, counted("failed"));
     assertEquals(1.0, counted("interrupted"));
     assertEquals(0.0, counted("ok"));
+  }
+
+  @Test
+  @DisplayName("takes its turn before making room, and gives it back when done")
+  void takesItsTurn() throws Exception {
+    make(BODY + "}");
+    final org.mockito.InOrder order = inOrder(turns, swap);
+    order.verify(turns).begin(MediaTurns.Kind.SONG, props.getTimeout());
+    order.verify(swap).begin();
+    order.verify(swap).end();
+    order.verify(turns).end(MediaTurns.Kind.SONG);
+  }
+
+  @Test
+  @DisplayName("says how its server gives its memory back")
+  void registersItsUnload() {
+    verify(turns).register(eq(MediaTurns.Kind.SONG), any());
+  }
+
+  @Test
+  @DisplayName("503, counted busy, when the machine is still making pictures; no room is made")
+  void noTurn() throws Exception {
+    when(turns.begin(any(), any())).thenReturn(false);
+    assertError(503, "music failed", make(BODY + "}"));
+    assertEquals(1.0, counted("busy"));
+    verifyNoInteractions(swap);
+    verify(turns, never()).end(any());
+  }
+
+  @Test
+  @DisplayName("503, counted interrupted, when interrupted while waiting for its turn")
+  void interruptedWaitingForItsTurn() throws Exception {
+    when(turns.begin(any(), any())).thenThrow(new InterruptedException("stop"));
+    assertError(503, "music failed", make(BODY + "}"));
+    assertTrue(Thread.interrupted());
+    assertEquals(1.0, counted("interrupted"));
+    verifyNoInteractions(swap);
+  }
+
+  @Test
+  @DisplayName("gives its turn back when no room could be made")
+  void turnGivenBackWithoutRoom() throws Exception {
+    org.mockito.Mockito.doThrow(
+            new net.blantz.airouter.gate.NodeBusyException(
+                "n", "m", 1, java.time.Duration.ofMinutes(10)))
+        .when(swap)
+        .begin();
+    make(BODY + "}");
+    verify(turns).end(MediaTurns.Kind.SONG);
+  }
+
+  @Test
+  @DisplayName("gives its turn back when interrupted while room is made")
+  void turnGivenBackWhenInterrupted() throws Exception {
+    org.mockito.Mockito.doThrow(new InterruptedException("stop")).when(swap).begin();
+    make(BODY + "}");
+    assertTrue(Thread.interrupted());
+    verify(turns).end(MediaTurns.Kind.SONG);
   }
 
   @Test

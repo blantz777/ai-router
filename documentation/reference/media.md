@@ -15,6 +15,24 @@ is always WAV. 400 for no input or more than `tts.max-input-chars` (1500); 503 w
 `cluster.tts.url` is blank or the server fails. Counts `airouter_tts_total{result}`. No node gate:
 the server queues its own requests.
 
+## On the 36 GB Studio: songs and pictures take turns (cluster-build#93)
+
+Since cluster-build#93 both servers are on studio3 (10.0.1.245, M4 Max, 36 GB), with no chat model
+beside them: `cluster.music.swap-backend` and `cluster.art.swap-backends` are blank, so
+`MusicSwap` and `ArtSwap` unload nothing and the plan and code models stay loaded on the 64 GB
+Studio through every song and picture. What follows under the two headings below about making
+room describes the 64 GB Studio and applies again if the addresses go back there.
+
+studio3 can't hold both servers' models (a song 23 to 25 GB and 38 GB at its end, a slide 21 GB, a
+cover more; measured 2026-12-30), so with `media.take-turns` (`cluster.media.take-turns=true`)
+`registry/MediaTurns` has them take turns: songs run together and so do pictures, but a song
+never beside a picture. The first of a kind asks the other kind's server for its memory
+(`POST /unload`; each controller registers its server's call), and a request waits while the other
+kind is in flight, up to its own `music.timeout` or `art.timeout`, then gets 503
+(`result="busy"`). A kind that waits is owed the next turn, so a run of pictures can't keep a
+song out. The art server keeps its model for a day there (`ART_IDLE` in `ops/art/install.sh`), so
+pictures from several apps don't each pay for a load, and loses it only when a song begins.
+
 ## Song generation
 
 `POST /v1/audio/music` `{"prompt", "lyrics", "duration"?, "bpm"?, "format"?}`

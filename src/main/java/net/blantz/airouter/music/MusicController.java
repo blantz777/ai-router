@@ -22,6 +22,7 @@ import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import net.blantz.airouter.gate.NodeBusyException;
+import net.blantz.airouter.registry.MediaTurns;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -52,6 +53,7 @@ public class MusicController {
   private final MusicProperties props;
   private final MusicServer server;
   private final MusicSwap swap;
+  private final MediaTurns turns;
 
   /**
    * Creates the controller.
@@ -59,12 +61,18 @@ public class MusicController {
    * @param props the {@code music.*} settings
    * @param server the music server
    * @param swap makes room for the music server's models
+   * @param turns songs and pictures take turns where one machine can't hold both
    */
   public MusicController(
-      final MusicProperties props, final MusicServer server, final MusicSwap swap) {
+      final MusicProperties props,
+      final MusicServer server,
+      final MusicSwap swap,
+      final MediaTurns turns) {
     this.props = props;
     this.server = server;
     this.swap = swap;
+    this.turns = turns;
+    turns.register(MediaTurns.Kind.SONG, server::unload);
   }
 
   /**
@@ -105,12 +113,24 @@ public class MusicController {
         new Song(prompt, lyrics, seconds, bpm >= MIN_BPM && bpm <= MAX_BPM ? bpm : null, format);
     final long start = System.nanoTime();
     try {
+      if (!turns.begin(MediaTurns.Kind.SONG, props.getTimeout())) {
+        // The other kind's work on the same machine wasn't done in time.
+        log.warn("Music: no turn -- the machine is still making pictures");
+        return failed("busy");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return failed("interrupted");
+    }
+    try {
       swap.begin();
     } catch (NodeBusyException e) {
+      turns.end(MediaTurns.Kind.SONG);
       // The chat models' requests in flight weren't done in time: nothing was unloaded.
       log.warn("Music: no room -- {}", e.getMessage());
       return failed("busy");
     } catch (InterruptedException e) {
+      turns.end(MediaTurns.Kind.SONG);
       Thread.currentThread().interrupt();
       return failed("interrupted");
     }
@@ -136,6 +156,7 @@ public class MusicController {
       return failed("interrupted");
     } finally {
       swap.end();
+      turns.end(MediaTurns.Kind.SONG);
     }
   }
 
