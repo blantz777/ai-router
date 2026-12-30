@@ -183,6 +183,54 @@ class MediaTurnsTest {
   }
 
   @Test
+  @DisplayName("a song that gave up behind a waiting picture leaves the picture owed the turn")
+  void givingUpBehindTheOtherKind() throws Exception {
+    turns.begin(Kind.SONG, LONG);
+    final CountDownLatch picture = later(Kind.PICTURE);
+    assertTrue(notYet(picture));
+    assertFalse(turns.begin(Kind.SONG, SHORT));
+    assertFalse(turns.begin(Kind.SONG, SHORT));
+    turns.end(Kind.SONG);
+    assertTrue(soon(picture));
+  }
+
+  @Test
+  @DisplayName("a picture interrupted while it waits holds nothing afterwards")
+  void interruptedWhileWaiting() throws Exception {
+    turns.begin(Kind.SONG, LONG);
+    final CountDownLatch thrown = new CountDownLatch(1);
+    final Thread picture =
+        new Thread(
+            () -> {
+              try {
+                turns.begin(Kind.PICTURE, LONG);
+              } catch (InterruptedException e) {
+                thrown.countDown();
+              }
+            });
+    picture.setDaemon(true);
+    picture.start();
+    // Once a second song is refused, the picture is waiting and owed the turn.
+    while (turns.begin(Kind.SONG, SHORT)) {
+      turns.end(Kind.SONG);
+    }
+    picture.interrupt();
+    assertTrue(soon(thrown));
+    assertTrue(turns.begin(Kind.SONG, SHORT));
+  }
+
+  @Test
+  @DisplayName("an ended song counts once: a second end doesn't let a picture in beside a song")
+  void endCountsDown() throws Exception {
+    turns.begin(Kind.SONG, LONG);
+    turns.begin(Kind.SONG, LONG);
+    turns.end(Kind.SONG);
+    assertFalse(turns.begin(Kind.PICTURE, SHORT));
+    turns.end(Kind.SONG);
+    assertTrue(turns.begin(Kind.PICTURE, SHORT));
+  }
+
+  @Test
   @DisplayName("off: songs and pictures begin together and nothing is asked to unload")
   void off() throws Exception {
     final MediaTurns none = new MediaTurns(false);

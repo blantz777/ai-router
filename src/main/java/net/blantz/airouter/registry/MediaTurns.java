@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -93,33 +94,44 @@ public class MediaTurns {
     final Kind other = kind == Kind.SONG ? Kind.PICTURE : Kind.SONG;
     lock.lockInterruptibly();
     try {
-      if (!awaitTurn(kind, other, patience.toNanos())) return false;
-      if (active.merge(kind, 1, Integer::sum) == 1) {
+      final boolean mine = awaitTurn(kind, other, patience);
+      if (mine && active.merge(kind, 1, Integer::sum) == 1) {
         unloads.getOrDefault(other, () -> {}).run();
       }
-      return true;
+      return mine;
     } finally {
       lock.unlock();
     }
   }
 
   /** Waits, holding the lock, while the other kind works or is owed the turn. */
-  private boolean awaitTurn(final Kind kind, final Kind other, final long patience)
+  private boolean awaitTurn(final Kind kind, final Kind other, final Duration patience)
       throws InterruptedException {
-    long left = patience;
+    final long deadline = System.nanoTime() + patience.toNanos();
     waiting.merge(kind, 1, Integer::sum);
     try {
-      while (count(active, other) > 0 || owed.equals(Optional.of(other))) {
+      boolean inTime = true;
+      while (inTime && blocked(other)) {
         if (owed.isEmpty()) owed = Optional.of(kind);
-        if (left <= 0) return false;
-        left = turn.awaitNanos(left);
+        inTime = turn.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
       }
-      return true;
-    } finally {
-      // The turn stays owed to this kind only while one of it still waits.
-      if (waiting.merge(kind, -1, Integer::sum) == 0 && owed.equals(Optional.of(kind))) {
-        owed = Optional.empty();
-      }
+    } catch (InterruptedException e) {
+      settle(kind);
+      throw e;
+    }
+    settle(kind);
+    return !blocked(other);
+  }
+
+  /** Whether the other kind has the machine, or is owed it. */
+  private boolean blocked(final Kind other) {
+    return active.getOrDefault(other, 0) > 0 || owed.equals(Optional.of(other));
+  }
+
+  /** One of a kind waits no more: the turn stays owed to its kind only while another waits. */
+  private void settle(final Kind kind) {
+    if (waiting.merge(kind, -1, Integer::sum) == 0 && owed.equals(Optional.of(kind))) {
+      owed = Optional.empty();
     }
   }
 
@@ -129,17 +141,13 @@ public class MediaTurns {
    * @param kind what was being made
    */
   public void end(final Kind kind) {
-    if (!on) return;
     lock.lock();
     try {
-      active.merge(kind, -1, Integer::sum);
+      // Nothing is counted while turns are off, so there is nothing to give back.
+      active.computeIfPresent(kind, (k, n) -> n - 1);
       turn.signalAll();
     } finally {
       lock.unlock();
     }
-  }
-
-  private static int count(final Map<Kind, Integer> counts, final Kind kind) {
-    return counts.getOrDefault(kind, 0);
   }
 }
