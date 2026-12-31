@@ -106,7 +106,7 @@ At the time of writing that is: defiant (M1 Ultra 128GB, `defiant.blantz.net`) r
 (:8080, `~/ai-env/router`), brainiac `gpt-oss:120b` and fast `qwen3.5:4b` on one Ollama (:11434), the
 image-only Ollama (:11435, `cluster.ollama.image.url`, `x/flux2-klein:4b`) and the reranker
 (:8090); the M1 Ultra 64GB (10.0.1.246) runs plan `qwen3.6:35b-mlx` and code `muse-glimmer-1.5:30b`;
-the M2 Max (10.0.1.247) runs critics + vision on `qwen3.6:35b-mlx` and Whisper; mini3 (10.0.1.248)
+the M2 Max (10.0.1.247) runs critics + vision on `qwen3.6:35b-mlx`; Whisper is on studio3 (10.0.1.245:9000); mini3 (10.0.1.248)
 runs ingest-watcher and SearXNG; Qdrant is on the NAS (10.0.0.254). Check `cluster.properties`
 rather than trusting this paragraph.
 
