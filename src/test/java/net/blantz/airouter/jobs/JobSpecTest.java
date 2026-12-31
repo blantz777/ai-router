@@ -185,4 +185,45 @@ class JobSpecTest {
                     UTC));
     assertEquals("a: each input is one 'type: value' pair", e.getMessage());
   }
+
+  private static JobSpec withInputs(final Object... inputs) {
+    return JobSpec.from(
+        entry("name", "a", "schedule", "0 0 8 * * *", "prompt", "p", "inputs", List.of(inputs)),
+        RESOLVE,
+        UTC);
+  }
+
+  @Test
+  @DisplayName("an input may name its own limit, from 1,000 to 60,000 characters")
+  void inputLimit() {
+    assertEquals(
+        List.of(
+            new Input("http", "x", 1_000),
+            new Input("fetch", "y", 60_000),
+            new Input("search", "q")),
+        withInputs(
+                Map.of("http", "x", "limit", 1000),
+                Map.of("fetch", "y", "limit", " 60000 "),
+                Map.of("search", "q"))
+            .inputs());
+    assertEquals(0, new Input("http", "x").limit());
+  }
+
+  @Test
+  @DisplayName("a limit out of range or not a number, or a limit alone, is refused")
+  void badInputLimit() {
+    for (final Object bad : List.of(999, 60_001, "many")) {
+      final IllegalArgumentException e =
+          assertThrows(
+              IllegalArgumentException.class, () -> withInputs(Map.of("http", "x", "limit", bad)));
+      assertEquals(
+          "a: an input's limit '" + bad + "' must be a number from 1000 to 60000", e.getMessage());
+    }
+    for (final Object bad :
+        List.of(Map.of("limit", 2000), Map.of("http", "x", "fetch", "y", "limit", 2000))) {
+      final IllegalArgumentException e =
+          assertThrows(IllegalArgumentException.class, () -> withInputs(bad));
+      assertEquals("a: each input is one 'type: value' pair", e.getMessage());
+    }
+  }
 }

@@ -16,6 +16,12 @@
 #   prompt      the instructions; ask for a first line "RESULT: <short answer>"
 #   inputs      fetched first, given to the model as data: http (a plain GET, e.g. a service on
 #               this network), fetch (a web page's text, fetch_page's rules), search (web_search)
+#               An input longer than 12,000 characters is trimmed to fit (JSON loses its
+#               asset lists and links, then its long texts are shortened equally; other text
+#               is cut). For another limit, put "limit: 30000" (1000-60000) under the input:
+#                 - http: https://example.org/api/releases
+#                   limit: 30000
+#               A run's record lists the inputs that lost content (cutInputs).
 #   tools       tools the model may call itself (read-only only, e.g. web_search, fetch_page)
 #   issue       owner/repo#number: the job comments there, and ends when it's closed
 #   comment     change (default: when RESULT changes), always or never

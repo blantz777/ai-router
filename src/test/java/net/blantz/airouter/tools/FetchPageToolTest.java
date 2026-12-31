@@ -190,6 +190,9 @@ class FetchPageToolTest {
       // A text of exactly maxChars is whole.
       assertEquals(
           "0123456789012345678901234567890123456789", local(40, 5).fetch(baseUrl + "/page"));
+      // A caller's own limit takes the place of max-chars, in both directions.
+      assertEquals("0123456789012345678901234567890123456789", tool.fetch(baseUrl + "/page", 40));
+      assertEquals("01234" + FetchPageTool.TRUNCATED, local(40, 5).fetch(baseUrl + "/page", 5));
     }
 
     @Test

@@ -183,15 +183,33 @@ class JobSchedulerTest {
     assertEquals("OK", run.outcome());
     assertEquals("no", run.result());
     assertFalse(run.commented());
+    assertEquals(List.of(), run.cutInputs());
+    when(prompts.cutInputs("plain")).thenReturn(List.of("http http://x: 9 characters, cut"));
     scheduler.run("plain", "test");
     final List<JobScheduler.Run> history = scheduler.history("plain", 10);
     assertEquals(1, history.size());
+    assertEquals(List.of("http http://x: 9 characters, cut"), history.get(0).cutInputs());
     assertEquals("first line", history.get(0).result());
     assertEquals("first line", scheduler.status().get(0).last().result());
     assertTrue(scheduler.run("missing", "test").isEmpty());
     assertEquals(List.of(), scheduler.history("none", 5));
     // A job tied to no issue has nothing to ask Forgejo.
     verify(issues, never()).state(any());
+  }
+
+  @Test
+  @DisplayName("a run recorded before inputs were reported reads back with none cut")
+  void anOlderRunRecordHasNoCutInputs() throws Exception {
+    final JobScheduler.Run old =
+        new com.fasterxml.jackson.databind.ObjectMapper()
+            .findAndRegisterModules()
+            .readValue(
+                "{\"job\":\"a\",\"startedAt\":\"2026-12-28T15:00:00Z\",\"seconds\":3,"
+                    + "\"outcome\":\"OK\",\"result\":\"no\",\"answer\":\"RESULT: no\","
+                    + "\"commented\":false}",
+                JobScheduler.Run.class);
+    assertEquals(List.of(), old.cutInputs());
+    assertEquals("no", old.result());
   }
 
   @Test

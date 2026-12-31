@@ -14,14 +14,28 @@ two-thread scheduler (`JobsConfig`; not a bean, so Boot's `@Scheduled` scheduler
 - **Kinds:** `briefing` (the morning briefing below) and `prompt`: its `inputs` are fetched first
   (`http` a plain GET, e.g. a service's `/api/version` on this network, so not behind the URL
   guard: the owner writes its URL in `jobs.yaml`, no model does; `fetch` through
-  `fetch_page`; `search` through `web_search`), each cut to 12,000 characters and fenced as data,
-  then the prompt goes to `brainiac` or `fast` (`jobStrongModel` / `jobFastModel` in `ModelBeans`:
+  `fetch_page`; `search` through `web_search`), each fitted into its limit (below) and fenced as
+  data, then the prompt goes to `brainiac` or `fast` (`jobStrongModel` / `jobFastModel` in `ModelBeans`:
   the role's first backend at `background` priority in the node gates). The model may call only
   the `tools` the job names, and only tools that need no confirmation (`PromptJobRunner.check`;
   a job has no one to confirm, so its untrusted inputs never meet a write tool). The model may
   call tools `cluster.jobs.max-tool-rounds` (12) times in a row, and its part of a run may take
   `cluster.jobs.run-timeout` (30 minutes); past either the run fails, and the model's thread is
   interrupted (Ai-router#43). `${...}` in the file is resolved from the router's settings.
+- **Input limits** (Ai-router#57): an input gets 12,000 characters
+  (`PromptJobRunner.MAX_INPUT_CHARS`) unless it names its own beside it (`limit: 30000`, from
+  1,000 to 60,000; the limits of a job's inputs together must still fit its model's context,
+  which nothing checks). An input within its limit is passed as fetched. A longer one is fitted
+  by `InputTrim`: JSON first loses the fields a reader has no use for (`assets`, `reactions`,
+  `node_id`, `performed_via_github_app`, every `url` and `*_url`, nulls; an account object
+  becomes its `login`), and when that is not enough its long texts are each shortened to the
+  same length, the longest that fits (never under 200), marked ` … [cut N characters]`, so each
+  release of a list keeps its tag, its date and an equal share of its notes. Anything else (a
+  feed, a page's text, JSON that still doesn't fit) is cut at the limit and ends in `[cut]`. A
+  `fetch` input reads the page up to the input's limit, not `fetch-page.max-chars`. A run
+  records the inputs that lost content (`cutInputs`, one line each; dropping the noise fields
+  alone doesn't count) and logs them at WARN, so a job reading half an input shows in `GET
+  /api/jobs/{name}/runs`. Before this a release list was cut after its first release's assets.
 - **Tied to an issue** (`issue: owner/repo#n`): each run first reads the issue's state from
   Forgejo (`IssueClient`, `cluster.jobs.forgejo-url`, git-agent's token file, so comments appear
   as git-agent). Closed: the job is **retired**, cut from `jobs.yaml` as text (its comments with
@@ -32,7 +46,7 @@ two-thread scheduler (`JobsConfig`; not a bean, so Boot's `@Scheduled` scheduler
   `needs-you`. A job never closes its issue.
 - **Runs:** one JSON line each in `cluster.jobs.dir/<job>.jsonl` (newest `keep`, 50): outcome
   (`OK`, `FAILED`, `SKIPPED`, `RETIRED`), the `RESULT:` value (else the first line), the answer,
-  whether it commented. `jobs-state.json` there holds each job's last run and last commented
+  whether it commented, the inputs that were cut. `jobs-state.json` there holds each job's last run and last commented
   result. `catch-up: true` runs a job once at startup when its time passed while the router was
   down (the briefing has it).
 - **API and page:** `GET /api/jobs` (jobs, next and last run, the file's problems), `GET

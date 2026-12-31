@@ -82,6 +82,8 @@ public class JobScheduler {
    * @param result the {@code RESULT:} value, else the answer's first line
    * @param answer the job's output (cut), or why it failed or was skipped
    * @param commented whether it commented on its issue
+   * @param cutInputs the inputs that lost content to their limits, one line each (Ai-router#57);
+   *     empty when the model saw all of every input
    */
   public record Run(
       String job,
@@ -90,7 +92,36 @@ public class JobScheduler {
       String outcome,
       String result,
       String answer,
-      boolean commented) {}
+      boolean commented,
+      List<String> cutInputs) {
+
+    /** A run recorded before inputs were reported has no list. */
+    public Run {
+      cutInputs = cutInputs == null ? List.of() : List.copyOf(cutInputs);
+    }
+
+    /**
+     * A run whose inputs were all read whole (or that read none).
+     *
+     * @param job the job
+     * @param startedAt when it started
+     * @param seconds how long it took
+     * @param outcome how it ended
+     * @param result the {@code RESULT:} value
+     * @param answer the output
+     * @param commented whether it commented
+     */
+    public Run(
+        final String job,
+        final Instant startedAt,
+        final long seconds,
+        final String outcome,
+        final String result,
+        final String answer,
+        final boolean commented) {
+      this(job, startedAt, seconds, outcome, result, answer, commented, List.of());
+    }
+  }
 
   /**
    * What the API shows of a job.
@@ -318,6 +349,7 @@ public class JobScheduler {
       }
     }
     final String answer;
+    List<String> cutInputs = List.of();
     if (job.kind() == Kind.BRIEFING) {
       final BriefingJob.Run b = briefing.run(true);
       answer =
@@ -334,10 +366,12 @@ public class JobScheduler {
       }
     } else {
       answer = prompts.run(job);
+      cutInputs = prompts.cutInputs(job.name());
     }
     final String result = result(answer);
     final boolean commented = issue != null && comment(job, issue, answer, result);
-    return new Run(job.name(), start, secondsSince(start), "OK", result, cut(answer), commented);
+    return new Run(
+        job.name(), start, secondsSince(start), "OK", result, cut(answer), commented, cutInputs);
   }
 
   private boolean comment(

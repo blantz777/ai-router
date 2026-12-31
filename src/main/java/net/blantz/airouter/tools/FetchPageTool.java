@@ -56,6 +56,9 @@ public class FetchPageTool implements RouterTool {
   private static final Pattern URL_PATTERN =
       Pattern.compile("https?://\\S+", Pattern.CASE_INSENSITIVE);
 
+  /** What ends a page's text that was cut at the limit. */
+  public static final String TRUNCATED = "... [truncated]";
+
   private final int maxChars;
   private final GuardedFetcher fetcher;
 
@@ -125,6 +128,19 @@ public class FetchPageTool implements RouterTool {
    *     non-HTML content
    */
   public String fetch(final String url) {
+    return fetch(url, maxChars);
+  }
+
+  /**
+   * Fetches a page as {@link #fetch(String)} does, with a limit of the caller's (a scheduled job's
+   * input may want more of a page than a chat's tool call does).
+   *
+   * @param url the page to fetch
+   * @param most the most characters of extracted text; longer text is cut there and ends in {@link
+   *     #TRUNCATED}
+   * @return the extracted text, or a fallback message
+   */
+  public String fetch(final String url, final int most) {
     log.info("FetchPageTool: model requested page — url='{}'", url);
     try {
       final GuardedFetcher.Got got = fetcher.get(url);
@@ -147,8 +163,8 @@ public class FetchPageTool implements RouterTool {
       if (text.isBlank()) {
         return "No readable text content found at this URL.";
       }
-      if (text.length() > maxChars) {
-        text = text.substring(0, maxChars) + "... [truncated]";
+      if (text.length() > most) {
+        text = text.substring(0, most) + TRUNCATED;
       }
       log.info("FetchPageTool: '{}' -> {} chars extracted", url, text.length());
       return text;

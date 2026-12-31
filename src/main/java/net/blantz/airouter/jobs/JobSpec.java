@@ -85,8 +85,26 @@ public record JobSpec(
    *     {@code fetch} (a web page's readable text, {@code fetch_page}'s rules) or {@code search} (a
    *     web search, {@code web_search})
    * @param value the URL or the query
+   * @param limit the most characters of it the model is given ({@code limit:} beside the input; 0:
+   *     the default, {@link PromptJobRunner#MAX_INPUT_CHARS})
    */
-  public record Input(String type, String value) {}
+  public record Input(String type, String value, int limit) {
+
+    /** The smallest and the largest {@code limit} an input may name. */
+    static final int MIN_LIMIT = 1_000;
+
+    static final int MAX_LIMIT = 60_000;
+
+    /**
+     * An input with the default limit.
+     *
+     * @param type its type
+     * @param value the URL or the query
+     */
+    public Input(final String type, final String value) {
+      this(type, value, 0);
+    }
+  }
 
   /**
    * An issue on Forgejo.
@@ -157,16 +175,7 @@ public record JobSpec(
     final List<Input> inputs = new ArrayList<>();
     if (entry.get("inputs") instanceof List<?> list) {
       for (final Object o : list) {
-        if (!(o instanceof Map<?, ?> m) || m.size() != 1) {
-          throw new IllegalArgumentException(name + ": each input is one 'type: value' pair");
-        }
-        final Map.Entry<?, ?> e = m.entrySet().iterator().next();
-        final String type = String.valueOf(e.getKey());
-        if (!INPUT_TYPES.contains(type)) {
-          throw new IllegalArgumentException(
-              name + ": input type '" + type + "' is not one of " + INPUT_TYPES);
-        }
-        inputs.add(new Input(type, resolve.apply(String.valueOf(e.getValue()))));
+        inputs.add(input(name, o, resolve));
       }
     }
     final List<String> tools = new ArrayList<>();
@@ -193,6 +202,44 @@ public record JobSpec(
         issue,
         comment,
         text(entry, "attention", resolve));
+  }
+
+  // One input: a 'type: value' pair, and beside it an optional 'limit: characters'.
+  private static Input input(
+      final String name, final Object entry, final UnaryOperator<String> resolve) {
+    if (!(entry instanceof Map<?, ?> given)) {
+      throw new IllegalArgumentException(name + ": each input is one 'type: value' pair");
+    }
+    final Map<Object, Object> m = new java.util.LinkedHashMap<>(given);
+    final Object limitText = m.remove("limit");
+    if (m.size() != 1) {
+      throw new IllegalArgumentException(name + ": each input is one 'type: value' pair");
+    }
+    final Map.Entry<?, ?> e = m.entrySet().iterator().next();
+    final String type = String.valueOf(e.getKey());
+    if (!INPUT_TYPES.contains(type)) {
+      throw new IllegalArgumentException(
+          name + ": input type '" + type + "' is not one of " + INPUT_TYPES);
+    }
+    int limit = 0;
+    if (limitText != null) {
+      try {
+        limit = Integer.parseInt(String.valueOf(limitText).strip());
+      } catch (NumberFormatException ex) {
+        limit = -1;
+      }
+      if (limit < Input.MIN_LIMIT || limit > Input.MAX_LIMIT) {
+        throw new IllegalArgumentException(
+            name
+                + ": an input's limit '"
+                + limitText
+                + "' must be a number from "
+                + Input.MIN_LIMIT
+                + " to "
+                + Input.MAX_LIMIT);
+      }
+    }
+    return new Input(type, resolve.apply(String.valueOf(e.getValue())), limit);
   }
 
   private static String text(

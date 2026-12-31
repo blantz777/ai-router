@@ -26,11 +26,13 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,6 +44,8 @@ import net.blantz.airouter.tools.ClusterToolDefinition;
 import net.blantz.airouter.tools.FetchPageTool;
 import net.blantz.airouter.tools.WebSearchTool;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Runs a prompt job: fetches its inputs, then asks its model, which may call only the tools the job
@@ -53,8 +57,10 @@ import org.jspecify.annotations.Nullable;
  */
 class PromptJobRunner {
 
-  /** Each input's text is cut to this many characters. */
+  /** An input that names no limit of its own is fitted into this many characters. */
   static final int MAX_INPUT_CHARS = 12_000;
+
+  private static final Logger log = LoggerFactory.getLogger(PromptJobRunner.class);
 
   static final String DEFAULT_SYSTEM =
       "You run a scheduled check for the owner of a private AI cluster. Answer from the inputs"
@@ -109,6 +115,7 @@ class PromptJobRunner {
   private final HttpClient http;
   private final AgentFactory agents;
   private final Duration timeout;
+  private final Map<String, List<String>> cuts = new ConcurrentHashMap<>();
 
   PromptJobRunner(
       final Map<String, ChatModel> models,
@@ -171,16 +178,41 @@ class PromptJobRunner {
     final String problem = check(job);
     if (problem != null) throw new IllegalStateException(problem);
     final StringBuilder message = new StringBuilder(job.prompt().strip());
+    final List<String> cut = new ArrayList<>();
     for (final Input input : job.inputs()) {
+      final int limit = limit(input);
+      final String fetched = fetch(input, limit);
+      final InputTrim.Trimmed fitted;
+      if ("fetch".equals(input.type())
+          && fetched != null
+          && fetched.endsWith(FetchPageTool.TRUNCATED)) {
+        // fetch_page has cut the page to this limit already and doesn't say how long it was.
+        fitted = new InputTrim.Trimmed(fetched, -1, true);
+        cut.add(input.type() + " " + input.value() + ": the page is longer than " + limit);
+      } else {
+        fitted = InputTrim.fit(fetched, limit);
+        if (fitted.cut()) {
+          cut.add(
+              input.type()
+                  + " "
+                  + input.value()
+                  + ": "
+                  + fitted.original()
+                  + " characters, cut to fit "
+                  + limit);
+        }
+      }
       message
           .append("\n\n<<<input ")
           .append(input.type())
           .append(' ')
           .append(input.value())
           .append('\n')
-          .append(cut(fetch(input)))
+          .append(fitted.text())
           .append("\ninput>>>");
     }
+    cuts.put(job.name(), List.copyOf(cut));
+    if (!cut.isEmpty()) log.warn("Jobs: {} had inputs cut: {}", job.name(), cut);
     final Map<ToolSpecification, ToolExecutor> tools = new LinkedHashMap<>();
     llmTools
         .get()
@@ -224,9 +256,24 @@ class PromptJobRunner {
     }
   }
 
-  private String fetch(final Input input) throws InterruptedException {
+  /**
+   * The inputs of a job's latest run that lost content to their limits.
+   *
+   * @param job the job's name
+   * @return one line per such input (empty: none, or the job hasn't run)
+   */
+  List<String> cutInputs(final String job) {
+    return cuts.getOrDefault(job, List.of());
+  }
+
+  private static int limit(final Input input) {
+    return input.limit() > 0 ? input.limit() : MAX_INPUT_CHARS;
+  }
+
+  // A page is read up to the input's own limit, not fetch_page's shorter one for chats.
+  private String fetch(final Input input, final int limit) throws InterruptedException {
     return switch (input.type()) {
-      case "fetch" -> fetchPage.fetch(input.value());
+      case "fetch" -> fetchPage.fetch(input.value(), limit);
       case "search" -> webSearch.search(input.value());
       default -> get(input.value());
     };
@@ -247,10 +294,5 @@ class PromptJobRunner {
     } catch (IOException | IllegalArgumentException e) {
       return "(the request failed: " + e.getMessage() + ")";
     }
-  }
-
-  private static String cut(final String text) {
-    final String t = text == null ? "" : text.strip();
-    return t.length() <= MAX_INPUT_CHARS ? t : t.substring(0, MAX_INPUT_CHARS) + "\n[cut]";
   }
 }

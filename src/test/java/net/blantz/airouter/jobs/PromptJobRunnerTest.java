@@ -128,7 +128,8 @@ class PromptJobRunnerTest {
   void run() throws Exception {
     when(response.statusCode()).thenReturn(200, 500);
     when(response.body()).thenReturn("{\"version\":\"0.40.17\"}");
-    when(fetchPage.fetch("https://r")).thenReturn("x".repeat(PromptJobRunner.MAX_INPUT_CHARS + 5));
+    when(fetchPage.fetch("https://r", PromptJobRunner.MAX_INPUT_CHARS))
+        .thenReturn("x".repeat(PromptJobRunner.MAX_INPUT_CHARS + 5));
     when(webSearch.search("q")).thenReturn(null);
     final String answer =
         runner.run(
@@ -151,12 +152,76 @@ class PromptJobRunnerTest {
     assertEquals(
         List.of("web_search"), givenTools.keySet().stream().map(ToolSpecification::name).toList());
     assertEquals(PromptJobRunner.DEFAULT_SYSTEM, givenSystem);
+    assertEquals(
+        List.of("fetch https://r: 12005 characters, cut to fit 12000"), runner.cutInputs("j"));
+  }
+
+  @Test
+  @DisplayName("a run whose inputs all fit reports none cut, and replaces the last run's report")
+  void cutInputsAreOfTheLatestRun() throws Exception {
+    assertEquals(List.of(), runner.cutInputs("j"));
+    when(fetchPage.fetch("https://r", 2_000)).thenReturn("y".repeat(2_001), "y".repeat(2_000));
+    final JobSpec job = job(List.of(new Input("fetch", "https://r", 2_000)), List.of(), "");
+    runner.run(job);
+    assertEquals(
+        List.of("fetch https://r: 2001 characters, cut to fit 2000"), runner.cutInputs("j"));
+    assertTrue(seen.get(0).contains("y".repeat(2_000) + "\n[cut]\ninput>>>"));
+    runner.run(job);
+    assertEquals(List.of(), runner.cutInputs("j"));
+    assertEquals(List.of(), runner.cutInputs("another"));
+  }
+
+  @Test
+  @DisplayName("a page that fetch_page cut is given as it is and reported")
+  void aTruncatedPageIsReported() throws Exception {
+    final String page = "p".repeat(3_000) + FetchPageTool.TRUNCATED;
+    when(fetchPage.fetch("https://r", 3_000)).thenReturn(page);
+    when(fetchPage.fetch("https://n", PromptJobRunner.MAX_INPUT_CHARS)).thenReturn(null);
+    when(webSearch.search("q")).thenReturn("found" + FetchPageTool.TRUNCATED);
+    runner.run(
+        job(
+            List.of(
+                new Input("fetch", "https://r", 3_000),
+                new Input("fetch", "https://n"),
+                new Input("search", "q")),
+            List.of(),
+            ""));
+    assertTrue(seen.get(0).contains("\n" + page + "\ninput>>>"));
+    assertTrue(seen.get(0).contains("<<<input fetch https://n\n\ninput>>>"));
+    assertEquals(List.of("fetch https://r: the page is longer than 3000"), runner.cutInputs("j"));
+  }
+
+  @Test
+  @DisplayName("a long JSON input keeps every item's name and date, and its own limit applies")
+  void aLongJsonInputIsTrimmedNotCut() throws Exception {
+    when(response.statusCode()).thenReturn(200);
+    final StringBuilder json = new StringBuilder("[");
+    for (int i = 1; i <= 3; i++) {
+      json.append(i == 1 ? "" : ",")
+          .append("{\"tag_name\":\"v")
+          .append(i)
+          .append("\",\"assets\":[\"")
+          .append("a".repeat(3_000))
+          .append("\"],\"body\":\"")
+          .append("n".repeat(2_000))
+          .append("\"}");
+    }
+    when(response.body()).thenReturn(json.append(']').toString());
+    runner.run(job(List.of(new Input("http", "http://o/releases", 4_000)), List.of(), ""));
+    final String msg = seen.get(0);
+    assertTrue(msg.contains("\"tag_name\":\"v1\""));
+    assertTrue(msg.contains("\"tag_name\":\"v3\""));
+    assertFalse(msg.contains("assets"));
+    assertTrue(msg.contains(" … [cut "));
+    assertEquals(1, runner.cutInputs("j").size());
+    assertTrue(runner.cutInputs("j").get(0).endsWith(" characters, cut to fit 4000"));
   }
 
   @Test
   @DisplayName("an input of exactly the most characters kept reaches the model whole")
   void anInputOfExactlyTheLimitIsNotCut() throws Exception {
-    when(fetchPage.fetch("https://r")).thenReturn("x".repeat(PromptJobRunner.MAX_INPUT_CHARS));
+    when(fetchPage.fetch("https://r", PromptJobRunner.MAX_INPUT_CHARS))
+        .thenReturn("x".repeat(PromptJobRunner.MAX_INPUT_CHARS));
     runner.run(job(List.of(new Input("fetch", "https://r")), List.of(), ""));
     assertFalse(seen.get(0).contains("[cut]"));
     assertTrue(seen.get(0).contains("x".repeat(PromptJobRunner.MAX_INPUT_CHARS)));
