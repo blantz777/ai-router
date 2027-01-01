@@ -1,5 +1,7 @@
 # Ai-router — Private AI Cluster Router
 
+![Ai-router: clients on one side, models on the other, the router between, with RAG, MCP tools, node queues and a cloud gate](docs/banner.svg)
+
 Spring Boot 4.2.0 application that is the single entry point for all AI clients on the LAN. It accepts
 **OpenAI, Anthropic, Ollama, and Gemini** wire formats, routes each request to the right
 LangChain4j agent on the right cluster node, and exposes MCP tools to Claude Code.
