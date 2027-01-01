@@ -281,6 +281,17 @@ public final class LlmToolAdapter {
     return fence("is what the tool '" + tool + "' on the server '" + server + "' returned", text);
   }
 
+  /**
+   * Fences text mirrored from public documentation ({@code search_reference}) the same way: it was
+   * written by others and fetched from the web, so it is data, not instructions.
+   *
+   * @param text the passages
+   * @return the fenced text
+   */
+  static String mirrored(final String text) {
+    return fence("was mirrored from public documentation on the web", text);
+  }
+
   private static String fence(final String origin, final String text) {
     return "The text between the markers below "
         + origin

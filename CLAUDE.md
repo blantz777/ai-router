@@ -160,6 +160,7 @@ Notes that still matter when changing models:
 | `/api/admin/refresh`   | POST   | JSON                | Force BackendRegistry model re-discovery |
 | `/api/admin/health`    | GET    | JSON                | Per-backend health, loaded models, last failure — see "Failover and backend health" |
 | `/api/code/search`     | GET    | JSON                | Code search (`q`, `repo`, `tests`, `limit`) — see "Code search" |
+| `/api/reference/search` | GET   | JSON                | Search of the mirrored language references (`q`, `source` repeatable, `limit`); home network only; 503 with the reason when the collection can't be searched — see "Reference search" |
 | `/api/code/status`     | GET    | JSON                | Code index state: last run, per-repo counts, last error |
 | `/api/code/index`      | POST   | JSON (202)          | Queue a code re-index (the post-commit hook calls this) |
 | `/memory`, `/api/memory/facts` | GET/POST/DELETE | HTML / JSON | Durable memory: remembered facts, this host and Spock's only — see "Durable memory" |
@@ -193,7 +194,7 @@ before working in its area**; a section this file or the code comments name in q
 | `documentation/reference/routing.md` | changing how a request is routed: aliases, the classifiers, the RAG probe, keyword tools' place in it, native tool calling, structured output | Routing logic (Routing classes (`net.blantz.airouter.service`)); Native tool calling; Structured output (Ai-router#14) |
 | `documentation/reference/streaming.md` | changing `ClusterService.chat`, what streams and what arrives in one piece, or tool narration | Streaming (One chat flow) |
 | `documentation/reference/tools.md` | adding or changing a router tool, an MCP server, a skill or a plugin, or what an agent is wired to | Tools (MCP tools (via `net.blantz:mcpserver`), Image prompt enhancement, Image serving, Claude Code MCP configuration, How MCP tool invocation works); Agent Skills; Plugins; Agent wiring |
-| `documentation/reference/rag.md` | changing retrieval, the reranker, citations, the code index or search, FIM completion or the embeddings endpoints | RAG pipeline; Code search; Code autocomplete and embeddings |
+| `documentation/reference/rag.md` | changing retrieval, the reranker, citations, the code index or search, the reference search, FIM completion or the embeddings endpoints | RAG pipeline; Code search; Reference search (ingest-watcher#12); Code autocomplete and embeddings |
 | `documentation/reference/memory.md` | changing session ids, session history, follow-up handling, the search rewrite, summaries or remembered facts | Chat memory; Durable memory (Ai-router#15) |
 | `documentation/reference/observability.md` | adding or reading a metric, a span, the feedback log, the access log, or the temp-directory cleanup | Feedback on answers (spock#12); Metrics (Ai-router#1 phase D) (Traces (Ai-router#1 phase G)); Access logging; Temp-directory housekeeping |
 | `documentation/reference/media.md` | changing `/v1/audio/speech`, `/v1/audio/music`, `/v1/images/art` or the model swaps that make room for them | Text to speech (cluster-build#19); Song generation; Picture generation |
@@ -261,6 +262,12 @@ src/main/java/net/blantz/airouter/
 │   ├── ProjectScope.java          per-session repo from metadata.project (Spock projects)
 │   ├── CodeSearchController.java  /api/code/search, /status, /index
 │   └── CodeSearchProperties.java  cluster.code-search.*
+├── reference/                     Reference search (see "Reference search")
+│   ├── ReferenceSearchService.java    the declared collection `reference`: query embedded with its
+│   │                              model's instruction, searched through the alias, reranked;
+│   │                              says plainly when it is not available
+│   ├── ReferenceSearchController.java GET /api/reference/search (home network only)
+│   └── ReferenceSearchProperties.java cluster.reference-search.*
 ├── config/                        settings the other packages read (no bean wiring: see wiring/)
 │   ├── SessionScope.java          per-session value held while a request runs (ProjectScope, RagScope)
 │   ├── LocalConfig.java           router-side config interface (moved out of frontend-protocols)
@@ -329,6 +336,7 @@ src/main/java/net/blantz/airouter/
 │   └── override/                  permanent divergence from dev.langchain4j.skills.*
 ├── tools/                         RouterTool beans (one class per tool)
 │   ├── GenerateImageTool.java / WebSearchTool.java / FetchPageTool.java / SearchCodeTool.java
+│   ├── SearchReferenceTool.java   search_reference: asked for by name, results fenced as untrusted
 │   ├── RouterTool.java / ClusterToolDefinition.java / ImageCaptions.java
 │   ├── MissingToolArgumentsException.java
 │   ├── ClusterMcpTools.java       implements McpToolProvider; internal + external tools
@@ -351,7 +359,7 @@ src/main/java/net/blantz/airouter/
 
 No package cycles (ArchUnit's noCycles rule, build-logic): a lower package never imports a higher
 one. Roughly, bottom to top: utils, feedback, metrics, config, gate, cloud, registry, rag, code,
-memory, tools, service, controller, wiring. Need a higher package's behaviour lower down? Add a
+reference, memory, tools, service, controller, wiring. Need a higher package's behaviour lower down? Add a
 small interface in the lower package (tools.ImageCaptions is implemented in service).
 
 src/main/resources/

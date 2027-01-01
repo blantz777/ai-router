@@ -163,6 +163,66 @@ Semantic search over the user's own repos (package `net.blantz.airouter.code`, s
     `ClusterService.chat` sets and clears it). `CodeContextRetriever` reads the scope from the
     query's chat memory id (the session id, or `<session>:<suffix>`) and searches only that repo.
 
+## Reference search (ingest-watcher#12)
+
+Search of the declared collection `reference`: the language references and release notes
+ingest-watcher mirrors (OpenJDK JEPs and JDK feature lists, Python's What's New and the PEPs,
+MDN's JavaScript reference, the finished ECMAScript proposals, react.dev and React's changelog,
+Node.js changelogs), embedded there with Qwen3-Embedding-0.6B. Package
+`net.blantz.airouter.reference`, settings `cluster.reference-search.*`.
+
+- **Asked for by name only.** The MCP tool `search_reference` (`query`, optional `sources`,
+  comma-separated or a list, optional `limit`, 5 by default, 20 at most) and
+  `GET /api/reference/search?q=&source=&source=&limit=` for the cluster's own apps. The tool's
+  matcher never matches, it is not in `routes.tsv`, and no retriever reads the collection: chat
+  does not retrieve from `reference` by itself. To let chat use it later: give `SearchReferenceTool`
+  `usage()` `BOTH` so the strong agent may call it (then take the fence out of the tool's own text
+  and add its name to `LlmToolAdapter.UNTRUSTED`, or the result is fenced twice), or add a route
+  and a retriever over `CollectionSearcher` beside `QdrantDirectRetriever`, with its own probe
+  threshold measured on Qwen3's scores (they are not MiniLM's).
+- **The declaration is the cluster file's.** `ReferenceSearchService` reads
+  `cluster.rag.collections.reference.*` (rag-common's `CollectionSpec.fromSettings`) and the
+  sources mapped to it (`cluster.rag.sources.<source>=reference`) from the environment, that is
+  from `~/ai-env/cluster/cluster.properties`: the lines ingest-watcher writes by. There is no copy
+  in the router's own property files, so a router whose installed cluster file has no declaration
+  answers "not declared".
+- **A question is embedded as a query** (rag-common's `QueryEmbedder`): the model's instruction
+  line (`embedder.query-prefix`, Qwen3's `Instruct: ...\nQuery: `) and then the question, through
+  the reranker service's `/embed` (`embedder.url`, by default `cluster.reranker.url`; `TeiEmbedder`
+  with no prefix of its own). It is the convention code search (`cluster.code-search.embedder.query-prefix`)
+  and bible (`bible.embed-instruction`) follow: the caller puts the prefix on, nothing goes before
+  a document. Only the first 2,000 characters of a question are embedded.
+- **Search and order.** `CollectionSearcher` searches the alias `reference` (so it follows the
+  alias to a later version) for `candidates` (20) hits, with the source filter when sources are
+  named; the cross-encoder (`TeiScoringModel`, the one document search uses) reorders them and the
+  first `limit` are returned. A passage's score is the reranker's; when the reranker is off or out
+  of reach the vector order stands and the result says so (`reranked: false`).
+- **Not available, in plain words.** The result names the reason and nothing is searched in its
+  place (never `documents`): the collection is not declared, or its declaration is unusable; no
+  embedding service is set; Qdrant could not be reached; the collection does not exist yet
+  (ingest-watcher creates it); it is empty (nothing ingested yet); the embedding service could not
+  be reached, or answers with another vector size than declared. The details go to the log, never
+  into the answer. The tool returns one line (`Reference search is not available: <reason>.`); the
+  endpoint 503 with `{"available": false, "reason": ...}`. A request without a question or with a
+  source that is not one of the collection's is refused (400) with the list of its sources. No
+  match in a filled collection is an answer (200, no passages).
+- **Untrusted data** (Ai-router#9, #43). The passages were written by others and fetched from the
+  web. The tool returns them between the `<<<untrusted` markers with the usual sentence
+  (`LlmToolAdapter.mirrored`); the endpoint returns JSON, and a caller that hands a passage to a
+  model must treat it the same way.
+- **Who may call.** The tool: any MCP client of the router, like the other tools. The endpoint:
+  the home network (`HomeNetwork.proxied` refuses a request that came through the reverse proxy,
+  which passes only `/v1/` on anyway).
+
+Example, `GET /api/reference/search?q=which+JEP+made+records+final&source=openjdk-jeps&limit=1`:
+
+```json
+{"available": true, "reason": "", "collection": "reference", "reranked": true,
+ "sources": ["ecmascript-proposals", "jdk-releases", "..."],
+ "passages": [{"source": "openjdk-jeps", "path": "openjdk-jeps/jeps-395.html", "link": "",
+               "score": 0.97, "vectorScore": 0.69, "text": "JEP 395: Records ..."}]}
+```
+
 ## Code autocomplete and embeddings
 
 `CompletionService` (a `CompletionBackend`) answers `POST /v1/completions` and Ollama

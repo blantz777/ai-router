@@ -33,6 +33,7 @@ dispatch), `LLM` (callable by StrongAgent through LangChain4j tool-use, via `Llm
 | `web_search` | BOTH | `query` | SearXNG (`searxng.url`) → top-5 results as Markdown |
 | `fetch_page` | BOTH | `url` | Fetches a web page and returns its main readable text; refuses addresses on this network (loopback, 10/8, 172.16/12, 192.168/16, link-local, IPv6 ULA, carrier NAT 100.64/10, reserved IPv4, and IPv6 that carries an IPv4 address: NAT64, 6to4, Teredo), checking every redirect hop (5 at most, 8 MB), unless the URL starts with a `fetch-page.allowed-urls` prefix (Ai-router#10). The fetch is app-commons' `GuardedFetcher` (`utils/UrlGuard.fetcher`): the check is the HTTP client's own name lookup, so the address checked is the one connected to and DNS rebinding has no second lookup (Ai-router#42) |
 | `search_code` | MCP | `query` (+ `repo`, `include_tests`, `limit`) | Code search over `~/git/ai` (`code_v3`) — see "Code search" |
+| `search_reference` | MCP | `query` (+ `sources`, `limit`) | Search of the mirrored language references and release notes (the declared collection `reference`): passages with source, path or URL and score, between the untrusted-data markers; a plain "not available" line with the reason when the collection can't be searched. Read-only, asked for by name only (its matcher never matches) — see "Reference search" in `rag.md` |
 
 When any Agent Skills are bundled, an `activate_skill` tool (input `skill_name`) is also
 registered — it returns the named skill's full instructions. `get_weather_forecast` is loaded
