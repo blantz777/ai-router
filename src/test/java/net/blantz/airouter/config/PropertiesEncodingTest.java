@@ -96,6 +96,8 @@ class PropertiesEncodingTest {
             "trivia_quiz",
             "resume_tailor",
             "java_tips",
-            "who_am_i");
+            "who_am_i",
+            "code_quiz",
+            "job_finder");
   }
 }
